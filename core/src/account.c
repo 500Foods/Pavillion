@@ -124,6 +124,20 @@ static int ca_file_is_valid(const char *path) {
     return path != NULL && pav_path_is_absolute(path) && strlen(path) < 4096;
 }
 
+/* K-Q15: empty is "unset". Otherwise https with a host, under 2048 bytes. */
+static int https_url_field(const char *s) {
+    size_t n;
+
+    if (s == NULL) {
+        return 0;
+    }
+    if (s[0] == '\0') {
+        return 1;
+    }
+    n = strlen(s);
+    return n < 2048 && strncmp(s, "https://", 8) == 0 && s[8] != '\0' && s[8] != '/';
+}
+
 static int profile_is_ready(PavError *err) {
     PavConfigLoad *load = pav_core_load();
 
@@ -508,11 +522,15 @@ static json_t *build_account_json(const char *id, const char *number, const char
     if (set_json_str(obj, "number", number) != 0 ||
         set_json_str(obj, "name", name) != 0 ||
         set_json_str(obj, "kind", kind) != 0 ||
-        set_json_str(obj, "sessionUrl", session_url) != 0 ||
         set_json_str(obj, "username", username) != 0 ||
         set_json_str(obj, "email", email != NULL ? email : email_default(username)) != 0 ||
         set_json_str(obj, "icon", icon != NULL ? icon : "") != 0 ||
         set_json_str(obj, "auth", auth != NULL ? auth : "basic") != 0) {
+        json_decref(obj);
+        return NULL;
+    }
+    if (session_url != NULL && session_url[0] != '\0' &&
+        set_json_str(obj, "sessionUrl", session_url) != 0) {
         json_decref(obj);
         return NULL;
     }
@@ -692,6 +710,181 @@ int pav_account_list(json_t *args, json_t **data, PavError *err) {
     return 0;
 }
 
+int pav_account_saved_api_url(const char *account_id, char *out, size_t out_len) {
+    PavConfigLoad *load = pav_core_load();
+    json_t *accounts;
+    size_t i;
+    const char *url;
+
+    if (account_id == NULL || out == NULL || out_len == 0) {
+        return -1;
+    }
+    out[0] = '\0';
+    if (load == NULL || load->profile == NULL || load->profile->doc == NULL) {
+        return -1;
+    }
+    accounts = json_object_get((json_t *)load->profile->doc, "accounts");
+    if (!json_is_array(accounts)) {
+        return -1;
+    }
+    for (i = 0; i < json_array_size(accounts); i++) {
+        json_t *acct = json_array_get(accounts, i);
+        const char *id = json_string_value(json_object_get(acct, "id"));
+
+        if (id == NULL || strcmp(id, account_id) != 0) {
+            continue;
+        }
+        url = json_string_value(json_object_get(acct, "apiUrl"));
+        if (!https_url_field(url) || url[0] == '\0') {
+            return -1;
+        }
+        if (strlen(url) >= out_len) {
+            return -1;
+        }
+        memcpy(out, url, strlen(url) + 1);
+        return 0;
+    }
+    return -1;
+}
+
+/* K-Q17: a hostname, no scheme and no port. */
+static int host_is_valid(const char *s) {
+    size_t i, n;
+
+    if (s == NULL) return 0;
+    n = strlen(s);
+    if (n == 0 || n > 253) return 0;
+    if (s[0] == '.' || s[0] == '-' || s[n - 1] == '.' || s[n - 1] == '-') return 0;
+    for (i = 0; i < n; i++) {
+        char c = s[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '.' || c == '-') {
+            if (c == '.' && i + 1 < n && s[i + 1] == '.') return 0;
+            continue;
+        }
+        return 0;
+    }
+    return 1;
+}
+
+static int security_is_valid(const char *s) {
+    return s != NULL && (strcmp(s, "ssl") == 0 || strcmp(s, "starttls") == 0);
+}
+
+/* 0 absent, 1 complete, -1 partial or invalid. */
+static int trio_state(const char *host, int port_set, const char *security) {
+    int n = (host != NULL && host[0] != '\0') + (port_set != 0) +
+            (security != NULL && security[0] != '\0');
+
+    if (n == 0) return 0;
+    if (n == 3 && host_is_valid(host) && security_is_valid(security)) return 1;
+    return -1;
+}
+
+static int attach_server(json_t *acct, const char *prefix, const char *host, int port,
+                         const char *security) {
+    char key[32];
+
+    if (host == NULL) return 0;
+    snprintf(key, sizeof(key), "%sHost", prefix);
+    if (json_object_set_new(acct, key, json_string(host)) != 0) return -1;
+    snprintf(key, sizeof(key), "%sPort", prefix);
+    if (json_object_set_new(acct, key, json_integer(port)) != 0) return -1;
+    snprintf(key, sizeof(key), "%sSecurity", prefix);
+    if (json_object_set_new(acct, key, json_string(security)) != 0) return -1;
+    return 0;
+}
+
+static int server_cleared(json_t *patch, const char *host_key) {
+    json_t *v = json_object_get(patch, host_key);
+
+    return json_is_string(v) && json_string_value(v)[0] == '\0';
+}
+
+static const char *patch_or_account_str(json_t *patch, json_t *acct, const char *key) {
+    json_t *v = json_object_get(patch, key);
+
+    if (v != NULL) return json_is_string(v) ? json_string_value(v) : NULL;
+    return json_string_value(json_object_get(acct, key));
+}
+
+static int merged_port(json_t *patch, json_t *acct, const char *key, int *set) {
+    json_t *v = json_object_get(patch, key);
+
+    if (v == NULL) v = json_object_get(acct, key);
+    if (!json_is_integer(v)) {
+        *set = 0;
+        return 0;
+    }
+    *set = 1;
+    return (int)json_integer_value(v);
+}
+
+/* 0 absent, 1 complete, -1 and err set. */
+static int merged_trio(json_t *patch, json_t *acct, const char *prefix, PavError *err) {
+    char host_key[32];
+    char port_key[32];
+    char sec_key[32];
+    const char *host;
+    const char *security;
+    int port_set = 0;
+    int port;
+    int state;
+
+    snprintf(host_key, sizeof(host_key), "%sHost", prefix);
+    snprintf(port_key, sizeof(port_key), "%sPort", prefix);
+    snprintf(sec_key, sizeof(sec_key), "%sSecurity", prefix);
+    if (server_cleared(patch, host_key)) return 0;
+    host = patch_or_account_str(patch, acct, host_key);
+    security = patch_or_account_str(patch, acct, sec_key);
+    port = merged_port(patch, acct, port_key, &port_set);
+    if (port_set && (port < 1 || port > 65535)) {
+        pav_error_set(err, "bad_args",
+                      prefix[0] == 'i' ? "IMAP server, port, and security must be set together"
+                                       : "SMTP server, port, and security must be set together",
+                      0);
+        return -1;
+    }
+    state = trio_state(host, port_set, security);
+    if (state < 0) {
+        pav_error_set(err, "bad_args",
+                      prefix[0] == 'i' ? "IMAP server, port, and security must be set together"
+                                       : "SMTP server, port, and security must be set together",
+                      0);
+        return -1;
+    }
+    return state;
+}
+
+/* The account after patch is applied. Does not write. */
+static int mail_merge_ok(json_t *acct, json_t *patch, PavError *err) {
+    int imap_state;
+    int smtp_state;
+    const char *via;
+    const char *kind;
+    const char *session;
+
+    imap_state = merged_trio(patch, acct, "imap", err);
+    if (imap_state < 0) return -1;
+    smtp_state = merged_trio(patch, acct, "smtp", err);
+    if (smtp_state < 0) return -1;
+    via = patch_or_account_str(patch, acct, "mailVia");
+    if (via == NULL || via[0] == '\0') via = "jmap";
+    if (strcmp(via, "imap") == 0 && (imap_state != 1 || smtp_state != 1)) {
+        pav_error_set(err, "bad_args", "IMAP and SMTP servers are required", 0);
+        return -1;
+    }
+    kind = patch_or_account_str(patch, acct, "kind");
+    session = patch_or_account_str(patch, acct, "sessionUrl");
+    if (session == NULL || session[0] == '\0') {
+        if (kind == NULL || strcmp(kind, "imap") != 0 || imap_state != 1 || smtp_state != 1) {
+            pav_error_set(err, "bad_args", "sessionUrl is required", 0);
+            return -1;
+        }
+    }
+    return 0;
+}
+
 int pav_account_add(json_t *args, json_t **data, PavError *err) {
     const char *name = NULL;
     const char *id_in = NULL;
@@ -705,6 +898,17 @@ int pav_account_add(json_t *args, json_t **data, PavError *err) {
     const char *ca_file = NULL;
     const char *email = NULL;
     const char *icon = NULL;
+    const char *api_url = NULL;
+    const char *api_url_detected = NULL;
+    const char *mail_via = NULL;
+    const char *imap_host = NULL;
+    const char *imap_security = NULL;
+    const char *smtp_host = NULL;
+    const char *smtp_security = NULL;
+    int imap_port = 0;
+    int smtp_port = 0;
+    int imap_port_set = 0;
+    int smtp_port_set = 0;
     json_t *caps = NULL;
     const char *checked = NULL;
     int sync_mail = 1;
@@ -841,6 +1045,62 @@ int pav_account_add(json_t *args, json_t **data, PavError *err) {
                 return -1;
             }
             ca_file = json_string_value(value);
+        } else if (strcmp(key, "apiUrl") == 0) {
+            if (!json_is_string(value) || !https_url_field(json_string_value(value))) {
+                pav_error_set(err, "bad_args", "apiUrl must be an https URL", 0);
+                return -1;
+            }
+            api_url = json_string_value(value);
+        } else if (strcmp(key, "apiUrlDetected") == 0) {
+            if (!json_is_string(value) || !https_url_field(json_string_value(value))) {
+                pav_error_set(err, "bad_args", "apiUrlDetected must be an https URL", 0);
+                return -1;
+            }
+            api_url_detected = json_string_value(value);
+        } else if (strcmp(key, "mailVia") == 0) {
+            if (!json_is_string(value) ||
+                (strcmp(json_string_value(value), "jmap") != 0 &&
+                 strcmp(json_string_value(value), "imap") != 0)) {
+                pav_error_set(err, "bad_args", "mailVia must be jmap or imap", 0);
+                return -1;
+            }
+            mail_via = json_string_value(value);
+        } else if (strcmp(key, "imapHost") == 0 || strcmp(key, "smtpHost") == 0) {
+            if (!json_is_string(value) || !host_is_valid(json_string_value(value))) {
+                snprintf(errbuf, sizeof(errbuf), "%s must be a hostname", key);
+                pav_error_set(err, "bad_args", errbuf, 0);
+                return -1;
+            }
+            if (key[0] == 'i') imap_host = json_string_value(value);
+            else smtp_host = json_string_value(value);
+        } else if (strcmp(key, "imapPort") == 0 || strcmp(key, "smtpPort") == 0) {
+            json_int_t p;
+            if (!json_is_integer(value)) {
+                snprintf(errbuf, sizeof(errbuf), "%s must be an integer from 1 to 65535", key);
+                pav_error_set(err, "bad_args", errbuf, 0);
+                return -1;
+            }
+            p = json_integer_value(value);
+            if (p < 1 || p > 65535) {
+                snprintf(errbuf, sizeof(errbuf), "%s must be an integer from 1 to 65535", key);
+                pav_error_set(err, "bad_args", errbuf, 0);
+                return -1;
+            }
+            if (key[0] == 'i') {
+                imap_port = (int)p;
+                imap_port_set = 1;
+            } else {
+                smtp_port = (int)p;
+                smtp_port_set = 1;
+            }
+        } else if (strcmp(key, "imapSecurity") == 0 || strcmp(key, "smtpSecurity") == 0) {
+            if (!json_is_string(value) || !security_is_valid(json_string_value(value))) {
+                snprintf(errbuf, sizeof(errbuf), "%s must be ssl or starttls", key);
+                pav_error_set(err, "bad_args", errbuf, 0);
+                return -1;
+            }
+            if (key[0] == 'i') imap_security = json_string_value(value);
+            else smtp_security = json_string_value(value);
         } else if (strcmp(key, "enabled") == 0) {
             if (!json_is_boolean(value)) {
                 pav_error_set(err, "bad_args", "enabled must be a boolean", 0);
@@ -858,9 +1118,33 @@ int pav_account_add(json_t *args, json_t **data, PavError *err) {
         pav_error_set(err, "bad_args", "kind is required", 0);
         return -1;
     }
-    if (session_url == NULL) {
-        pav_error_set(err, "bad_args", "sessionUrl is required", 0);
-        return -1;
+    {
+        int imap_state = trio_state(imap_host, imap_port_set, imap_security);
+        int smtp_state = trio_state(smtp_host, smtp_port_set, smtp_security);
+        int via_imap = mail_via != NULL && strcmp(mail_via, "imap") == 0;
+
+        if (imap_state < 0) {
+            pav_error_set(err, "bad_args", "IMAP server, port, and security must be set together", 0);
+            return -1;
+        }
+        if (smtp_state < 0) {
+            pav_error_set(err, "bad_args", "SMTP server, port, and security must be set together", 0);
+            return -1;
+        }
+        if (via_imap && (imap_state != 1 || smtp_state != 1)) {
+            pav_error_set(err, "bad_args", "IMAP and SMTP servers are required", 0);
+            return -1;
+        }
+        if (session_url == NULL || session_url[0] == '\0') {
+            session_url = NULL;
+            if (!(via_imap && strcmp(kind, "imap") == 0 && imap_state == 1 && smtp_state == 1)) {
+                pav_error_set(err, "bad_args", "sessionUrl is required", 0);
+                return -1;
+            }
+        } else if (strncmp(session_url, "https://", 8) != 0) {
+            pav_error_set(err, "bad_args", "sessionUrl must be an https URL", 0);
+            return -1;
+        }
     }
     if (username == NULL) {
         pav_error_set(err, "bad_args", "username is required", 0);
@@ -868,10 +1152,6 @@ int pav_account_add(json_t *args, json_t **data, PavError *err) {
     }
     if (secret == NULL) {
         pav_error_set(err, "bad_args", "secret is required", 0);
-        return -1;
-    }
-    if (strncmp(session_url, "https://", 8) != 0) {
-        pav_error_set(err, "bad_args", "sessionUrl must be an https URL", 0);
         return -1;
     }
     if (color != NULL && !color_is_valid(color)) {
@@ -934,6 +1214,29 @@ int pav_account_add(json_t *args, json_t **data, PavError *err) {
                                           username, auth_arg, color, enabled, sync_mail,
                                           sync_contacts, sync_calendars, fetch_bodies, ca_file, email, icon, clean_caps, checked);
         json_decref(clean_caps);
+        if (acct != NULL && api_url != NULL && api_url[0] != '\0' &&
+            json_object_set_new(acct, "apiUrl", json_string(api_url)) != 0) {
+            json_decref(acct);
+            acct = NULL;
+        }
+        if (acct != NULL && api_url_detected != NULL && api_url_detected[0] != '\0' &&
+            json_object_set_new(acct, "apiUrlDetected", json_string(api_url_detected)) != 0) {
+            json_decref(acct);
+            acct = NULL;
+        }
+        if (acct != NULL && mail_via != NULL &&
+            json_object_set_new(acct, "mailVia", json_string(mail_via)) != 0) {
+            json_decref(acct);
+            acct = NULL;
+        }
+        if (acct != NULL && attach_server(acct, "imap", imap_host, imap_port, imap_security) != 0) {
+            json_decref(acct);
+            acct = NULL;
+        }
+        if (acct != NULL && attach_server(acct, "smtp", smtp_host, smtp_port, smtp_security) != 0) {
+            json_decref(acct);
+            acct = NULL;
+        }
         if (acct == NULL) {
             pav_secret_delete("pavillion", keyring_user);
             pav_error_set(err, "internal", "out of memory", 0);
@@ -1193,6 +1496,12 @@ int pav_account_update(json_t *args, json_t **data, PavError *err) {
                     pav_error_set(err, "bad_args", "caFile must be an absolute path or empty", 0);
                     return -1;
                 }
+            } else if (strcmp(pkey, "apiUrl") == 0 || strcmp(pkey, "apiUrlDetected") == 0) {
+                if (!json_is_string(pval) || !https_url_field(json_string_value(pval))) {
+                    snprintf(buf, sizeof(buf), "%s must be an https URL", pkey);
+                    pav_error_set(err, "bad_args", buf, 0);
+                    return -1;
+                }
             } else if (strcmp(pkey, "email") == 0) {
                 if (!json_is_string(pval) || !email_is_valid(json_string_value(pval))) {
                     pav_error_set(err, "bad_args", "email must be empty or name@domain under 256 bytes", 0);
@@ -1201,6 +1510,44 @@ int pav_account_update(json_t *args, json_t **data, PavError *err) {
             } else if (strcmp(pkey, "icon") == 0) {
                 if (!json_is_string(pval) || !icon_is_valid(json_string_value(pval))) {
                     pav_error_set(err, "bad_args", "icon must be empty or an HTML snippet under 4096 bytes", 0);
+                    return -1;
+                }
+            } else if (strcmp(pkey, "kind") == 0) {
+                if (!json_is_string(pval) || !cfg_enum_check(json_string_value(pval), k_kind_allowed)) {
+                    pav_error_set(err, "bad_args", "kind must be jmap or imap", 0);
+                    return -1;
+                }
+            } else if (strcmp(pkey, "mailVia") == 0) {
+                if (!json_is_string(pval) ||
+                    (strcmp(json_string_value(pval), "jmap") != 0 &&
+                     strcmp(json_string_value(pval), "imap") != 0)) {
+                    pav_error_set(err, "bad_args", "mailVia must be jmap or imap", 0);
+                    return -1;
+                }
+            } else if (strcmp(pkey, "imapHost") == 0 || strcmp(pkey, "smtpHost") == 0) {
+                const char *s = json_is_string(pval) ? json_string_value(pval) : NULL;
+                if (s == NULL || (s[0] != '\0' && !host_is_valid(s))) {
+                    snprintf(buf, sizeof(buf), "%s must be a hostname or empty", pkey);
+                    pav_error_set(err, "bad_args", buf, 0);
+                    return -1;
+                }
+            } else if (strcmp(pkey, "imapPort") == 0 || strcmp(pkey, "smtpPort") == 0) {
+                json_int_t p;
+                if (!json_is_integer(pval)) {
+                    snprintf(buf, sizeof(buf), "%s must be an integer from 1 to 65535", pkey);
+                    pav_error_set(err, "bad_args", buf, 0);
+                    return -1;
+                }
+                p = json_integer_value(pval);
+                if (p < 1 || p > 65535) {
+                    snprintf(buf, sizeof(buf), "%s must be an integer from 1 to 65535", pkey);
+                    pav_error_set(err, "bad_args", buf, 0);
+                    return -1;
+                }
+            } else if (strcmp(pkey, "imapSecurity") == 0 || strcmp(pkey, "smtpSecurity") == 0) {
+                if (!json_is_string(pval) || !security_is_valid(json_string_value(pval))) {
+                    snprintf(buf, sizeof(buf), "%s must be ssl or starttls", pkey);
+                    pav_error_set(err, "bad_args", buf, 0);
                     return -1;
                 }
             } else {
@@ -1231,9 +1578,34 @@ int pav_account_update(json_t *args, json_t **data, PavError *err) {
             pav_error_set(err, "not_found", buf, 0);
             return -1;
         }
+        if (mail_merge_ok(acct, patch, err) != 0) {
+            return -1;
+        }
         json_object_foreach(patch, pkey, pval) {
-            if (strcmp(pkey, "caFile") == 0 && json_string_value(pval)[0] == '\0') {
-                json_object_del(acct, "caFile");
+            if ((strcmp(pkey, "imapHost") == 0 || strcmp(pkey, "smtpHost") == 0) &&
+                json_string_value(pval)[0] == '\0') {
+                const char *prefix = pkey[0] == 'i' ? "imap" : "smtp";
+                char key[32];
+                snprintf(key, sizeof(key), "%sHost", prefix);
+                json_object_del(acct, key);
+                snprintf(key, sizeof(key), "%sPort", prefix);
+                json_object_del(acct, key);
+                snprintf(key, sizeof(key), "%sSecurity", prefix);
+                json_object_del(acct, key);
+                continue;
+            }
+            if ((strcmp(pkey, "imapPort") == 0 || strcmp(pkey, "imapSecurity") == 0) &&
+                server_cleared(patch, "imapHost")) {
+                continue;
+            }
+            if ((strcmp(pkey, "smtpPort") == 0 || strcmp(pkey, "smtpSecurity") == 0) &&
+                server_cleared(patch, "smtpHost")) {
+                continue;
+            }
+            if ((strcmp(pkey, "caFile") == 0 || strcmp(pkey, "apiUrl") == 0 ||
+                 strcmp(pkey, "apiUrlDetected") == 0) &&
+                json_string_value(pval)[0] == '\0') {
+                json_object_del(acct, pkey);
                 continue;
             }
             if (json_object_set(acct, pkey, pval) != 0) {

@@ -553,7 +553,9 @@ static void *core_thread_main(void *arg) {
         }
         if (cmd == CORE_CMD_SYNC) {
             pthread_mutex_unlock(&g_core_mu);
-            pav_sync_on_result(call);
+            if (pav_sync_enqueue(call) != 0) {
+                pav_sync_result_free(call);
+            }
             pthread_mutex_lock(&g_core_mu);
             continue;
         }
@@ -3435,14 +3437,5 @@ int pav_core_post_capabilities(const char *id, json_t *caps, const char *checked
 }
 
 int pav_core_post_sync(void *result) {
-    if (result == NULL) {
-        return -1;
-    }
-    pthread_mutex_lock(&g_core_mu);
-    if (!g_core_alive || g_core_stop || core_queue_push_unlocked(CORE_CMD_SYNC, result) != 0) {
-        pthread_mutex_unlock(&g_core_mu);
-        return -1;
-    }
-    pthread_mutex_unlock(&g_core_mu);
-    return 0;
+    return pav_sync_enqueue(result);
 }

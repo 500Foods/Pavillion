@@ -208,7 +208,7 @@ export function mountIconsPanel(root, ctx) {
     span.dataset.default = "1";
     span.setAttribute("aria-label", "Default");
     const mark = documentRef.createElement("i");
-    mark.className = "icon fa-sharp fa-thin fa-check";
+    mark.className = "icon fa-solid fa-check";
     mark.setAttribute("aria-hidden", "true");
     mark.draggable = false;
     span.append(mark);

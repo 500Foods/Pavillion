@@ -10,8 +10,11 @@ function iconClassName(specIcon) {
   if (text === "") {
     return "";
   }
-  const full = text.split(/\s+/).some((part) => part === "fa-sharp" || part === "fa-sharp-duotone" || part === "fa-brands" || part === "fa-duotone");
-  return full ? `icon ${text}` : `icon fa-sharp-duotone fa-solid ${text}`;
+  const full = text.split(/\s+/).some((part) => (
+    part === "fa-solid" || part === "fa-regular" || part === "fa-light" || part === "fa-thin"
+    || part === "fa-sharp" || part === "fa-sharp-duotone" || part === "fa-brands" || part === "fa-duotone"
+  ));
+  return full ? `icon ${text}` : `icon fa-solid ${text}`;
 }
 
 function iconButton(spec, documentRef) {

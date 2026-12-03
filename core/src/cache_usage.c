@@ -9,6 +9,7 @@
 
 #include "pav_blob.h"
 
+#include "account.h"
 #include "dispatch.h"
 #include "pav_db.h"
 #include "pav_net.h"
@@ -2011,6 +2012,13 @@ static int fill_server(json_t *row, const char *profile_id, json_t *acct, int me
 
         if (url != NULL) {
             snprintf(api_url, sizeof(api_url), "%s", url);
+        }
+    }
+    {
+        char saved[2048];
+
+        if (pav_account_saved_api_url(id, saved, sizeof(saved)) == 0) {
+            snprintf(api_url, sizeof(api_url), "%s", saved);
         }
     }
     resolve_id(session, want_quota, URN_QUOTA, quota_buf, sizeof(quota_buf), &quota_id);

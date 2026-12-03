@@ -59,6 +59,14 @@ int pav_jmap_post(PavJmapCtx *ctx);
 int pav_jmap_parse_session(const char *body, size_t len, PavJmapSession *out,
                            char *err, size_t err_len);
 
+/* Rewrite url's origin to api_url's origin. Placeholders in the path stay.
+   0 writes out. -1 leaves out alone. */
+int pav_jmap_retarget_url(const char *url, const char *api_url, char *out, size_t out_len);
+
+/* A new session JSON: apiUrl is api_url, and downloadUrl, uploadUrl, and
+   eventSourceUrl take api_url's origin. Caller frees *out. 0, or -1. */
+int pav_jmap_retarget_session(const char *session_json, const char *api_url, char **out);
+
 int pav_jmap_parse_response(const char *body, size_t len, PavJmapResp *out,
                             char *err, size_t err_len);
 

@@ -39,7 +39,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 - **Conflicts.** An etag mismatch uses U-2's prompt: keep both, replace, or skip.
 - **Accounts panel.** Y-2 adds the Notes heading for the chosen account. K-3 does not.
 - **Grok.** Y-2 registers context type `note` on the open note. No open note, no context. Y-3 adds the CLI. It is not part of V-4.
-- **Icon.** Sharp Duotone Solid `fa-notebook`, theme key `--pav-icon-notes`. J-9 places the button.
+- **Icon.** Classic Solid `fa-note-sticky`, theme key `--pav-icon-notes`. J-9 places the button.
 
 ## Y-1: Sync and index
 

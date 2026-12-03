@@ -155,7 +155,7 @@ function shippedEntry(id, enabled, style) {
 
 export function defaultLibraries() {
   return [
-    shippedEntry("fontawesome", true, "sharp-duotone-solid"),
+    shippedEntry("fontawesome", false, "classic-solid"),
     shippedEntry("material", false, "sharp"),
     shippedEntry("iconify", false, "any"),
     shippedEntry("bootstrap", false, "regular"),

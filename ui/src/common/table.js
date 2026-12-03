@@ -101,7 +101,7 @@ const INDICATOR_ICONS = { current: iconClass("table.current"), editing: iconClas
 
 function faIcon(name, documentRef) {
   const icon = documentRef.createElement("i");
-  icon.className = name.includes(" ") ? name : `fa-sharp-duotone fa-solid ${name}`;
+  icon.className = name.includes(" ") ? name : `fa-solid ${name}`;
   icon.setAttribute("aria-hidden", "true");
   return icon;
 }

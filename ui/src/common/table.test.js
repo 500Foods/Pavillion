@@ -137,7 +137,7 @@ test("the accounts options: tri-state FA sort, table calcs, single select, group
   expect(t.options.headerSortElement(null, "none").className).toContain("fa-sort");
   expect(t.options.headerSortElement(null, "asc").className).toContain("fa-sort-up");
   expect(t.options.headerSortElement(null, "desc").className).toContain("fa-sort-down");
-  expect(sortIcon("asc", document).className).toContain("fa-sharp-duotone fa-solid");
+  expect(sortIcon("asc", document).className).toContain("fa-solid");
   expect(t.options.columnCalcs).toBe("table");
   expect(t.options.selectableRows).toBe(1);
   expect(t.options.footerElement).toBe(footer);
@@ -186,7 +186,7 @@ test("indicatorColumn: narrow, frozen, unsortable, not exported, no calc; icons 
   expect(col).toMatchObject({ field: INDICATOR_FIELD, width: INDICATOR_WIDTH, frozen: true, headerSort: false, resizable: false, download: false });
   expect(col.bottomCalc).toBeUndefined();
   const headerIcon = col.titleFormatter();
-  expect(headerIcon.className).toContain("fa-sharp-duotone fa-solid fa-ellipsis-vertical");
+  expect(headerIcon.className).toContain("fa-solid fa-ellipsis-vertical");
   expect(headerIcon.dataset.iconKey).toBe("table.menu");
   expect(headerIcon.dataset.iconSource).toBe("shipped");
   const cell = (id) => ({ getRow: () => ({ getData: () => ({ id }) }) });

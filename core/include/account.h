@@ -25,10 +25,31 @@ json_t *pav_account_caps_clean(json_t *raw);
 int pav_account_store_capabilities(const char *id, json_t *caps, const char *checked);
 /* host[:port] of a URL for log lines, without userinfo; "" when none. */
 void pav_account_test_host(const char *url, char *out, size_t len);
+/* The account's saved apiUrl when it is https. 0 and a copy, or -1. */
+int pav_account_saved_api_url(const char *account_id, char *out, size_t out_len);
 /* account.discover (K-Q5). */
 int pav_account_discover(json_t *args, json_t **data, PavError *err);
 /* Test seam: the well-known fallback uses this port (0: 443). */
 void pav_account_discover_set_port(int port);
+/* K-Q16: JMAP session URL from an autoconfig or autodiscover document.
+   0 and a copy into out, or -1. */
+int pav_account_autoconfig_jmap_url(const char *xml, size_t len, char *out, size_t out_len);
+int pav_account_autodiscover_jmap_url(const char *xml, size_t len, char *out, size_t out_len);
+
+/* One IMAP or SMTP server from discovery. host is empty when unset. */
+typedef struct PavMailEndpoint {
+    char host[256];
+    int port;
+    char security[16]; /* "ssl" or "starttls" */
+} PavMailEndpoint;
+
+/* K-Q17: JMAP session URL plus IMAP and SMTP from the same document.
+   0 when at least one was found, or -1. A NULL out is skipped.
+   Endpoints are zeroed. The first usable server of each kind wins. */
+int pav_account_autoconfig_mail(const char *xml, size_t len, char *jmap_out, size_t jmap_len,
+                                PavMailEndpoint *imap, PavMailEndpoint *smtp);
+int pav_account_autodiscover_mail(const char *xml, size_t len, char *jmap_out, size_t jmap_len,
+                                  PavMailEndpoint *imap, PavMailEndpoint *smtp);
 /* Test seam: how long account.test and account.discover wait per request (ms;
    0 or less restores 30000). */
 void pav_account_set_wait_ms(int ms);

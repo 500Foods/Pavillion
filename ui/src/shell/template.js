@@ -7,35 +7,35 @@ export const shellMarkup = `<div class="shell">
             <img class="icon" src="pav-system://mark" alt="" data-icon-key="nav.mail">
           </button>
           <button type="button" data-section="contacts" data-rail="contacts" aria-pressed="false" aria-label="Contacts">
-            <i class="icon fa-sharp-duotone fa-solid fa-address-book" data-icon-key="nav.contacts" data-icon-definition="fa-sharp-duotone fa-solid fa-address-book" aria-hidden="true"></i>
+            <i class="icon fa-solid fa-address-book" data-icon-key="nav.contacts" data-icon-definition="fa-solid fa-address-book" aria-hidden="true"></i>
           </button>
           <button type="button" data-section="calendars" data-rail="calendars" aria-pressed="false" aria-label="Calendars">
-            <i class="icon fa-sharp-duotone fa-solid fa-calendar-days" data-icon-key="nav.calendars" data-icon-definition="fa-sharp-duotone fa-solid fa-calendar-days" aria-hidden="true"></i>
+            <i class="icon fa-solid fa-calendar-days" data-icon-key="nav.calendars" data-icon-definition="fa-solid fa-calendar-days" aria-hidden="true"></i>
           </button>
           <button type="button" data-section="tasks" data-rail="tasks" aria-pressed="false" aria-label="Tasks" hidden>
-            <i class="icon fa-sharp-duotone fa-solid fa-list-check" data-icon-key="nav.tasks" data-icon-definition="fa-sharp-duotone fa-solid fa-list-check" aria-hidden="true"></i>
+            <i class="icon fa-solid fa-list-check" data-icon-key="nav.tasks" data-icon-definition="fa-solid fa-list-check" aria-hidden="true"></i>
           </button>
           <button type="button" data-section="files" data-rail="files" aria-pressed="false" aria-label="Files">
-            <i class="icon fa-sharp-duotone fa-solid fa-folder" data-icon-key="nav.files" data-icon-definition="fa-sharp-duotone fa-solid fa-folder" aria-hidden="true"></i>
+            <i class="icon fa-solid fa-folder" data-icon-key="nav.files" data-icon-definition="fa-solid fa-folder" aria-hidden="true"></i>
           </button>
           <button type="button" data-section="notes" data-rail="notes" aria-pressed="false" aria-label="Notes" hidden>
-            <i class="icon fa-sharp-duotone fa-solid fa-notebook" data-icon-key="nav.notes" data-icon-definition="fa-sharp-duotone fa-solid fa-notebook" aria-hidden="true"></i>
+            <i class="icon fa-solid fa-note-sticky" data-icon-key="nav.notes" data-icon-definition="fa-solid fa-note-sticky" aria-hidden="true"></i>
           </button>
           <button type="button" data-section="argent" data-rail="argent" aria-pressed="false" aria-label="Argent" hidden>
-            <i class="icon fa-sharp-duotone fa-solid fa-coins" data-icon-key="nav.argent" data-icon-definition="fa-sharp-duotone fa-solid fa-coins" aria-hidden="true"></i>
+            <i class="icon fa-solid fa-coins" data-icon-key="nav.argent" data-icon-definition="fa-solid fa-coins" aria-hidden="true"></i>
           </button>
         </div>
         <div class="nav-body">
           <div data-nav="mail">
             <div class="tree-toolbar" id="mail-tree-toolbar" role="toolbar" aria-label="Mail tree">
               <button type="button" id="mail-tree-star" data-tree-filter="star" aria-pressed="false" aria-label="Show favorites only">
-                <i class="icon fa-sharp-duotone fa-solid fa-star" data-icon-key="mail.tree.star" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-star" data-icon-key="mail.tree.star" aria-hidden="true"></i>
               </button>
               <button type="button" id="mail-tree-heart" data-tree-filter="heart" aria-pressed="false" aria-label="Show heart favorites only">
-                <i class="icon fa-sharp-duotone fa-solid fa-heart" data-icon-key="mail.tree.heart" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-heart" data-icon-key="mail.tree.heart" aria-hidden="true"></i>
               </button>
               <button type="button" id="mail-tree-ghost" data-tree-filter="ghost" aria-pressed="false" aria-label="Hide infrequent folders">
-                <i class="icon fa-sharp-duotone fa-solid fa-cloud" data-icon-key="mail.tree.cloud" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-cloud" data-icon-key="mail.tree.cloud" aria-hidden="true"></i>
               </button>
             </div>
             <div id="mail-tree" class="tree-root"></div>
@@ -86,24 +86,24 @@ export const shellMarkup = `<div class="shell">
         </div>
         <div class="nav-buttons button-bar" role="toolbar" aria-label="Tools">
           <button type="button" data-section="bots" data-rail="bots" aria-pressed="false" aria-label="Grok Bots" hidden>
-            <i class="icon fa-sharp fa-thin fa-ghost" data-icon-key="nav.bots" data-icon-definition="fa-sharp fa-thin fa-ghost" aria-hidden="true"></i>
+            <i class="icon fa-solid fa-ghost" data-icon-key="nav.bots" data-icon-definition="fa-solid fa-ghost" aria-hidden="true"></i>
           </button>
           <button type="button" data-section="github" data-rail="github" aria-pressed="false" aria-label="GitHub" hidden>
             <i class="icon fa-brands fa-github" data-icon-key="nav.github" data-icon-definition="fa-brands fa-github" aria-hidden="true"></i>
           </button>
           <button type="button" data-section="activity" data-rail="activity" aria-pressed="false" aria-label="Activity">
-            <i class="icon fa-sharp-duotone fa-solid fa-list-timeline" data-icon-key="nav.activity" data-icon-definition="fa-sharp-duotone fa-solid fa-list-timeline" aria-hidden="true"></i>
+            <i class="icon fa-solid fa-timeline" data-icon-key="nav.activity" data-icon-definition="fa-solid fa-timeline" aria-hidden="true"></i>
           </button>
           <button type="button" data-section="settings" data-rail="settings" aria-pressed="false" aria-label="Settings">
-            <i class="icon fa-sharp-duotone fa-solid fa-gear" data-icon-key="nav.settings" data-icon-definition="fa-sharp-duotone fa-solid fa-gear" aria-hidden="true"></i>
+            <i class="icon fa-solid fa-gear" data-icon-key="nav.settings" data-icon-definition="fa-solid fa-gear" aria-hidden="true"></i>
           </button>
           <button type="button" id="update" data-rail="update" aria-label="Update">
             <span class="update-pie" hidden aria-hidden="true"></span>
-            <i class="icon fa-sharp-duotone fa-solid fa-up-down" data-icon-key="nav.update" data-icon-definition="fa-sharp-duotone fa-solid fa-up-down" aria-hidden="true"></i>
+            <i class="icon fa-solid fa-up-down" data-icon-key="nav.update" data-icon-definition="fa-solid fa-up-down" aria-hidden="true"></i>
             <span class="update-badge" hidden></span>
           </button>
           <button type="button" data-section="help" data-rail="help" aria-pressed="false" aria-label="Help">
-            <i class="icon fa-sharp-duotone fa-solid fa-circle-question" data-icon-key="nav.help" data-icon-definition="fa-sharp-duotone fa-solid fa-circle-question" aria-hidden="true"></i>
+            <i class="icon fa-solid fa-circle-question" data-icon-key="nav.help" data-icon-definition="fa-solid fa-circle-question" aria-hidden="true"></i>
           </button>
         </div>
         <button type="button" class="nav-resize" id="nav-resize" aria-label="Resize navigation"></button>
@@ -165,7 +165,7 @@ export const shellMarkup = `<div class="shell">
               <span class="settings-bar-title">Features</span>
               <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="features" aria-label="Help for Features">
-                <i class="icon fa-sharp-duotone fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body">
@@ -178,7 +178,7 @@ export const shellMarkup = `<div class="shell">
               <span class="settings-bar-title">Zooms</span>
               <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="zoom" aria-label="Help for Zooms">
-                <i class="icon fa-sharp-duotone fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body">
@@ -258,7 +258,7 @@ export const shellMarkup = `<div class="shell">
               <span class="settings-bar-title">Logs</span>
               <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="log" aria-label="Help for Logs">
-                <i class="icon fa-sharp-duotone fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body log-settings">
@@ -279,7 +279,7 @@ export const shellMarkup = `<div class="shell">
           <div data-settings="limits" hidden>
             <div class="button-bar pav-module-toolbar" id="limits-toolbar" role="toolbar" aria-label="Limits">
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="limits" aria-label="Help for Limits">
-                <i class="icon fa-sharp-duotone fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body">
@@ -333,7 +333,7 @@ export const shellMarkup = `<div class="shell">
           <div data-settings="mail" hidden>
             <div class="button-bar pav-module-toolbar" id="mail-toolbar" role="toolbar" aria-label="Mail">
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="mail" aria-label="Help for Mail">
-                <i class="icon fa-sharp-duotone fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body">
@@ -349,7 +349,7 @@ export const shellMarkup = `<div class="shell">
               <span class="settings-bar-title">Themes</span>
               <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="theme" aria-label="Help for Themes">
-                <i class="icon fa-sharp-duotone fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
               </button>
             </div>
             <div class="theme-head">
@@ -376,7 +376,7 @@ export const shellMarkup = `<div class="shell">
               <span class="settings-bar-title">Fonts</span>
               <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="fonts" aria-label="Help for Fonts">
-                <i class="icon fa-sharp-duotone fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body">
@@ -406,7 +406,7 @@ export const shellMarkup = `<div class="shell">
           <div data-settings="formats" hidden>
             <div class="button-bar pav-module-toolbar" id="formats-toolbar" role="toolbar" aria-label="Formats">
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="formats" aria-label="Help for Formats">
-                <i class="icon fa-sharp-duotone fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body" id="formats-body"></div>
@@ -415,7 +415,7 @@ export const shellMarkup = `<div class="shell">
           <div data-settings="icons" hidden>
             <div class="button-bar pav-module-toolbar" id="icons-toolbar" role="toolbar" aria-label="Icons">
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="icons" aria-label="Help for Icons">
-                <i class="icon fa-sharp-duotone fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body">
@@ -432,7 +432,7 @@ export const shellMarkup = `<div class="shell">
           <div data-settings="libraries" hidden>
             <div class="button-bar pav-module-toolbar" id="libraries-toolbar" role="toolbar" aria-label="Libraries">
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="libraries" aria-label="Help for Libraries">
-                <i class="icon fa-sharp-duotone fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body">
@@ -449,7 +449,7 @@ export const shellMarkup = `<div class="shell">
           <div data-settings="assets" hidden>
             <div class="button-bar pav-module-toolbar" id="assets-toolbar" role="toolbar" aria-label="Assets">
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="assets" aria-label="Help for Assets">
-                <i class="icon fa-sharp-duotone fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body">
@@ -468,7 +468,7 @@ export const shellMarkup = `<div class="shell">
                <span class="settings-bar-title">Tabs</span>
                <span class="log-bar-spacer"></span>
                <button type="button" class="help-jump" data-help-page="tabs" data-help-section="restore" aria-label="Help for Tabs">
-                 <i class="icon fa-sharp-duotone fa-solid fa-circle-question" aria-hidden="true"></i>
+                 <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
                </button>
              </div>
              <div class="settings-body">
@@ -487,7 +487,7 @@ export const shellMarkup = `<div class="shell">
           <div data-settings="accounts" hidden>
             <div class="button-bar pav-module-toolbar" id="accounts-toolbar" role="toolbar" aria-label="Accounts">
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="accounts" aria-label="Help for Accounts">
-                <i class="icon fa-sharp-duotone fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body">
@@ -513,20 +513,42 @@ export const shellMarkup = `<div class="shell">
                         </label>
                         <label class="accounts-line"><span class="accounts-label">Email</span>
                           <input id="account-email-input" type="email" spellcheck="false" autocomplete="off" placeholder="you@example.com" />
+                          <button type="button" id="account-detect" disabled>Detect</button>
                         </label>
                       </fieldset>
                       <fieldset class="accounts-group" data-group="server">
-                        <legend>Server</legend>
-                        <label class="accounts-line"><span class="accounts-label">Kind</span>
-                          <select id="account-kind">
-                            <option value="jmap">JMAP</option>
-                          </select>
-                        </label>
+                        <legend>Mail</legend>
+                        <div class="accounts-line">
+                          <span class="accounts-label">Use</span>
+                          <label class="accounts-choice"><input type="radio" name="account-mail-via" id="account-mail-via-jmap" value="jmap" checked /> JMAP</label>
+                          <label class="accounts-choice"><input type="radio" name="account-mail-via" id="account-mail-via-imap" value="imap" /> IMAP and SMTP</label>
+                        </div>
+                        <p class="accounts-line accounts-result"><span class="accounts-label"></span><span id="account-detect-status" class="accounts-test-status"></span><span id="account-detect-error" class="accounts-error"></span></p>
+                        <p class="accounts-subhead">JMAP</p>
                         <label class="accounts-line"><span class="accounts-label">Session URL</span>
                           <input id="account-session-url-input" type="url" spellcheck="false" autocomplete="off" placeholder="https://example.com/.well-known/jmap" />
-                          <button type="button" id="account-detect" disabled>Detect</button>
                         </label>
-                        <p class="accounts-line accounts-result"><span class="accounts-label"></span><span id="account-detect-status" class="accounts-test-status"></span><span id="account-detect-error" class="accounts-error"></span></p>
+                        <label class="accounts-line"><span class="accounts-label">API URL</span>
+                          <input id="account-api-url-input" type="url" spellcheck="false" autocomplete="off" placeholder="https://jmap.example.com/jmap/" />
+                        </label>
+                        <p class="accounts-subhead">IMAP</p>
+                        <label class="accounts-line"><span class="accounts-label">Server</span>
+                          <input id="account-imap-host" type="text" spellcheck="false" autocomplete="off" placeholder="imap.example.com" aria-label="IMAP server" />
+                          <input id="account-imap-port" class="accounts-port" type="number" min="1" max="65535" inputmode="numeric" aria-label="IMAP port" placeholder="993" />
+                          <select id="account-imap-security" aria-label="IMAP security">
+                            <option value="ssl">SSL</option>
+                            <option value="starttls">STARTTLS</option>
+                          </select>
+                        </label>
+                        <p class="accounts-subhead">SMTP</p>
+                        <label class="accounts-line"><span class="accounts-label">Server</span>
+                          <input id="account-smtp-host" type="text" spellcheck="false" autocomplete="off" placeholder="smtp.example.com" aria-label="SMTP server" />
+                          <input id="account-smtp-port" class="accounts-port" type="number" min="1" max="65535" inputmode="numeric" aria-label="SMTP port" placeholder="465" />
+                          <select id="account-smtp-security" aria-label="SMTP security">
+                            <option value="ssl">SSL</option>
+                            <option value="starttls">STARTTLS</option>
+                          </select>
+                        </label>
                         <div class="accounts-line"><span class="accounts-label">Auth method</span>
                           <span id="account-auth">basic</span>
                         </div>
@@ -604,11 +626,11 @@ export const shellMarkup = `<div class="shell">
           <div class="help-content split">
             <div class="help-filter-panel" id="help-filter-panel" aria-hidden="true">
               <div class="help-filter-icon-strip">
-                <button type="button" id="help-filter-all" class="help-filter-chip" data-help-filter="all" aria-pressed="true" aria-label="All"><i class="icon fa-sharp-duotone fa-solid fa-heart" aria-hidden="true"></i></button>
-                <button type="button" id="help-filter-pages" class="help-filter-chip" data-help-filter="pages" aria-pressed="false" aria-label="Pages"><i class="icon fa-sharp-duotone fa-solid fa-star" aria-hidden="true"></i></button>
-                <button type="button" id="help-filter-dev" class="help-filter-chip" data-help-filter="dev" aria-pressed="false" aria-label="Dev"><i class="icon fa-sharp-duotone fa-solid fa-flag" aria-hidden="true"></i></button>
-                <button type="button" id="help-filter-settings" class="help-filter-chip" data-help-filter="settings" aria-pressed="false" aria-label="Settings"><i class="icon fa-sharp-duotone fa-solid fa-bookmark" aria-hidden="true"></i></button>
-                <button type="button" id="help-filter-mail" class="help-filter-chip" data-help-filter="mail" aria-pressed="false" aria-label="Mail"><i class="icon fa-sharp-duotone fa-solid fa-tag" aria-hidden="true"></i></button>
+                <button type="button" id="help-filter-all" class="help-filter-chip" data-help-filter="all" aria-pressed="true" aria-label="All"><i class="icon fa-solid fa-heart" aria-hidden="true"></i></button>
+                <button type="button" id="help-filter-pages" class="help-filter-chip" data-help-filter="pages" aria-pressed="false" aria-label="Pages"><i class="icon fa-solid fa-star" aria-hidden="true"></i></button>
+                <button type="button" id="help-filter-dev" class="help-filter-chip" data-help-filter="dev" aria-pressed="false" aria-label="Dev"><i class="icon fa-solid fa-flag" aria-hidden="true"></i></button>
+                <button type="button" id="help-filter-settings" class="help-filter-chip" data-help-filter="settings" aria-pressed="false" aria-label="Settings"><i class="icon fa-solid fa-bookmark" aria-hidden="true"></i></button>
+                <button type="button" id="help-filter-mail" class="help-filter-chip" data-help-filter="mail" aria-pressed="false" aria-label="Mail"><i class="icon fa-solid fa-tag" aria-hidden="true"></i></button>
               </div>
             </div>
             <div class="pane pane-list help-index" id="help-index"></div>

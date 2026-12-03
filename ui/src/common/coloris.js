@@ -266,7 +266,7 @@ function labelSwatches(shown) {
 
 function actionIcon(doc, name) {
   const icon = doc.createElement("i");
-  icon.className = `icon fa-sharp fa-thin fa-${name}`;
+  icon.className = `icon fa-solid fa-${name}`;
   icon.setAttribute("aria-hidden", "true");
   icon.draggable = false;
   return icon;

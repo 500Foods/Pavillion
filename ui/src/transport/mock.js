@@ -266,11 +266,15 @@ export function mockTransport() {
        if (typeof input.name !== "string" || input.name.trim() === "") {
          throw fail("bad_args", "name is required");
        }
-       if (input.kind !== "jmap") {
-         throw fail("bad_args", "only jmap is supported");
+       if (input.kind !== "jmap" && input.kind !== "imap") {
+         throw fail("bad_args", "kind must be jmap or imap");
        }
-       if (typeof input.sessionUrl !== "string" || !input.sessionUrl.startsWith("https://")) {
+       const hasSession = typeof input.sessionUrl === "string" && input.sessionUrl.startsWith("https://");
+       if (input.kind === "jmap" && !hasSession) {
          throw fail("bad_args", "sessionUrl must be https://");
+       }
+       if (input.kind === "imap" && (input.mailVia !== "imap" || hasSession)) {
+         throw fail("bad_args", "sessionUrl is required");
        }
        if (typeof input.username !== "string" || input.username.trim() === "") {
          throw fail("bad_args", "username is required");
@@ -281,12 +285,26 @@ export function mockTransport() {
        const id = input.id || input.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
        const number = String(nextNumber).padStart(3, "0");
        nextNumber += 1;
+       const endpoint = (prefix) => {
+         const host = input[`${prefix}Host`];
+         const port = input[`${prefix}Port`];
+         const security = input[`${prefix}Security`];
+         if (host === undefined && port === undefined && security === undefined) return {};
+         if (typeof host !== "string" || host === "" || !Number.isInteger(port) || port < 1 || port > 65535 ||
+             (security !== "ssl" && security !== "starttls")) {
+           throw fail("bad_args", `${prefix} server, port, and security must be set together`);
+         }
+         return { [`${prefix}Host`]: host, [`${prefix}Port`]: port, [`${prefix}Security`]: security };
+       };
        const account = {
          id,
          number,
          name: input.name,
-         kind: "jmap",
-         sessionUrl: input.sessionUrl,
+         kind: input.kind,
+         ...(hasSession ? { sessionUrl: input.sessionUrl } : {}),
+         ...(input.mailVia === "imap" || input.mailVia === "jmap" ? { mailVia: input.mailVia } : {}),
+         ...endpoint("imap"),
+         ...endpoint("smtp"),
          username: input.username,
          email: typeof input.email === "string" ? input.email : (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.username) ? input.username : ""),
          auth: "basic",
@@ -300,6 +318,8 @@ export function mockTransport() {
          capabilities: Array.isArray(input.capabilities) ? input.capabilities.filter((c) => CAP_WORDS.includes(c)) : [],
          capabilitiesChecked: typeof input.capabilitiesChecked === "string" ? input.capabilitiesChecked : null,
          ...(typeof input.caFile === "string" && input.caFile !== "" ? { caFile: input.caFile } : {}),
+         ...(typeof input.apiUrl === "string" && input.apiUrl.startsWith("https://") ? { apiUrl: input.apiUrl } : {}),
+         ...(typeof input.apiUrlDetected === "string" && input.apiUrlDetected.startsWith("https://") ? { apiUrlDetected: input.apiUrlDetected } : {}),
        };
        accounts = [...accounts, account];
        savedSecrets.set(id, input.secret);
@@ -355,6 +375,61 @@ export function mockTransport() {
            updated.caFile = input.patch.caFile;
          }
        }
+       if (input.patch.apiUrl !== undefined) {
+         if (input.patch.apiUrl === "") {
+           delete updated.apiUrl;
+         } else if (typeof input.patch.apiUrl !== "string" || !input.patch.apiUrl.startsWith("https://")) {
+           throw fail("bad_args", "apiUrl must be an https URL");
+         } else {
+           updated.apiUrl = input.patch.apiUrl;
+         }
+       }
+       if (input.patch.apiUrlDetected !== undefined) {
+         if (input.patch.apiUrlDetected === "") {
+           delete updated.apiUrlDetected;
+         } else if (typeof input.patch.apiUrlDetected !== "string" || !input.patch.apiUrlDetected.startsWith("https://")) {
+           throw fail("bad_args", "apiUrlDetected must be an https URL");
+         } else {
+           updated.apiUrlDetected = input.patch.apiUrlDetected;
+         }
+       }
+       if (input.patch.mailVia !== undefined) {
+         if (input.patch.mailVia !== "jmap" && input.patch.mailVia !== "imap") {
+           throw fail("bad_args", "mailVia must be jmap or imap");
+         }
+         updated.mailVia = input.patch.mailVia;
+       }
+       if (input.patch.kind !== undefined) {
+         if (input.patch.kind !== "jmap" && input.patch.kind !== "imap") {
+           throw fail("bad_args", "kind must be jmap or imap");
+         }
+         updated.kind = input.patch.kind;
+       }
+       const applyServer = (prefix) => {
+         const hostKey = `${prefix}Host`;
+         if (input.patch[hostKey] === undefined && input.patch[`${prefix}Port`] === undefined &&
+             input.patch[`${prefix}Security`] === undefined) {
+           return;
+         }
+         if (input.patch[hostKey] === "") {
+           delete updated[hostKey];
+           delete updated[`${prefix}Port`];
+           delete updated[`${prefix}Security`];
+           return;
+         }
+         const host = input.patch[hostKey] !== undefined ? input.patch[hostKey] : updated[hostKey];
+         const port = input.patch[`${prefix}Port`] !== undefined ? input.patch[`${prefix}Port`] : updated[`${prefix}Port`];
+         const security = input.patch[`${prefix}Security`] !== undefined ? input.patch[`${prefix}Security`] : updated[`${prefix}Security`];
+         if (typeof host !== "string" || host === "" || !Number.isInteger(port) || port < 1 || port > 65535 ||
+             (security !== "ssl" && security !== "starttls")) {
+           throw fail("bad_args", `${prefix} server, port, and security must be set together`);
+         }
+         updated[hostKey] = host;
+         updated[`${prefix}Port`] = port;
+         updated[`${prefix}Security`] = security;
+       };
+       applyServer("imap");
+       applyServer("smtp");
        accounts = accounts.map((a) => (a.id === input.id ? updated : a));
        return structuredClone(updated);
      }
@@ -375,7 +450,26 @@ export function mockTransport() {
        if (domain === "missing.example") {
          throw fail("not_found", `no JMAP session found for ${domain} (server returned 404)`);
        }
-       return { sessionUrl: `https://mail.${domain}/jmap/session`, via: "srv" };
+       if (domain === "imap.example") {
+         return {
+           via: "autoconfig",
+           username: input.email,
+           imap: { host: "imap.imap.example", port: 993, security: "ssl" },
+           smtp: { host: "smtp.imap.example", port: 587, security: "starttls" },
+         };
+       }
+       const found = {
+         sessionUrl: `https://mail.${domain}/jmap/session`,
+         apiUrl: `https://mail.${domain}/jmap/`,
+         via: "srv",
+         username: input.email,
+       };
+       if (domain === "both.example") {
+         found.via = "autoconfig";
+         found.imap = { host: "imap.both.example", port: 993, security: "ssl" };
+         found.smtp = { host: "smtp.both.example", port: 465, security: "ssl" };
+       }
+       return found;
      }
      if (cmd === "account.test") {
        let secret = typeof input.secret === "string" ? input.secret : "";
@@ -404,6 +498,8 @@ export function mockTransport() {
           a cross-host redirect, so Authorization was dropped. */
        const hop = /^https:\/\/redirect\.([^/]+)\//.exec(input.sessionUrl);
        const sessionUrl = hop ? `https://mail.${hop[1]}/jmap/session` : input.sessionUrl;
+       const host = /^https:\/\/([^/]+)/.exec(sessionUrl);
+       const apiUrl = host ? `https://${host[1]}/jmap/` : "";
        const caps = ["mail", "submission", "contacts", "calendars", "files"];
        /* K-Q10: a verified test of a saved account is stored. */
        const saved = typeof input.id === "string" ? accounts.find((a) => a.id === input.id) : null;
@@ -416,6 +512,7 @@ export function mockTransport() {
          capabilities: caps,
          accounts: hop ? [] : [{ id: "test-account", name: "Test Account" }],
          sessionUrl,
+         apiUrl,
          authSent: !hop,
        };
      }

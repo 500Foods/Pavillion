@@ -924,7 +924,6 @@ static void emit_id_change(const char *account, const SyncId *created, int creat
     json_t *c = json_array();
     json_t *u = json_array();
     json_t *d = json_array();
-    char *text;
     int i;
 
     if (created_n + updated_n + destroyed_n <= 0) {
@@ -990,14 +989,8 @@ static void emit_id_change(const char *account, const SyncId *created, int creat
         json_decref(obj);
         return;
     }
-    text = json_dumps(obj, JSON_COMPACT);
+    sync_note_arrays(account, c, u, d);
     json_decref(obj);
-    if (text == NULL) {
-        return;
-    }
-    pav_event_post("mail.messages_changed", text);
-    free(text);
-    pav_log("sync", PAV_INFO, 1, "messages changed %s", account != NULL ? account : "");
 }
 
 static int apply_thread_rows(PavSup *s, SupRemote *remote, const ThreadRow *rows, int row_n, const SyncId *missing,

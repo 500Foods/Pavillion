@@ -2152,10 +2152,29 @@
   color: var(--pav-text-muted);
 }
 
+.pav-root .accounts-subhead {
+  margin: 0.15rem 0 0.35rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--pav-text);
+}
+
+.pav-root .accounts-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.pav-root .accounts-line input.accounts-port {
+  flex: 0 0 5.5rem;
+  width: 5.5rem;
+}
+
 .pav-root .accounts-line input[type="text"],
 .pav-root .accounts-line input[type="url"],
 .pav-root .accounts-line input[type="email"],
 .pav-root .accounts-line input[type="password"],
+.pav-root .accounts-line input[type="number"],
 .pav-root .accounts-line select {
   padding: 0.3rem 0.45rem;
   border: 1px solid var(--pav-border);

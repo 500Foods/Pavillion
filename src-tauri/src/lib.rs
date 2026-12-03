@@ -163,9 +163,14 @@ fn note_app_ready(window: &tauri::WebviewWindow) {
     APP_READY.store(true, Ordering::SeqCst);
     try_reveal(window);
 }
+/// Longer than the page's 12 s kit wait (ui/src/main.js KIT_WAIT_MS), so a
+/// slow kit still finishes behind the splash. A page that never says ready
+/// is shown anyway.
+const REVEAL_FALLBACK: std::time::Duration = std::time::Duration::from_secs(20);
+
 fn arm_reveal_timeout(window: tauri::WebviewWindow) {
     let built = std::thread::Builder::new().name("app-ready-wait".into()).stack_size(512 * 1024).spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(5));
+        std::thread::sleep(REVEAL_FALLBACK);
         if WINDOW_SHOWN.load(Ordering::SeqCst) { return; }
         shell_warn!("page did not say ready; showing the window");
         APP_READY.store(true, Ordering::SeqCst);

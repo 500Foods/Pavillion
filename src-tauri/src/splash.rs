@@ -12,8 +12,15 @@ pub const BLACK_HOLD_MS: u64 = 400;
 /// Fade-in of the mark and fade-out of the window.
 pub const FADE_MS: u64 = 400;
 /// Least time the mark stays fully shown before the fade-out may start.
-/// The fade-out also waits for `pav-app-ready` (or the 5 s fallback).
+/// The fade-out also waits for `pav-app-ready` (or the 20 s fallback).
 pub const MIN_SHOW_MS: u64 = 2000;
+
+/// The cover is gone. The page waits five seconds after this before the
+/// first sync (`ui/src/main.js`).
+fn note_splash_closed(app: &tauri::AppHandle) {
+    use tauri::Emitter;
+    let _ = app.emit("pav-splash-closed", ());
+}
 
 #[cfg(target_os = "linux")]
 mod imp {
@@ -96,15 +103,25 @@ mod imp {
     }
 
     /// Any thread. Fades the cover out and removes it. Safe to call twice.
+    /// Emits `pav-splash-closed` once the cover is gone, or at once when no
+    /// cover was shown. A second call does not emit again.
     pub fn close(app: &tauri::AppHandle) {
-        let _ = app.run_on_main_thread(|| {
-            let Some(area) = SPLASH.with(|s| s.borrow_mut().take()) else { return };
+        let app = app.clone();
+        let posted = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(area) = SPLASH.with(|s| s.borrow_mut().take()) else {
+                if SHOWN_AT.with(|t| t.get().is_none()) {
+                    super::note_splash_closed(&posted);
+                }
+                return;
+            };
             let envelope = Duration::from_millis(BLACK_HOLD_MS + FADE_MS + MIN_SHOW_MS);
             let waited = SHOWN_AT.with(|t| t.get()).map(|t| t.elapsed()).unwrap_or(envelope);
             glib::timeout_add_local_once(envelope.saturating_sub(waited), move || {
                 let fading = area.clone();
                 fade(1.0, 0.0, move |a| fading.set_opacity(a), move || {
                     if let Some(parent) = area.parent().and_then(|p| p.downcast::<gtk::Container>().ok()) { parent.remove(&area); }
+                    super::note_splash_closed(&posted);
                 });
             });
         });
@@ -154,7 +171,10 @@ mod imp {
     }
 
     pub fn close(app: &tauri::AppHandle) {
-        let Some(shown) = *SHOWN_AT.lock().unwrap() else { return };
+        let Some(shown) = *SHOWN_AT.lock().unwrap() else {
+            super::note_splash_closed(app);
+            return;
+        };
         if CLOSING.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -163,7 +183,11 @@ mod imp {
             let envelope = Duration::from_millis(BLACK_HOLD_MS + FADE_MS + MIN_SHOW_MS);
             thread::sleep(envelope.saturating_sub(shown.elapsed()));
             fade(&app, |t| native::set_cover(1.0 - t));
-            let _ = app.run_on_main_thread(native::destroy);
+            let notify = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                native::destroy();
+                super::note_splash_closed(&notify);
+            });
         });
     }
 }
@@ -428,7 +452,9 @@ mod native {
 #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 mod imp {
     pub fn show(_main: &tauri::WebviewWindow) {}
-    pub fn close(_app: &tauri::AppHandle) {}
+    pub fn close(app: &tauri::AppHandle) {
+        super::note_splash_closed(app);
+    }
 }
 
 pub use imp::{close, show};

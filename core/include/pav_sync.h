@@ -6,31 +6,44 @@
 #include <stdint.h>
 #include <time.h>
 
-/* Start supervisors for the profile's enabled JMAP accounts. Core thread. */
+/* Register supervisors for the profile's enabled JMAP accounts and start the
+   sync thread. Does not open a Session. The page calls pav_sync_now after the
+   local UI has painted. Core thread. */
 int pav_sync_boot(json_t *profile_doc, const char *profile_id);
 
-/* Cancel in-flight session requests and drop supervisors. Does not join the
-   net threads and does not touch the store. Core thread, before the store
-   closes. */
+/* Join the sync thread, then cancel in-flight requests and drop supervisors.
+   Does not join the net threads and does not touch the store. Core thread,
+   before the store closes. Does not take the sync op lock before the join. */
 void pav_sync_shutdown(void);
 
-/* Core thread, after the profile change is stored. */
+/* After the profile change is stored. Runs at once when the sync thread is
+   between pages. During a page write the call copies what it needs, queues
+   the work, and returns without waiting. */
 void pav_sync_note_account(json_t *account);
 void pav_sync_note_removed(const char *account_id);
 void pav_sync_note_secret(const char *account_id);
 
 /* NULL syncs every enabled account. An unknown or disabled id does nothing.
-   Returns 0, or -1 when the request cannot be queued. */
+   Returns 0, or -1 when the request cannot be queued. Does not wait on a
+   page the sync thread is already storing. */
 int pav_sync_now(const char *account_id);
 
 /* 1 when a poll is armed. *out is an absolute CLOCK_REALTIME deadline. */
 int pav_sync_deadline(struct timespec *out);
 
-/* Runs due retries. No-op when the deadline has not passed. */
+/* Runs due retries when the sync thread is between pages. During a page
+   write the wake is queued and this returns without waiting. No-op when the
+   deadline has not passed. */
 void pav_sync_on_wake(void);
 
-/* Core thread. Takes ownership of a completion posted from the net thread. */
+/* Sync thread. Takes ownership of a completion posted from the net thread.
+   The core thread does not call this. */
 void pav_sync_on_result(void *result);
+
+/* Net thread, or any thread that is not holding the sync op lock. Queues a
+   completion for the sync thread. 0 takes ownership. -1 leaves it with the
+   caller. */
+int pav_sync_enqueue(void *result);
 void pav_sync_result_free(void *result);
 
 /* Test seams. poll_ms below 1000 is raised to 1000. */
@@ -38,8 +51,8 @@ void pav_sync_set_poll_ms(int64_t ms);
 int pav_sync_attempt_count(const char *account_id);
 
 /* N-1. A user body fetch holds the next email page. hold 1 increments.
-   hold 0 decrements and, at zero, resumes a paused walk on the core thread.
-   An account with no supervisor is a no-op. */
+   hold 0 decrements and, at zero, posts a resume for the sync thread.
+   An account with no supervisor is a no-op. Does not take the sync op lock. */
 void pav_sync_set_body_hold(const char *account_id, int hold);
 
 /* 1 when the account is idle, nothing is in flight, and no body fetch holds

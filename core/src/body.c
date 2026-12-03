@@ -5,6 +5,7 @@
 
 #include "pav_body.h"
 
+#include "account.h"
 #include "dispatch.h"
 #include "pav_activity.h"
 #include "pav_blob.h"
@@ -1447,6 +1448,21 @@ static int fill_session(BodyJob *job, const char *session_json, PavError *err) {
         pav_jmap_session_free(&session);
         pav_error_set(err, "internal", "out of memory", 0);
         return -1;
+    }
+    {
+        char saved[2048];
+        char retargeted[2048];
+
+        if (pav_account_saved_api_url(job->account_id, saved, sizeof(saved)) == 0) {
+            if (copy_fit(job->api_url, sizeof(job->api_url), saved) != 0) {
+                pav_jmap_session_free(&session);
+                pav_error_set(err, "internal", "out of memory", 0);
+                return -1;
+            }
+            if (pav_jmap_retarget_url(job->download_url, saved, retargeted, sizeof(retargeted)) == 0) {
+                copy_fit(job->download_url, sizeof(job->download_url), retargeted);
+            }
+        }
     }
     pav_jmap_session_free(&session);
     if (profile_account_copy(job->account_id, job->username, sizeof(job->username), job->auth, sizeof(job->auth),

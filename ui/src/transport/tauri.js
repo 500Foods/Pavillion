@@ -30,10 +30,30 @@ function asError(err) {
 }
 
 export function tauriHost() {
+  /* Armed at startup, before the page says ready, so the fade-out cannot
+     finish before the listener exists. Resolves once, when the cover is gone. */
+  let splashDone = false;
+  let splashResolve = () => {};
+  const splashClosedPromise = new Promise((resolve) => {
+    splashResolve = () => {
+      if (splashDone) {
+        return;
+      }
+      splashDone = true;
+      resolve();
+    };
+  });
+  if (typeof window !== "undefined" && window.__TAURI_INTERNALS__) {
+    listen("pav-splash-closed", () => splashResolve()).catch(() => splashResolve());
+  }
   const host = {
     /* Tells the shell to show the window and fade its native splash out. */
     appReady() {
       emit("pav-app-ready").catch(() => {});
+    },
+    /* Resolves when the native cover has finished fading out. */
+    splashClosed() {
+      return splashClosedPromise;
     },
     setRootFontSize(scale) {
       const value = Number(scale);

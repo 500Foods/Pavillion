@@ -86,7 +86,7 @@ test("a demo row keeps its element, cancels, and shows the app account", async (
   expect(tr.querySelector(".activity-kind-label").textContent).toBe("Mail sync");
   expect(tr.querySelector(".activity-account-num").textContent).toBe("000");
   expect(tr.querySelector(".activity-account-name").textContent).toBe("Pavillion");
-  expect(tr.querySelector(".activity-account .icon").className).toContain("fa-paper-plane-top");
+  expect(tr.querySelector(".activity-account .icon").className).toContain("fa-solid fa-paper-plane");
   expect(tr.querySelector(".activity-progress-text").textContent).toBe("1/8");
   expect(tr.querySelector('[data-field="eta"]').textContent).toBe("in 5s");
   expect(tr.querySelector(".activity-cancel").getAttribute("aria-label")).toBe("Cancel Demo activity");

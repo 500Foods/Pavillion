@@ -186,6 +186,86 @@ int pav_jmap_parse_session(const char *body, size_t len, PavJmapSession *out,
     return 0;
 }
 
+static int https_origin(const char *url, char *out, size_t n) {
+    const char *slash;
+    size_t len;
+
+    if (url == NULL || strncmp(url, "https://", 8) != 0 || url[8] == '\0' || url[8] == '/') {
+        return -1;
+    }
+    slash = strchr(url + 8, '/');
+    len = slash != NULL ? (size_t)(slash - url) : strlen(url);
+    if (len == 0 || len >= n) {
+        return -1;
+    }
+    memcpy(out, url, len);
+    out[len] = '\0';
+    return 0;
+}
+
+int pav_jmap_retarget_url(const char *url, const char *api_url, char *out, size_t out_len) {
+    char origin[2048];
+    const char *rest;
+    int wrote;
+
+    if (out == NULL || out_len == 0) {
+        return -1;
+    }
+    if (url == NULL || strncmp(url, "https://", 8) != 0 || https_origin(api_url, origin, sizeof(origin)) != 0) {
+        return -1;
+    }
+    rest = strchr(url + 8, '/');
+    if (rest == NULL) {
+        rest = "";
+    }
+    wrote = snprintf(out, out_len, "%s%s", origin, rest);
+    return wrote > 0 && (size_t)wrote < out_len ? 0 : -1;
+}
+
+int pav_jmap_retarget_session(const char *session_json, const char *api_url, char **out) {
+    static const char *keys[] = {"downloadUrl", "uploadUrl", "eventSourceUrl"};
+    json_t *root;
+    char rewritten[2048];
+    char *text;
+    int i;
+
+    if (out == NULL) {
+        return -1;
+    }
+    *out = NULL;
+    if (session_json == NULL || api_url == NULL || strncmp(api_url, "https://", 8) != 0) {
+        return -1;
+    }
+    root = json_loads(session_json, 0, NULL);
+    if (!json_is_object(root)) {
+        json_decref(root);
+        return -1;
+    }
+    if (json_object_set_new(root, "apiUrl", json_string(api_url)) != 0) {
+        json_decref(root);
+        return -1;
+    }
+    for (i = 0; i < 3; i++) {
+        const char *cur = json_string_value(json_object_get(root, keys[i]));
+
+        if (cur == NULL || strncmp(cur, "https://", 8) != 0) {
+            continue;
+        }
+        if (pav_jmap_retarget_url(cur, api_url, rewritten, sizeof(rewritten)) != 0 ||
+            json_object_set_new(root, keys[i], json_string(rewritten)) != 0) {
+            json_decref(root);
+            return -1;
+        }
+    }
+    text = json_dumps(root, JSON_COMPACT);
+    json_decref(root);
+    if (text == NULL) {
+        return -1;
+    }
+    *out = text;
+    return 0;
+}
+
 void pav_jmap_session_free(PavJmapSession *s) {
     int i;
 

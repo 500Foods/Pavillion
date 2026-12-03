@@ -1841,8 +1841,6 @@ static void emit_messages(const char *account, const EmailPage *page) {
     json_t *created = json_array();
     json_t *updated = json_array();
     json_t *destroyed = json_array();
-    json_t *account_id;
-    char *text;
     int i;
     int ncreated = 0;
     int nupdated = 0;
@@ -1877,37 +1875,11 @@ static void emit_messages(const char *account, const EmailPage *page) {
         json_decref(destroyed);
         return;
     }
-    account_id = json_string(account != NULL ? account : "");
-    if (account_id == NULL || put_json(obj, "accountId", account_id) != 0) {
-        json_decref(obj);
-        json_decref(created);
-        json_decref(updated);
-        json_decref(destroyed);
-        return;
-    }
-    if (put_json(obj, "created", created) != 0) {
-        json_decref(obj);
-        json_decref(updated);
-        json_decref(destroyed);
-        return;
-    }
-    if (put_json(obj, "updated", updated) != 0) {
-        json_decref(obj);
-        json_decref(destroyed);
-        return;
-    }
-    if (put_json(obj, "destroyed", destroyed) != 0) {
-        json_decref(obj);
-        return;
-    }
-    text = json_dumps(obj, JSON_COMPACT);
+    sync_note_arrays(account, created, updated, destroyed);
     json_decref(obj);
-    if (text == NULL) {
-        return;
-    }
-    pav_event_post("mail.messages_changed", text);
-    free(text);
-    pav_log("sync", PAV_INFO, 1, "messages changed %s", account != NULL ? account : "");
+    json_decref(created);
+    json_decref(updated);
+    json_decref(destroyed);
 }
 
 static void drop_pending(EmailWalk *w) {

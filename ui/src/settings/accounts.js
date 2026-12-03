@@ -46,6 +46,8 @@ export function createAccountsView(api, root, options = {}) {
   const formState = {
     name: "",
     sessionUrl: "",
+    apiUrl: "",
+    apiUrlDetected: "",
     username: "",
     secret: "",
     color: "#2a7",
@@ -58,6 +60,13 @@ export function createAccountsView(api, root, options = {}) {
     fetchBodies: "recent",
     enabled: true,
     caFile: "",
+    mailVia: "jmap",
+    imapHost: "",
+    imapPort: "",
+    imapSecurity: "ssl",
+    smtpHost: "",
+    smtpPort: "",
+    smtpSecurity: "ssl",
   };
 
   function textContent(el, text) {
@@ -73,6 +82,8 @@ export function createAccountsView(api, root, options = {}) {
     detectResult = { text: "", error: "" };
     formState.name = "";
     formState.sessionUrl = "";
+    formState.apiUrl = "";
+    formState.apiUrlDetected = "";
     formState.username = "";
     formState.secret = "";
     formState.color = "#2a7";
@@ -86,6 +97,13 @@ export function createAccountsView(api, root, options = {}) {
     formState.fetchBodies = "recent";
     formState.enabled = true;
     formState.caFile = "";
+    formState.mailVia = "jmap";
+    formState.imapHost = "";
+    formState.imapPort = "";
+    formState.imapSecurity = "ssl";
+    formState.smtpHost = "";
+    formState.smtpPort = "";
+    formState.smtpSecurity = "ssl";
     selectedId = null;
     testResult = { ok: false, capabilities: [], error: "" };
     formError = "";
@@ -111,19 +129,57 @@ export function createAccountsView(api, root, options = {}) {
     return looksLikeEmail(formState.username) ? formState.username.trim() : email;
   }
 
+  function portOk(port) {
+    return Number.isInteger(port) && port >= 1 && port <= 65535;
+  }
+
+  function readPort(value) {
+    if (typeof value !== "string" || value.trim() === "") return "";
+    const n = Number(value);
+    return portOk(n) ? n : "";
+  }
+
+  function securityOk(value) {
+    return value === "ssl" || value === "starttls";
+  }
+
+  function endpointReady(host, port, security) {
+    return typeof host === "string" && host.trim() !== "" && portOk(port) && securityOk(security);
+  }
+
+  function imapReady() {
+    return endpointReady(formState.imapHost, formState.imapPort, formState.imapSecurity);
+  }
+
+  function smtpReady() {
+    return endpointReady(formState.smtpHost, formState.smtpPort, formState.smtpSecurity);
+  }
+
   /* A blank password is fine when the selected account has one saved. */
   function isTestReady() {
     return Boolean(formState.sessionUrl) && Boolean(formState.username) && (Boolean(formState.secret) || Boolean(selectedId));
   }
 
+  /* JMAP still needs a successful Test. IMAP and SMTP can be saved from the servers alone. */
   function isSaveReady() {
     if (!formState.name || formState.name.trim() === "") {
       return false;
+    }
+    if (formState.mailVia === "imap" && imapReady() && smtpReady() && formState.username &&
+        (formState.secret || selectedId)) {
+      return true;
     }
     if (!isTestReady()) {
       return false;
     }
     return testResult.ok;
+  }
+
+  function kindForStore() {
+    const session = (formState.sessionUrl || "").trim();
+    if (session.startsWith("https://")) return "jmap";
+    if (formState.mailVia === "imap") return "imap";
+    return "jmap";
   }
 
   function showBanner(err) {
@@ -588,6 +644,10 @@ export function createAccountsView(api, root, options = {}) {
     if (sessionUrlInput) {
       sessionUrlInput.value = formValue("sessionUrl") || "";
     }
+    const apiUrlInput = formEl.querySelector("#account-api-url-input");
+    if (apiUrlInput) {
+      apiUrlInput.value = formValue("apiUrl") || "";
+    }
     const usernameInput = formEl.querySelector("#account-username-input");
     if (usernameInput) {
       usernameInput.value = formValue("username") || "";
@@ -604,10 +664,23 @@ export function createAccountsView(api, root, options = {}) {
         field.style.color = colorInput.value;
       }
     }
-    const kindSelect = formEl.querySelector("#account-kind");
-    if (kindSelect) {
-      kindSelect.value = formValue("kind") || "jmap";
-    }
+    const via = formValue("mailVia") === "imap" ? "imap" : "jmap";
+    const jmapVia = formEl.querySelector("#account-mail-via-jmap");
+    const imapVia = formEl.querySelector("#account-mail-via-imap");
+    if (jmapVia) jmapVia.checked = via === "jmap";
+    if (imapVia) imapVia.checked = via === "imap";
+    const imapHost = formEl.querySelector("#account-imap-host");
+    const imapPort = formEl.querySelector("#account-imap-port");
+    const imapSecurity = formEl.querySelector("#account-imap-security");
+    const smtpHost = formEl.querySelector("#account-smtp-host");
+    const smtpPort = formEl.querySelector("#account-smtp-port");
+    const smtpSecurity = formEl.querySelector("#account-smtp-security");
+    if (imapHost) imapHost.value = formValue("imapHost") || "";
+    if (imapPort) imapPort.value = portOk(formValue("imapPort")) ? String(formValue("imapPort")) : "";
+    if (imapSecurity) imapSecurity.value = securityOk(formValue("imapSecurity")) ? formValue("imapSecurity") : "ssl";
+    if (smtpHost) smtpHost.value = formValue("smtpHost") || "";
+    if (smtpPort) smtpPort.value = portOk(formValue("smtpPort")) ? String(formValue("smtpPort")) : "";
+    if (smtpSecurity) smtpSecurity.value = securityOk(formValue("smtpSecurity")) ? formValue("smtpSecurity") : "ssl";
 
     formEl.querySelector("#account-sync-mail").checked = formValue("syncMail") !== false;
     formEl.querySelector("#account-sync-contacts").checked = formValue("syncContacts") !== false;
@@ -671,10 +744,17 @@ export function createAccountsView(api, root, options = {}) {
   function updateFormState() {
     const nameInput = root.querySelector("#account-name-input");
     const sessionUrlInput = root.querySelector("#account-session-url-input");
+    const apiUrlInput = root.querySelector("#account-api-url-input");
     const usernameInput = root.querySelector("#account-username-input");
     const colorInput = root.querySelector("#account-color-input");
     const secretInput = root.querySelector("#account-secret-input");
-    const kindSelect = root.querySelector("#account-kind");
+    const viaInput = root.querySelector('input[name="account-mail-via"]:checked');
+    const imapHostInput = root.querySelector("#account-imap-host");
+    const imapPortInput = root.querySelector("#account-imap-port");
+    const imapSecurityInput = root.querySelector("#account-imap-security");
+    const smtpHostInput = root.querySelector("#account-smtp-host");
+    const smtpPortInput = root.querySelector("#account-smtp-port");
+    const smtpSecurityInput = root.querySelector("#account-smtp-security");
     const caFileInput = root.querySelector("#account-ca-file-input");
     const emailInput = root.querySelector("#account-email-input");
     if (emailInput && emailInput.value !== effectiveEmail()) {
@@ -687,15 +767,25 @@ export function createAccountsView(api, root, options = {}) {
     if (sessionUrlInput) {
       formState.sessionUrl = sessionUrlInput.value;
     }
+    if (apiUrlInput) {
+      formState.apiUrl = apiUrlInput.value.trim();
+    }
     if (usernameInput) {
       formState.username = usernameInput.value;
     }
     if (colorInput) {
       formState.color = colorInput.value;
     }
-    if (kindSelect) {
-      formState.kind = kindSelect.value;
+    if (viaInput) {
+      formState.mailVia = viaInput.value === "imap" ? "imap" : "jmap";
     }
+    if (imapHostInput) formState.imapHost = imapHostInput.value.trim();
+    if (imapPortInput) formState.imapPort = readPort(imapPortInput.value);
+    if (imapSecurityInput) formState.imapSecurity = imapSecurityInput.value === "starttls" ? "starttls" : "ssl";
+    if (smtpHostInput) formState.smtpHost = smtpHostInput.value.trim();
+    if (smtpPortInput) formState.smtpPort = readPort(smtpPortInput.value);
+    if (smtpSecurityInput) formState.smtpSecurity = smtpSecurityInput.value === "starttls" ? "starttls" : "ssl";
+    formState.kind = kindForStore();
     if (caFileInput) {
       formState.caFile = caFileInput.value.trim();
     }
@@ -708,6 +798,8 @@ export function createAccountsView(api, root, options = {}) {
     if (selected) {
       formState.name = selected.name;
       formState.sessionUrl = selected.sessionUrl;
+      formState.apiUrl = selected.apiUrl || "";
+      formState.apiUrlDetected = selected.apiUrlDetected || "";
       formState.username = selected.username;
       formState.color = selected.color || "#2a7";
       formState.icon = typeof selected.icon === "string" ? selected.icon : "";
@@ -719,6 +811,13 @@ export function createAccountsView(api, root, options = {}) {
       formState.fetchBodies = selected.fetchBodies || "recent";
       formState.enabled = selected.enabled !== false;
       formState.caFile = selected.caFile || "";
+      formState.mailVia = selected.mailVia === "imap" ? "imap" : "jmap";
+      formState.imapHost = typeof selected.imapHost === "string" ? selected.imapHost : "";
+      formState.imapPort = portOk(selected.imapPort) ? selected.imapPort : "";
+      formState.imapSecurity = securityOk(selected.imapSecurity) ? selected.imapSecurity : "ssl";
+      formState.smtpHost = typeof selected.smtpHost === "string" ? selected.smtpHost : "";
+      formState.smtpPort = portOk(selected.smtpPort) ? selected.smtpPort : "";
+      formState.smtpSecurity = securityOk(selected.smtpSecurity) ? selected.smtpSecurity : "ssl";
       email = selected.email || "";
       emailTouched = Boolean(selected.email);
     }
@@ -786,13 +885,43 @@ export function createAccountsView(api, root, options = {}) {
      Save when the form has no account id (toolbar Add, Clone). A missing field
      is an inline error, never silent; a failure is shown and logged (without
      the secret). On success the table reloads with the new row selected. */
+  /* A blank port is "". A deleted key is not a started server. */
+  function endpointStarted(host, port) {
+    const hostSet = typeof host === "string" && host.trim() !== "";
+    return hostSet || (port !== "" && port !== undefined && port !== null);
+  }
+
   function missingForAdd(body) {
     const missing = [];
     if (!body.name || body.name.trim() === "") missing.push("name");
-    if (!body.sessionUrl || body.sessionUrl.trim() === "") missing.push("session URL");
     if (!body.username || body.username.trim() === "") missing.push("username");
     if (!body.secret) missing.push("password");
+    if (body.mailVia === "imap") {
+      if (!imapReady()) missing.push("IMAP server");
+      if (!smtpReady()) missing.push("SMTP server");
+    } else if (!body.sessionUrl || String(body.sessionUrl).trim() === "") {
+      missing.push("session URL");
+    }
+    if (body.mailVia !== "imap") {
+      if (endpointStarted(formState.imapHost, formState.imapPort) && !imapReady()) missing.push("IMAP server");
+      if (endpointStarted(formState.smtpHost, formState.smtpPort) && !smtpReady()) missing.push("SMTP server");
+    }
     return missing;
+  }
+
+  function putEndpoint(body, prefix, ready, host, port, security) {
+    const hostKey = `${prefix}Host`;
+    const portKey = `${prefix}Port`;
+    const securityKey = `${prefix}Security`;
+    if (ready) {
+      body[hostKey] = host.trim();
+      body[portKey] = port;
+      body[securityKey] = security;
+      return;
+    }
+    delete body[hostKey];
+    delete body[portKey];
+    delete body[securityKey];
   }
 
   function logFailure(what, err) {
@@ -808,6 +937,19 @@ export function createAccountsView(api, root, options = {}) {
     body.email = effectiveEmail().trim();
     if (!body.caFile) {
       delete body.caFile;
+    }
+    if (!body.apiUrl) {
+      delete body.apiUrl;
+    }
+    if (!body.apiUrlDetected) {
+      delete body.apiUrlDetected;
+    }
+    body.mailVia = body.mailVia === "imap" ? "imap" : "jmap";
+    body.kind = kindForStore();
+    putEndpoint(body, "imap", imapReady(), body.imapHost, body.imapPort, body.imapSecurity);
+    putEndpoint(body, "smtp", smtpReady(), body.smtpHost, body.smtpPort, body.smtpSecurity);
+    if (!body.sessionUrl || !String(body.sessionUrl).trim()) {
+      delete body.sessionUrl;
     }
     delete body.id;
     delete body.number;
@@ -857,9 +999,10 @@ export function createAccountsView(api, root, options = {}) {
       }
       updateFormState();
       try {
-        await api.account.update(selectedId, {
+        const patch = {
           name: formState.name,
-          sessionUrl: formState.sessionUrl,
+          apiUrl: formState.apiUrl,
+          apiUrlDetected: formState.apiUrlDetected,
           username: formState.username,
           email: effectiveEmail().trim(),
           color: formState.color,
@@ -870,7 +1013,27 @@ export function createAccountsView(api, root, options = {}) {
           fetchBodies: formState.fetchBodies,
           enabled: formState.enabled,
           caFile: formState.caFile,
-        });
+          mailVia: formState.mailVia === "imap" ? "imap" : "jmap",
+          kind: kindForStore(),
+        };
+        if ((formState.sessionUrl || "").trim()) {
+          patch.sessionUrl = formState.sessionUrl;
+        }
+        if (imapReady()) {
+          patch.imapHost = formState.imapHost.trim();
+          patch.imapPort = formState.imapPort;
+          patch.imapSecurity = formState.imapSecurity;
+        } else {
+          patch.imapHost = "";
+        }
+        if (smtpReady()) {
+          patch.smtpHost = formState.smtpHost.trim();
+          patch.smtpPort = formState.smtpPort;
+          patch.smtpSecurity = formState.smtpSecurity;
+        } else {
+          patch.smtpHost = "";
+        }
+        await api.account.update(selectedId, patch);
         await refresh();
         clearSecretField();
         const selected = accounts.find((a) => a.id === selectedId);
@@ -895,16 +1058,116 @@ export function createAccountsView(api, root, options = {}) {
     removeBtn.addEventListener("click", () => void removeSelected());
   }
 
-  /* K-Q7: store a new session URL at once on an existing account (a new
-     account keeps it in the form and saves it on Add). */
-  async function storeSessionUrl(url) {
-    formState.sessionUrl = url;
-    if (!selectedId) {
+  /* K-Q15: fill API URL from the session when the field is empty or still
+     holds the last published value. A typed value stays. Returns whether
+     the saved pair changed. */
+  function adoptApi(published) {
+    if (typeof published !== "string" || !published.startsWith("https://")) {
       return false;
     }
-    await api.account.update(selectedId, { sessionUrl: url });
-    accounts = accounts.map((a) => (a.id === selectedId ? { ...a, sessionUrl: url } : a));
+    const current = (formState.apiUrl || "").trim();
+    const last = formState.apiUrlDetected || "";
+    let changed = false;
+    if (current === "" || current === last) {
+      if (current !== published) {
+        formState.apiUrl = published;
+        changed = true;
+      }
+    }
+    if (last !== published) {
+      formState.apiUrlDetected = published;
+      changed = true;
+    }
+    return changed;
+  }
+
+  async function persistPatch(patch) {
+    if (!selectedId || Object.keys(patch).length === 0) {
+      return false;
+    }
+    await api.account.update(selectedId, patch);
+    accounts = accounts.map((a) => (a.id === selectedId ? { ...a, ...patch } : a));
+    if (patch.apiUrl === "") {
+      const row = accounts.find((a) => a.id === selectedId);
+      if (row) {
+        delete row.apiUrl;
+      }
+    }
+    if (patch.apiUrlDetected === "") {
+      const row = accounts.find((a) => a.id === selectedId);
+      if (row) {
+        delete row.apiUrlDetected;
+      }
+    }
     return true;
+  }
+
+  function discoveredEndpoint(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const host = typeof raw.host === "string" ? raw.host.trim() : "";
+    const security = raw.security === "ssl" || raw.security === "starttls" ? raw.security : "";
+    if (!host || !portOk(raw.port) || !security) return null;
+    return { host, port: raw.port, security };
+  }
+
+  function assignDiscovered(prefix, endpoint, patch) {
+    if (!endpoint) return;
+    formState[`${prefix}Host`] = endpoint.host;
+    formState[`${prefix}Port`] = endpoint.port;
+    formState[`${prefix}Security`] = endpoint.security;
+    patch[`${prefix}Host`] = endpoint.host;
+    patch[`${prefix}Port`] = endpoint.port;
+    patch[`${prefix}Security`] = endpoint.security;
+  }
+
+  /* K-Q7: store a found session URL at once on an existing account (a new
+     account keeps it in the form and saves it on Add). K-Q15 stores the
+     API URL in the same patch when adoptApi changed it. K-Q16 stores the
+     username when Detect filled an empty field. K-Q17 stores IMAP and SMTP
+     when the result has them, and the Use choice when it changes. */
+  async function applyDiscover(result, address) {
+    const patch = {};
+    const session = typeof result.sessionUrl === "string" ? result.sessionUrl : "";
+    const imap = discoveredEndpoint(result.imap);
+    const smtp = discoveredEndpoint(result.smtp);
+    if (session.startsWith("https://")) {
+      formState.sessionUrl = session;
+      patch.sessionUrl = session;
+    }
+    if (adoptApi(typeof result.apiUrl === "string" ? result.apiUrl : "")) {
+      patch.apiUrl = formState.apiUrl;
+      patch.apiUrlDetected = formState.apiUrlDetected;
+    }
+    if ((formState.username || "").trim() === "") {
+      const offered = typeof result.username === "string" ? result.username.trim() : "";
+      const username = offered.includes("@") ? offered : address;
+      formState.username = username;
+      patch.username = username;
+    }
+    assignDiscovered("imap", imap, patch);
+    assignDiscovered("smtp", smtp, patch);
+    let nextVia = formState.mailVia === "imap" ? "imap" : "jmap";
+    if (session.startsWith("https://")) nextVia = "jmap";
+    else if (imap && smtp) nextVia = "imap";
+    if (nextVia !== formState.mailVia) {
+      patch.mailVia = nextVia;
+    }
+    formState.mailVia = nextVia;
+    formState.kind = kindForStore();
+    if (selectedId) {
+      const selected = selectedAccount();
+      if (selected && selected.kind && selected.kind !== formState.kind) {
+        patch.kind = formState.kind;
+      }
+    }
+    return persistPatch(patch);
+  }
+
+  function discoverViaLabel(via) {
+    if (via === "autoconfig" || via === "autodiscover" || via === "well-known") {
+      return via;
+    }
+    return "SRV";
   }
 
   async function testOnce(sessionUrl, secret) {
@@ -933,12 +1196,28 @@ export function createAccountsView(api, root, options = {}) {
       /* K-Q7: a redirect ended elsewhere: keep the final URL, and when the
          hop changed host (Authorization dropped) test it once more so the
          password is checked. */
+      let sessionChanged = false;
       if (typeof result.sessionUrl === "string" && result.sessionUrl !== "" && result.sessionUrl !== formState.sessionUrl) {
-        const saved = await storeSessionUrl(result.sessionUrl);
-        urlNote = saved ? "Session URL updated" : "Session URL updated; saved on Add";
+        formState.sessionUrl = result.sessionUrl;
+        sessionChanged = true;
         if (result.authSent === false) {
           result = await testOnce(formState.sessionUrl, secret);
         }
+      }
+      const apiChanged = adoptApi(result.apiUrl);
+      if (sessionChanged || apiChanged) {
+        const patch = {};
+        if (sessionChanged) {
+          patch.sessionUrl = formState.sessionUrl;
+        }
+        if (apiChanged) {
+          patch.apiUrl = formState.apiUrl;
+          patch.apiUrlDetected = formState.apiUrlDetected;
+        }
+        await persistPatch(patch);
+      }
+      if (sessionChanged) {
+        urlNote = selectedId ? "Session URL updated" : "Session URL updated; saved on Add";
       }
       testResult = { ok: true, capabilities: result.capabilities || [], error: "" };
       if (selectedId) {
@@ -972,9 +1251,9 @@ export function createAccountsView(api, root, options = {}) {
         email: address,
         ...(formState.caFile ? { caFile: formState.caFile } : {}),
       });
-      const via = `Found via ${result.via === "srv" ? "SRV" : "well-known"}`;
+      const via = `Found via ${discoverViaLabel(result.via)}`;
       testResult = { ok: false, capabilities: [], error: "" };
-      const saved = await storeSessionUrl(result.sessionUrl || "");
+      const saved = await applyDiscover(result, address);
       detectResult = { text: saved ? `${via} · Saved` : via, error: "" };
     } catch (err) {
       detectResult = { text: "", error: err instanceof Error ? err.message : String(err ?? "") };

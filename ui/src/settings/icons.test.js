@@ -445,7 +445,7 @@ test("import applies the libraries and reloads when one turns on", async () => {
   buttonNamed(host, "Import").click();
   await flush();
   expect(ui.iconLibraries.find((entry) => entry.id === "iconify").enabled).toBe(true);
-  expect(ui.iconLibraries.find((entry) => entry.id === "fontawesome").enabled).toBe(true);
+  expect(ui.iconLibraries.find((entry) => entry.id === "fontawesome").enabled).toBe(false);
   expect(ui.iconLibraries.find((entry) => entry.id === "material").enabled).toBe(false);
   expect(ui.icons["nav.contacts"]).toContain("fa-star");
   expect(reloads).toBe(1);

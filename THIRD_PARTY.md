@@ -2,6 +2,12 @@
 
 Pavillion itself is MIT licensed — see [LICENSE.md](LICENSE.md).
 
+## Bundled with the app
+
+| Component | License | Where |
+|---|---|---|
+| [Font Awesome Free](https://fontawesome.com) 7.3.1 | CC BY 4.0 (icons), SIL OFL 1.1 (fonts), MIT (code) | npm `@fortawesome/fontawesome-free`, imported from `ui/src/main.js`. Not copied into the git tree. Font Awesome Free by Fonticons, Inc. — https://fontawesome.com |
+
 ## Vendored in the source tree
 
 | Component | License | Where |

@@ -121,47 +121,47 @@
   /* Logo file beside this theme. none hides the image. The shell owns the img. To show a logo, use a file name such as logo.svg. https URLs are refused. */
   --pav-mark: none;
 
-  /* Font Awesome kit id already used by the shell. Nothing here is secret. The kit script is https://kit.fontawesome.com/4a6b47ce22.js. Settings → Icons can override it. */
+  /* Optional Font Awesome kit id. The free set ships with the app, so a new profile leaves this kit off. Nothing here is secret. The kit script is https://kit.fontawesome.com/4a6b47ce22.js. */
   --pav-icon-kit: "4a6b47ce22";
 
   /* Mail nav icon. A value may be an <i class='...'> element, a Font Awesome class string, or an image file name beside this theme. The shell reads the variable and uses that icon. */
   --pav-icon-mail: "<img src='pav-system:mark' alt=''>";
 
   /* Contacts nav icon. Same three forms as Mail. */
-  --pav-icon-contacts: "<i class='fa-sharp-duotone fa-solid fa-address-book'></i>";
+  --pav-icon-contacts: "<i class='fa-solid fa-address-book'></i>";
 
   /* Calendars nav icon. Same three forms as Mail. */
-  --pav-icon-calendars: "<i class='fa-sharp-duotone fa-solid fa-calendar-days'></i>";
+  --pav-icon-calendars: "<i class='fa-solid fa-calendar-days'></i>";
 
   /* Tasks nav icon. Hidden until Settings → Features turns the section on. Same three forms as Mail. */
-  --pav-icon-tasks: "<i class='fa-sharp-duotone fa-solid fa-list-check'></i>";
+  --pav-icon-tasks: "<i class='fa-solid fa-list-check'></i>";
 
   /* Files nav icon. Same three forms as Mail. */
-  --pav-icon-files: "<i class='fa-sharp-duotone fa-solid fa-folder'></i>";
+  --pav-icon-files: "<i class='fa-solid fa-folder'></i>";
 
   /* Notes nav icon. Hidden until Settings → Features turns the section on. Same three forms as Mail. */
-  --pav-icon-notes: "<i class='fa-sharp-duotone fa-solid fa-notebook'></i>";
+  --pav-icon-notes: "<i class='fa-solid fa-note-sticky'></i>";
 
   /* Argent nav icon. A stack of coins. Hidden until Settings → Features turns the section on. Same three forms as Mail. */
-  --pav-icon-argent: "<i class='fa-sharp-duotone fa-solid fa-coins'></i>";
+  --pav-icon-argent: "<i class='fa-solid fa-coins'></i>";
 
-  /* Grok Bots nav icon. First footer cell. Sharp Thin ghost. Hidden until Settings → Features turns the section on. Same three forms as Mail. */
-  --pav-icon-bots: "<i class='fa-sharp fa-thin fa-ghost'></i>";
+  /* Grok Bots nav icon. First footer cell. Classic Solid ghost. Hidden until Settings → Features turns the section on. Same three forms as Mail. */
+  --pav-icon-bots: "<i class='fa-solid fa-ghost'></i>";
 
   /* GitHub nav icon. Second footer cell, after Grok Bots. The GitHub mark. Hidden until Settings → Features turns the section on. Same three forms as Mail. */
   --pav-icon-github: "<i class='fa-brands fa-github'></i>";
 
   /* Activity nav icon. Same three forms as Mail. */
-  --pav-icon-activity: "<i class='fa-sharp-duotone fa-solid fa-list-timeline'></i>";
+  --pav-icon-activity: "<i class='fa-solid fa-timeline'></i>";
 
   /* Settings nav icon. Same three forms as Mail. */
-  --pav-icon-settings: "<i class='fa-sharp-duotone fa-solid fa-gear'></i>";
+  --pav-icon-settings: "<i class='fa-solid fa-gear'></i>";
 
   /* Update nav icon. Same three forms as Mail. This button is not a section tab. */
-  --pav-icon-update: "<i class='fa-sharp-duotone fa-solid fa-up-down'></i>";
+  --pav-icon-update: "<i class='fa-solid fa-up-down'></i>";
 
   /* Help nav icon. Same three forms as Mail. */
-  --pav-icon-help: "<i class='fa-sharp-duotone fa-solid fa-circle-question'></i>";
+  --pav-icon-help: "<i class='fa-solid fa-circle-question'></i>";
 
   /* Tooltip fill. Light uses a dark bubble, the inverse of the window. */
   --pav-tooltip-bg: #1c1212;

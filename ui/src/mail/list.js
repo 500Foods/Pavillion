@@ -64,7 +64,7 @@ const LIST_ICONS = {
 
 function icon(doc, name, mark) {
   const node = doc.createElement("i");
-  const base = LIST_ICONS[name] || `fa-sharp-duotone fa-solid ${name}`;
+  const base = LIST_ICONS[name] || `fa-solid ${name}`;
   node.className = mark ? `${base} ${mark}` : base;
   node.setAttribute("aria-hidden", "true");
   node.draggable = false;

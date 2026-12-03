@@ -219,7 +219,7 @@ export function mountLibrariesPanel(root, ctx) {
     selectedId = null;
     nameInput.value = "Font Awesome";
     groupInput.value = "fontawesome";
-    fillStyles(LIBRARY_CATALOG[0], "sharp-duotone-solid");
+    fillStyles(LIBRARY_CATALOG[0], "classic-solid");
     kitInput.value = "";
     enabledInput.checked = true;
     error.textContent = "";
@@ -334,7 +334,7 @@ export function mountLibrariesPanel(root, ctx) {
             return "";
           }
           const mark = documentRef.createElement("i");
-          mark.className = "icon fa-sharp fa-thin fa-check";
+          mark.className = "icon fa-solid fa-check";
           mark.setAttribute("aria-hidden", "true");
           mark.draggable = false;
           return mark;

@@ -1,11 +1,14 @@
 #define _POSIX_C_SOURCE 200809L
 
-/* M-5 supervisor. PavSup stays on the core thread. The net thread only
-   reads a SyncReq. It parses the Session, a type response, or an email page
-   there and posts the rows. The request stays allocated until the callback
-   and the supervisor have each released it, so a cancel cannot free it while
-   the callback still runs. The net callback never takes the core lock while
-   it holds g_sync_mu. */
+/* M-5 supervisor. PavSup is owned by the sync thread. The core thread
+   answers UI commands. It runs a sync command inline only when the sync
+   thread is between pages, and otherwise queues that command and returns.
+   The net thread only reads a SyncReq. It parses the Session, a type
+   response, or an email page there and posts the rows to the sync thread.
+   The request stays allocated until the callback and the supervisor have
+   each released it, so a cancel cannot free it while the callback still
+   runs. The net callback never takes g_sync_mu. Lock order is g_sync_op,
+   then g_sync_mu. The queue lock is never held with either. */
 
 #include "pav_sync.h"
 
@@ -114,6 +117,8 @@ typedef struct PavSup {
     char session_url[2048];
     char current_url[2048];
     char api_url[2048];
+    /* K-Q15: the account's saved API URL. Empty means use the session's. */
+    char saved_api[2048];
     char username[256];
     char auth[32];
     char ca_file[1024];
@@ -136,6 +141,16 @@ typedef struct PavSup {
     int body_hold;
     int body_paused;
     char body_ra[256];
+    /* Set for an account registered at boot. Cleared when a Session starts,
+       or when sync.now has been asked. The poll does not start it. */
+    int launch_wait;
+    /* Ids held until this account leaves syncing. One event reloads the list. */
+    int ui_messages;
+    int ui_mailboxes;
+    int ui_bytes;
+    json_t *ui_created;
+    json_t *ui_updated;
+    json_t *ui_destroyed;
 } PavSup;
 
 typedef struct SyncRemote {
@@ -258,8 +273,197 @@ static char g_profile_id[64];
 static int g_booted;
 static int g_sync_stop;
 static int g_net_held;
+/* 1 only while pav_sync_boot is registering the profile's accounts. */
+static int g_hold_launch;
 static int64_t g_poll_ms = PAV_SYNC_POLL_MS;
 static int64_t g_next_poll;
+
+#define SYNC_JOB_RESULT 1
+#define SYNC_JOB_NOW 2
+#define SYNC_JOB_NOTE 3
+#define SYNC_JOB_REMOVED 4
+#define SYNC_JOB_SECRET 5
+#define SYNC_JOB_WAKE 6
+#define SYNC_UI_BYTE_CAP 48000
+
+typedef struct SyncJob {
+    struct SyncJob *next;
+    int kind;
+    void *data;
+} SyncJob;
+
+/* Held across a whole page apply. Core commands trylock it. */
+static pthread_mutex_t g_sync_op = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_sync_q_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_sync_q_cv = PTHREAD_COND_INITIALIZER;
+static SyncJob *g_sync_q_head;
+static SyncJob *g_sync_q_tail;
+static int g_sync_q_stop;
+static int g_sync_thread_on;
+static void *g_sync_thread;
+
+static void note_account_held(json_t *account);
+static void note_removed_held(const char *account_id);
+static void note_secret_held(const char *account_id);
+static int sync_now_held(const char *account_id);
+static void wake_starts(void);
+
+static char *sync_dup(const char *src) {
+    size_t n;
+    char *dst;
+
+    if (src == NULL) {
+        return NULL;
+    }
+    n = strlen(src) + 1;
+    dst = malloc(n);
+    if (dst == NULL) {
+        return NULL;
+    }
+    memcpy(dst, src, n);
+    return dst;
+}
+
+static int sync_job_push(int kind, void *data) {
+    SyncJob *job;
+
+    job = calloc(1, sizeof(*job));
+    if (job == NULL) {
+        return -1;
+    }
+    job->kind = kind;
+    job->data = data;
+    pthread_mutex_lock(&g_sync_q_mu);
+    if (g_sync_q_stop || !g_sync_thread_on) {
+        pthread_mutex_unlock(&g_sync_q_mu);
+        free(job);
+        return -1;
+    }
+    if (g_sync_q_tail != NULL) {
+        g_sync_q_tail->next = job;
+    } else {
+        g_sync_q_head = job;
+    }
+    g_sync_q_tail = job;
+    pthread_cond_signal(&g_sync_q_cv);
+    pthread_mutex_unlock(&g_sync_q_mu);
+    return 0;
+}
+
+static SyncJob *sync_job_pop(void) {
+    SyncJob *job;
+
+    pthread_mutex_lock(&g_sync_q_mu);
+    while (g_sync_q_head == NULL && !g_sync_q_stop) {
+        pthread_cond_wait(&g_sync_q_cv, &g_sync_q_mu);
+    }
+    job = g_sync_q_head;
+    if (job != NULL) {
+        g_sync_q_head = job->next;
+        if (g_sync_q_head == NULL) {
+            g_sync_q_tail = NULL;
+        }
+        job->next = NULL;
+    }
+    pthread_mutex_unlock(&g_sync_q_mu);
+    return job;
+}
+
+static void sync_job_run(SyncJob *job) {
+    if (job == NULL) {
+        return;
+    }
+    switch (job->kind) {
+    case SYNC_JOB_RESULT:
+        pav_sync_on_result(job->data);
+        job->data = NULL;
+        break;
+    case SYNC_JOB_NOW:
+        (void)sync_now_held(job->data);
+        free(job->data);
+        break;
+    case SYNC_JOB_NOTE:
+        note_account_held(job->data);
+        json_decref(job->data);
+        break;
+    case SYNC_JOB_REMOVED:
+        note_removed_held(job->data);
+        free(job->data);
+        break;
+    case SYNC_JOB_SECRET:
+        note_secret_held(job->data);
+        free(job->data);
+        break;
+    case SYNC_JOB_WAKE:
+        wake_starts();
+        break;
+    default:
+        break;
+    }
+    free(job);
+}
+
+static void *sync_thread_main(void *arg) {
+    (void)arg;
+    for (;;) {
+        SyncJob *job = sync_job_pop();
+
+        if (job == NULL) {
+            break;
+        }
+        pthread_mutex_lock(&g_sync_op);
+        sync_job_run(job);
+        pthread_mutex_unlock(&g_sync_op);
+    }
+    return NULL;
+}
+
+static int sync_thread_start(void) {
+    void *thread = NULL;
+
+    pthread_mutex_lock(&g_sync_q_mu);
+    if (g_sync_thread_on) {
+        pthread_mutex_unlock(&g_sync_q_mu);
+        return 0;
+    }
+    g_sync_q_stop = 0;
+    pthread_mutex_unlock(&g_sync_q_mu);
+    if (pav_thread_create(&thread, sync_thread_main, NULL) != 0) {
+        return -1;
+    }
+    pthread_mutex_lock(&g_sync_q_mu);
+    g_sync_thread = thread;
+    g_sync_thread_on = 1;
+    pthread_mutex_unlock(&g_sync_q_mu);
+    return 0;
+}
+
+static void sync_thread_join(void) {
+    void *thread = NULL;
+
+    pthread_mutex_lock(&g_sync_q_mu);
+    g_sync_q_stop = 1;
+    if (g_sync_thread_on) {
+        thread = g_sync_thread;
+        g_sync_thread = NULL;
+        g_sync_thread_on = 0;
+    }
+    pthread_cond_broadcast(&g_sync_q_cv);
+    pthread_mutex_unlock(&g_sync_q_mu);
+    if (thread != NULL) {
+        pav_thread_join(thread);
+    }
+}
+
+int pav_sync_enqueue(void *result) {
+    if (result == NULL) {
+        return -1;
+    }
+    if (sync_job_push(SYNC_JOB_RESULT, result) != 0) {
+        return -1;
+    }
+    return 0;
+}
 
 static int64_t wall_ms(void) {
     struct timespec ts;
@@ -330,6 +534,150 @@ static void drop_inflight(PavSup *s) {
     sync_req_release(req);
     /* The net thread only notices cancelled once it leaves poll. */
     pav_net_wakeup();
+}
+
+static void clear_ui_ids(PavSup *s) {
+    if (s == NULL) {
+        return;
+    }
+    json_decref(s->ui_created);
+    json_decref(s->ui_updated);
+    json_decref(s->ui_destroyed);
+    s->ui_created = NULL;
+    s->ui_updated = NULL;
+    s->ui_destroyed = NULL;
+    s->ui_messages = 0;
+    s->ui_mailboxes = 0;
+    s->ui_bytes = 0;
+}
+
+static void absorb_ids(PavSup *s, json_t **dst, json_t *src) {
+    size_t i;
+    size_t n;
+
+    if (!json_is_array(src)) {
+        return;
+    }
+    n = json_array_size(src);
+    for (i = 0; i < n; i++) {
+        const char *id = json_string_value(json_array_get(src, i));
+        size_t extra;
+
+        if (id == NULL || id[0] == '\0') {
+            continue;
+        }
+        extra = strlen(id) + 3;
+        if (s->ui_bytes + (int)extra > SYNC_UI_BYTE_CAP) {
+            s->ui_messages = 1;
+            return;
+        }
+        if (*dst == NULL) {
+            *dst = json_array();
+            if (*dst == NULL) {
+                return;
+            }
+        }
+        if (json_array_append_new(*dst, json_string(id)) != 0) {
+            return;
+        }
+        s->ui_bytes += (int)extra;
+        s->ui_messages = 1;
+    }
+}
+
+/* Copies ids onto the supervisor. The event waits until the account leaves syncing. */
+static void sync_note_arrays(const char *account, json_t *created, json_t *updated, json_t *destroyed) {
+    PavSup *s;
+
+    pthread_mutex_lock(&g_sync_mu);
+    s = find_sup(account);
+    if (s != NULL) {
+        absorb_ids(s, &s->ui_created, created);
+        absorb_ids(s, &s->ui_updated, updated);
+        absorb_ids(s, &s->ui_destroyed, destroyed);
+    }
+    pthread_mutex_unlock(&g_sync_mu);
+}
+
+static void post_text(const char *name, const char *text) {
+    if (text == NULL) {
+        return;
+    }
+    pav_event_post(name, text);
+}
+
+static char *dump_messages(const char *id, json_t *created, json_t *updated, json_t *destroyed) {
+    json_t *obj;
+    char *text;
+
+    obj = json_object();
+    if (obj == NULL) {
+        return NULL;
+    }
+    if (json_object_set_new(obj, "accountId", json_string(id != NULL ? id : "")) != 0 ||
+        json_object_set_new(obj, "created", created != NULL ? json_incref(created) : json_array()) != 0 ||
+        json_object_set_new(obj, "updated", updated != NULL ? json_incref(updated) : json_array()) != 0 ||
+        json_object_set_new(obj, "destroyed", destroyed != NULL ? json_incref(destroyed) : json_array()) != 0) {
+        json_decref(obj);
+        return NULL;
+    }
+    text = json_dumps(obj, JSON_COMPACT);
+    json_decref(obj);
+    return text;
+}
+
+/* Posts the list and tree events saved during this sync. Caller has already
+   decided the account is leaving syncing. The store write of that state
+   happens after this returns, so a reader that sees idle can still catch
+   the event. */
+static void flush_ui(PavSup *s) {
+    int mailboxes;
+    int messages;
+    json_t *created;
+    json_t *updated;
+    json_t *destroyed;
+    char id[64];
+    char *text;
+
+    if (s == NULL) {
+        return;
+    }
+    pthread_mutex_lock(&g_sync_mu);
+    copy_fit(id, sizeof(id), s->account_id);
+    mailboxes = s->ui_mailboxes;
+    messages = s->ui_messages;
+    created = s->ui_created;
+    updated = s->ui_updated;
+    destroyed = s->ui_destroyed;
+    s->ui_created = NULL;
+    s->ui_updated = NULL;
+    s->ui_destroyed = NULL;
+    s->ui_messages = 0;
+    s->ui_mailboxes = 0;
+    s->ui_bytes = 0;
+    pthread_mutex_unlock(&g_sync_mu);
+    if (mailboxes) {
+        json_t *obj = json_pack("{s:s}", "accountId", id);
+
+        text = obj != NULL ? json_dumps(obj, JSON_COMPACT) : NULL;
+        json_decref(obj);
+        post_text("mail.mailboxes_changed", text);
+        free(text);
+        pav_log("sync", PAV_INFO, 1, "mailboxes changed %s", id);
+    }
+    if (messages) {
+        text = dump_messages(id, created, updated, destroyed);
+        if (text != NULL && strlen(text) > 60000) {
+            free(text);
+            text = dump_messages(id, NULL, NULL, NULL);
+        }
+        post_text("mail.messages_changed", text);
+        free(text);
+        pav_log("sync", PAV_INFO, 1, "messages changed %s", id);
+    }
+    json_decref(created);
+    json_decref(updated);
+    json_decref(destroyed);
 }
 
 static void emit_state(const char *id, const char *state, const char *detail) {
@@ -523,6 +871,9 @@ static void publish_state(PavSup *s, const char *state, const char *detail, int 
     if (how != 0) {
         end_activity(s, how, how == PAV_ACT_DONE ? NULL : detail);
     }
+    if (strcmp(state, "syncing") != 0) {
+        flush_ui(s);
+    }
     memset(&w, 0, sizeof(w));
     copy_fit(w.account_id, sizeof(w.account_id), s->account_id);
     copy_fit(w.state, sizeof(w.state), state);
@@ -544,6 +895,7 @@ static void publish_session(PavSup *s, SyncResult *r) {
     s->auto_retry = 0;
     pthread_mutex_unlock(&g_sync_mu);
     end_activity(s, PAV_ACT_DONE, NULL);
+    flush_ui(s);
     memset(&w, 0, sizeof(w));
     copy_fit(w.account_id, sizeof(w.account_id), s->account_id);
     copy_fit(w.state, sizeof(w.state), "idle");
@@ -639,6 +991,7 @@ static void start_connect(PavSup *s, int follow) {
         return;
     }
     if (!follow) {
+        s->launch_wait = 0;
         s->generation++;
         s->body_paused = 0;
         s->body_ra[0] = '\0';
@@ -1754,20 +2107,14 @@ static void finish_sync_ok(PavSup *s) {
 }
 
 static void emit_mailboxes(const char *id) {
-    json_t *obj = json_pack("{s:s}", "accountId", id);
-    char *text;
+    PavSup *s;
 
-    if (obj == NULL) {
-        return;
+    pthread_mutex_lock(&g_sync_mu);
+    s = find_sup(id);
+    if (s != NULL) {
+        s->ui_mailboxes = 1;
     }
-    text = json_dumps(obj, JSON_COMPACT);
-    json_decref(obj);
-    if (text == NULL) {
-        return;
-    }
-    pav_event_post("mail.mailboxes_changed", text);
-    free(text);
-    pav_log("sync", PAV_INFO, 1, "mailboxes changed %s", id);
+    pthread_mutex_unlock(&g_sync_mu);
 }
 
 static int store_session(PavSup *s, SyncResult *r, const char *state) {
@@ -2456,9 +2803,30 @@ static void begin_remote(PavSup *s, SupRemote *remote) {
     start_type_request(s, remote, mbx_mode, idn_mode, NULL, 0, NULL, 0);
 }
 
+static void use_saved_api(PavSup *s, SyncResult *r) {
+    char saved[2048];
+    char *rewritten = NULL;
+
+    pthread_mutex_lock(&g_sync_mu);
+    copy_fit(saved, sizeof(saved), s->saved_api);
+    pthread_mutex_unlock(&g_sync_mu);
+    if (strncmp(saved, "https://", 8) != 0 || saved[8] == '\0' || saved[8] == '/') {
+        return;
+    }
+    if (r->session_json != NULL && pav_jmap_retarget_session(r->session_json, saved, &rewritten) == 0 &&
+        rewritten != NULL) {
+        free(r->session_json);
+        r->session_json = rewritten;
+    } else if (r->session_json != NULL) {
+        pav_log("sync", PAV_WARN, 1, "cannot retarget session URLs for %s", s->account_id);
+    }
+    copy_fit(r->api_url, sizeof(r->api_url), saved);
+}
+
 static void apply_session_ok(PavSup *s, SyncResult *r) {
     int https;
 
+    use_saved_api(s, r);
     if (r->remote_count <= 0) {
         publish_session(s, r);
         return;
@@ -2819,7 +3187,7 @@ static void start_delta(PavSup *s) {
 
 static void read_account(json_t *account, int *is_jmap, int *enabled, char *id, size_t id_n, char *name, size_t name_n,
                          char *url, size_t url_n, char *user, size_t user_n, char *auth, size_t auth_n, char *ca,
-                         size_t ca_n) {
+                         size_t ca_n, char *api, size_t api_n) {
     const char *kind = json_string_value(json_object_get(account, "kind"));
     const char *auth_in = json_string_value(json_object_get(account, "auth"));
     json_t *en = json_object_get(account, "enabled");
@@ -2832,6 +3200,7 @@ static void read_account(json_t *account, int *is_jmap, int *enabled, char *id, 
     copy_fit(user, user_n, json_string_value(json_object_get(account, "username")));
     copy_fit(auth, auth_n, auth_in != NULL && auth_in[0] != '\0' ? auth_in : "basic");
     copy_fit(ca, ca_n, json_string_value(json_object_get(account, "caFile")));
+    copy_fit(api, api_n, json_string_value(json_object_get(account, "apiUrl")));
 }
 
 static void fill_keyring(PavSup *s) {
@@ -2848,23 +3217,25 @@ static int same_text(const char *a, const char *b) {
     return strcmp(a, b) == 0;
 }
 
-void pav_sync_note_account(json_t *account) {
+static void note_account_held(json_t *account) {
     char id[64];
     char name[200];
     char url[2048];
     char user[256];
     char auth[32];
     char ca[1024];
+    char api[2048];
     int is_jmap = 0;
     int enabled = 1;
     int changed;
+    int defer = 0;
     PavSup *s;
 
     if (!json_is_object(account) || g_profile_id[0] == '\0') {
         return;
     }
     read_account(account, &is_jmap, &enabled, id, sizeof(id), name, sizeof(name), url, sizeof(url), user, sizeof(user),
-                 auth, sizeof(auth), ca, sizeof(ca));
+                 auth, sizeof(auth), ca, sizeof(ca), api, sizeof(api));
     if (id[0] == '\0') {
         return;
     }
@@ -2873,7 +3244,7 @@ void pav_sync_note_account(json_t *account) {
     if (!is_jmap) {
         pthread_mutex_unlock(&g_sync_mu);
         if (s != NULL) {
-            pav_sync_note_removed(id);
+            note_removed_held(id);
         }
         return;
     }
@@ -2886,22 +3257,26 @@ void pav_sync_note_account(json_t *account) {
         copy_fit(s->account_id, sizeof(s->account_id), id);
         s->next = g_sup;
         g_sup = s;
+        s->launch_wait = (g_hold_launch && enabled) ? 1 : 0;
         changed = 1;
     } else {
         changed = !same_text(s->session_url, url) || !same_text(s->username, user) || !same_text(s->auth, auth) ||
-                  !same_text(s->ca_file, ca) || s->enabled != enabled;
+                  !same_text(s->ca_file, ca) || !same_text(s->saved_api, api) || s->enabled != enabled;
     }
     copy_fit(s->name, sizeof(s->name), name);
     copy_fit(s->session_url, sizeof(s->session_url), url);
     copy_fit(s->username, sizeof(s->username), user);
     copy_fit(s->auth, sizeof(s->auth), auth);
     copy_fit(s->ca_file, sizeof(s->ca_file), ca);
+    copy_fit(s->saved_api, sizeof(s->saved_api), api);
     s->enabled = enabled;
     fill_keyring(s);
+    defer = s->launch_wait;
     pthread_mutex_unlock(&g_sync_mu);
 
     if (!enabled) {
         pthread_mutex_lock(&g_sync_mu);
+        s->launch_wait = 0;
         s->generation++;
         s->body_paused = 0;
         s->body_ra[0] = '\0';
@@ -2910,12 +3285,12 @@ void pav_sync_note_account(json_t *account) {
         publish_state(s, "disabled", "", 0, PAV_ACT_CANCELLED);
         return;
     }
-    if (changed) {
+    if (changed && !defer) {
         start_connect(s, 0);
     }
 }
 
-void pav_sync_note_removed(const char *account_id) {
+static void note_removed_held(const char *account_id) {
     PavSup *prev = NULL;
     PavSup *s;
     int64_t act = 0;
@@ -2949,10 +3324,11 @@ void pav_sync_note_removed(const char *account_id) {
         pav_activity_end(act, PAV_ACT_CANCELLED, NULL);
     }
     free_sup_remote_list(s->remotes);
+    clear_ui_ids(s);
     free(s);
 }
 
-void pav_sync_note_secret(const char *account_id) {
+static void note_secret_held(const char *account_id) {
     PavSup *s;
 
     pthread_mutex_lock(&g_sync_mu);
@@ -2963,7 +3339,7 @@ void pav_sync_note_secret(const char *account_id) {
     }
 }
 
-int pav_sync_now(const char *account_id) {
+static int sync_now_held(const char *account_id) {
     PavSup *s;
 
     pthread_mutex_lock(&g_sync_mu);
@@ -2973,11 +3349,17 @@ int pav_sync_now(const char *account_id) {
     }
     if (account_id != NULL) {
         s = find_sup(account_id);
+        if (s != NULL) {
+            s->launch_wait = 0;
+        }
         pthread_mutex_unlock(&g_sync_mu);
         if (s != NULL && s->enabled) {
             start_connect(s, 0);
         }
         return 0;
+    }
+    for (s = g_sup; s != NULL; s = s->next) {
+        s->launch_wait = 0;
     }
     s = g_sup;
     pthread_mutex_unlock(&g_sync_mu);
@@ -2985,6 +3367,85 @@ int pav_sync_now(const char *account_id) {
         if (s->enabled) {
             start_connect(s, 0);
         }
+    }
+    return 0;
+}
+
+void pav_sync_note_account(json_t *account) {
+    json_t *held = json_incref(account);
+
+    if (pthread_mutex_trylock(&g_sync_op) == 0) {
+        note_account_held(held);
+        pthread_mutex_unlock(&g_sync_op);
+        json_decref(held);
+        return;
+    }
+    if (sync_job_push(SYNC_JOB_NOTE, held) != 0) {
+        json_decref(held);
+    }
+}
+
+void pav_sync_note_removed(const char *account_id) {
+    char *id;
+
+    if (account_id == NULL) {
+        return;
+    }
+    id = sync_dup(account_id);
+    if (id == NULL) {
+        return;
+    }
+    if (pthread_mutex_trylock(&g_sync_op) == 0) {
+        note_removed_held(id);
+        pthread_mutex_unlock(&g_sync_op);
+        free(id);
+        return;
+    }
+    if (sync_job_push(SYNC_JOB_REMOVED, id) != 0) {
+        free(id);
+    }
+}
+
+void pav_sync_note_secret(const char *account_id) {
+    char *id;
+
+    if (account_id == NULL) {
+        return;
+    }
+    id = sync_dup(account_id);
+    if (id == NULL) {
+        return;
+    }
+    if (pthread_mutex_trylock(&g_sync_op) == 0) {
+        note_secret_held(id);
+        pthread_mutex_unlock(&g_sync_op);
+        free(id);
+        return;
+    }
+    if (sync_job_push(SYNC_JOB_SECRET, id) != 0) {
+        free(id);
+    }
+}
+
+int pav_sync_now(const char *account_id) {
+    char *id = NULL;
+
+    if (account_id != NULL) {
+        id = sync_dup(account_id);
+        if (id == NULL) {
+            return -1;
+        }
+    }
+    if (pthread_mutex_trylock(&g_sync_op) == 0) {
+        int rc = sync_now_held(id);
+
+        pthread_mutex_unlock(&g_sync_op);
+        free(id);
+        return rc;
+    }
+    if (sync_job_push(SYNC_JOB_NOW, id) != 0) {
+        free(id);
+        return -1;
     }
     return 0;
 }
@@ -3023,6 +3484,13 @@ int pav_sync_boot(json_t *profile_doc, const char *profile_id) {
     g_booted = 1;
     g_next_poll = wall_ms() + g_poll_ms;
     pthread_mutex_unlock(&g_sync_mu);
+    if (sync_thread_start() != 0) {
+        pthread_mutex_lock(&g_sync_mu);
+        g_booted = 0;
+        pthread_mutex_unlock(&g_sync_mu);
+        pav_log("sync", PAV_ERROR, 0, "cannot start sync thread");
+        return -1;
+    }
     if (ensure_net() != 0) {
         pav_log("sync", PAV_ERROR, 0, "cannot start net");
     }
@@ -3030,9 +3498,15 @@ int pav_sync_boot(json_t *profile_doc, const char *profile_id) {
     if (!json_is_array(accounts)) {
         return 0;
     }
+    pthread_mutex_lock(&g_sync_mu);
+    g_hold_launch = 1;
+    pthread_mutex_unlock(&g_sync_mu);
     for (i = 0; i < json_array_size(accounts); i++) {
         pav_sync_note_account(json_array_get(accounts, i));
     }
+    pthread_mutex_lock(&g_sync_mu);
+    g_hold_launch = 0;
+    pthread_mutex_unlock(&g_sync_mu);
     return 0;
 }
 
@@ -3042,6 +3516,12 @@ void pav_sync_shutdown(void) {
 
     pthread_mutex_lock(&g_sync_mu);
     g_sync_stop = 1;
+    g_hold_launch = 0;
+    pthread_mutex_unlock(&g_sync_mu);
+    /* The sync thread may be inside a page write. Join it before the
+       supervisors go away, and do not take g_sync_op first. */
+    sync_thread_join();
+    pthread_mutex_lock(&g_sync_mu);
     g_booted = 0;
     g_net_held = 0;
     s = g_sup;
@@ -3058,6 +3538,7 @@ void pav_sync_shutdown(void) {
             pav_activity_end(act, PAV_ACT_CANCELLED, NULL);
         }
         free_sup_remote_list(s->remotes);
+        clear_ui_ids(s);
         free(s);
         s = next;
     }
@@ -3079,16 +3560,10 @@ int pav_sync_deadline(struct timespec *out) {
     return 1;
 }
 
-void pav_sync_on_wake(void) {
+static void wake_starts(void) {
     PavSup *s;
-    int64_t now = wall_ms();
 
     pthread_mutex_lock(&g_sync_mu);
-    if (!g_booted || g_sync_stop || now < g_next_poll) {
-        pthread_mutex_unlock(&g_sync_mu);
-        return;
-    }
-    g_next_poll = now + g_poll_ms;
     s = g_sup;
     pthread_mutex_unlock(&g_sync_mu);
     for (; s != NULL; s = s->next) {
@@ -3105,6 +3580,30 @@ void pav_sync_on_wake(void) {
         } else if (delta) {
             start_delta(s);
         }
+    }
+}
+
+void pav_sync_on_wake(void) {
+    int due = 0;
+
+    pthread_mutex_lock(&g_sync_mu);
+    if (g_booted && !g_sync_stop && wall_ms() >= g_next_poll) {
+        g_next_poll = wall_ms() + g_poll_ms;
+        due = 1;
+    }
+    pthread_mutex_unlock(&g_sync_mu);
+    if (!due) {
+        return;
+    }
+    if (pthread_mutex_trylock(&g_sync_op) == 0) {
+        wake_starts();
+        pthread_mutex_unlock(&g_sync_op);
+        return;
+    }
+    if (sync_job_push(SYNC_JOB_WAKE, NULL) != 0) {
+        pthread_mutex_lock(&g_sync_mu);
+        g_next_poll = wall_ms();
+        pthread_mutex_unlock(&g_sync_mu);
     }
 }
 

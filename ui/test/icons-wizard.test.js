@@ -52,7 +52,7 @@ test("a host outside the shipped list is refused", () => {
   expect(libraryUrlError("stylesheet", "https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css")).toBe("");
   expect(libraryUrlError("stylesheet", phosphorUrl("regular"))).toBe("");
   expect(librariesError(defaultLibraries())).toBe("");
-  expect(defaultLibraries().filter((entry) => entry.enabled).map((entry) => entry.id)).toEqual(["fontawesome"]);
+  expect(defaultLibraries().filter((entry) => entry.enabled).map((entry) => entry.id)).toEqual([]);
   expect(libraryUrlError("stylesheet", "https://user:pass@fonts.googleapis.com/css2?family=x")).toMatch(/credentials/);
   expect(libraryUrlError("script", "https://api.iconify.design/all.js")).toMatch(/not shipped/);
   expect(libraryUrlError("script", "http://kit.fontawesome.com/a.js")).toMatch(/https/);
@@ -69,7 +69,7 @@ test("a host outside the shipped list is refused", () => {
     style: "classic-solid",
     enabled: true,
   };
-  const twoKits = [...defaultLibraries(), secondKit];
+  const twoKits = [{ ...defaultLibraries()[0], enabled: true }, secondKit];
   expect(librariesError(twoKits)).toMatch(/only one Font Awesome/);
   const firstKept = singleFontAwesome(twoKits);
   expect(firstKept.find((entry) => entry.id === "fontawesome").enabled).toBe(true);
@@ -125,7 +125,7 @@ test("an icon export is the saved overrides", () => {
   }, shared);
   const packed = iconPackFromText(withLibraries);
   expect(packed.libraries.find((entry) => entry.id === "iconify").enabled).toBe(true);
-  expect(packed.libraries.find((entry) => entry.id === "fontawesome").enabled).toBe(true);
+  expect(packed.libraries.find((entry) => entry.id === "fontawesome").enabled).toBe(false);
   expect(packed.icons["nav.contacts"]).toContain("fa-star");
   const older = iconPackFromText(iconOverrideDocument({
     "nav.contacts": '<i class="fa-solid fa-star"></i>',
@@ -153,7 +153,7 @@ test("an icon export is the saved overrides", () => {
 });
 
 function twoFontAwesome() {
-  const first = defaultLibraries()[0];
+  const first = { ...defaultLibraries()[0], enabled: true };
   return [
     first,
     {
@@ -161,6 +161,7 @@ function twoFontAwesome() {
       id: "font-awesome-2",
       url: libraryUrl("fontawesome", "classic-solid", "abc"),
       style: "classic-solid",
+      enabled: true,
     },
   ];
 }

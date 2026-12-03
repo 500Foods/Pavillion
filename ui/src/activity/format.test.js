@@ -40,7 +40,7 @@ test("an activity with no account is 000, the mail icon, and Pavillion", () => {
   expect(accountFace(null, [])).toEqual({
     number: "000",
     name: "Pavillion",
-    icon: "fa-sharp-duotone fa-solid fa-paper-plane-top fa-rotate-270",
+    icon: "fa-solid fa-paper-plane fa-rotate-270",
   });
   expect(accountFace("a-500foods-andrew", [
     { id: "a-500foods-andrew", number: 2, name: "Andrew", icon: "fa-sharp fa-thin fa-envelope" },

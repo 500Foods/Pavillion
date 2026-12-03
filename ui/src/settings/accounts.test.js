@@ -514,7 +514,7 @@ test("the Advanced CA file field is sent with add, test, and save", async () => 
     await vi.waitFor(() => {
       expect(callSpy.mock.calls.some(([cmd]) => cmd === "account.update")).toBe(true);
     });
-    const updateCall = callSpy.mock.calls.find(([cmd]) => cmd === "account.update");
+    const updateCall = callSpy.mock.calls.filter(([cmd]) => cmd === "account.update").find((call) => "caFile" in call[1].patch);
     expect(updateCall[1].patch.caFile).toBe("");
   } finally {
     unmount();
@@ -700,8 +700,36 @@ test("the account form groups fields in order", async () => {
     openAccountsPanel();
     const groups = [...document.querySelectorAll("#account-form fieldset.accounts-group")].map((g) => g.dataset.group);
     expect(groups).toEqual(["identity", "server", "credentials", "options"]);
+    const identity = document.querySelector('[data-group="identity"]');
+    expect(identity.querySelector("#account-email-input").nextElementSibling.id).toBe("account-detect");
     const server = document.querySelector('[data-group="server"]');
-    expect(server.querySelector("#account-session-url-input").nextElementSibling.id).toBe("account-detect");
+    expect(server.querySelector("#account-kind")).toBeNull();
+    expect(server.querySelector("#account-mail-via-jmap").checked).toBe(true);
+    expect(server.querySelector("#account-mail-via-imap").value).toBe("imap");
+    for (const id of [
+      "account-session-url-input",
+      "account-api-url-input",
+      "account-imap-host",
+      "account-imap-port",
+      "account-imap-security",
+      "account-smtp-host",
+      "account-smtp-port",
+      "account-smtp-security",
+    ]) {
+      expect(server.querySelector(`#${id}`)).not.toBeNull();
+    }
+    const advanced = server.querySelector("details.accounts-advanced");
+    expect(advanced.querySelector("#account-ca-file-input")).not.toBeNull();
+    for (const id of [
+      "account-mail-via-jmap",
+      "account-mail-via-imap",
+      "account-session-url-input",
+      "account-api-url-input",
+      "account-imap-host",
+      "account-smtp-host",
+    ]) {
+      expect(advanced.contains(document.querySelector(`#${id}`))).toBe(false);
+    }
   } finally {
     unmount();
     el.remove();
@@ -738,7 +766,7 @@ test("the email is saved with the account and read back", async () => {
     });
     document.querySelector("#account-save").click();
     await vi.waitFor(() => {
-      const upd = callSpy.mock.calls.find(([cmd]) => cmd === "account.update");
+      const upd = callSpy.mock.calls.filter(([cmd]) => cmd === "account.update").find((call) => call[1].patch.email !== undefined);
       expect(upd[1].patch.email).toBe("new@example.com");
     });
   } finally {
@@ -777,8 +805,27 @@ test("Detect on an existing account saves the session URL at once", async () => 
       expect(document.querySelector("#account-detect-status").textContent).toBe("Found via SRV · Saved");
     });
     const update = callSpy.mock.calls.filter(([cmd]) => cmd === "account.update").pop();
-    expect(update[1]).toEqual({ id: "saved-one", patch: { sessionUrl: "https://mail.500foods.com/jmap/session" } });
+    expect(update[1]).toEqual({
+      id: "saved-one",
+      patch: {
+        sessionUrl: "https://mail.500foods.com/jmap/session",
+        apiUrl: "https://mail.500foods.com/jmap/",
+        apiUrlDetected: "https://mail.500foods.com/jmap/",
+      },
+    });
     expect(document.querySelector("#account-session-url-input").value).toBe("https://mail.500foods.com/jmap/session");
+    expect(document.querySelector("#account-api-url-input").value).toBe("https://mail.500foods.com/jmap/");
+  });
+});
+
+test("Detect fills an empty username from the email", async () => {
+  await withView(async () => {
+    typeInto("#account-email-input", "me@500foods.com");
+    document.querySelector("#account-detect").click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("#account-username-input").value).toBe("me@500foods.com");
+    });
+    expect(document.querySelector("#account-email-input").value).toBe("me@500foods.com");
   });
 });
 
@@ -791,6 +838,114 @@ test("Detect on a new account keeps the URL in the form for Add", async () => {
     });
     expect(callSpy.mock.calls.some(([cmd]) => cmd === "account.update")).toBe(false);
     expect(document.querySelector("#account-session-url-input").value).toBe("https://mail.500foods.com/jmap/session");
+    expect(document.querySelector("#account-api-url-input").value).toBe("https://mail.500foods.com/jmap/");
+  });
+});
+
+test("a typed API URL stays until the field is cleared", async () => {
+  await withView(async () => {
+    typeInto("#account-email-input", "me@500foods.com");
+    document.querySelector("#account-detect").click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("#account-api-url-input").value).toBe("https://mail.500foods.com/jmap/");
+    });
+    typeInto("#account-api-url-input", "https://jmap.500foods.com/jmap/");
+    document.querySelector("#account-detect").click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("#account-detect-status").textContent).toBe("Found via SRV");
+    });
+    expect(document.querySelector("#account-api-url-input").value).toBe("https://jmap.500foods.com/jmap/");
+    typeInto("#account-api-url-input", "");
+    document.querySelector("#account-detect").click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("#account-api-url-input").value).toBe("https://mail.500foods.com/jmap/");
+    });
+  });
+});
+
+test("Detect fills IMAP and SMTP and keeps JMAP when a session is found", async () => {
+  await withView(async (callSpy) => {
+    await addSavedAccount();
+    typeInto("#account-email-input", "me@both.example");
+    document.querySelector("#account-detect").click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("#account-detect-status").textContent).toBe("Found via autoconfig · Saved");
+    });
+    expect(document.querySelector("#account-mail-via-jmap").checked).toBe(true);
+    expect(document.querySelector("#account-session-url-input").value).toBe("https://mail.both.example/jmap/session");
+    expect(document.querySelector("#account-imap-host").value).toBe("imap.both.example");
+    expect(document.querySelector("#account-imap-port").value).toBe("993");
+    expect(document.querySelector("#account-imap-security").value).toBe("ssl");
+    expect(document.querySelector("#account-smtp-host").value).toBe("smtp.both.example");
+    expect(document.querySelector("#account-smtp-port").value).toBe("465");
+    expect(document.querySelector("#account-smtp-security").value).toBe("ssl");
+    const update = callSpy.mock.calls.filter(([cmd]) => cmd === "account.update").pop();
+    expect(update[1]).toEqual({
+      id: "saved-one",
+      patch: {
+        sessionUrl: "https://mail.both.example/jmap/session",
+        apiUrl: "https://mail.both.example/jmap/",
+        apiUrlDetected: "https://mail.both.example/jmap/",
+        imapHost: "imap.both.example",
+        imapPort: 993,
+        imapSecurity: "ssl",
+        smtpHost: "smtp.both.example",
+        smtpPort: 465,
+        smtpSecurity: "ssl",
+      },
+    });
+
+    document.querySelector("#account-mail-via-imap").click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("#account-save").disabled).toBe(false);
+    });
+    document.querySelector("#account-save").click();
+    await vi.waitFor(() => {
+      const saved = callSpy.mock.calls.filter(([cmd]) => cmd === "account.update").pop();
+      expect(saved[1].patch.mailVia).toBe("imap");
+    });
+    const saved = callSpy.mock.calls.filter(([cmd]) => cmd === "account.update").pop();
+    expect(saved[1].patch.kind).toBe("jmap");
+    expect(saved[1].patch.sessionUrl).toBe("https://mail.both.example/jmap/session");
+  });
+});
+
+test("Detect of IMAP and SMTP with no session selects that choice and Add stores it", async () => {
+  await withView(async (callSpy) => {
+    typeInto("#account-email-input", "me@imap.example");
+    document.querySelector("#account-detect").click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("#account-detect-status").textContent).toBe("Found via autoconfig");
+    });
+    expect(document.querySelector("#account-mail-via-imap").checked).toBe(true);
+    expect(document.querySelector("#account-session-url-input").value).toBe("");
+    expect(document.querySelector("#account-username-input").value).toBe("me@imap.example");
+    expect(document.querySelector("#account-imap-host").value).toBe("imap.imap.example");
+    expect(document.querySelector("#account-imap-port").value).toBe("993");
+    expect(document.querySelector("#account-imap-security").value).toBe("ssl");
+    expect(document.querySelector("#account-smtp-host").value).toBe("smtp.imap.example");
+    expect(document.querySelector("#account-smtp-port").value).toBe("587");
+    expect(document.querySelector("#account-smtp-security").value).toBe("starttls");
+    expect(document.querySelector("#account-test").disabled).toBe(true);
+    expect(document.querySelector("#account-save").disabled).toBe(true);
+    typeInto("#account-name-input", "Imap Only");
+    typeInto("#account-secret-input", "pw");
+    expect(document.querySelector("#account-test").disabled).toBe(true);
+    expect(document.querySelector("#account-save").disabled).toBe(false);
+    document.querySelector("#account-add").click();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-account-id="imap-only"]')).not.toBeNull();
+    });
+    const add = callSpy.mock.calls.filter(([cmd]) => cmd === "account.add").pop();
+    expect(add[1].kind).toBe("imap");
+    expect(add[1].sessionUrl).toBeUndefined();
+    expect(add[1].mailVia).toBe("imap");
+    expect(add[1].imapPort).toBe(993);
+    expect(add[1].smtpPort).toBe(587);
+    expect(add[1].imapHost).toBe("imap.imap.example");
+    expect(add[1].imapSecurity).toBe("ssl");
+    expect(add[1].smtpHost).toBe("smtp.imap.example");
+    expect(add[1].smtpSecurity).toBe("starttls");
   });
 });
 
@@ -808,7 +963,11 @@ test("a Test redirect to another host stores the final URL and tests it again", 
     expect(tests.at(-1)[1].sessionUrl).toBe("https://mail.500foods.com/jmap/session");
     expect(tests.at(-2)[1].sessionUrl).toBe("https://redirect.500foods.com/.well-known/jmap");
     const update = callSpy.mock.calls.filter(([cmd]) => cmd === "account.update").pop();
-    expect(update[1].patch).toEqual({ sessionUrl: "https://mail.500foods.com/jmap/session" });
+    expect(update[1].patch).toEqual({
+      sessionUrl: "https://mail.500foods.com/jmap/session",
+      apiUrl: "https://mail.500foods.com/jmap/",
+      apiUrlDetected: "https://mail.500foods.com/jmap/",
+    });
   });
 });
 
@@ -1193,6 +1352,21 @@ test("K-Q13: Clone then Save adds a new account and selects it", async () => {
     });
     expect(callsOf(callSpy, "account.add").at(-1)[1]).toMatchObject({ name: "Cloned Box", username: "clone@example.com" });
     expect(document.querySelector('[data-account-id="saved-one"]')).not.toBeNull();
+  });
+});
+
+test("a half-typed IMAP server blocks Add on a JMAP account", async () => {
+  await withView(async (callSpy) => {
+    typeInto("#account-name-input", "Half");
+    typeInto("#account-session-url-input", "https://example.com/.well-known/jmap");
+    typeInto("#account-username-input", "h@example.com");
+    typeInto("#account-secret-input", "pw");
+    typeInto("#account-imap-host", "imap.example.com");
+    document.querySelector("#account-add").click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("#account-test-error").textContent).toBe("Cannot add the account: missing IMAP server.");
+    });
+    expect(callsOf(callSpy, "account.add").length).toBe(0);
   });
 });
 

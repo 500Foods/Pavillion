@@ -321,7 +321,7 @@ export function openIconWizard(parent, options = {}) {
     closeBtn.setAttribute("aria-label", "Close");
     closeBtn.setAttribute("data-pav-tip", "Close");
     const closeIcon = doc.createElement("i");
-    closeIcon.className = "icon fa-sharp fa-thin fa-xmark";
+    closeIcon.className = "icon fa-solid fa-xmark";
     closeIcon.setAttribute("aria-hidden", "true");
     closeIcon.draggable = false;
     closeBtn.append(closeIcon);

@@ -51,13 +51,15 @@ State: real (K-2)
 
 Creates an account and stores its secret in the keyring. When `id` is absent it is generated from `name` (lowercase, non-alphanum to `-`, deduplicated with a `-2` suffix).
 
-Args: `{name?, kind, sessionUrl, username, auth?, secret, color?, syncMail?, syncContacts?, syncCalendars?, fetchBodies?, enabled?, caFile?}`. `caFile` is an absolute path to a PEM CA bundle trusted for this account (B Lock); it is omitted from the account object when unset. `auth` defaults to `basic` and is the only K-2 method. `kind` is `jmap` (imap is accepted but unsupported). `sessionUrl` must be `https://`. `color` is `#rgb` or `#rrggbb`. `fetchBodies` is `none`, `recent`, or `all`. Booleans default true except `enabled` which defaults true. `name` is required when `id` is absent.
+Args: `{name?, kind, sessionUrl?, username, auth?, secret, color?, syncMail?, syncContacts?, syncCalendars?, fetchBodies?, enabled?, caFile?, apiUrl?, apiUrlDetected?, mailVia?, imapHost?, imapPort?, imapSecurity?, smtpHost?, smtpPort?, smtpSecurity?}`. `sessionUrl` is required unless `mailVia` is `imap`, `kind` is `imap`, and both IMAP and SMTP servers are complete (K-Q17). `caFile` is an absolute path to a PEM CA bundle trusted for this account (B Lock); it is omitted from the account object when unset. `apiUrl` and `apiUrlDetected` are optional `https://` URLs under 2048 bytes with a host (K-Q15); an empty string is omitted. An absent `apiUrl` means sync uses the session's `apiUrl`. `auth` defaults to `basic` and is the only K-2 method. `kind` is `jmap` or `imap`. `sessionUrl`, when present, must be `https://`. The form sends `kind` `jmap` whenever a session URL is set, so sync keeps using it. `kind` `imap` with a session URL is still accepted (K-Q17). `color` is `#rgb` or `#rrggbb`. `fetchBodies` is `none`, `recent`, or `all`. Booleans default true except `enabled` which defaults true. `name` is required when `id` is absent.
 
 From 2026-10-19 (Andrew): `email?` is the account's address, stored on every account as a string. It is `""` or `name@domain` (under 256 bytes); absent, it defaults to `username` when that looks like an address, else `""`.
 
 From 2026-10-19 (Andrew, K-Q9): `icon?` is an HTML snippet of Font Awesome markup, `""` for the default envelope. The interim form writes `<i class="fa-solid fa-name"></i>`; the Icon Wizard (D-9) will write larger snippets in the same key. Accepted: `""`, or under 4096 bytes, starting with `<`, without `<script`, an `on…=` attribute, or `javascript:`; otherwise `bad_args`. The page sanitizes it before drawing. Stored on every account; patchable with `account.update`.
 
 From 2026-10-19 (K-Q10): `capabilities?` (array of capability words; others dropped) and `capabilitiesChecked?` (UTC ISO 8601) store a Test made before Add; absent means `[]` and `null`.
+
+From 2026-12-01 (K-Q17): `mailVia?` is `jmap` or `imap` (absent means `jmap`). `imapHost?`, `imapPort?`, `imapSecurity?` and `smtpHost?`, `smtpPort?`, `smtpSecurity?` are optional. A host is a hostname under 256 bytes. A port is an integer from 1 to 65535. Security is `ssl` or `starttls`. The three fields of a server are set together or omitted. `mailVia` `imap` requires both servers. No cleartext.
 
 From 2026-10-19 (Andrew): `email?` is the account's address, stored on every account as a string. It is `""` or `name@domain` (under 256 bytes); absent, it defaults to `username` when that looks like an address, else `""`.
 
@@ -69,9 +71,11 @@ Errors: `bad_args`, `forbidden` (secret in profile), `failed` (keyring), `intern
 
 State: real (K-Q5)
 
-`{email, caFile?}` returns `{sessionUrl, via}`. Each candidate gets one attempt (no net retries). `via` is `"srv"` or `"well-known"`. Tries the SRV record `_jmap._tcp.<domain>` (`https://<target>[:port]/.well-known/jmap`), then `https://<domain>/.well-known/jmap`. No credentials are sent. Redirects follow the `account.test` rules; the final response must be JSON with an `apiUrl`, and `sessionUrl` is that final URL. Runs as an activity of kind `account.discover` (title `Configure <domain>`); logs the domain and the found host at `INFO`. It does not write the profile.
+`{email, caFile?}` returns `{sessionUrl, apiUrl, via, username}` when a JMAP session is found, and `imap` and `smtp` (`{host, port, security}`) when those servers were found (K-Q17). `sessionUrl` and `apiUrl` are omitted when no session was found. Each candidate gets one attempt (no net retries). `username` is the email address. `via` is `"autoconfig"`, `"srv"`, `"autodiscover"`, or `"well-known"`. Tries, in order, a JMAP `<url>` from the domain's autoconfig (`https://autoconfig.<domain>/mail/config-v1.1.xml`, then `https://<domain>/.well-known/autoconfig/mail/config-v1.1.xml`), the SRV record `_jmap._tcp.<domain>` (`https://<target>[:port]/.well-known/jmap`), a JMAP URL from autodiscover, then `https://<domain>/.well-known/jmap`. No credentials are sent. Redirects follow the `account.test` rules; the final response must be JSON with an `apiUrl`. `sessionUrl` is that final URL. `apiUrl` is the session's `apiUrl` when that host answers as JMAP (200 or 401, JSON). When it does not, `apiUrl` keeps the published path and query and takes the host that served the session (K-Q16). Runs as an activity of kind `account.discover` (title `Configure <domain>`); logs the domain and the found host at `INFO`. It does not write the profile.
 
-Errors: `bad_args` (missing or invalid email), `not_found` (neither SRV nor well-known gave a JMAP session; the message names the last failure), `network`, `server`.
+Autoconfig and autodiscover are also read for IMAP and SMTP. A missing server is filled from SRV `_imaps._tcp` (`ssl`) or else `_imap._tcp` (`starttls`), and `_submissions._tcp` (`ssl`) or else `_submission._tcp` (`starttls`). The first source that names a server wins. Cleartext is skipped. The call succeeds with no `sessionUrl` when IMAP or SMTP was found and no JMAP session was. `via` is then the source of those servers.
+
+Errors: `bad_args` (missing or invalid email), `not_found` (no JMAP session and no IMAP or SMTP server; the message starts with `no JMAP session found`), `network`, `server`.
 
 
 ### account.list
@@ -120,6 +124,8 @@ From 2026-10-19 (Andrew): a 200 that is not JSON (an HTML `Content-Type`, or a b
 
 From 2026-10-19 (Andrew, K-Q7): the result also carries `sessionUrl`, the URL that answered after redirects, and `authSent` (false when a redirect to another host dropped `Authorization`, so the credentials were not checked).
 
+From 2026-12-01 (Andrew, K-Q15, K-Q16): the result also carries `apiUrl` and `api_url` with the same value. That value is the session's `apiUrl` when that host answers as JMAP (200 or 401, JSON). When it does not, it keeps the published path and query and takes the host that served the session.
+
 From 2026-10-19 (K-Q10): when `id` names a saved account and the test succeeds with `authSent` true, the core stores `capabilities` and `capabilitiesChecked` on that account (profile write on the core thread, before the reply). A failure or `authSent` false stores nothing.
 
 From 2026-10-19 (Andrew): `id?` names a saved account. When `secret` is absent or empty and `id` is given, the test uses that account's saved secret from the secret store; a typed `secret` still wins. Errors: `not_found` (no such account), `locked`, `bad_args` "no saved password for this account". The secret is never returned or logged.
@@ -129,7 +135,7 @@ From 2026-10-19 (Andrew): `id?` names a saved account. When `secret` is absent o
 
 State: real (K-2)
 
-`{id, patch}`. Changes account fields other than the secret. `sessionUrl`, `username`, `color`, `syncMail`, `syncContacts`, `syncCalendars`, `fetchBodies`, `enabled`, `name`, `email`, `icon`, and `caFile` may be patched. `caFile: ""` removes the field. `kind` and `auth` are not patchable.
+`{id, patch}`. Changes account fields other than the secret. `sessionUrl`, `username`, `color`, `syncMail`, `syncContacts`, `syncCalendars`, `fetchBodies`, `enabled`, `name`, `email`, `icon`, `caFile`, `apiUrl`, `apiUrlDetected`, `mailVia`, `imapHost`, `imapPort`, `imapSecurity`, `smtpHost`, `smtpPort`, `smtpSecurity`, and `kind` may be patched. `caFile: ""` removes the field. `apiUrl: ""` and `apiUrlDetected: ""` remove those fields (K-Q15). `imapHost: ""` removes `imapHost`, `imapPort`, and `imapSecurity`. `smtpHost: ""` removes that trio (K-Q17). `mailVia` is `jmap` or `imap`. `kind` is `jmap` or `imap`. `auth` is not patchable. A result with `mailVia` `imap` and without both servers is `bad_args`. A result with no session URL, `kind` other than `imap`, or without both servers, is `bad_args`.
 
 Result: the updated account object (without the secret).
 
@@ -1006,7 +1012,7 @@ Stores one identity's signature.
 
 State: real (M-3)
 
-`{accountId?}`. `accountId`, when present, is a non-empty string. Starts a Session sync for every enabled JMAP account, or for `accountId` when that account is enabled. An unknown or disabled id does nothing. An empty profile records no activity.
+`{accountId?}`. `accountId`, when present, is a non-empty string. Starts a Session sync for every enabled JMAP account, or for `accountId` when that account is enabled. An unknown or disabled id does nothing. An empty profile records no activity. Accounts present at boot wait for this command before the first Session. The page sends it with no account id five seconds after the splash has finished fading out. An account added later, or a secret change, still starts on its own. Omitting `accountId` starts every enabled account, including one still waiting from boot. A poll does not start an account that has never connected. The call returns when the request is accepted. It does not wait while a page is being stored.
 
 Result: `{}`.
 
@@ -1176,14 +1182,14 @@ State: real (H-4)
 Kind: event
 State: real (M-3)
 
-`{accountId}`. Emitted when a sync writes or destroys mailbox rows. A changes page that only advances state does not emit it.
+`{accountId}`. Posted once when that account leaves `syncing`, if a page wrote or destroyed mailbox rows. A sync that only advances state does not emit it. `sync.state` still posts during the sync.
 
 ### mail.messages_changed
 
 Kind: event
 State: real (M-4)
 
-`{accountId, created, updated, destroyed}`. `created`, `updated`, and `destroyed` are arrays of server email ids. Emitted once per page that stored rows. An empty page does not emit it. `destroyed` is empty on the initial sync.
+`{accountId, created, updated, destroyed}`. `created`, `updated`, and `destroyed` are arrays of server email ids. Posted once when that account leaves `syncing`, if a page stored or destroyed rows. The arrays are the ids from those pages. A quiet poll does not emit it. A flag change made in the app still emits it at once. `destroyed` is empty on the initial sync.
 
 ### mail.new_mail
 
