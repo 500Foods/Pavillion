@@ -261,6 +261,8 @@ test("resize round: header handles by default, indicator divider, resize events,
     sorter.className = "tabulator-col-sorter";
     Object.defineProperty(sorter, "offsetWidth", { value: 10 });
     colEl.append(title, sorter);
+    /* jsdom 31 leaves getComputedStyle empty until the node is in the document. */
+    el.append(colEl);
     const col = { width, getField: () => field, getElement: () => colEl, getWidth: () => col.width, setWidth: (w) => { col.width = w; }, isVisible: () => visible };
     return col;
   };
@@ -278,6 +280,7 @@ test("resize round: header handles by default, indicator divider, resize events,
   expect(cols.b.width).toBe(90);
   expect(handle.widths()).toEqual({ a: 72, b: 90 });
   handle.destroy();
+  el.remove();
 });
 
 test("K-Q14: full-height dividers on the holder, onWidths after relayout, redraw, scrollbar width", async () => {
@@ -564,6 +567,8 @@ function headerCell(titleWidth) {
   sorter.className = "tabulator-col-sorter";
   Object.defineProperty(sorter, "offsetWidth", { value: 10 });
   colEl.append(title, sorter);
+  /* jsdom 31 leaves getComputedStyle empty until the node is in the document. */
+  document.body.append(colEl);
   return colEl;
 }
 
@@ -574,7 +579,8 @@ function textCell(px) {
   const child = document.createElement("span");
   Object.defineProperty(child, "scrollWidth", { value: px });
   el.append(child);
-  return { getElement: () => el };
+  document.body.append(el);
+  return { el, getElement: () => el };
 }
 
 function liveColumn(field, width, source, extra = {}) {
@@ -633,37 +639,47 @@ async function mountFilled(columns, specs, holderWidth) {
 
 test("fixed columns fit their contents once, then only widen, and the grow column takes the rest", async () => {
   const dateHeader = headerCell(50);
+  const sizeHeader = headerCell(20);
+  const wideDate = textCell(120);
+  const narrowDate = textCell(10);
   let dateCells = [];
-  const view = await mountFilled(
-    [
-      { field: "date", title: "Date", width: 100, minWidth: 40, headerSort: false },
-      { field: "size", title: "Size", width: 90, minWidth: 40, lockWidth: true, headerSort: false },
-      { field: "subject", title: "Subject", widthGrow: 1, minWidth: 40, headerSort: false },
-    ],
-    {
-      date: { width: 100, getElement: () => dateHeader, getCells: () => dateCells },
-      size: { width: 90, getElement: () => headerCell(20) },
-      subject: { width: 50 },
-    },
-    400,
-  );
+  let view;
   try {
+    view = await mountFilled(
+      [
+        { field: "date", title: "Date", width: 100, minWidth: 40, headerSort: false },
+        { field: "size", title: "Size", width: 90, minWidth: 40, lockWidth: true, headerSort: false },
+        { field: "subject", title: "Subject", widthGrow: 1, minWidth: 40, headerSort: false },
+      ],
+      {
+        date: { width: 100, getElement: () => dateHeader, getCells: () => dateCells },
+        size: { width: 90, getElement: () => sizeHeader },
+        subject: { width: 50 },
+      },
+      400,
+    );
     expect(view.cols.date.width).toBe(72);
     expect(view.cols.date.def.width).toBe(72);
     expect(view.cols.size.width).toBe(90);
     expect(view.cols.subject.width).toBe(238);
     expect(view.cols.subject.def.width).toBeUndefined();
-    dateCells = [textCell(120)];
+    dateCells = [wideDate];
     view.t.handlers.renderComplete();
     expect(view.cols.date.width).toBe(130);
     expect(view.cols.subject.width).toBe(180);
-    dateCells = [textCell(10)];
+    dateCells = [narrowDate];
     view.t.handlers.renderComplete();
     expect(view.cols.date.width).toBe(130);
     expect(view.cols.subject.width).toBe(180);
   } finally {
-    view.handle.destroy();
-    view.el.remove();
+    dateHeader.remove();
+    sizeHeader.remove();
+    wideDate.el.remove();
+    narrowDate.el.remove();
+    if (view) {
+      view.handle.destroy();
+      view.el.remove();
+    }
   }
 });
 
