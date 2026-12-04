@@ -4802,6 +4802,26 @@ static int wait_account_state(const char *path, const char *id, const char *stat
     return wait_count(path, sql, 1, id, why, why_n);
 }
 
+/* sync.now returns when the request is accepted. The attempt count moves
+   on the sync thread, so a queued call is not visible yet. */
+static int wait_attempts(const char *account_id, int expect, char *why, size_t why_n) {
+    int i;
+    int last = -1;
+
+    for (i = 0; i < SYNC_WAIT_STEPS; i++) {
+        last = pav_sync_attempt_count(account_id);
+        if (last == expect) {
+            return 0;
+        }
+        usleep(50000);
+    }
+    if (why != NULL && why_n > 0) {
+        snprintf(why, why_n, "attempts=%d expected=%d account=%s", last, expect,
+                 account_id != NULL ? account_id : "");
+    }
+    return -1;
+}
+
 static int wait_count_tries(const char *path, const char *sql, int expect, const char *id, char *why, size_t why_n,
                             int tries) {
     int i;
@@ -4942,7 +4962,7 @@ void test_sync_401_stops_account(void) {
     root = call_reply("sync.now", "{\"accountId\":\"e401\"}");
     assert_ok(root);
     json_decref(root);
-    TEST_ASSERT_EQUAL_INT(n + 1, pav_sync_attempt_count("e401"));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_attempts("e401", n + 1, got, sizeof(got)), got);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_account_state(path, "e401", "error:auth", got, sizeof(got)), got);
     usleep(400000);
     TEST_ASSERT_EQUAL_INT(n + 1, pav_sync_attempt_count("e401"));
@@ -4979,7 +4999,7 @@ void test_sync_locked_keyring_no_retry(void) {
     root = call_reply("sync.now", "{\"accountId\":\"lock\"}");
     assert_ok(root);
     json_decref(root);
-    TEST_ASSERT_EQUAL_INT(n + 1, pav_sync_attempt_count("lock"));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_attempts("lock", n + 1, got, sizeof(got)), got);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_account_state(path, "lock", "locked", got, sizeof(got)), got);
     usleep(400000);
     TEST_ASSERT_EQUAL_INT(n + 1, pav_sync_attempt_count("lock"));
@@ -4988,7 +5008,7 @@ void test_sync_locked_keyring_no_retry(void) {
     root = call_reply("sync.now", "{\"accountId\":\"lock\"}");
     assert_ok(root);
     json_decref(root);
-    TEST_ASSERT_EQUAL_INT(n + 2, pav_sync_attempt_count("lock"));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_attempts("lock", n + 2, got, sizeof(got)), got);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
         "SELECT count(*) FROM account_state WHERE account_id='lock' AND state='idle' "
         "AND session_state='state-1'",
@@ -8061,6 +8081,7 @@ void test_sync_boot_waits_for_page(void) {
     json_t *accounts;
     json_t *acct;
     json_t *root;
+    char got[96];
 
     TEST_ASSERT_NOT_NULL_MESSAGE(url, "PAV_FIXTURE_URL must be set by make test");
     snprintf(session_url, sizeof(session_url), "%s/jmap/session", url);
@@ -8095,7 +8116,7 @@ void test_sync_boot_waits_for_page(void) {
     root = call_reply("sync.now", "{}");
     assert_ok(root);
     json_decref(root);
-    TEST_ASSERT_EQUAL_INT(1, pav_sync_attempt_count("boot"));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_attempts("boot", 1, got, sizeof(got)), got);
 }
 
 void test_sync_mailboxes_initial(void) {
@@ -8250,7 +8271,7 @@ void test_sync_mailboxes_refill(void) {
     root = call_reply("sync.now", "{\"accountId\":\"refill\"}");
     assert_ok(root);
     json_decref(root);
-    TEST_ASSERT_EQUAL_INT(n + 1, pav_sync_attempt_count("refill"));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_attempts("refill", n + 1, got, sizeof(got)), got);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
         "SELECT count(*) FROM mailbox m JOIN account_state a ON a.account_id='refill' "
         "WHERE m.ra_id='refill/a1' AND m.id IN ('sent','drafts') AND a.state='idle'",
@@ -8288,7 +8309,7 @@ void test_sync_mailboxes_delta_rename(void) {
     root = call_reply("sync.now", "{\"accountId\":\"delta\"}");
     assert_ok(root);
     json_decref(root);
-    TEST_ASSERT_EQUAL_INT(n + 1, pav_sync_attempt_count("delta"));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_attempts("delta", n + 1, got, sizeof(got)), got);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
         "SELECT count(*) FROM mailbox m JOIN account_state a ON a.account_id='delta' "
         "WHERE m.ra_id='delta/a1' AND m.id='later' AND m.name='Soon' AND m.parent_id='in' AND m.unread=1 "
@@ -9576,7 +9597,7 @@ void test_sync_mailboxes_cannot_calculate(void) {
     root = call_reply("sync.now", "{\"accountId\":\"calc\"}");
     assert_ok(root);
     json_decref(root);
-    TEST_ASSERT_EQUAL_INT(n + 1, pav_sync_attempt_count("calc"));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_attempts("calc", n + 1, got, sizeof(got)), got);
     waited_rc = wait_count(path,
         "SELECT count(*) FROM sync_state s, account_state a "
         "WHERE s.ra_id='calc/a1' AND s.type='Mailbox' AND s.state='mbx-1' "
