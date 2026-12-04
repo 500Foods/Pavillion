@@ -2082,19 +2082,11 @@ static int sync_all_idle(void) {
     return all_idle;
 }
 
-static void finish_sync_ok(PavSup *s) {
-    if (s->email_delta && s->activity_id > 0) {
-        pav_activity_progress(s->activity_id, 0, -1, NULL, "Changes");
-    } else if (s->saw_email && s->activity_id > 0) {
-        pav_activity_progress(s->activity_id, s->email_done, s->email_total, "messages", "Messages");
-    } else if (s->saw_mailbox && s->activity_id > 0) {
-        pav_activity_progress(s->activity_id, 0, -1, NULL, "Mailboxes");
-    }
+static void finish_idle(PavSup *s) {
     publish_state(s, "idle", "", 0, PAV_ACT_DONE);
     if (pav_cache_evict() != 0) {
         pav_log("sync", PAV_WARN, 0, "cache eviction failed");
     }
-    pav_body_prefetch(s->account_id);
     if (sync_all_idle()) {
         PavMemoryInfo mem_info;
         if (pav_memory_info(&mem_info) == 0) {
@@ -2104,6 +2096,36 @@ static void finish_sync_ok(PavSup *s) {
             }
         }
     }
+}
+
+static void finish_sync_ok(PavSup *s) {
+    if (pav_body_begin_wave(s->account_id, s->api_url, s->activity_id) == 0) {
+        flush_ui(s);
+        return;
+    }
+    if (s->email_delta && s->activity_id > 0) {
+        pav_activity_progress(s->activity_id, 0, -1, NULL, "Changes");
+    } else if (s->saw_email && s->activity_id > 0) {
+        pav_activity_progress(s->activity_id, s->email_done, s->email_total, "messages", "Messages");
+    } else if (s->saw_mailbox && s->activity_id > 0) {
+        pav_activity_progress(s->activity_id, 0, -1, NULL, "Mailboxes");
+    }
+    finish_idle(s);
+}
+
+void pav_sync_bodies_finished(const char *account_id) {
+    PavSup *s;
+
+    if (account_id == NULL) {
+        return;
+    }
+    pthread_mutex_lock(&g_sync_mu);
+    s = find_sup(account_id);
+    pthread_mutex_unlock(&g_sync_mu);
+    if (s == NULL) {
+        return;
+    }
+    finish_idle(s);
 }
 
 static void emit_mailboxes(const char *id) {
@@ -3450,13 +3472,32 @@ int pav_sync_now(const char *account_id) {
     return 0;
 }
 
+static int flight_pref(json_t *sync, const char *key, int fallback) {
+    json_t *value = json_object_get(sync, key);
+    json_int_t v;
+
+    if (!json_is_integer(value)) {
+        return fallback;
+    }
+    v = json_integer_value(value);
+    if (v < PAV_NET_CAP_MIN || v > PAV_NET_CAP_MAX) {
+        return fallback;
+    }
+    return (int)v;
+}
+
 static void read_poll(json_t *doc) {
     json_t *prefs = json_object_get(doc, "preferences");
     json_t *sync = json_object_get(prefs, "sync");
     json_t *poll = json_object_get(sync, "pollSeconds");
     json_int_t v;
+    int server_cap = PAV_NET_PER_SERVER_CAP;
+    int account_cap = PAV_NET_PER_ACCOUNT_CAP;
 
     g_poll_ms = PAV_SYNC_POLL_MS;
+    server_cap = flight_pref(sync, "maxInFlightPerServer", server_cap);
+    account_cap = flight_pref(sync, "maxInFlightPerAccount", account_cap);
+    pav_net_set_flight_caps(server_cap, account_cap);
     if (!json_is_integer(poll)) {
         return;
     }

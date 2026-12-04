@@ -32,11 +32,20 @@ void pav_net_free(void *p);
    req->retry_count to PAV_NET_RETRY_MAX - 1. */
 #define PAV_NET_RETRY_MAX 8
 
-/* The per-server in-flight cap (Lock). */
+/* Default in-flight caps (M Lock). Settings → Limits stores the live values. */
 #define PAV_NET_PER_SERVER_CAP 6
-
-/* The per-account in-flight cap (Lock). */
 #define PAV_NET_PER_ACCOUNT_CAP 2
+#define PAV_NET_CAP_MIN 1
+#define PAV_NET_CAP_MAX 32
+
+/* per_server and per_account are clamped to 1..32, and the account cap is
+   never stored above the server cap. Safe from any thread. */
+void pav_net_set_flight_caps(int per_server, int per_account);
+void pav_net_flight_caps(int *per_server, int *per_account);
+
+/* The account cap, or the server cap when no other account has queued or
+   in-flight work on that endpoint. An unknown endpoint is the server cap. */
+int pav_net_effective_account_cap(const char *url, const char *account_id);
 
 /* Set the optional overall in-flight cap across all servers. 0 or negative
    means no limit (the default). Returns the previous value. */

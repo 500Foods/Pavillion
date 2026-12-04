@@ -4,10 +4,15 @@
 #include <sqlite3.h>
 #include <jansson.h>
 
+#include <stddef.h>
 #include <stdint.h>
 
-/* Body column cap. Plain text wins. HTML is the sanitizer tree walk. */
+/* Body column cap. The stored extract is the lexbor walk of the HTML, written
+   once. A later read uses that file. */
 #define PAV_FTS_BODY_CAP (256u * 1024u)
+
+/* Blob id of the extract written once for this row. Returns 0, or -1. */
+int pav_fts_index_id(int64_t rowid, char *out, size_t n);
 
 /* Header-only email_fts row. The body column stays empty. replace deletes an
    empty-body row whose header text is the text passed here, then inserts.
@@ -38,20 +43,21 @@ typedef struct PavFtsDoc {
 
 void pav_fts_doc_free(PavFtsDoc *doc);
 
-/* Headers from the email row, body from the plain-text file or the HTML
-   walk. Every string is malloc'd and may be empty. 0, or -1. */
+/* Headers from the email row, body from the saved extract. Every string is
+   malloc'd and may be empty. 0, or -1. */
 int pav_fts_capture(sqlite3 *db, int64_t rowid, PavFtsDoc *doc);
 
 /* Headers only. body is an empty string. Does not read body files. */
 int pav_fts_load_headers(sqlite3 *db, int64_t rowid, PavFtsDoc *doc);
 
-/* Read the indexed body for these paths. Plain text when the file has bytes,
-   otherwise the HTML text walk. *out is malloc'd. 0, or -1. */
+/* Text walk of an HTML file, used by the extractor test. The store writes
+   that walk once and does not call this again. *out is malloc'd. 0, or -1. */
 int pav_fts_body_text(const char *text_path, const char *html_path, char **out);
 
-/* Body text the index holds. Empty unless body_state is fetched, in which
-   case it is the plain text or the HTML walk of the files still on disk.
-   *out is malloc'd. 0, or -1 when the email row is missing. */
+/* Body text the index holds. Empty unless body_state is fetched. A fetched
+   row reads the saved extract, or the plain file when that extract was never
+   written. It does not open the HTML. *out is malloc'd. 0, or -1 when the
+   email row is missing. */
 int pav_fts_indexed_body(sqlite3 *db, int64_t rowid, char **out);
 
 /* pav_fts_indexed_body on a read-pool connection. */

@@ -16,8 +16,12 @@ function text(el, value) {
 }
 
 function paintIcon(slot, className) {
+  const nextClass = `icon ${className}`;
+  if (slot.className === nextClass) {
+    return slot;
+  }
   const next = document.createElement("i");
-  next.className = `icon ${className}`;
+  next.className = nextClass;
   next.setAttribute("aria-hidden", "true");
   slot.replaceWith(next);
   return next;

@@ -137,6 +137,49 @@ static int g_overall_cap;
 static int g_overall_in_flight;
 static pthread_mutex_t g_overall_mu = PTHREAD_MUTEX_INITIALIZER;
 
+static int g_flight_server = PAV_NET_PER_SERVER_CAP;
+static int g_flight_account = PAV_NET_PER_ACCOUNT_CAP;
+static pthread_mutex_t g_flight_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static void copy_flight_caps(int *per_server, int *per_account) {
+    pthread_mutex_lock(&g_flight_mu);
+    if (per_server != NULL) {
+        *per_server = g_flight_server;
+    }
+    if (per_account != NULL) {
+        *per_account = g_flight_account;
+    }
+    pthread_mutex_unlock(&g_flight_mu);
+}
+
+/* s->mu is held. Another account counts when it has a transfer in flight or
+   a request still queued. */
+static int account_limit_locked(PavNetServer *s, const char *account_id) {
+    int server_cap;
+    int account_cap;
+    int other = 0;
+    int i;
+    NetReqItem *it;
+
+    copy_flight_caps(&server_cap, &account_cap);
+    if (account_id == NULL || account_id[0] == '\0') {
+        return server_cap;
+    }
+    for (i = 0; i < s->account_count; i++) {
+        if (s->accounts[i].in_flight > 0 && strcmp(s->accounts[i].id, account_id) != 0) {
+            other = 1;
+        }
+    }
+    for (it = s->q_head; it != NULL; it = it->next) {
+        const char *id = it->req != NULL ? it->req->account_id : NULL;
+
+        if (id != NULL && id[0] != '\0' && strcmp(id, account_id) != 0) {
+            other = 1;
+        }
+    }
+    return other ? account_cap : server_cap;
+}
+
 static int endpoint_key(const char *url, char *out, size_t out_len) {
     const char *p = url;
     if (strncmp(p, "https://", 8) == 0) p += 8;
@@ -260,7 +303,10 @@ static int apply_auth_header(PavReq *req) {
 static size_t write_to_memory(void *ptr, size_t size, size_t nmemb, void *userp) {
     size_t total = size * nmemb;
     PavReq *req = userp;
-    if (req->body_out_len + total > PAV_NET_BODY_MAX) return 0;
+    if (req->body_out_len + total > PAV_NET_BODY_MAX) {
+        req->body_capped = 1;
+        return 0;
+    }
     char *nb = realloc(req->body_out, req->body_out_len + total + 1);
     if (!nb) return 0;
     memcpy(nb + req->body_out_len, ptr, total);
@@ -348,6 +394,7 @@ static int setup_request(PavNetServer *s, NetReqItem *item) {
 
     req->body_out = NULL;
     req->body_out_len = 0;
+    req->body_capped = 0;
     req->status_code = 0;
     req->auth_rc = 0;
 
@@ -538,7 +585,7 @@ static int complete_request(PavNetServer *s, NetReqItem *item, CURLcode res) {
                 retry_after_ms = backoff_ms(req->retry_count);
             }
             pav_log("http", PAV_DEBUG, 4, "retry %d to %s in %lld ms (%s)", req->retry_count, s->key, (long long)retry_after_ms, res != CURLE_OK ? curl_easy_strerror(res) : "server busy or error");
-        } else if (res != CURLE_OK) {
+        } else if (res != CURLE_OK && !req->body_capped) {
             pav_log("http", PAV_WARN, 2, "transfer to %s failed: %s", s->key, curl_easy_strerror(res));
         } else if (req->status_code >= 400) {
             pav_log("http", PAV_DEBUG, 2, "%s answered %d", s->key, req->status_code);
@@ -635,7 +682,12 @@ static void *server_thread_main(void *arg) {
             break;
         }
 
-        while (s->q_count > 0 && s->in_flight < PAV_NET_PER_SERVER_CAP) {
+        int server_cap = PAV_NET_PER_SERVER_CAP;
+
+        copy_flight_caps(&server_cap, NULL);
+        curl_multi_setopt(s->multi, CURLMOPT_MAX_CONCURRENT_STREAMS, (long)server_cap);
+
+        while (s->q_count > 0 && s->in_flight < server_cap) {
             int overall_ok = 1;
             pthread_mutex_lock(&g_overall_mu);
             if (g_overall_cap > 0 && g_overall_in_flight >= g_overall_cap) {
@@ -658,8 +710,8 @@ static void *server_thread_main(void *arg) {
                     int acc_ok = 1;
                     if (aid && aid[0] != '\0') {
                         int idx = account_index(s, aid);
-                        if (idx >= 0 &&
-                            s->accounts[idx].in_flight >= PAV_NET_PER_ACCOUNT_CAP) {
+                        int limit = account_limit_locked(s, aid);
+                        if (idx >= 0 && s->accounts[idx].in_flight >= limit) {
                             acc_ok = 0;
                         }
                     }
@@ -1041,6 +1093,64 @@ int pav_net_set_overall_cap(int cap) {
     g_overall_cap = cap;
     pthread_mutex_unlock(&g_overall_mu);
     return prev;
+}
+
+static int clamp_flight(int value) {
+    if (value < PAV_NET_CAP_MIN) {
+        return PAV_NET_CAP_MIN;
+    }
+    if (value > PAV_NET_CAP_MAX) {
+        return PAV_NET_CAP_MAX;
+    }
+    return value;
+}
+
+void pav_net_set_flight_caps(int per_server, int per_account) {
+    per_server = clamp_flight(per_server);
+    per_account = clamp_flight(per_account);
+    if (per_account > per_server) {
+        per_account = per_server;
+    }
+    pthread_mutex_lock(&g_flight_mu);
+    g_flight_server = per_server;
+    g_flight_account = per_account;
+    pthread_mutex_unlock(&g_flight_mu);
+}
+
+void pav_net_flight_caps(int *per_server, int *per_account) {
+    copy_flight_caps(per_server, per_account);
+}
+
+int pav_net_effective_account_cap(const char *url, const char *account_id) {
+    char key[512];
+    PavNetServer *found = NULL;
+    int limit;
+    int i;
+
+    if (url == NULL || endpoint_key(url, key, sizeof(key)) != 0) {
+        int server_cap = PAV_NET_PER_SERVER_CAP;
+
+        copy_flight_caps(&server_cap, NULL);
+        return server_cap;
+    }
+    pthread_mutex_lock(&g_reg_mu);
+    for (i = 0; i < g_server_count; i++) {
+        if (g_servers[i] != NULL && strcmp(g_servers[i]->key, key) == 0) {
+            found = g_servers[i];
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_reg_mu);
+    if (found == NULL) {
+        int server_cap = PAV_NET_PER_SERVER_CAP;
+
+        copy_flight_caps(&server_cap, NULL);
+        return server_cap;
+    }
+    pthread_mutex_lock(&found->mu);
+    limit = account_limit_locked(found, account_id);
+    pthread_mutex_unlock(&found->mu);
+    return limit;
 }
 
 int pav_net_release_account(PavNetServer *s, const char *account_id) {

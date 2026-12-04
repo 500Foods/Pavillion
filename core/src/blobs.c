@@ -205,7 +205,7 @@ typedef struct BodyCand {
     int64_t opened;
     int protect;
     int64_t bytes;
-    char *paths[3];
+    char *paths[4];
 } BodyCand;
 
 typedef struct BlobCand {
@@ -248,7 +248,7 @@ static int cmp_blob(const void *left, const void *right) {
 static void free_body_paths(BodyCand *row) {
     int p;
 
-    for (p = 0; p < 3; p++) {
+    for (p = 0; p < 4; p++) {
         free(row->paths[p]);
         row->paths[p] = NULL;
     }
@@ -305,7 +305,7 @@ static const char k_body_sql[] =
     "CASE WHEN COALESCE(e.draft, 0) != 0 OR COALESCE(e.flagged, 0) != 0 OR EXISTS ("
     "  SELECT 1 FROM outbox o WHERE o.ra_id = e.ra_id AND o.draft_email_id = e.id"
     ") THEN 1 ELSE 0 END, "
-    "b.text_plain_path, b.html_raw_path, b.html_sanitized_path "
+    "b.text_plain_path, b.html_raw_path, b.html_sanitized_path, e.ra_id "
     "FROM email e LEFT JOIN body_cache b ON b.email_rowid = e.rowid";
 
 static int load_bodies(BodyCand **out, size_t *out_n, int64_t *total) {
@@ -338,6 +338,17 @@ static int load_bodies(BodyCand **out, size_t *out_n, int64_t *total) {
         for (p = 0; p < 3; p++) {
             row.paths[p] = dup_text(sqlite3_column_text(stmt, 3 + p));
             row.bytes += file_bytes(row.paths[p]);
+        }
+        {
+            const char *ra = (const char *)sqlite3_column_text(stmt, 6);
+            char id[64];
+            char index_path[4096];
+
+            if (ra != NULL && ra[0] != '\0' && pav_fts_index_id(row.rowid, id, sizeof(id)) == 0 &&
+                pav_blob_path(ra, id, index_path, sizeof(index_path)) == 0) {
+                row.paths[3] = dup_text((const unsigned char *)index_path);
+                row.bytes += file_bytes(row.paths[3]);
+            }
         }
         if (grow_ptr((void **)&rows, &cap, n + 1, sizeof(*rows)) != 0) {
             free_body_paths(&row);
@@ -596,7 +607,7 @@ static int evict_bodies(int64_t limit, int *removed) {
         int p;
         int failed = 0;
 
-        for (p = 0; p < 3; p++) {
+        for (p = 0; p < 4; p++) {
             if (row->paths[p] != NULL && remove(row->paths[p]) != 0 && errno != ENOENT) {
                 failed = 1;
             }
@@ -834,7 +845,7 @@ static int use_add(PavCacheUse **rows, size_t *n, size_t *cap, const char *id, i
 }
 
 static const char k_usage_bodies[] =
-    "SELECT ra.account_id, b.text_plain_path, b.html_raw_path, b.html_sanitized_path "
+    "SELECT ra.account_id, b.text_plain_path, b.html_raw_path, b.html_sanitized_path, e.rowid, e.ra_id "
     "FROM body_cache b "
     "JOIN email e ON e.rowid = b.email_rowid "
     "JOIN remote_account ra ON ra.id = e.ra_id";
@@ -893,6 +904,16 @@ int pav_cache_local_usage(PavCacheUse **out, size_t *n) {
 
         for (p = 0; p < 3; p++) {
             bytes += file_bytes((const char *)sqlite3_column_text(stmt, 1 + p));
+        }
+        {
+            char blob_id[64];
+            char index_path[4096];
+            const char *ra = (const char *)sqlite3_column_text(stmt, 5);
+
+            if (ra != NULL && pav_fts_index_id(sqlite3_column_int64(stmt, 4), blob_id, sizeof(blob_id)) == 0 &&
+                pav_blob_path(ra, blob_id, index_path, sizeof(index_path)) == 0) {
+                bytes += file_bytes(index_path);
+            }
         }
         if (use_add(&rows, &count, &cap, id, bytes, 0) != 0) {
             pav_cache_local_usage_free(rows, count);

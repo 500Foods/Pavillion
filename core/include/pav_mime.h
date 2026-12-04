@@ -4,8 +4,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Render bodies stay under the N Lock cap. A larger text or HTML part is cut
-   on a UTF-8 boundary. Attachment bytes are not kept. */
+/* Email/get asks the server to keep a body value under this. A larger part is
+   downloaded as the raw message. The stored text and HTML files are the full
+   decoded parts. Attachment bytes are not kept. */
 #define PAV_MIME_BODY_MAX (2u * 1024u * 1024u)
 
 typedef struct PavMimePart {

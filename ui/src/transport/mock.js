@@ -25,6 +25,7 @@ const PREF_KEYS = [
   "logLevel",
   "cache",
   "mail",
+  "sync",
 ];
 
 function defaultPrefs() {
@@ -41,9 +42,38 @@ function defaultPrefs() {
     windowY: null,
     chrome: "system",
     logLevel: "info",
-    cache: { bodiesMb: 2048, blobsMb: 4096, listRows: 10000 },
+    cache: { bodiesMb: 2048, blobsMb: 4096, listRows: 10000, inlineMb: 2 },
     mail: { cssExtra: [] },
+    sync: { maxInFlightPerServer: 6, maxInFlightPerAccount: 2 },
   };
+}
+
+function takeSync(value, current) {
+  if (!isObject(value)) {
+    throw fail("bad_args", "sync must be an object");
+  }
+  const keys = Object.keys(value);
+  if (keys.length === 0) {
+    throw fail("bad_args", "sync is empty");
+  }
+  const base = {
+    maxInFlightPerServer: current && Number.isInteger(current.maxInFlightPerServer) ? current.maxInFlightPerServer : 6,
+    maxInFlightPerAccount: current && Number.isInteger(current.maxInFlightPerAccount) ? current.maxInFlightPerAccount : 2,
+  };
+  for (const key of keys) {
+    if (key !== "maxInFlightPerServer" && key !== "maxInFlightPerAccount") {
+      throw fail("bad_args", `unknown preference sync.${key}`);
+    }
+    const number = value[key];
+    if (!Number.isInteger(number) || number < 1 || number > 32) {
+      throw fail("bad_args", `${key} must be an integer from 1 to 32`);
+    }
+    base[key] = number;
+  }
+  if (base.maxInFlightPerAccount > base.maxInFlightPerServer) {
+    base.maxInFlightPerAccount = base.maxInFlightPerServer;
+  }
+  return base;
 }
 
 const CSS_EXTRA_MAX = 32;
@@ -166,6 +196,10 @@ export function mockTransport() {
       for (const key of keys) {
         if (key === "mail") {
           next.mail = takeMail(input.mail);
+          continue;
+        }
+        if (key === "sync") {
+          next.sync = takeSync(input.sync, prefs.sync);
           continue;
         }
         if (!PREF_KEYS.includes(key)) {

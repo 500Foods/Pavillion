@@ -59,4 +59,7 @@ void pav_sync_set_body_hold(const char *account_id, int hold);
    the walk. No supervisor is 0. */
 int pav_sync_is_idle(const char *account_id);
 
+/* Sync thread. The body wave finished. Publishes idle and ends the activity. */
+void pav_sync_bodies_finished(const char *account_id);
+
 #endif

@@ -345,6 +345,9 @@ test("Settings → Limits shows the defaults, saves them, and keeps the help jum
     "Database",
     "Document",
     "Message list",
+    "Inline text",
+    "Requests per server",
+    "Requests per account",
     "Recent icons",
   ]);
   expect(pane.querySelector("#limits-list-rows").value).toBe("10000");
@@ -364,9 +367,10 @@ test("Settings → Limits shows the defaults, saves them, and keeps the help jum
   pane.querySelector('[data-module-action="apply"]').click();
   await flush();
   expect(transport.seen.filter((item) => item.cmd === "prefs.set").pop().args).toEqual({
-    cache: { bodiesMb: 100, blobsMb: 50, listRows: 10000 },
+    cache: { bodiesMb: 100, blobsMb: 50, listRows: 10000, inlineMb: 2 },
+    sync: { maxInFlightPerServer: 6, maxInFlightPerAccount: 2 },
   });
-  expect((await api.prefs.get()).cache).toEqual({ bodiesMb: 100, blobsMb: 50, listRows: 10000 });
+  expect((await api.prefs.get()).cache).toEqual({ bodiesMb: 100, blobsMb: 50, listRows: 10000, inlineMb: 2 });
   bodies.value = "12";
   pane.querySelector("#limits-list-rows").value = "20";
   pane.querySelector('[data-module-action="refresh"]').click();
@@ -437,5 +441,35 @@ test("Apply writes the recent icon cap when the field is present", async () => {
   await settings.apply();
   expect(caps).toEqual([1, 48]);
   expect(transport.seen.filter((item) => item.cmd === "prefs.set").pop().args.cache.listRows).toBe(10000);
+  settings.destroy();
+});
+
+test("Apply clamps requests per account to the server number", async () => {
+  const transport = mockTransport();
+  const root = document.createElement("div");
+  // html-ok: static test fixture, not outside data.
+  root.innerHTML = `
+    <div id="limits-toolbar" class="button-bar"></div>
+    <input id="limits-bodies" type="number" value="2048" />
+    <input id="limits-blobs" type="number" value="4096" />
+    <input id="limits-server" type="number" min="1" max="32" value="6" />
+    <input id="limits-account" type="number" min="1" max="32" value="2" />
+    <div id="limits-footer" class="button-bar"></div>`;
+  document.body.append(root);
+  const settings = createLimitsSettings(createApi(transport), root);
+  await settings.refresh();
+  const server = root.querySelector("#limits-server");
+  const account = root.querySelector("#limits-account");
+  expect(server.value).toBe("6");
+  expect(account.value).toBe("2");
+  server.value = "4";
+  account.value = "9";
+  await settings.apply();
+  expect(server.value).toBe("4");
+  expect(account.value).toBe("4");
+  expect(transport.seen.filter((item) => item.cmd === "prefs.set").pop().args.sync).toEqual({
+    maxInFlightPerServer: 4,
+    maxInFlightPerAccount: 4,
+  });
   settings.destroy();
 });

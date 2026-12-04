@@ -13,6 +13,8 @@
 #include "pav_fts.h"
 #include "pav_jmap.h"
 #include "pav_mime.h"
+#include "pav_net.h"
+#include "pav_sanitize.h"
 #include "pav_platform.h"
 #include "pav_sync.h"
 #include "pavillion.h"
@@ -28,6 +30,8 @@
 
 #define BODY_CAP 1024
 #define SLOT_MAX 32
+#define BODY_PROGRESS_MS 5000
+#define BODY_WAVE_MAX 8
 #define FLIGHT_MAX 8
 #define RECENT_MS (30LL * 24LL * 3600LL * 1000LL)
 #define MAIL_URN "urn:ietf:params:jmap:mail"
@@ -43,6 +47,7 @@ struct BodyJob {
     int cancelled;
     int status;
     int auth_rc;
+    int body_capped;
     int stage;
     int64_t activity;
     int64_t rowid;
@@ -230,8 +235,11 @@ static int slot_index(const char *account_id, int create) {
     return free_i;
 }
 
+static void post_body_kick(const char *account_id, int settled);
+
 static void slot_user(const char *account_id, int delta) {
     int i;
+    int resume = 0;
 
     pthread_mutex_lock(&g_slot_mu);
     i = slot_index(account_id, delta > 0);
@@ -240,11 +248,17 @@ static void slot_user(const char *account_id, int delta) {
         if (g_slots[i].users < 0) {
             g_slots[i].users = 0;
         }
+        if (delta < 0 && g_slots[i].users == 0) {
+            resume = 1;
+        }
         if (g_slots[i].users == 0 && g_slots[i].inflight == 0) {
             g_slots[i].used = 0;
         }
     }
     pthread_mutex_unlock(&g_slot_mu);
+    if (resume && account_id != NULL) {
+        post_body_kick(account_id, 0);
+    }
 }
 
 static int slot_users(const char *account_id) {
@@ -260,13 +274,16 @@ static int slot_users(const char *account_id) {
     return n;
 }
 
-static int slot_begin_prefetch(const char *account_id) {
+static int slot_begin_prefetch(const char *account_id, int cap) {
     int i;
     int ok = 0;
 
+    if (cap < 1) {
+        cap = 1;
+    }
     pthread_mutex_lock(&g_slot_mu);
     i = slot_index(account_id, 1);
-    if (i >= 0 && g_slots[i].users == 0 && g_slots[i].inflight < PAV_NET_PER_ACCOUNT_CAP) {
+    if (i >= 0 && g_slots[i].users == 0 && g_slots[i].inflight < cap) {
         g_slots[i].inflight++;
         ok = 1;
     }
@@ -401,7 +418,7 @@ char *pav_body_email_get_request(const char *jmap_account, const char *email_id)
     props = NULL;
     if (json_object_set_new(args, "fetchTextBodyValues", json_true()) != 0 ||
         json_object_set_new(args, "fetchHTMLBodyValues", json_true()) != 0 ||
-        json_object_set_new(args, "maxBodyValueBytes", json_integer(2097152)) != 0 ||
+        json_object_set_new(args, "maxBodyValueBytes", json_integer(PAV_MIME_BODY_MAX)) != 0 ||
         json_array_append_new(call, json_string("Email/get")) != 0) {
         goto fail;
     }
@@ -551,6 +568,7 @@ typedef struct StoreCtx {
     int64_t now_ms;
     const char *state;
     const char *old_body;
+    const char *index_body;
 } StoreCtx;
 
 static int store_job(void *ctx, sqlite3 *db) {
@@ -588,17 +606,11 @@ static int store_job(void *ctx, sqlite3 *db) {
         return -1;
     }
     stmt = NULL;
-    {
-        char *body = NULL;
-
-        /* Files were written before this job. old_body is the text the index
-           held before that overwrite. */
-        if (pav_fts_body_text(s->text_path, s->html_path, &body) != 0 ||
-            pav_fts_set_body(db, s->rowid, s->old_body != NULL ? s->old_body : "", body != NULL ? body : "") != 0) {
-            free(body);
-            return -1;
-        }
-        free(body);
+    /* The extract was written before this job. old_body is the text the
+       index held before that overwrite. */
+    if (s->index_body == NULL ||
+        pav_fts_set_body(db, s->rowid, s->old_body != NULL ? s->old_body : "", s->index_body) != 0) {
+        return -1;
     }
     if (pav_db_prepare(db, "body.attach.clear", "DELETE FROM attachment WHERE email_rowid = ?", &stmt) != 0 ||
         pav_db_bind_int64(stmt, 1, s->rowid) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
@@ -651,6 +663,60 @@ static int write_body_file(const char *ra, int64_t rowid, const char *kind, cons
     return 0;
 }
 
+static int index_visible(const char *text) {
+    if (text == NULL) {
+        return 0;
+    }
+    while (*text != '\0') {
+        unsigned char c = (unsigned char)*text;
+
+        text++;
+        if (c != ' ' && c != '\t' && c != '\n' && c != '\r') {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static char *index_cap(const char *text) {
+    size_t n;
+    char *out;
+
+    if (text == NULL) {
+        text = "";
+    }
+    n = strlen(text);
+    if (n > PAV_FTS_BODY_CAP) {
+        n = PAV_FTS_BODY_CAP;
+        while (n > 0 && ((unsigned char)text[n] & 0xC0) == 0x80) {
+            n--;
+        }
+    }
+    out = malloc(n + 1);
+    if (out == NULL) {
+        return NULL;
+    }
+    memcpy(out, text, n);
+    out[n] = '\0';
+    return out;
+}
+
+/* One lexbor walk of the HTML. A blank extract falls back to the plain part.
+   The caller writes the result and the index reads that file afterwards. */
+static char *index_once(const PavMimeDoc *doc) {
+    char *extract = NULL;
+
+    if (doc->html != NULL && doc->html[0] != '\0' &&
+        pav_html_text(doc->html, strlen(doc->html), PAV_FTS_BODY_CAP, &extract) != 0) {
+        return NULL;
+    }
+    if (!index_visible(extract)) {
+        free(extract);
+        extract = index_cap(doc->text);
+    }
+    return extract;
+}
+
 static int store_doc(int64_t rowid, const char *ra, const PavMimeDoc *doc, int headers_only) {
     StoreCtx ctx;
     char text_path[4096];
@@ -658,6 +724,7 @@ static int store_doc(int64_t rowid, const char *ra, const PavMimeDoc *doc, int h
     char *list_id;
     char *auth;
     char *old_body = NULL;
+    char *index_body = NULL;
     int rc;
 
     if (doc == NULL || ra == NULL || ra[0] == '\0' || rowid <= 0) {
@@ -684,15 +751,19 @@ static int store_doc(int64_t rowid, const char *ra, const PavMimeDoc *doc, int h
     text_path[0] = '\0';
     html_path[0] = '\0';
     if (!headers_only) {
-        /* Capture the indexed body before the files change. A fetched row
-           reads those files, so a later read would see the new text. */
-        if (pav_fts_indexed_body_read(rowid, &old_body) != 0) {
+        index_body = index_once(doc);
+        if (index_body == NULL) {
             free(list_id);
             free(auth);
             return -1;
         }
-        if (write_body_file(ra, rowid, "text", doc->text, text_path, sizeof(text_path)) != 0 ||
-            write_body_file(ra, rowid, "html", doc->html, html_path, sizeof(html_path)) != 0) {
+        /* Capture the indexed body before the files change. A fetched row
+           reads the saved extract, so a later read would see the new text. */
+        if (pav_fts_indexed_body_read(rowid, &old_body) != 0 ||
+            write_body_file(ra, rowid, "text", doc->text, text_path, sizeof(text_path)) != 0 ||
+            write_body_file(ra, rowid, "html", doc->html, html_path, sizeof(html_path)) != 0 ||
+            write_body_file(ra, rowid, "index", index_body, NULL, 0) != 0) {
+            free(index_body);
             free(old_body);
             free(list_id);
             free(auth);
@@ -701,8 +772,10 @@ static int store_doc(int64_t rowid, const char *ra, const PavMimeDoc *doc, int h
         ctx.text_path = text_path[0] != '\0' ? text_path : NULL;
         ctx.html_path = html_path[0] != '\0' ? html_path : NULL;
         ctx.old_body = old_body;
+        ctx.index_body = index_body;
     }
     rc = pav_db_call(store_job, &ctx);
+    free(index_body);
     free(old_body);
     free(list_id);
     free(auth);
@@ -896,8 +969,8 @@ int pav_body_apply_jmap(int64_t email_rowid, const char *ra, const char *email_j
         json_decref(email);
         return rc == 0 ? 1 : -1;
     }
-    doc.text = dup_cap(first_value(values, text_parts), PAV_MIME_BODY_MAX);
-    doc.html = dup_cap(first_value(values, html_parts), PAV_MIME_BODY_MAX);
+    doc.text = dup_text(first_value(values, text_parts));
+    doc.html = dup_text(first_value(values, html_parts));
     if (doc.text == NULL) {
         doc.text = dup_text("");
     }
@@ -1138,50 +1211,59 @@ static int load_row(const char *wire_id, MailRow *row) {
     return 0;
 }
 
-static char *read_capped(const char *path) {
+static int64_t inline_limit_bytes(void) {
+    PavConfigLoad *load = pav_core_load();
+    int mb = PAV_INLINE_MB_DEFAULT;
+
+    if (load != NULL && load->profile != NULL && load->profile->inline_mb >= PAV_CACHE_MB_MIN &&
+        load->profile->inline_mb <= PAV_CACHE_MB_MAX) {
+        mb = load->profile->inline_mb;
+    }
+    return (int64_t)mb * 1024 * 1024;
+}
+
+/* The whole plain-text file, or an empty string with *omitted set when the
+   file is larger than the inline ceiling. A missing path is an empty body.
+   A read failure returns NULL. */
+static char *read_inline(const char *path, int *omitted) {
+    int64_t size;
     FILE *fp;
     char *buf;
     size_t n = 0;
-    size_t cap = 4096;
 
+    *omitted = 0;
     if (path == NULL || path[0] == '\0') {
+        return dup_text("");
+    }
+    size = pav_file_size(path);
+    if (size < 0) {
+        return NULL;
+    }
+    if (size > inline_limit_bytes()) {
+        *omitted = 1;
         return dup_text("");
     }
     fp = fopen(path, "rb");
     if (fp == NULL) {
         return NULL;
     }
-    buf = malloc(cap);
+    buf = malloc((size_t)size + 1);
     if (buf == NULL) {
         fclose(fp);
         return NULL;
     }
-    while (n < PAV_MIME_BODY_MAX) {
-        size_t got;
+    while (n < (size_t)size) {
+        size_t got = fread(buf + n, 1, (size_t)size - n, fp);
 
-        if (n + 2048 >= cap) {
-            char *grown = realloc(buf, cap * 2);
-
-            if (grown == NULL) {
-                free(buf);
-                fclose(fp);
-                return NULL;
-            }
-            buf = grown;
-            cap *= 2;
-        }
-        got = fread(buf + n, 1, 2048, fp);
-        n += got;
         if (got == 0) {
             break;
         }
+        n += got;
     }
     fclose(fp);
-    if (n > PAV_MIME_BODY_MAX) {
-        n = PAV_MIME_BODY_MAX;
-        while (n > 0 && ((unsigned char)buf[n] & 0xC0) == 0x80) {
-            n--;
-        }
+    if (n != (size_t)size) {
+        free(buf);
+        return NULL;
     }
     buf[n] = '\0';
     return buf;
@@ -1303,8 +1385,9 @@ static int build_reply(const char *wire_id, MailRow *row, json_t **data, PavErro
     char *hint;
     int64_t when = 0;
     int when_null = 1;
+    int omitted = 0;
 
-    text = read_capped(row->text_path);
+    text = read_inline(row->text_path, &omitted);
     if (text == NULL) {
         pav_error_set(err, "internal", "cannot read cached body", 0);
         return -1;
@@ -1342,7 +1425,8 @@ static int build_reply(const char *wire_id, MailRow *row, json_t **data, PavErro
         json_object_set_new(obj, "messageId", msgid) != 0 ||
         json_object_set_new(obj, "listId", json_string(row->list_id != NULL ? row->list_id : "")) != 0 ||
         json_object_set_new(obj, "authenticationResults", json_string(row->auth != NULL ? row->auth : "")) != 0 ||
-        json_object_set_new(obj, "text", json_string(text)) != 0 ||
+        json_object_set_new(obj, "text", omitted ? json_null() : json_string(text)) != 0 ||
+        json_object_set_new(obj, "textOmitted", omitted ? json_true() : json_false()) != 0 ||
         json_object_set_new(obj, "htmlSanitized", json_null()) != 0 ||
         json_object_set_new(obj, "hasRemote", json_false()) != 0 ||
         json_object_set_new(obj, "attachments", attachments) != 0 ||
@@ -1370,6 +1454,7 @@ static void job_clear_net(BodyJob *job) {
     job->done = 0;
     job->status = 0;
     job->auth_rc = 0;
+    job->body_capped = 0;
     job->cancelled = 0;
 }
 
@@ -1379,6 +1464,7 @@ static void on_net(PavReq *req, void *user) {
     pthread_mutex_lock(&job->mu);
     job->status = req->status_code;
     job->auth_rc = req->auth_rc;
+    job->body_capped = req->body_capped;
     job->cancelled = req->cancelled;
     if (req->body_out != NULL && req->body_out_len > 0) {
         job->copied = malloc(req->body_out_len + 1);
@@ -1489,6 +1575,7 @@ static int submit_json(BodyJob *job) {
     job->req.body = job->request;
     job->req.body_len = strlen(job->request);
     job->req.download_path = NULL;
+    job->req.body_capped = 0;
     job->req.headers = json_pack("{s:s}", "Content-Type", "application/json");
     /* Prefetch sets prefetch_on_net before this. message.get leaves it empty. */
     if (job->req.on_done == NULL) {
@@ -1762,35 +1849,232 @@ typedef struct BodyCore {
 
 typedef struct BodyKick {
     int kind;
+    int settled;
     char account_id[64];
 } BodyKick;
 
-static void prefetch_one(const char *account_id, int64_t rowid);
+typedef struct BodyWave {
+    int used;
+    char account_id[64];
+    char api_url[2048];
+    int64_t activity;
+    int64_t total;
+    int64_t done;
+    int64_t last_ui;
+    int active;
+} BodyWave;
 
-static void prefetch_kick(const char *account_id) {
-    const char *mode;
-    int64_t ids[2];
-    int n = 0;
+static BodyWave g_waves[BODY_WAVE_MAX];
+
+static int prefetch_one(const char *account_id, int64_t rowid);
+
+static BodyWave *wave_find(const char *account_id, int create) {
     int i;
+    int free_i = -1;
+
+    if (account_id == NULL || account_id[0] == '\0') {
+        return NULL;
+    }
+    for (i = 0; i < BODY_WAVE_MAX; i++) {
+        if (g_waves[i].used && strcmp(g_waves[i].account_id, account_id) == 0) {
+            return &g_waves[i];
+        }
+        if (!g_waves[i].used && free_i < 0) {
+            free_i = i;
+        }
+    }
+    if (!create || free_i < 0) {
+        return NULL;
+    }
+    memset(&g_waves[free_i], 0, sizeof(g_waves[free_i]));
+    if (copy_fit(g_waves[free_i].account_id, sizeof(g_waves[free_i].account_id), account_id) != 0) {
+        return NULL;
+    }
+    g_waves[free_i].used = 1;
+    return &g_waves[free_i];
+}
+
+static void wave_clear(BodyWave *wave) {
+    if (wave != NULL) {
+        memset(wave, 0, sizeof(*wave));
+    }
+}
+
+static void wave_progress(BodyWave *wave, int force) {
     int64_t now;
 
-    if (account_id == NULL || slot_users(account_id) > 0 || !pav_sync_is_idle(account_id)) {
-        return;
-    }
-    mode = profile_account_mode(account_id);
-    if (strcmp(mode, "none") == 0) {
+    if (wave == NULL || wave->activity <= 0) {
         return;
     }
     now = pav_now_ms();
-    if (pav_body_select(account_id, mode, now > 0 ? now : 0, 2, ids, &n) != 0) {
+    if (now < 0) {
+        now = 0;
+    }
+    if (!force && wave->last_ui != 0 && now - wave->last_ui < BODY_PROGRESS_MS) {
         return;
     }
+    pav_activity_progress(wave->activity, wave->done, wave->total, "bodies", "Bodies");
+    wave->last_ui = now;
+}
+
+static void wave_finish(BodyWave *wave) {
+    char account_id[64];
+
+    if (wave == NULL || !wave->used) {
+        return;
+    }
+    wave->done = wave->total;
+    wave_progress(wave, 1);
+    copy_fit(account_id, sizeof(account_id), wave->account_id);
+    wave_clear(wave);
+    pav_sync_bodies_finished(account_id);
+}
+
+static int reset_fetching_job(void *ctx, sqlite3 *db) {
+    const char *account_id = ctx;
+    sqlite3_stmt *stmt = NULL;
+
+    if (pav_db_prepare(db, "body.reset",
+                       "UPDATE email SET body_state = 'none' WHERE body_state = 'fetching' AND ra_id IN "
+                       "(SELECT id FROM remote_account WHERE account_id = ?)",
+                       &stmt) != 0 ||
+        pav_db_bind_text(stmt, 1, account_id) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+        return -1;
+    }
+    return 0;
+}
+
+static int claim_job(void *ctx, sqlite3 *db) {
+    int64_t *rowid = ctx;
+    sqlite3_stmt *stmt = NULL;
+
+    if (pav_db_prepare(db, "body.claim",
+                       "UPDATE email SET body_state = 'fetching' WHERE rowid = ? AND body_state IN ('none', 'evicted')",
+                       &stmt) != 0 ||
+        pav_db_bind_int64(stmt, 1, *rowid) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+        return -1;
+    }
+    return sqlite3_changes(db) == 1 ? 0 : 1;
+}
+
+static int count_bodies(const char *account_id, const char *mode, int64_t now_ms, int *out) {
+    PavDbRead *read = NULL;
+    sqlite3_stmt *stmt = NULL;
+    int64_t cutoff;
+    static const char k_sql[] =
+        "SELECT count(*) FROM email e JOIN remote_account r ON r.id = e.ra_id "
+        "WHERE r.account_id = ? AND e.body_state IN ('none', 'evicted') "
+        "AND (? = 'all' OR (? = 'recent' AND IFNULL(e.received_at, 0) >= ?))";
+
+    *out = 0;
+    if (strcmp(mode, "none") == 0) {
+        return 0;
+    }
+    cutoff = now_ms - RECENT_MS;
+    if (pav_db_read_begin(&read) != 0) {
+        return -1;
+    }
+    if (pav_db_prepare(pav_db_read_handle(read), "body.count", k_sql, &stmt) != 0 ||
+        pav_db_bind_text(stmt, 1, account_id) != 0 || pav_db_bind_text(stmt, 2, mode) != 0 ||
+        pav_db_bind_text(stmt, 3, mode) != 0 || pav_db_bind_int64(stmt, 4, cutoff) != 0 ||
+        pav_db_step(stmt) != SQLITE_ROW) {
+        pav_db_read_end(read);
+        return -1;
+    }
+    *out = sqlite3_column_int(stmt, 0);
+    pav_db_read_end(read);
+    return 0;
+}
+
+static void post_body_kick(const char *account_id, int settled) {
+    BodyKick *kick;
+
+    if (account_id == NULL || account_id[0] == '\0') {
+        return;
+    }
+    kick = calloc(1, sizeof(*kick));
+    if (kick == NULL) {
+        return;
+    }
+    kick->kind = PAV_BODY_KICK_KIND;
+    kick->settled = settled;
+    if (copy_fit(kick->account_id, sizeof(kick->account_id), account_id) != 0 || pav_core_post_sync(kick) != 0) {
+        free(kick);
+    }
+}
+
+/* 1 when nothing is left in flight and the caller should end the wave.
+   A message.get in progress keeps the wave. */
+static int prefetch_kick(const char *account_id, int settled) {
+    BodyWave *wave;
+    const char *mode;
+    int64_t ids[PAV_NET_CAP_MAX];
+    int n = 0;
+    int i;
+    int cap;
+    int room;
+    int64_t now;
+    int64_t left;
+
+    wave = wave_find(account_id, 0);
+    if (wave == NULL) {
+        return 0;
+    }
+    if (wave->activity > 0 && pav_activity_cancelled(wave->activity)) {
+        return 1;
+    }
+    if (settled) {
+        if (wave->active > 0) {
+            wave->active--;
+        }
+        if (wave->done < wave->total) {
+            wave->done++;
+        }
+        wave_progress(wave, wave->done >= wave->total);
+    }
+    if (wave->done >= wave->total && wave->active <= 0) {
+        return 1;
+    }
+    if (slot_users(account_id) > 0) {
+        return 0;
+    }
+    cap = pav_net_effective_account_cap(wave->api_url, account_id);
+    if (cap > PAV_NET_CAP_MAX) {
+        cap = PAV_NET_CAP_MAX;
+    }
+    room = cap - wave->active;
+    left = wave->total - wave->done - wave->active;
+    if (left < room) {
+        room = (int)left;
+    }
+    if (room <= 0) {
+        return 0;
+    }
+    mode = profile_account_mode(account_id);
+    now = pav_now_ms();
+    if (pav_body_select(account_id, mode, now > 0 ? now : 0, room, ids, &n) != 0) {
+        return wave->active <= 0;
+    }
+    if (n == 0 && wave->active <= 0) {
+        return 1;
+    }
     for (i = 0; i < n; i++) {
-        if (!slot_begin_prefetch(account_id)) {
+        int64_t rowid = ids[i];
+
+        if (!slot_begin_prefetch(account_id, cap)) {
             break;
         }
-        prefetch_one(account_id, ids[i]);
+        if (pav_db_call(claim_job, &rowid) != 0) {
+            slot_end_prefetch(account_id);
+            continue;
+        }
+        if (prefetch_one(account_id, rowid) != 0) {
+            mark_state(rowid, "none");
+            continue;
+        }
+        wave->active++;
     }
+    return wave->active <= 0;
 }
 
 static int load_rowid(int64_t rowid, MailRow *row) {
@@ -1828,7 +2112,7 @@ static void prefetch_done(BodyJob *job, int ok, int cancelled) {
             pav_activity_end(job->activity, PAV_ACT_CANCELLED, NULL);
         }
     } else if (ok) {
-        pav_log("mail", PAV_INFO, 1, "body fetched %s", job->email_id);
+        pav_log("mail", PAV_DEBUG, 1, "body fetched %s", job->email_id);
         if (job->activity > 0) {
             pav_activity_end(job->activity, PAV_ACT_DONE, NULL);
         }
@@ -1844,6 +2128,7 @@ static void prefetch_done(BodyJob *job, int ok, int cancelled) {
 
         if (kick != NULL) {
             kick->kind = PAV_BODY_KICK_KIND;
+            kick->settled = 1;
             if (copy_fit(kick->account_id, sizeof(kick->account_id), job->account_id) != 0 ||
                 pav_core_post_sync(kick) != 0) {
                 free(kick);
@@ -1876,6 +2161,10 @@ static void prefetch_after_json(BodyJob *job) {
     if (applied == 0) {
         prefetch_done(job, 1, 0);
         return;
+    }
+    if (job->body_capped) {
+        missing = 0;
+        applied = 1;
     }
     if (missing || applied < 0) {
         prefetch_done(job, 0, 0);
@@ -1934,7 +2223,13 @@ int pav_body_take_core(void *result) {
     if (kind == PAV_BODY_KICK_KIND) {
         BodyKick *kick = result;
 
-        prefetch_kick(kick->account_id);
+        if (prefetch_kick(kick->account_id, kick->settled)) {
+            BodyWave *wave = wave_find(kick->account_id, 0);
+
+            if (wave != NULL) {
+                wave_finish(wave);
+            }
+        }
         free(kick);
         return 1;
     }
@@ -1946,7 +2241,7 @@ int pav_body_take_core(void *result) {
     return 1;
 }
 
-static void prefetch_one(const char *account_id, int64_t rowid) {
+static int prefetch_one(const char *account_id, int64_t rowid) {
     MailRow row;
     BodyJob *job;
     PavError err;
@@ -1955,7 +2250,7 @@ static void prefetch_one(const char *account_id, int64_t rowid) {
     memset(&err, 0, sizeof(err));
     if (load_rowid(rowid, &row) != 0) {
         slot_end_prefetch(account_id);
-        return;
+        return -1;
     }
     job = job_new(&row);
     if (job == NULL || fill_session(job, row.session_json, &err) != 0) {
@@ -1963,23 +2258,62 @@ static void prefetch_one(const char *account_id, int64_t rowid) {
         mail_row_free(&row);
         job_free(job);
         slot_end_prefetch(account_id);
-        return;
+        return -1;
     }
     mail_row_free(&row);
     job->wait = 0;
+    job->activity = 0;
     job->req.on_done = prefetch_on_net;
-    job->activity = pav_activity_begin("body.fetch", job->account_id, job->email_id, 1, 0);
     if (submit_json(job) != 0) {
-        if (job->activity > 0) {
-            pav_activity_end(job->activity, PAV_ACT_FAILED, NULL);
-        }
         job_free(job);
         slot_end_prefetch(account_id);
+        return -1;
     }
+    return 0;
 }
 
-void pav_body_prefetch(const char *account_id) {
-    prefetch_kick(account_id);
+int pav_body_begin_wave(const char *account_id, const char *api_url, int64_t activity_id) {
+    BodyWave *wave;
+    const char *mode;
+    int count = 0;
+    int64_t now;
+
+    if (account_id == NULL || account_id[0] == '\0') {
+        return 1;
+    }
+    mode = profile_account_mode(account_id);
+    if (strcmp(mode, "none") == 0) {
+        return 1;
+    }
+    if (pav_db_call(reset_fetching_job, (void *)account_id) != 0) {
+        return -1;
+    }
+    now = pav_now_ms();
+    if (count_bodies(account_id, mode, now > 0 ? now : 0, &count) != 0) {
+        return -1;
+    }
+    if (count <= 0) {
+        return 1;
+    }
+    wave = wave_find(account_id, 1);
+    if (wave == NULL) {
+        return -1;
+    }
+    wave->activity = activity_id;
+    wave->total = count;
+    wave->done = 0;
+    wave->active = 0;
+    wave->last_ui = 0;
+    if (api_url != NULL) {
+        copy_fit(wave->api_url, sizeof(wave->api_url), api_url);
+    }
+    pav_log("mail", PAV_INFO, 2, "bodies %s %d", account_id, count);
+    wave_progress(wave, 1);
+    if (prefetch_kick(account_id, 0)) {
+        wave_clear(wave);
+        return 1;
+    }
+    return 0;
 }
 
 int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {

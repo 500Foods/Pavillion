@@ -756,7 +756,8 @@ static const char k_default_profile[] =
     "    \"cache\": {\n"
     "      \"bodiesMb\": 2048,\n"
     "      \"blobsMb\": 4096,\n"
-    "      \"listRows\": 10000\n"
+    "      \"listRows\": 10000,\n"
+    "      \"inlineMb\": 2\n"
     "    },\n"
     "    \"mail\": {\n"
     "      \"cssExtra\": []\n"
@@ -6232,6 +6233,7 @@ void test_prefs_cache_round_trip(void) {
     TEST_ASSERT_EQUAL_INT(2048, (int)json_integer_value(json_object_get(cache, "bodiesMb")));
     TEST_ASSERT_EQUAL_INT(4096, (int)json_integer_value(json_object_get(cache, "blobsMb")));
     TEST_ASSERT_EQUAL_INT(10000, (int)json_integer_value(json_object_get(cache, "listRows")));
+    TEST_ASSERT_EQUAL_INT(2, (int)json_integer_value(json_object_get(cache, "inlineMb")));
     json_decref(root);
 
     root = call_reply("prefs.set", "{\"cache\":{\"bodiesMb\":100}}");
@@ -6279,7 +6281,18 @@ void test_prefs_cache_round_trip(void) {
     TEST_ASSERT_NOT_NULL(strstr(text, "\"bodiesMb\": 100"));
     TEST_ASSERT_NOT_NULL(strstr(text, "\"blobsMb\": 50"));
     TEST_ASSERT_NOT_NULL(strstr(text, "\"listRows\": 10000"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "\"inlineMb\": 2"));
     free(text);
+
+    root = call_reply("prefs.set", "{\"cache\":{\"inlineMb\":3}}");
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(root, "ok")));
+    cache = json_object_get(json_object_get(root, "data"), "cache");
+    TEST_ASSERT_EQUAL_INT(3, (int)json_integer_value(json_object_get(cache, "inlineMb")));
+    TEST_ASSERT_EQUAL_INT(100, (int)json_integer_value(json_object_get(cache, "bodiesMb")));
+    json_decref(root);
+    root = call_reply("prefs.set", "{\"cache\":{\"inlineMb\":0}}");
+    assert_call_error(root, "bad_args", "out of range");
+    json_decref(root);
 }
 
 static char *replace_once(const char *src, const char *from, const char *to) {
@@ -7712,6 +7725,87 @@ void test_net_overall_cap(void) {
     }
     pav_net_set_overall_cap(0);
     pav_net_stop();
+}
+
+/* One account may use the server cap. A second account on that server
+   brings each of them back to the account cap. */
+void test_net_lone_account_uses_server_cap(void) {
+    const char *url = getenv("PAV_FIXTURE_URL");
+    const char *ca = getenv("PAV_FIXTURE_CA");
+    PavReq reqs[5];
+    NetDone dones[5];
+    char full[512];
+    int i;
+
+    TEST_ASSERT_NOT_NULL_MESSAGE(url, "PAV_FIXTURE_URL must be set by make test");
+    TEST_ASSERT_NOT_NULL_MESSAGE(ca, "PAV_FIXTURE_CA must be set by make test");
+    TEST_ASSERT_EQUAL_INT(0, pav_net_start());
+    pav_net_set_flight_caps(4, 1);
+    snprintf(full, sizeof(full), "%s/jmap/session?slow=1", url);
+
+    for (i = 0; i < 4; i++) {
+        net_done_init(&dones[i]);
+        memset(&reqs[i], 0, sizeof(reqs[i]));
+        reqs[i].method = "GET";
+        reqs[i].url = full;
+        reqs[i].ca_file = ca;
+        reqs[i].account_id = "lone";
+        reqs[i].on_done = net_done_cb;
+        reqs[i].user = &dones[i];
+        TEST_ASSERT_EQUAL_INT(0, pav_net_request(&reqs[i]));
+    }
+    TEST_ASSERT_EQUAL_INT(4, pav_net_effective_account_cap(full, "lone"));
+
+    net_done_init(&dones[4]);
+    memset(&reqs[4], 0, sizeof(reqs[4]));
+    reqs[4].method = "GET";
+    reqs[4].url = full;
+    reqs[4].ca_file = ca;
+    reqs[4].account_id = "two";
+    reqs[4].on_done = net_done_cb;
+    reqs[4].user = &dones[4];
+    TEST_ASSERT_EQUAL_INT(0, pav_net_request(&reqs[4]));
+    TEST_ASSERT_EQUAL_INT(1, pav_net_effective_account_cap(full, "lone"));
+    TEST_ASSERT_EQUAL_INT(1, pav_net_effective_account_cap(full, "two"));
+
+    for (i = 0; i < 5; i++) {
+        NET_CHECK(net_wait_done(&dones[i], 20));
+        pav_net_free(reqs[i].body_out);
+    }
+    pav_net_set_flight_caps(PAV_NET_PER_SERVER_CAP, PAV_NET_PER_ACCOUNT_CAP);
+    pav_net_stop();
+}
+
+void test_prefs_sync_caps(void) {
+    json_t *root;
+    json_t *sync;
+    int server = 0;
+    int account = 0;
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    root = call_reply("prefs.get", "{}");
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(root, "ok")));
+    sync = json_object_get(json_object_get(root, "data"), "sync");
+    TEST_ASSERT_EQUAL_INT(6, (int)json_integer_value(json_object_get(sync, "maxInFlightPerServer")));
+    TEST_ASSERT_EQUAL_INT(2, (int)json_integer_value(json_object_get(sync, "maxInFlightPerAccount")));
+    json_decref(root);
+
+    root = call_reply("prefs.set", "{\"sync\":{\"maxInFlightPerServer\":8,\"maxInFlightPerAccount\":9}}");
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(root, "ok")));
+    sync = json_object_get(json_object_get(root, "data"), "sync");
+    TEST_ASSERT_EQUAL_INT(8, (int)json_integer_value(json_object_get(sync, "maxInFlightPerServer")));
+    TEST_ASSERT_EQUAL_INT(8, (int)json_integer_value(json_object_get(sync, "maxInFlightPerAccount")));
+    json_decref(root);
+    pav_net_flight_caps(&server, &account);
+    TEST_ASSERT_EQUAL_INT(8, server);
+    TEST_ASSERT_EQUAL_INT(8, account);
+
+    root = call_reply("prefs.set", "{\"sync\":{\"maxInFlightPerAccount\":40}}");
+    TEST_ASSERT_TRUE(json_is_false(json_object_get(root, "ok")));
+    json_decref(root);
+    pavillion_stop();
+    pav_net_set_flight_caps(PAV_NET_PER_SERVER_CAP, PAV_NET_PER_ACCOUNT_CAP);
 }
 
 void test_fixture_server_session(void) {
@@ -11301,8 +11395,7 @@ void test_body_select_prefetch_window(void) {
 }
 
 /* fetchBodies all, because the fixture dates are outside the 30-day window.
-   The activity must leave the running list. A clobbered completion callback
-   leaves body.fetch open and the prefetch slot taken. */
+   The body is part of sync.mail. A per-message body.fetch is not started. */
 void test_prefetch_ends_body_fetch(void) {
     const char *url = getenv("PAV_FIXTURE_URL");
     const char *ca = getenv("PAV_FIXTURE_CA");
@@ -11340,22 +11433,22 @@ void test_prefetch_ends_body_fetch(void) {
     TEST_ASSERT_EQUAL_INT_MESSAGE(
         0, wait_count(path, "SELECT count(*) FROM email WHERE body_state='fetched'", 1, "bpre", got, sizeof(got)),
         got);
-    for (i = 0; i < 40; i++) {
-        json_decref(rows);
-        rows = activity_rows(0);
-        item = find_kind(rows, "body.fetch");
-        if (item == NULL) {
-            break;
-        }
-        usleep(50000);
-    }
-    TEST_ASSERT_NULL(item);
     json_decref(rows);
     rows = activity_rows(1);
     item = find_kind(rows, "body.fetch");
+    TEST_ASSERT_NULL(item);
+    item = find_kind(rows, "sync.mail");
     TEST_ASSERT_NOT_NULL(item);
     TEST_ASSERT_EQUAL_STRING("done", json_string_value(json_object_get(item, "state")));
+    {
+        json_t *prog = json_object_get(item, "progress");
+
+        TEST_ASSERT_NOT_NULL(prog);
+        TEST_ASSERT_TRUE(json_integer_value(json_object_get(prog, "total")) >= 1);
+        TEST_ASSERT_EQUAL_STRING("bodies", json_string_value(json_object_get(prog, "unit")));
+    }
     json_decref(rows);
+    (void)i;
 }
 
 void test_message_get_from_fixture(void) {
@@ -11602,6 +11695,139 @@ static int fts_count(const char *match) {
     return n;
 }
 
+void test_body_index_once(void) {
+    const size_t html_pad = (2u * 1024u * 1024u) + 64u;
+    const size_t plain_pad = (1u * 1024u * 1024u) + 64u;
+    const char *html_head = "From: Ann <a@b>\r\n"
+                            "Subject: Big\r\n"
+                            "MIME-Version: 1.0\r\n"
+                            "Content-Type: multipart/alternative; boundary=\"b\"\r\n"
+                            "\r\n"
+                            "--b\r\n"
+                            "Content-Type: text/plain; charset=utf-8\r\n"
+                            "\r\n"
+                            "Open this in a browser\r\n"
+                            "--b\r\n"
+                            "Content-Type: text/html; charset=utf-8\r\n"
+                            "\r\n"
+                            "<html><body><p>TAILWORD</p><svg>SVGSECRET</svg> ";
+    const char *html_tail = " ENDWORD</body></html>\r\n--b--\r\n";
+    const char *plain_head = "From: Ann <a@b>\r\n"
+                             "Subject: Plain\r\n"
+                             "MIME-Version: 1.0\r\n"
+                             "Content-Type: text/plain; charset=utf-8\r\n"
+                             "\r\n"
+                             "HEADWORD\n";
+    const char *plain_tail = "ENDPLAIN\n";
+    char *raw;
+    size_t head_n;
+    size_t tail_n;
+    char html_path[4096];
+    char text_path[4096];
+    char *indexed = NULL;
+    char *file = NULL;
+    char *reply = NULL;
+    json_t *root;
+    json_t *data;
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    seed_body_account();
+    head_n = strlen(html_head);
+    tail_n = strlen(html_tail);
+    raw = malloc(head_n + html_pad + tail_n + 1);
+    TEST_ASSERT_NOT_NULL(raw);
+    memcpy(raw, html_head, head_n);
+    memset(raw + head_n, 'B', html_pad);
+    memcpy(raw + head_n + html_pad, html_tail, tail_n + 1);
+    TEST_ASSERT_EQUAL_INT(0, pav_body_store_bytes(1, "foods/a1", raw, head_n + html_pad + tail_n));
+    free(raw);
+
+    TEST_ASSERT_EQUAL_INT(0, pav_blob_path("foods/a1", "body-html:1", html_path, sizeof(html_path)));
+    TEST_ASSERT_TRUE(pav_file_size(html_path) > (int64_t)(2u * 1024u * 1024u));
+    file = slurp(html_path);
+    TEST_ASSERT_NOT_NULL(file);
+    TEST_ASSERT_NOT_NULL(strstr(file, "ENDWORD"));
+    TEST_ASSERT_NOT_NULL(strstr(file, "SVGSECRET"));
+    free(file);
+    TEST_ASSERT_EQUAL_INT(0, pav_fts_indexed_body_read(1, &indexed));
+    TEST_ASSERT_NOT_NULL(indexed);
+    TEST_ASSERT_NOT_NULL(strstr(indexed, "TAILWORD"));
+    TEST_ASSERT_NULL(strstr(indexed, "SVGSECRET"));
+    TEST_ASSERT_NULL(strstr(indexed, "ENDWORD"));
+    TEST_ASSERT_NULL(strstr(indexed, "browser"));
+    free(indexed);
+    indexed = NULL;
+
+    root = call_reply("search.run", "{\"query\":\"TAILWORD\",\"server\":false}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_INT(1, (int)json_integer_value(json_object_get(json_object_get(root, "data"), "total")));
+    json_decref(root);
+    root = call_reply("search.run", "{\"query\":\"browser\",\"server\":false}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_INT(0, (int)json_integer_value(json_object_get(json_object_get(root, "data"), "total")));
+    json_decref(root);
+
+    root = call_reply("message.get", "{\"id\":\"msg:foods/a1:e1\"}");
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    TEST_ASSERT_NOT_NULL(strstr(json_string_value(json_object_get(data, "text")), "browser"));
+    TEST_ASSERT_TRUE(json_is_false(json_object_get(data, "textOmitted")));
+    TEST_ASSERT_TRUE(json_is_null(json_object_get(data, "htmlSanitized")));
+    reply = json_dumps(data, JSON_COMPACT);
+    TEST_ASSERT_NOT_NULL(reply);
+    TEST_ASSERT_NULL(strstr(reply, "SVGSECRET"));
+    TEST_ASSERT_NULL(strstr(reply, "ENDWORD"));
+    TEST_ASSERT_NULL(strstr(reply, "TAILWORD"));
+    free(reply);
+    json_decref(root);
+
+    TEST_ASSERT_EQUAL_INT(0, remove(html_path));
+    TEST_ASSERT_EQUAL_INT(0, pav_fts_indexed_body_read(1, &indexed));
+    TEST_ASSERT_NOT_NULL(strstr(indexed, "TAILWORD"));
+    free(indexed);
+    indexed = NULL;
+    root = call_reply("search.run", "{\"query\":\"TAILWORD\",\"server\":false}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_INT(1, (int)json_integer_value(json_object_get(json_object_get(root, "data"), "total")));
+    json_decref(root);
+
+    root = call_reply("prefs.set", "{\"cache\":{\"inlineMb\":1}}");
+    assert_ok(root);
+    json_decref(root);
+    head_n = strlen(plain_head);
+    tail_n = strlen(plain_tail);
+    raw = malloc(head_n + plain_pad + tail_n + 1);
+    TEST_ASSERT_NOT_NULL(raw);
+    memcpy(raw, plain_head, head_n);
+    memset(raw + head_n, 'C', plain_pad);
+    memcpy(raw + head_n + plain_pad, plain_tail, tail_n + 1);
+    TEST_ASSERT_EQUAL_INT(0, pav_body_store_bytes(1, "foods/a1", raw, head_n + plain_pad + tail_n));
+    free(raw);
+    TEST_ASSERT_EQUAL_INT(0, pav_blob_path("foods/a1", "body-text:1", text_path, sizeof(text_path)));
+    TEST_ASSERT_TRUE(pav_file_size(text_path) > (int64_t)(1u * 1024u * 1024u));
+    file = slurp(text_path);
+    TEST_ASSERT_NOT_NULL(file);
+    TEST_ASSERT_NOT_NULL(strstr(file, "HEADWORD"));
+    TEST_ASSERT_NOT_NULL(strstr(file, "ENDPLAIN"));
+    free(file);
+    root = call_reply("message.get", "{\"id\":\"msg:foods/a1:e1\"}");
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    TEST_ASSERT_TRUE(json_is_null(json_object_get(data, "text")));
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(data, "textOmitted")));
+    reply = json_dumps(data, JSON_COMPACT);
+    TEST_ASSERT_NOT_NULL(reply);
+    TEST_ASSERT_NULL(strstr(reply, "HEADWORD"));
+    TEST_ASSERT_NULL(strstr(reply, "ENDPLAIN"));
+    free(reply);
+    json_decref(root);
+    TEST_ASSERT_EQUAL_INT(0, pav_fts_indexed_body_read(1, &indexed));
+    TEST_ASSERT_NOT_NULL(strstr(indexed, "HEADWORD"));
+    TEST_ASSERT_NULL(strstr(indexed, "ENDPLAIN"));
+    free(indexed);
+}
+
 void test_fts_body_reinsert(void) {
     BodySetJob job;
     char html_path[256];
@@ -11637,7 +11863,8 @@ void test_fts_body_reinsert(void) {
     snprintf(html_path, sizeof(html_path), "%s/body.html", g_cfg_dir);
     {
         FILE *f = fopen(html_path, "wb");
-        const char *html = "<html><body><p>VisibleBody</p><script>NotInIndex</script></body></html>";
+        const char *html =
+            "<html><body><p>VisibleBody</p><script>NotInIndex</script><svg>SvgSecret</svg></body></html>";
 
         TEST_ASSERT_NOT_NULL(f);
         TEST_ASSERT_EQUAL_INT(strlen(html), fwrite(html, 1, strlen(html), f));
@@ -11646,6 +11873,7 @@ void test_fts_body_reinsert(void) {
     TEST_ASSERT_EQUAL_INT(0, pav_fts_body_text(NULL, html_path, &html_text));
     TEST_ASSERT_NOT_NULL(strstr(html_text, "VisibleBody"));
     TEST_ASSERT_NULL(strstr(html_text, "NotInIndex"));
+    TEST_ASSERT_NULL(strstr(html_text, "SvgSecret"));
     free(html_text);
 
     raw = slurp("tests/corpus/plain.eml");
@@ -12310,6 +12538,8 @@ int main(void) {
     RUN_TEST(test_net_401_not_retried);
     RUN_TEST(test_net_release_account_exits_thread);
     RUN_TEST(test_net_overall_cap);
+    RUN_TEST(test_net_lone_account_uses_server_cap);
+    RUN_TEST(test_prefs_sync_caps);
     RUN_TEST(test_session_parse_stalwart);
     RUN_TEST(test_session_redirect_wellknown);
     RUN_TEST(test_account_test_reports_caps);
@@ -12344,6 +12574,7 @@ int main(void) {
     RUN_TEST(test_query_negation_and_or);
     RUN_TEST(test_query_dates_local_day);
     RUN_TEST(test_query_to_jmap_filter);
+    RUN_TEST(test_body_index_once);
     RUN_TEST(test_fts_body_reinsert);
     RUN_TEST(test_fts_remove_retries_empty_body);
     RUN_TEST(test_search_run_local);

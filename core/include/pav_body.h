@@ -30,8 +30,11 @@ int pav_body_store_bytes(int64_t email_rowid, const char *ra, const void *bytes,
 int pav_body_select(const char *account_id, const char *mode, int64_t now_ms, int limit,
                     int64_t *out, int *out_n);
 
-/* After a sync reaches idle. At most two fetches in flight for that account. */
-void pav_body_prefetch(const char *account_id);
+/* After headers are stored, while the account is still syncing. Counts the
+   bodies still needed, sets that activity's progress to the count, and
+   starts the downloads. 0 when a wave is running (the caller stays syncing).
+   1 when there is nothing to fetch. -1 on failure. */
+int pav_body_begin_wave(const char *account_id, const char *api_url, int64_t activity_id);
 
 /* activity.cancel for a body.fetch. Other ids are ignored. */
 void pav_body_cancel(int64_t activity_id);

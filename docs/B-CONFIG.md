@@ -106,7 +106,7 @@ One profile is loaded for the life of the process. Switching is a restart. Schem
     "theme": "system",
     "density": "comfortable",
     "zoom": { "shell": 1 },
-    "cache": { "bodiesMb": 2048, "blobsMb": 4096, "listRows": 10000 },
+    "cache": { "bodiesMb": 2048, "blobsMb": 4096, "listRows": 10000, "inlineMb": 2 },
     "window": {
       "maximized": false,
       "width": 1200,

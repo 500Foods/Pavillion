@@ -148,25 +148,8 @@ static char *utf8_replace(const unsigned char *bytes, size_t n) {
     return out;
 }
 
-static void cap_utf8(char *text) {
-    size_t n;
-    size_t i;
-
-    if (text == NULL) {
-        return;
-    }
-    n = strlen(text);
-    if (n <= PAV_MIME_BODY_MAX) {
-        return;
-    }
-    i = PAV_MIME_BODY_MAX;
-    while (i > 0 && ((unsigned char)text[i] & 0xC0) == 0x80) {
-        i--;
-    }
-    text[i] = '\0';
-}
-
-/* Decode body bytes to UTF-8. Unknown charsets and illegal sequences become U+FFFD. */
+/* Decode body bytes to UTF-8. Unknown charsets and illegal sequences become U+FFFD.
+   The decoded part is kept whole. */
 static char *to_utf8(const char *charset, const unsigned char *bytes, size_t n) {
     iconv_t cd;
     char *inbuf;
@@ -182,13 +165,11 @@ static char *to_utf8(const char *charset, const unsigned char *bytes, size_t n) 
     if (charset == NULL || charset[0] == '\0' || ascii_eq(charset, "utf-8") || ascii_eq(charset, "us-ascii") ||
         ascii_eq(charset, "ascii")) {
         out = utf8_replace(bytes, n);
-        cap_utf8(out);
         return out;
     }
     cd = iconv_open("UTF-8", charset);
     if (cd == (iconv_t)-1) {
         out = utf8_replace(bytes, n);
-        cap_utf8(out);
         return out;
     }
     cap = n * 4 + 4;
@@ -230,7 +211,6 @@ static char *to_utf8(const char *charset, const unsigned char *bytes, size_t n) 
     }
     iconv_close(cd);
     *outp = '\0';
-    cap_utf8(out);
     return out;
 }
 

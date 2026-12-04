@@ -1537,7 +1537,8 @@ int pav_core_prefs_get_data(json_t **data, PavError *err) {
 
         if (cache == NULL || json_object_set_new(cache, "bodiesMb", json_integer(profile->bodies_mb)) != 0 ||
             json_object_set_new(cache, "blobsMb", json_integer(profile->blobs_mb)) != 0 ||
-            json_object_set_new(cache, "listRows", json_integer(profile->list_rows)) != 0) {
+            json_object_set_new(cache, "listRows", json_integer(profile->list_rows)) != 0 ||
+            json_object_set_new(cache, "inlineMb", json_integer(profile->inline_mb)) != 0) {
             json_decref(cache);
             json_decref(mail);
             json_decref(extra);
@@ -1563,6 +1564,26 @@ int pav_core_prefs_get_data(json_t **data, PavError *err) {
         if (json_set_or_oom(obj, "cache", cache, err) != 0) {
             json_decref(mail);
             return -1;
+        }
+        {
+            json_t *sync = json_object();
+            int server_cap = PAV_NET_PER_SERVER_CAP;
+            int account_cap = PAV_NET_PER_ACCOUNT_CAP;
+
+            pav_net_flight_caps(&server_cap, &account_cap);
+            if (sync == NULL ||
+                json_object_set_new(sync, "maxInFlightPerServer", json_integer(server_cap)) != 0 ||
+                json_object_set_new(sync, "maxInFlightPerAccount", json_integer(account_cap)) != 0) {
+                json_decref(sync);
+                json_decref(mail);
+                json_decref(obj);
+                pav_error_set(err, "internal", "out of memory", 0);
+                return -1;
+            }
+            if (json_set_or_oom(obj, "sync", sync, err) != 0) {
+                json_decref(mail);
+                return -1;
+            }
         }
         if (json_set_or_oom(obj, "mail", mail, err) != 0 ||
             json_set_or_oom(obj, "timezone", json_string(profile->timezone), err) != 0 ||
@@ -1669,6 +1690,41 @@ static int write_css_extra(PavProfile *profile, json_t *names, char *err, size_t
         snprintf(err, err_len, "%s", "out of memory");
         return -1;
     }
+    return 0;
+}
+
+static int write_sync_int(PavProfile *profile, const char *key, int value, char *err, size_t err_len) {
+    json_t *prefs = cfg_obj(profile->doc, "preferences", 0);
+    json_t *sync;
+
+    if (prefs == NULL) {
+        snprintf(err, err_len, "%s", "missing profile fields");
+        return -1;
+    }
+    sync = cfg_obj(prefs, "sync", 1);
+    if (sync == NULL) {
+        snprintf(err, err_len, "%s", "preferences.sync is not an object");
+        return -1;
+    }
+    return cfg_set_int(sync, key, value, err, err_len);
+}
+
+static int take_flight_cap(json_t *value, int *out, const char *wire, PavError *err) {
+    json_int_t number;
+    char buf[128];
+
+    if (!json_is_integer(value)) {
+        snprintf(buf, sizeof(buf), "%s must be an integer", wire);
+        pav_error_set(err, "bad_args", buf, 0);
+        return -1;
+    }
+    number = json_integer_value(value);
+    if (number < PAV_NET_CAP_MIN || number > PAV_NET_CAP_MAX) {
+        snprintf(buf, sizeof(buf), "%s is out of range", wire);
+        pav_error_set(err, "bad_args", buf, 0);
+        return -1;
+    }
+    *out = (int)number;
     return 0;
 }
 
@@ -1826,9 +1882,14 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
     int bodies_set = 0;
     int list_set = 0;
     int list_rows = 0;
+    int inline_set = 0;
+    int inline_mb = 0;
     int blobs_set = 0;
     int css_extra_set = 0;
     json_t *css_extra_in = NULL;
+    int sync_set = 0;
+    int flight_server = PAV_NET_PER_SERVER_CAP;
+    int flight_account = PAV_NET_PER_ACCOUNT_CAP;
 
     if (data == NULL) {
         pav_error_set(err, "internal", "missing data", 0);
@@ -1935,6 +1996,11 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
                         return -1;
                     }
                     list_set = 1;
+                } else if (strcmp(cache_key, "inlineMb") == 0) {
+                    if (take_cache_mb(cache_value, &inline_mb, "inlineMb", err) != 0) {
+                        return -1;
+                    }
+                    inline_set = 1;
                 } else {
                     snprintf(buf, sizeof(buf), "unknown preference cache.%s", cache_key);
                     pav_error_set(err, "bad_args", buf, 0);
@@ -1972,6 +2038,40 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
                 pav_error_set(err, "bad_args", "mail is empty", 0);
                 return -1;
             }
+        } else if (strcmp(key, "sync") == 0) {
+            const char *sync_key;
+            json_t *sync_value;
+            int saw = 0;
+
+            if (!json_is_object(value)) {
+                pav_error_set(err, "bad_args", "sync must be an object", 0);
+                return -1;
+            }
+            pav_net_flight_caps(&flight_server, &flight_account);
+            json_object_foreach(value, sync_key, sync_value) {
+                saw = 1;
+                if (strcmp(sync_key, "maxInFlightPerServer") == 0) {
+                    if (take_flight_cap(sync_value, &flight_server, "maxInFlightPerServer", err) != 0) {
+                        return -1;
+                    }
+                } else if (strcmp(sync_key, "maxInFlightPerAccount") == 0) {
+                    if (take_flight_cap(sync_value, &flight_account, "maxInFlightPerAccount", err) != 0) {
+                        return -1;
+                    }
+                } else {
+                    snprintf(buf, sizeof(buf), "unknown preference sync.%s", sync_key);
+                    pav_error_set(err, "bad_args", buf, 0);
+                    return -1;
+                }
+            }
+            if (!saw) {
+                pav_error_set(err, "bad_args", "sync is empty", 0);
+                return -1;
+            }
+            if (flight_account > flight_server) {
+                flight_account = flight_server;
+            }
+            sync_set = 1;
         } else {
             snprintf(buf, sizeof(buf), "unknown preference %s", key);
             pav_error_set(err, "bad_args", buf, 0);
@@ -1988,7 +2088,8 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
         return -1;
     }
     profile_touched = window_touched || timezone != NULL || week_start != NULL || time_format != NULL ||
-                      theme != NULL || density != NULL || bodies_set || blobs_set || list_set || css_extra_set;
+                      theme != NULL || density != NULL || bodies_set || blobs_set || list_set || inline_set ||
+                      css_extra_set || sync_set;
     if (profile_touched && window_touched &&
         pav_profile_write_shell(profile, &shell, PAV_PREFS_WINDOW, errbuf, sizeof(errbuf)) != 0) {
         return fail_profile(err, errbuf);
@@ -2011,8 +2112,15 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
     if ((bodies_set && write_cache_mb(profile, "bodiesMb", bodies_mb, errbuf, sizeof(errbuf)) != 0) ||
         (blobs_set && write_cache_mb(profile, "blobsMb", blobs_mb, errbuf, sizeof(errbuf)) != 0) ||
         (list_set && write_cache_mb(profile, "listRows", list_rows, errbuf, sizeof(errbuf)) != 0) ||
-        (css_extra_set && write_css_extra(profile, css_extra_in, errbuf, sizeof(errbuf)) != 0)) {
+        (inline_set && write_cache_mb(profile, "inlineMb", inline_mb, errbuf, sizeof(errbuf)) != 0) ||
+        (css_extra_set && write_css_extra(profile, css_extra_in, errbuf, sizeof(errbuf)) != 0) ||
+        (sync_set &&
+         (write_sync_int(profile, "maxInFlightPerServer", flight_server, errbuf, sizeof(errbuf)) != 0 ||
+          write_sync_int(profile, "maxInFlightPerAccount", flight_account, errbuf, sizeof(errbuf)) != 0))) {
         return fail_profile(err, errbuf);
+    }
+    if (sync_set) {
+        pav_net_set_flight_caps(flight_server, flight_account);
     }
     if (bodies_set) {
         profile->bodies_mb = bodies_mb;
@@ -2022,6 +2130,9 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
     }
     if (list_set) {
         profile->list_rows = list_rows;
+    }
+    if (inline_set) {
+        profile->inline_mb = inline_mb;
     }
     if (bodies_set || blobs_set) {
         pav_cache_set_limits(profile->bodies_mb, profile->blobs_mb);

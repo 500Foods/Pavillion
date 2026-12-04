@@ -1,5 +1,6 @@
 #include "pav_fts.h"
 
+#include "pav_blob.h"
 #include "pav_db.h"
 #include "pav_sanitize.h"
 #include "pavillion.h"
@@ -302,6 +303,51 @@ static int has_visible(const char *text, size_t n) {
     return 0;
 }
 
+int pav_fts_index_id(int64_t rowid, char *out, size_t n) {
+    int wrote;
+
+    if (out == NULL || n == 0 || rowid <= 0) {
+        return -1;
+    }
+    wrote = snprintf(out, n, "body-index:%lld", (long long)rowid);
+    if (wrote < 0 || (size_t)wrote >= n) {
+        return -1;
+    }
+    return 0;
+}
+
+/* The extract written at fetch. A missing file falls back to the plain
+   part so an older row still deletes. The HTML file is not opened. */
+static int saved_index(const char *ra, int64_t rowid, const char *plain, char **out) {
+    char id[64];
+    char path[4096];
+    char *text = NULL;
+    size_t n = 0;
+
+    *out = NULL;
+    if (ra != NULL && ra[0] != '\0' && pav_fts_index_id(rowid, id, sizeof(id)) == 0 &&
+        pav_blob_path(ra, id, path, sizeof(path)) == 0) {
+        if (read_limit(path, PAV_FTS_BODY_CAP, &text, &n) != 0) {
+            return -1;
+        }
+        if (text != NULL) {
+            *out = text;
+            return 0;
+        }
+    }
+    if (plain != NULL && plain[0] != '\0') {
+        if (read_limit(plain, PAV_FTS_BODY_CAP, &text, &n) != 0) {
+            return -1;
+        }
+        if (text != NULL) {
+            *out = text;
+            return 0;
+        }
+    }
+    *out = dup_text("");
+    return *out != NULL ? 0 : -1;
+}
+
 int pav_fts_body_text(const char *text_path, const char *html_path, char **out) {
     char *plain = NULL;
     char *html = NULL;
@@ -355,7 +401,7 @@ static int load_doc(sqlite3 *db, int64_t rowid, PavFtsDoc *doc, int with_body) {
     char *to_json = NULL;
     char *cc_json = NULL;
     char *text_path = NULL;
-    char *html_path = NULL;
+    char *ra = NULL;
     int rc;
 
     memset(doc, 0, sizeof(*doc));
@@ -364,7 +410,7 @@ static int load_doc(sqlite3 *db, int64_t rowid, PavFtsDoc *doc, int with_body) {
     }
     if (sqlite3_prepare_v2(db,
                            "SELECT e.subject, e.from_json, e.to_json, e.cc_json, "
-                           "b.text_plain_path, b.html_raw_path "
+                           "b.text_plain_path, e.ra_id "
                            "FROM email e LEFT JOIN body_cache b ON b.email_rowid = e.rowid "
                            "WHERE e.rowid = ?",
                            -1, &stmt, NULL) != SQLITE_OK) {
@@ -381,14 +427,14 @@ static int load_doc(sqlite3 *db, int64_t rowid, PavFtsDoc *doc, int with_body) {
     }
     if (take_col(stmt, 0, &doc->subject) != 0 || take_col(stmt, 1, &from_json) != 0 ||
         take_col(stmt, 2, &to_json) != 0 || take_col(stmt, 3, &cc_json) != 0 ||
-        take_col(stmt, 4, &text_path) != 0 || take_col(stmt, 5, &html_path) != 0) {
+        take_col(stmt, 4, &text_path) != 0 || take_col(stmt, 5, &ra) != 0) {
         sqlite3_finalize(stmt);
         pav_fts_doc_free(doc);
         free(from_json);
         free(to_json);
         free(cc_json);
         free(text_path);
-        free(html_path);
+        free(ra);
         return -1;
     }
     sqlite3_finalize(stmt);
@@ -417,25 +463,24 @@ static int load_doc(sqlite3 *db, int64_t rowid, PavFtsDoc *doc, int with_body) {
     }
     if (doc->from_text == NULL || doc->to_text == NULL) {
         free(text_path);
-        free(html_path);
+        free(ra);
         pav_fts_doc_free(doc);
         return -1;
     }
     if (!with_body) {
         doc->body = dup_text("");
         free(text_path);
-        free(html_path);
+        free(ra);
         return doc->body != NULL ? 0 : -1;
     }
-    if (pav_fts_body_text(text_path[0] != '\0' ? text_path : NULL, html_path[0] != '\0' ? html_path : NULL,
-                          &doc->body) != 0) {
+    if (saved_index(ra, rowid, text_path, &doc->body) != 0) {
         free(text_path);
-        free(html_path);
+        free(ra);
         pav_fts_doc_free(doc);
         return -1;
     }
     free(text_path);
-    free(html_path);
+    free(ra);
     return 0;
 }
 
@@ -467,9 +512,9 @@ static int fts_present(sqlite3 *db, int64_t rowid, int *present) {
 
 int pav_fts_indexed_body(sqlite3 *db, int64_t rowid, char **out) {
     sqlite3_stmt *stmt = NULL;
+    char ra[256];
+    char plain[4096];
     const char *state;
-    const char *text_path;
-    const char *html_path;
     int fetched = 0;
     int rc;
 
@@ -481,7 +526,7 @@ int pav_fts_indexed_body(sqlite3 *db, int64_t rowid, char **out) {
         return -1;
     }
     if (sqlite3_prepare_v2(db,
-                           "SELECT e.body_state, b.text_plain_path, b.html_raw_path "
+                           "SELECT e.body_state, e.ra_id, b.text_plain_path "
                            "FROM email e LEFT JOIN body_cache b ON b.email_rowid = e.rowid "
                            "WHERE e.rowid = ?",
                            -1, &stmt, NULL) != SQLITE_OK) {
@@ -497,18 +542,21 @@ int pav_fts_indexed_body(sqlite3 *db, int64_t rowid, char **out) {
         return -1;
     }
     state = (const char *)sqlite3_column_text(stmt, 0);
-    text_path = (const char *)sqlite3_column_text(stmt, 1);
-    html_path = (const char *)sqlite3_column_text(stmt, 2);
     fetched = state != NULL && strcmp(state, "fetched") == 0;
+    ra[0] = '\0';
+    plain[0] = '\0';
+    if (sqlite3_column_text(stmt, 1) != NULL) {
+        snprintf(ra, sizeof(ra), "%s", (const char *)sqlite3_column_text(stmt, 1));
+    }
+    if (sqlite3_column_text(stmt, 2) != NULL) {
+        snprintf(plain, sizeof(plain), "%s", (const char *)sqlite3_column_text(stmt, 2));
+    }
+    sqlite3_finalize(stmt);
     if (!fetched) {
-        sqlite3_finalize(stmt);
         *out = dup_text("");
         return *out != NULL ? 0 : -1;
     }
-    rc = pav_fts_body_text(text_path != NULL && text_path[0] != '\0' ? text_path : NULL,
-                           html_path != NULL && html_path[0] != '\0' ? html_path : NULL, out);
-    sqlite3_finalize(stmt);
-    return rc;
+    return saved_index(ra, rowid, plain, out);
 }
 
 int pav_fts_indexed_body_read(int64_t rowid, char **out) {

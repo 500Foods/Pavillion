@@ -11,6 +11,9 @@
 #define PAV_CACHE_MB_MIN 1
 #define PAV_CACHE_MB_MAX (1024 * 1024)
 
+/* Largest plain-text file message.get includes, in megabytes. */
+#define PAV_INLINE_MB_DEFAULT 2
+
 /* N-3a. Newest messages one message.list reply will hold. Not a disk budget. */
 #define PAV_LIST_ROWS_DEFAULT 10000
 #define PAV_LIST_ROWS_MIN 1

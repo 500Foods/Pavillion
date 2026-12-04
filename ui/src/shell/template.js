@@ -298,6 +298,16 @@ export const shellMarkup = `<div class="shell">
                   <input id="limits-list-rows" type="number" min="1" max="10000" step="1" value="10000" inputmode="numeric" />
                   <span class="zoom-value">rows</span>
                 </label>
+                <label class="zoom"><span class="zoom-label">Inline text</span>
+                  <input id="limits-inline" type="number" min="1" max="1048576" step="1" value="2" inputmode="numeric" />
+                  <span class="zoom-value">MB</span>
+                </label>
+                <label class="zoom"><span class="zoom-label">Requests per server</span>
+                  <input id="limits-server" type="number" min="1" max="32" step="1" value="6" inputmode="numeric" />
+                </label>
+                <label class="zoom"><span class="zoom-label">Requests per account</span>
+                  <input id="limits-account" type="number" min="1" max="32" step="1" value="2" inputmode="numeric" />
+                </label>
                 <label class="zoom"><span class="zoom-label">Recent icons</span>
                   <input id="limits-recent" type="number" min="1" max="48" step="1" value="12" inputmode="numeric" />
                   <span class="zoom-value">icons</span>
@@ -326,7 +336,7 @@ export const shellMarkup = `<div class="shell">
                   </tr>
                 </tfoot>
               </table>
-              <p class="muted">Database is message text, contacts, and calendars. Document is attachments and files. They stay on this machine up to these sizes. Beside each one is what is on disk now, and the free space on the volume that holds this storage. Each account lists how many of those entries are on the server, and their size. The Total row adds each column on its own. Database and Document are not added together. Database counts messages, contacts, and events. Document counts attachments and files. A size is shown after Check sizes has split mail into message text and attachments. A contact, calendar, or file size that was not reported is left out. A progress bar and Cancel show while that runs, and the line beside the button is when it last finished. Message list is how many messages a folder shows, newest first. It starts at 10000 and is a whole number from 1 to 10000. It is not a disk size. Recent icons is how many Icon Wizard picks are kept, from 1 to 48, starting at 12. Apply saves these limits. The next finished sync drops the oldest opened message text and documents that are over a limit. Drafts, flagged messages, and mail waiting to send stay. Contacts and calendars stay. The log size cap is on Logs.</p>
+              <p class="muted">Database is message text, contacts, and calendars. Document is attachments and files. They stay on this machine up to these sizes. Beside each one is what is on disk now, and the free space on the volume that holds this storage. Each account lists how many of those entries are on the server, and their size. The Total row adds each column on its own. Database and Document are not added together. Database counts messages, contacts, and events. Document counts attachments and files. A size is shown after Check sizes has split mail into message text and attachments. A contact, calendar, or file size that was not reported is left out. A progress bar and Cancel show while that runs, and the line beside the button is when it last finished. Message list is how many messages a folder shows, newest first. It starts at 10000 and is a whole number from 1 to 10000. It is not a disk size. Inline text starts at 2 MB and is a whole number from 1 to 1048576. A plain-text message within that size is included whole. A larger one stays in its file, and a cut-off copy is not shown. HTML stays in its file. Requests per server starts at 6 and requests per account starts at 2. Each is a whole number from 1 to 32, and the account number is not saved above the server number. When one account is the only one using a server, it may use the full server number. Recent icons is how many Icon Wizard picks are kept, from 1 to 48, starting at 12. Apply saves these limits. The next finished sync drops the oldest opened message text and documents that are over a limit. Drafts, flagged messages, and mail waiting to send stay. Contacts and calendars stay. The log size cap is on Logs.</p>
             </div>
             <div class="button-bar pav-module-footer" id="limits-footer" role="toolbar" aria-label="Limits actions"></div>
           </div>

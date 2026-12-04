@@ -687,6 +687,16 @@ static int delta_destroy_one_full(DeltaDestroy *job, sqlite3 *db, const char *id
     } else if (rc != SQLITE_DONE) {
         return -1;
     }
+    {
+        char id[64];
+        char index_path[4096];
+
+        if (pav_fts_index_id(rowid, id, sizeof(id)) == 0 &&
+            pav_blob_path(job->ra_id, id, index_path, sizeof(index_path)) == 0 &&
+            delta_note_path(job, index_path) != 0) {
+            return -1;
+        }
+    }
     if (delta_collect_attach_blobs(db, rowid, &attach, &attach_n) != 0) {
         free_ids(&attach, &attach_n);
         return -1;

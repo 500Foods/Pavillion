@@ -708,6 +708,7 @@ Result:
   "listId": "",
   "authenticationResults": "",
   "text": "",
+  "textOmitted": false,
   "htmlSanitized": null,
   "hasRemote": false,
   "attachments": [
@@ -718,7 +719,7 @@ Result:
 }
 ```
 
-`date` is `sent_at`, then `received_at`, then null. Address fields are the stored arrays, or `[]`. `messageId` is the stored array of strings, a bare string wrapped as one entry, or `[]`. `identityHint` is the identity on that remote account whose email equals the first From address, or null. Strings are data.
+`date` is `sent_at`, then `received_at`, then null. Address fields are the stored arrays, or `[]`. `messageId` is the stored array of strings, a bare string wrapped as one entry, or `[]`. `identityHint` is the identity on that remote account whose email equals the first From address, or null. `text` is the whole plain-text file when that file is at most `preferences.cache.inlineMb` megabytes (default 2). A larger file leaves `text` null and sets `textOmitted` true. The reply never contains a prefix of the part. `htmlSanitized` stays null. The HTML file is not included. Strings are data.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `auth`, `network`, `server`, `internal`.
 
@@ -863,8 +864,9 @@ Result:
   "windowY": null,
   "chrome": "system",
   "logLevel": "info",
-  "cache": { "bodiesMb": 2048, "blobsMb": 4096, "listRows": 10000 },
-  "mail": { "cssExtra": [] }
+  "cache": { "bodiesMb": 2048, "blobsMb": 4096, "listRows": 10000, "inlineMb": 2 },
+  "mail": { "cssExtra": [] },
+  "sync": { "maxInFlightPerServer": 6, "maxInFlightPerAccount": 2 }
 }
 ```
 
@@ -878,7 +880,7 @@ State: real (G-2)
 
 Writes the same fields. Keys that are absent stay as stored. `{}` is `bad_args`. An unknown key is `bad_args`. Profile fields are written once. `logLevel` is written on the index and applied to the running process as the view default; it does not change what is captured. A request that only sets `logLevel` does not write the profile.
 
-Args: any subset of the `prefs.get` result. Booleans are JSON booleans. Width, height, and coordinates are integers. `windowX` or `windowY` set to null clears that coordinate. Strings must be non-empty and fit the profile field (`timezone` 63 bytes, `weekStart` 15, `timeFormat` 7, `theme` 15, `density` 15, `chrome` 15). Width and height are 200 to 10000. A set coordinate is -32000 to 32000. `chrome` is `system` or `hidden`. `logLevel` is `error`, `warn`, `info`, or `debug`. `cache` is an object with `bodiesMb`, `blobsMb`, `listRows`, or any subset of those. `bodiesMb` and `blobsMb` are integers from 1 to 1048576. `listRows` is an integer from 1 to 10000. An empty `cache` object, or any other cache key, is `bad_args`. Absent cache keys stay as stored. `mail` is an object whose only key is `cssExtra`, an array of property names. A name matches `^[a-z][a-z0-9-]{0,39}$`. `position`, `behavior`, and a leading `-` are rejected. At most 32 names. Duplicates are allowed. An empty array clears the extras. An empty `mail` object, a non-string, an unknown mail key, or a name outside that rule is `bad_args`. The built-in CSS list does not change.
+Args: any subset of the `prefs.get` result. Booleans are JSON booleans. Width, height, and coordinates are integers. `windowX` or `windowY` set to null clears that coordinate. Strings must be non-empty and fit the profile field (`timezone` 63 bytes, `weekStart` 15, `timeFormat` 7, `theme` 15, `density` 15, `chrome` 15). Width and height are 200 to 10000. A set coordinate is -32000 to 32000. `chrome` is `system` or `hidden`. `logLevel` is `error`, `warn`, `info`, or `debug`. `cache` is an object with `bodiesMb`, `blobsMb`, `listRows`, `inlineMb`, or any subset of those. `bodiesMb`, `blobsMb`, and `inlineMb` are integers from 1 to 1048576. `inlineMb` defaults to 2 and is the largest plain-text file `message.get` includes. `listRows` is an integer from 1 to 10000. An empty `cache` object, or any other cache key, is `bad_args`. Absent cache keys stay as stored. `mail` is an object whose only key is `cssExtra`, an array of property names. A name matches `^[a-z][a-z0-9-]{0,39}$`. `position`, `behavior`, and a leading `-` are rejected. At most 32 names. Duplicates are allowed. An empty array clears the extras. An empty `mail` object, a non-string, an unknown mail key, or a name outside that rule is `bad_args`. The built-in CSS list does not change. `sync` is an object with `maxInFlightPerServer`, `maxInFlightPerAccount`, or both. Each is an integer from 1 to 32. The account cap is stored no higher than the server cap. An empty `sync` object, or any other sync key, is `bad_args`. Absent sync keys stay as stored. The running caps change with the write.
 
 Result: the `prefs.get` object after the write.
 
@@ -1182,14 +1184,14 @@ State: real (H-4)
 Kind: event
 State: real (M-3)
 
-`{accountId}`. Posted once when that account leaves `syncing`, if a page wrote or destroyed mailbox rows. A sync that only advances state does not emit it. `sync.state` still posts during the sync.
+`{accountId}`. Posted once when headers are stored, before body downloads, if a page wrote or destroyed mailbox rows. The account may still be `syncing` while bodies download. A sync that only advances state does not emit it. `sync.state` still posts during the sync.
 
 ### mail.messages_changed
 
 Kind: event
 State: real (M-4)
 
-`{accountId, created, updated, destroyed}`. `created`, `updated`, and `destroyed` are arrays of server email ids. Posted once when that account leaves `syncing`, if a page stored or destroyed rows. The arrays are the ids from those pages. A quiet poll does not emit it. A flag change made in the app still emits it at once. `destroyed` is empty on the initial sync.
+`{accountId, created, updated, destroyed}`. `created`, `updated`, and `destroyed` are arrays of server email ids. Posted once when headers are stored, before body downloads, if a page stored or destroyed rows. The account may still be `syncing` while bodies download. The arrays are the ids from those pages. A quiet poll does not emit it. A flag change made in the app still emits it at once. `destroyed` is empty on the initial sync.
 
 ### mail.new_mail
 

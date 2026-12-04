@@ -1,11 +1,17 @@
-/* Settings → Limits (L Lock, J Lock): preferences.cache bodiesMb,
-   blobsMb, and listRows, labeled Database, Document, and Message list.
+/* Settings → Limits (L Lock, J Lock, M Lock): preferences.cache bodiesMb,
+   blobsMb, listRows, and inlineMb, labeled Database, Document, Message
+   list, and Inline text.
+   Requests per server and Requests per account are
+   preferences.sync.maxInFlightPerServer and maxInFlightPerAccount.
    Refresh reloads them. Apply writes them through prefs.set. The page
-   clamps the megabyte values to 1..1048576 and the message list to
-   1..10000. Recent icons is preferences.ui.iconRecentMax (1..48). Apply
-   writes it through onRecent, which saves the ui blob, and a fixture
-   without that field leaves it alone. The log size cap stays on Logs.
-   A fixture without the message-list field omits listRows. */
+   clamps the megabyte values to 1..1048576, the message list to
+   1..10000, and each request cap to 1..32. The account cap is not
+   saved above the server cap. Recent icons is preferences.ui.iconRecentMax
+   (1..48). Apply writes it through onRecent, which saves the ui blob,
+   and a fixture without that field leaves it alone. The log size cap
+   stays on Logs. A fixture without the message-list field omits
+   listRows. A fixture without the inline field omits inlineMb. A fixture
+   without the request fields omits sync. */
 
 import { iconClass } from "../common/icons/registry.js";
 import { moduleFooter, moduleToolbar, mountBar } from "../common/module-bar.js";
@@ -21,6 +27,11 @@ const DEFAULT_RECENT = 12;
 const DEFAULT_BODIES = 2048;
 const DEFAULT_BLOBS = 4096;
 const DEFAULT_ROWS = 10000;
+const DEFAULT_INLINE = 2;
+const MIN_FLIGHT = 1;
+const MAX_FLIGHT = 32;
+const DEFAULT_SERVER = 6;
+const DEFAULT_ACCOUNT = 2;
 const MB = 1024 * 1024;
 const GB = 1024 * 1024 * 1024;
 
@@ -216,6 +227,11 @@ function readMb(input, saved) {
   return readBounded(input, saved, MIN_MB, MAX_MB);
 }
 
+function storedFlight(sync, key, fallback) {
+  const value = sync && sync[key];
+  return Number.isInteger(value) && value >= MIN_FLIGHT && value <= MAX_FLIGHT ? value : fallback;
+}
+
 function storedRows(cache) {
   const value = cache && cache.listRows;
   return Number.isInteger(value) && value >= MIN_ROWS && value <= MAX_ROWS ? value : DEFAULT_ROWS;
@@ -225,6 +241,9 @@ export function createLimitsSettings(api, root, options = {}) {
   const bodies = root.querySelector("#limits-bodies");
   const blobs = root.querySelector("#limits-blobs");
   const listRowsInput = root.querySelector("#limits-list-rows");
+  const inlineInput = root.querySelector("#limits-inline");
+  const serverInput = root.querySelector("#limits-server");
+  const accountInput = root.querySelector("#limits-account");
   const recentInput = root.querySelector("#limits-recent");
   if (!bodies || !blobs) {
     return {
@@ -249,6 +268,9 @@ export function createLimitsSettings(api, root, options = {}) {
   let savedBodies = DEFAULT_BODIES;
   let savedBlobs = DEFAULT_BLOBS;
   let savedRows = DEFAULT_ROWS;
+  let savedInline = DEFAULT_INLINE;
+  let savedServer = DEFAULT_SERVER;
+  let savedAccount = DEFAULT_ACCOUNT;
   let savedRecent = DEFAULT_RECENT;
   if (typeof options.recentMax === "function" && Number.isInteger(options.recentMax())) {
     savedRecent = options.recentMax();
@@ -350,6 +372,15 @@ export function createLimitsSettings(api, root, options = {}) {
     if (listRowsInput) {
       listRowsInput.value = String(savedRows);
     }
+    if (inlineInput) {
+      inlineInput.value = String(savedInline);
+    }
+    if (serverInput) {
+      serverInput.value = String(savedServer);
+    }
+    if (accountInput) {
+      accountInput.value = String(savedAccount);
+    }
     if (recentInput) {
       recentInput.value = String(savedRecent);
     }
@@ -419,6 +450,12 @@ export function createLimitsSettings(api, root, options = {}) {
       savedBodies = storedMb(cache, "bodiesMb", DEFAULT_BODIES);
       savedBlobs = storedMb(cache, "blobsMb", DEFAULT_BLOBS);
       savedRows = storedRows(cache);
+      savedInline = storedMb(cache, "inlineMb", DEFAULT_INLINE);
+      savedServer = storedFlight(prefs && prefs.sync, "maxInFlightPerServer", DEFAULT_SERVER);
+      savedAccount = storedFlight(prefs && prefs.sync, "maxInFlightPerAccount", DEFAULT_ACCOUNT);
+      if (savedAccount > savedServer) {
+        savedAccount = savedServer;
+      }
       if (typeof options.recentMax === "function" && Number.isInteger(options.recentMax())) {
         savedRecent = options.recentMax();
       }
@@ -487,6 +524,19 @@ export function createLimitsSettings(api, root, options = {}) {
     if (listRowsInput) {
       cachePatch.listRows = readBounded(listRowsInput, savedRows, MIN_ROWS, MAX_ROWS);
     }
+    if (inlineInput) {
+      cachePatch.inlineMb = readMb(inlineInput, savedInline);
+    }
+    const args = { cache: cachePatch };
+    if (serverInput && accountInput) {
+      let serverN = readBounded(serverInput, savedServer, MIN_FLIGHT, MAX_FLIGHT);
+      let accountN = readBounded(accountInput, savedAccount, MIN_FLIGHT, MAX_FLIGHT);
+      if (accountN > serverN) {
+        accountN = serverN;
+        accountInput.value = String(accountN);
+      }
+      args.sync = { maxInFlightPerServer: serverN, maxInFlightPerAccount: accountN };
+    }
     if (recentInput && typeof options.onRecent === "function") {
       const next = readBounded(recentInput, savedRecent, MIN_RECENT, MAX_RECENT);
       savedRecent = next;
@@ -495,7 +545,7 @@ export function createLimitsSettings(api, root, options = {}) {
         await pending;
       }
     }
-    return api.prefs.set({ cache: cachePatch }).then((prefs) => {
+    return api.prefs.set(args).then((prefs) => {
       if (mine !== ticket) {
         return null;
       }
@@ -503,6 +553,12 @@ export function createLimitsSettings(api, root, options = {}) {
       savedBodies = storedMb(cache, "bodiesMb", bodiesMb);
       savedBlobs = storedMb(cache, "blobsMb", blobsMb);
       savedRows = storedRows(cache);
+      savedInline = storedMb(cache, "inlineMb", inlineInput ? cachePatch.inlineMb : savedInline);
+      savedServer = storedFlight(prefs && prefs.sync, "maxInFlightPerServer", savedServer);
+      savedAccount = storedFlight(prefs && prefs.sync, "maxInFlightPerAccount", savedAccount);
+      if (savedAccount > savedServer) {
+        savedAccount = savedServer;
+      }
       paint();
       settleButton();
       return prefs;
@@ -519,6 +575,18 @@ export function createLimitsSettings(api, root, options = {}) {
     const input = event.currentTarget;
     if (input === listRowsInput) {
       readBounded(input, savedRows, MIN_ROWS, MAX_ROWS);
+      return;
+    }
+    if (input === inlineInput) {
+      readMb(input, savedInline);
+      return;
+    }
+    if (input === serverInput || input === accountInput) {
+      const serverN = readBounded(serverInput, savedServer, MIN_FLIGHT, MAX_FLIGHT);
+      let accountN = readBounded(accountInput, savedAccount, MIN_FLIGHT, MAX_FLIGHT);
+      if (accountN > serverN) {
+        accountInput.value = String(serverN);
+      }
       return;
     }
     if (input === recentInput) {
@@ -579,6 +647,18 @@ export function createLimitsSettings(api, root, options = {}) {
     listRowsInput.addEventListener("blur", onBlur);
     listRowsInput.addEventListener("keydown", onKey);
   }
+  if (inlineInput) {
+    inlineInput.addEventListener("blur", onBlur);
+    inlineInput.addEventListener("keydown", onKey);
+  }
+  if (serverInput) {
+    serverInput.addEventListener("blur", onBlur);
+    serverInput.addEventListener("keydown", onKey);
+  }
+  if (accountInput) {
+    accountInput.addEventListener("blur", onBlur);
+    accountInput.addEventListener("keydown", onKey);
+  }
   if (recentInput) {
     recentInput.addEventListener("blur", onBlur);
     recentInput.addEventListener("keydown", onKey);
@@ -611,6 +691,18 @@ export function createLimitsSettings(api, root, options = {}) {
       if (listRowsInput) {
         listRowsInput.removeEventListener("blur", onBlur);
         listRowsInput.removeEventListener("keydown", onKey);
+      }
+      if (inlineInput) {
+        inlineInput.removeEventListener("blur", onBlur);
+        inlineInput.removeEventListener("keydown", onKey);
+      }
+      if (serverInput) {
+        serverInput.removeEventListener("blur", onBlur);
+        serverInput.removeEventListener("keydown", onKey);
+      }
+      if (accountInput) {
+        accountInput.removeEventListener("blur", onBlur);
+        accountInput.removeEventListener("keydown", onKey);
       }
       if (recentInput) {
         recentInput.removeEventListener("blur", onBlur);

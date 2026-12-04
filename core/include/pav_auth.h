@@ -41,6 +41,8 @@ typedef struct PavReq {
     void *user;
     int cancelled;          /* set by the caller to abort */
     int retry_count;        /* internal: current retry attempt */
+    /* 1 when the memory buffer hit the cap. The caller downloads the file. */
+    int body_capped;
 } PavReq;
 
 typedef struct PavSecret {
