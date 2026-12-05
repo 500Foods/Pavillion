@@ -324,7 +324,7 @@ V-7 adds the paste-ready Grok Bots note as a page in this corpus. It does not bu
 ## Open questions for Andrew
 
 - J-Q1. Resolved 2026-10-17. A restart brings back every open tab that can still be rebuilt, including sub-tabs. A tab whose context is gone is dropped.
-- J-Q2. Opening a message: does a plain click show it in the home tab's reading pane and only double-click or Enter-with-Ctrl open a sub-tab? (Assumed yes.) Needed before N-4, where selecting a message first shows it; N-6 opens message tabs.
+- J-Q2. Resolved 2026-12-03. A selection change shows the message in the home reading pane. Click, j, k, and Enter all do that. Double-click and Ctrl+Enter do the same until N-6 adds message tabs.
 - J-Q3. Resolved 2026-10-17. Settings → Tabs has Max tabs, default 50, clamped from 1 to 200. Sub-tabs stop at that number. Home tabs still open. A restart keeps every home tab, then the active tab and pins, and leaves the rest closed.
 - J-Q4. Should section colors also tint the nav button, or only the tab?
 
@@ -371,3 +371,4 @@ V-7 adds the paste-ready Grok Bots note as a page in this corpus. It does not bu
 - 2026-10-18 A Features row drag follows `pointermove` on the document. Capture on the row was dropped as soon as the pointer left it, so the list never reordered in the window. The window check is open. Do not mark J-9 complete. Do not start L-1. The phase stamp stays 0.44.
 - 2026-10-18 J-9 complete. Andrew accepted the window. The phase stamp is `0.45`. `PAVILLION_BUILD` stays 165. `make test` is 69 Unity tests and 134 Vitest tests. L-1 is next, step 42, in docs/L-STORE.md. Do not start it in this sitting.
 - 2026-10-22 Not a phase. Startup covers the window so a restore does not flash Mail before the saved section. The background is immediate. The version line fades in over 0.4 s. Fade-out waits until the restored tabs have painted and at least 2 s have passed, then takes 0.4 s. The cover does not wait for the Font Awesome kit. Andrew accepted that window. M-4 was not started. The diff is uncommitted.
+- 2026-12-03 Not a phase. J-Q2 is resolved. A selection change shows the message in the home pane. Double-click and Ctrl+Enter do the same until N-6. N-4 was not started. D-9 stays in progress.

@@ -719,7 +719,7 @@ Result:
 }
 ```
 
-`date` is `sent_at`, then `received_at`, then null. Address fields are the stored arrays, or `[]`. `messageId` is the stored array of strings, a bare string wrapped as one entry, or `[]`. `identityHint` is the identity on that remote account whose email equals the first From address, or null. `text` is the whole plain-text file when that file is at most `preferences.cache.inlineMb` megabytes (default 2). A larger file leaves `text` null and sets `textOmitted` true. The reply never contains a prefix of the part. `htmlSanitized` stays null. The HTML file is not included. Strings are data.
+`date` is `sent_at`, then `received_at`, then null. Address fields are the stored arrays, or `[]`. `messageId` is the stored array of strings, a bare string wrapped as one entry, or `[]`. `identityHint` is the identity on that remote account whose email equals the first From address, or null. `text` is the whole plain-text file when that file is at most `preferences.cache.inlineMb` megabytes (default 2). A larger file leaves `text` null and sets `textOmitted` true. The reply never contains a prefix of the part. `htmlSanitized` stays null. The HTML file is not included. N-4's decided reply replaces that field with an opaque `htmlUrl` and adds `links`. This command keeps the shape above until that phase. Strings are data.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `auth`, `network`, `server`, `internal`.
 

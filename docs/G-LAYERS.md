@@ -128,6 +128,7 @@ int pav_protocol(const char *req_json, PavBytes *out);
 
 - Scheme-handler contract. Rust only forwards the request and copies the status, headers, and body into the Tauri response, so it never parses the URL. Ownership checks, MIME type, `Range`, and `Cache-Control: no-store` are all decided in C, and an unknown scheme or URL returns 404.
   - `pav-cid://<emailRowid>/<cid>`: the inline part, only if that cid belongs to that email (N-4).
+  - `pav-html://<paneId>/<emailRowid>`: the sanitized HTML for that message. The handler stamps `paneId` into the links as it serves. The cached file contains no pane id (N-4, Andrew, 2026-12-03).
   - `pav-blob://<raId>/<blobId>`: a stored blob, such as a contact photo or an attachment preview (N-7, S-2).
   - `pav-link://<paneId>/<n>`: paneId is 1 to 64 characters from `A-Za-z0-9_-`, and n is a decimal integer from 0 through 2^53−1. The handler emits `link.clicked` as `{"paneId","n"}` and returns 204 with an empty body. Any other URL is 404 and emits nothing (F-4).
 
@@ -385,3 +386,4 @@ G-2 writes `docs/API.md` from this list. The planned header line is `API version
 - 2026-10-19 Added the `windows-core` CI job (MSYS2 UCRT64, `make test`, no window, `continue-on-error` until G-6), beside `macos-core`. G-Q4 stays open.
 - 2026-10-19 G-Q4 resolved: MinGW (MSYS2 UCRT64) for the core, Tauri shell on `x86_64-pc-windows-gnu`, no Microsoft toolchain except WebView2. Small `_WIN32` guards so `make test` builds on the fake platform in `windows-core`.
 - 2026-10-20 Policy (Andrew): `macos-core` and `windows-core` are required CI jobs (no `continue-on-error`); a platform break is fixed in the same round. G-6 keeps the second-platform backend work only.
+- 2026-12-03 Not a phase. `pav-html://<paneId>/<emailRowid>` is the sanitized message document. The handler stamps the pane id as it serves. N-4 was not started. D-9 stays in progress.

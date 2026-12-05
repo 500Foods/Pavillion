@@ -1,6 +1,6 @@
 # Q — SEARCH
 
-**Status:** Q-1 complete (2026-10-23). The index names Q-2 next. Scoped 2026-10-16 from old plan §4, §6.6, §13.
+**Status:** Q-1 complete (2026-10-23). The index names D-9, then N-4, then Q-2 (Andrew, 2026-12-03). Scoped 2026-10-16 from old plan §4, §6.6, §13.
 **Resume:** The index ([PAVILLION_PLAN.md](../PAVILLION_PLAN.md)) names the one phase that may be worked. If that id is not in this file, do not start here.
 
 Local full-text search over mail with FTS5, the query syntax, and a server search that widens the result. Contacts search reuses the index pattern in [S-CONTACTS.md](S-CONTACTS.md). (There is no letter P, so the docs never collide with the Lua `P` table or the old roadmap's P0–P6.)
