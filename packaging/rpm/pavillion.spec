@@ -29,8 +29,17 @@ system WebKitGTK and system libraries; none are bundled.
 
 %install
 install -Dm0755 %{_sourcedir}/dist/pavillion %{buildroot}%{_bindir}/pavillion
+# KWin looks up applications/<basename>.desktop. /usr/bin/pavillion
+# advertises the app id "pavillion". The second copy keeps the name
+# the mailto registration already documents.
+install -Dm0644 %{_sourcedir}/packaging/linux/com.500nodes.Pavillion.desktop \
+  %{buildroot}%{_datadir}/applications/pavillion.desktop
 install -Dm0644 %{_sourcedir}/packaging/linux/com.500nodes.Pavillion.desktop \
   %{buildroot}%{_datadir}/applications/com.500nodes.pavillion.desktop
+install -Dm0644 %{_sourcedir}/src-tauri/icons/128x128.png \
+  %{buildroot}%{_datadir}/icons/hicolor/128x128/apps/pavillion.png
+install -Dm0644 %{_sourcedir}/src-tauri/icons/128x128@2x.png \
+  %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/pavillion.png
 install -Dm0644 %{_sourcedir}/src-tauri/icons/128x128.png \
   %{buildroot}%{_datadir}/icons/hicolor/128x128/apps/com.500nodes.Pavillion.png
 install -Dm0644 %{_sourcedir}/src-tauri/icons/128x128@2x.png \
@@ -38,6 +47,9 @@ install -Dm0644 %{_sourcedir}/src-tauri/icons/128x128@2x.png \
 
 %files
 %{_bindir}/pavillion
+%{_datadir}/applications/pavillion.desktop
 %{_datadir}/applications/com.500nodes.pavillion.desktop
+%{_datadir}/icons/hicolor/128x128/apps/pavillion.png
+%{_datadir}/icons/hicolor/256x256/apps/pavillion.png
 %{_datadir}/icons/hicolor/128x128/apps/com.500nodes.Pavillion.png
 %{_datadir}/icons/hicolor/256x256/apps/com.500nodes.Pavillion.png

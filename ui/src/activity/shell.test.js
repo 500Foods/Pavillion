@@ -154,7 +154,7 @@ test("the activity page uses action and account menus instead of the log filters
   const search = root.querySelector('.log-topbar input[type="search"]');
   const gear = root.querySelector(".log-gear");
   const action = root.querySelector('[aria-label="Action"]');
-  const account = root.querySelector('[aria-label="Account"]');
+  const account = root.querySelector('.log-topbar [aria-label="Account"]');
   const options = root.querySelector('[aria-label="Activity options"]');
   expect(severity.closest(".log-menu").hidden).toBe(false);
   expect(severity.textContent).toBe("3 severities");
