@@ -81,9 +81,12 @@ export function createApi(transport) {
        test(body) {
          return call("account.test", body ?? {});
        },
-       discover(body) {
-         return call("account.discover", body ?? {});
-       },
+      discover(body) {
+        return call("account.discover", body ?? {});
+      },
+      setSecret(id, secret) {
+        return call("account.set_secret", { id, secret });
+      },
      },
     sync: {
       now(body) {

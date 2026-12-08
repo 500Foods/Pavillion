@@ -153,6 +153,7 @@ mini: PAVILLION_BUILD
 	upx -t -q $(MINI_DIST)
 	$(MINI_DIST) --version
 	$(MINI_DIST) --help >/dev/null
+	bash scripts/linux-window-icon.sh
 	@echo "mini unpacked $$(stat -c%s $(MINI_BIN)) bytes"
 	@echo "mini packed   $$(stat -c%s $(MINI_DIST)) bytes"
 	@if [ -f $(DIST_DIR)/pavillion ]; then echo "make build    $$(stat -c%s $(DIST_DIR)/pavillion) bytes"; fi

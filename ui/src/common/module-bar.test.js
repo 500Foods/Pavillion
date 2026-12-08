@@ -14,7 +14,7 @@ test("the toolbar puts title, actions, spacer, search, then after-buttons", () =
     after: [{ id: "b", action: "back", icon: "fa-arrow-left", text: "Back", label: "Back", onClick: back }],
   });
   const kinds = [...bar.children].map((el) => el.className || el.tagName);
-  expect(kinds).toEqual(["pav-module-title", "BUTTON", "pav-module-spacer", "pav-module-search", "BUTTON"]);
+  expect(kinds).toEqual(["pav-module-title", "BUTTON", "pav-module-spacer", "pav-module-search", "pav-labeled-action"]);
   expect(bar.querySelector(".pav-module-title").textContent).toBe("Help");
   const input = bar.querySelector("#s");
   input.value = "abc";

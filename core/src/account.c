@@ -437,6 +437,29 @@ static const char *email_default(const char *username) {
     return (username != NULL && username[0] != '\0' && email_is_valid(username)) ? username : "";
 }
 
+/* K-Q18: a local label. Empty is valid. No controls. Under 256 bytes. */
+static int label_is_valid(const char *s) {
+    size_t i, n;
+
+    if (s == NULL) return 0;
+    n = strlen(s);
+    if (n >= 256) return 0;
+    for (i = 0; i < n; i++) {
+        if ((unsigned char)s[i] < 0x20) return 0;
+    }
+    return 1;
+}
+
+static int store_label(json_t *obj, const char *key, const char *val) {
+    if (val == NULL || val[0] == '\0') return 0;
+    return json_object_set_new(obj, key, json_string(val)) == 0 ? 0 : -1;
+}
+
+static int store_flag(json_t *obj, const char *key, int val) {
+    if (val < 0) return 0;
+    return json_object_set_new(obj, key, val ? json_true() : json_false()) == 0 ? 0 : -1;
+}
+
 /* K-Q9: "" (the default envelope) or an HTML snippet under 4096 bytes.
    The core only bounds it; the page sanitizes it before drawing. */
 static int icon_is_valid(const char *s) {
@@ -507,7 +530,7 @@ static json_t *build_account_json(const char *id, const char *number, const char
                                   const char *kind, const char *session_url,
                                   const char *username, const char *auth, const char *color,
                                   int enabled, int sync_mail, int sync_contacts,
-                                  int sync_calendars, const char *fetch_bodies,
+                                  int sync_calendars, int sync_files, const char *fetch_bodies,
                                   const char *ca_file, const char *email,
                                   const char *icon, json_t *caps, const char *checked) {
     json_t *obj = json_object();
@@ -541,7 +564,8 @@ static json_t *build_account_json(const char *id, const char *number, const char
     if (set_json_bool(obj, "enabled", enabled) != 0 ||
         set_json_bool(obj, "syncMail", sync_mail) != 0 ||
         set_json_bool(obj, "syncContacts", sync_contacts) != 0 ||
-        set_json_bool(obj, "syncCalendars", sync_calendars) != 0) {
+        set_json_bool(obj, "syncCalendars", sync_calendars) != 0 ||
+        set_json_bool(obj, "syncFiles", sync_files) != 0) {
         json_decref(obj);
         return NULL;
     }
@@ -909,11 +933,20 @@ int pav_account_add(json_t *args, json_t **data, PavError *err) {
     int smtp_port = 0;
     int imap_port_set = 0;
     int smtp_port_set = 0;
+    const char *display_name = NULL;
+    const char *group_name = NULL;
+    const char *organization = NULL;
+    const char *reply_address = NULL;
+    int session_on = -1;
+    int api_on = -1;
+    int imap_on = -1;
+    int smtp_on = -1;
     json_t *caps = NULL;
     const char *checked = NULL;
     int sync_mail = 1;
     int sync_contacts = 1;
     int sync_calendars = 1;
+    int sync_files = 1;
     int enabled = 1;
     const char *key;
     json_t *value;
@@ -1008,6 +1041,12 @@ int pav_account_add(json_t *args, json_t **data, PavError *err) {
                 return -1;
             }
             sync_calendars = json_is_true(value) ? 1 : 0;
+        } else if (strcmp(key, "syncFiles") == 0) {
+            if (!json_is_boolean(value)) {
+                pav_error_set(err, "bad_args", "syncFiles must be a boolean", 0);
+                return -1;
+            }
+            sync_files = json_is_true(value) ? 1 : 0;
         } else if (strcmp(key, "fetchBodies") == 0) {
             if (!json_is_string(value) ||
                 !cfg_enum_check(json_string_value(value), k_fetch_allowed)) {
@@ -1107,6 +1146,35 @@ int pav_account_add(json_t *args, json_t **data, PavError *err) {
                 return -1;
             }
             enabled = json_is_true(value) ? 1 : 0;
+        } else if (strcmp(key, "displayName") == 0 || strcmp(key, "groupName") == 0 ||
+                   strcmp(key, "organization") == 0) {
+            if (!json_is_string(value) || !label_is_valid(json_string_value(value))) {
+                snprintf(errbuf, sizeof(errbuf), "%s must be a string under 256 bytes", key);
+                pav_error_set(err, "bad_args", errbuf, 0);
+                return -1;
+            }
+            if (key[0] == 'd') display_name = json_string_value(value);
+            else if (key[0] == 'g') group_name = json_string_value(value);
+            else organization = json_string_value(value);
+        } else if (strcmp(key, "replyAddress") == 0) {
+            if (!json_is_string(value) || !email_is_valid(json_string_value(value))) {
+                pav_error_set(err, "bad_args", "replyAddress must be empty or an email address", 0);
+                return -1;
+            }
+            reply_address = json_string_value(value);
+        } else if (strcmp(key, "sessionOn") == 0 || strcmp(key, "apiOn") == 0 ||
+                   strcmp(key, "imapOn") == 0 || strcmp(key, "smtpOn") == 0) {
+            int bit;
+            if (!json_is_boolean(value)) {
+                snprintf(errbuf, sizeof(errbuf), "%s must be a boolean", key);
+                pav_error_set(err, "bad_args", errbuf, 0);
+                return -1;
+            }
+            bit = json_is_true(value) ? 1 : 0;
+            if (key[0] == 's' && key[1] == 'e') session_on = bit;
+            else if (key[0] == 'a') api_on = bit;
+            else if (key[0] == 'i') imap_on = bit;
+            else smtp_on = bit;
         } else {
             snprintf(errbuf, sizeof(errbuf), "unknown argument %s", key);
             pav_error_set(err, "bad_args", errbuf, 0);
@@ -1212,7 +1280,7 @@ int pav_account_add(json_t *args, json_t **data, PavError *err) {
         json_t *clean_caps = caps != NULL ? pav_account_caps_clean(caps) : NULL;
         json_t *acct = build_account_json(account_id, number_str, name, kind, session_url,
                                           username, auth_arg, color, enabled, sync_mail,
-                                          sync_contacts, sync_calendars, fetch_bodies, ca_file, email, icon, clean_caps, checked);
+                                          sync_contacts, sync_calendars, sync_files, fetch_bodies, ca_file, email, icon, clean_caps, checked);
         json_decref(clean_caps);
         if (acct != NULL && api_url != NULL && api_url[0] != '\0' &&
             json_object_set_new(acct, "apiUrl", json_string(api_url)) != 0) {
@@ -1234,6 +1302,18 @@ int pav_account_add(json_t *args, json_t **data, PavError *err) {
             acct = NULL;
         }
         if (acct != NULL && attach_server(acct, "smtp", smtp_host, smtp_port, smtp_security) != 0) {
+            json_decref(acct);
+            acct = NULL;
+        }
+        if (acct != NULL &&
+            (store_label(acct, "displayName", display_name) != 0 ||
+             store_label(acct, "groupName", group_name) != 0 ||
+             store_label(acct, "organization", organization) != 0 ||
+             store_label(acct, "replyAddress", reply_address) != 0 ||
+             store_flag(acct, "sessionOn", session_on) != 0 ||
+             store_flag(acct, "apiOn", api_on) != 0 ||
+             store_flag(acct, "imapOn", imap_on) != 0 ||
+             store_flag(acct, "smtpOn", smtp_on) != 0)) {
             json_decref(acct);
             acct = NULL;
         }
@@ -1472,7 +1552,8 @@ int pav_account_update(json_t *args, json_t **data, PavError *err) {
                     return -1;
                 }
             } else if (strcmp(pkey, "syncMail") == 0 || strcmp(pkey, "syncContacts") == 0 ||
-                       strcmp(pkey, "syncCalendars") == 0 || strcmp(pkey, "enabled") == 0) {
+                       strcmp(pkey, "syncCalendars") == 0 || strcmp(pkey, "syncFiles") == 0 ||
+                       strcmp(pkey, "enabled") == 0) {
                 if (!json_is_boolean(pval)) {
                     snprintf(buf, sizeof(buf), "%s must be a boolean", pkey);
                     pav_error_set(err, "bad_args", buf, 0);
@@ -1550,6 +1631,25 @@ int pav_account_update(json_t *args, json_t **data, PavError *err) {
                     pav_error_set(err, "bad_args", buf, 0);
                     return -1;
                 }
+            } else if (strcmp(pkey, "displayName") == 0 || strcmp(pkey, "groupName") == 0 ||
+                       strcmp(pkey, "organization") == 0) {
+                if (!json_is_string(pval) || !label_is_valid(json_string_value(pval))) {
+                    snprintf(buf, sizeof(buf), "%s must be a string under 256 bytes", pkey);
+                    pav_error_set(err, "bad_args", buf, 0);
+                    return -1;
+                }
+            } else if (strcmp(pkey, "replyAddress") == 0) {
+                if (!json_is_string(pval) || !email_is_valid(json_string_value(pval))) {
+                    pav_error_set(err, "bad_args", "replyAddress must be empty or an email address", 0);
+                    return -1;
+                }
+            } else if (strcmp(pkey, "sessionOn") == 0 || strcmp(pkey, "apiOn") == 0 ||
+                       strcmp(pkey, "imapOn") == 0 || strcmp(pkey, "smtpOn") == 0) {
+                if (!json_is_boolean(pval)) {
+                    snprintf(buf, sizeof(buf), "%s must be a boolean", pkey);
+                    pav_error_set(err, "bad_args", buf, 0);
+                    return -1;
+                }
             } else {
                 snprintf(buf, sizeof(buf), "unknown patch key %s", pkey);
                 pav_error_set(err, "bad_args", buf, 0);
@@ -1603,8 +1703,10 @@ int pav_account_update(json_t *args, json_t **data, PavError *err) {
                 continue;
             }
             if ((strcmp(pkey, "caFile") == 0 || strcmp(pkey, "apiUrl") == 0 ||
-                 strcmp(pkey, "apiUrlDetected") == 0) &&
-                json_string_value(pval)[0] == '\0') {
+                 strcmp(pkey, "apiUrlDetected") == 0 || strcmp(pkey, "displayName") == 0 ||
+                 strcmp(pkey, "groupName") == 0 || strcmp(pkey, "organization") == 0 ||
+                 strcmp(pkey, "replyAddress") == 0) &&
+                json_is_string(pval) && json_string_value(pval)[0] == '\0') {
                 json_object_del(acct, pkey);
                 continue;
             }

@@ -2112,18 +2112,49 @@
 }
 
 .pav-root .accounts-form-header {
-  margin-bottom: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0 0 0.75rem;
 }
 
 .pav-root .accounts-form-title {
   margin: 0;
-  font-size: 1.25rem;
-  font-weight: 600;
+  font-size: 1.15rem;
+  font-weight: 500;
 }
 
 .pav-root .accounts-form-number {
   color: var(--pav-text-muted);
   font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+.pav-root .accounts-form-number:not(:empty)::after {
+  content: ":";
+}
+
+.pav-root .accounts-title-spacer {
+  flex: 1 1 auto;
+}
+
+.pav-root .accounts-enabled {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.pav-root .accounts-account-mark .accounts-icon-choices {
+  width: 2rem;
+  height: 2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--pav-border);
+  background: transparent;
+  color: var(--pav-text);
 }
 
 /* Account form (2026-10-19): grouped fieldsets, one label column. */
@@ -2196,16 +2227,19 @@
 }
 
 .pav-root .accounts-line input.accounts-color,
-.pav-root .accounts-line .clr-field:has(> .accounts-color) {
-  flex: 0 0 1.75rem;
-  width: 1.75rem;
-  height: 1.75rem;
+.pav-root .accounts-line .clr-field:has(> .accounts-color),
+.pav-root .accounts-account-mark input.accounts-color,
+.pav-root .accounts-account-mark .clr-field:has(> .accounts-color) {
+  flex: 0 0 2rem;
+  width: 2rem;
+  height: 2rem;
   min-width: 0;
   padding: 0;
   box-sizing: border-box;
 }
 
-.pav-root .accounts-line input.accounts-color {
+.pav-root .accounts-line input.accounts-color,
+.pav-root .accounts-account-mark input.accounts-color {
   border: 1px solid var(--pav-border);
   background: transparent;
   color: transparent;
@@ -2213,11 +2247,13 @@
   cursor: pointer;
 }
 
-.pav-root .accounts-line .clr-field:has(> .accounts-color) {
+.pav-root .accounts-line .clr-field:has(> .accounts-color),
+.pav-root .accounts-account-mark .clr-field:has(> .accounts-color) {
   border: 1px solid var(--pav-border);
 }
 
-.pav-root .accounts-line .clr-field:has(> .accounts-color) input.accounts-color {
+.pav-root .accounts-line .clr-field:has(> .accounts-color) input.accounts-color,
+.pav-root .accounts-account-mark .clr-field:has(> .accounts-color) input.accounts-color {
   width: 100%;
   height: 100%;
   border: 0;
@@ -2732,6 +2768,180 @@
   display: inline-flex;
   margin-right: 0.4rem;
   vertical-align: middle;
+}
+
+.pav-root .accounts-band {
+  display: flex;
+  align-items: stretch;
+  margin: 0 0 2px;
+  min-width: 0;
+}
+
+.pav-root .accounts-band:nth-of-type(odd) {
+  background: color-mix(in srgb, var(--pav-border) 45%, transparent);
+}
+
+.pav-root .accounts-band:nth-of-type(even) {
+  background: color-mix(in srgb, var(--pav-border) 18%, transparent);
+}
+
+.pav-root .accounts-spine {
+  margin: 0;
+  flex: 0 0 2.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--pav-text-muted);
+  background: color-mix(in srgb, var(--pav-border) 70%, transparent);
+}
+
+.pav-root .accounts-spine :is(.icon, svg, i) {
+  width: 1.15rem;
+  height: 1.15rem;
+  font-size: 1.15rem;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+.pav-root .accounts-band-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0.45rem 0.75rem 0.2rem;
+}
+
+.pav-root .accounts-row {
+  display: grid;
+  grid-template-columns: 2.5rem 8.5rem minmax(0, 1fr);
+  gap: 0.45rem;
+  align-items: center;
+  margin: 0 0 0.4rem;
+}
+
+.pav-root .accounts-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pav-root .accounts-check input[type="checkbox"] {
+  width: 1.75rem;
+  height: 1.75rem;
+  margin: 0;
+  accent-color: var(--pav-accent);
+}
+
+.pav-root .accounts-label {
+  font-size: 0.75rem;
+  color: var(--pav-text-muted);
+}
+
+.pav-root .accounts-row > input,
+.pav-root .accounts-server-fields > :is(input, select, button) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 2rem;
+  padding: 0.3rem 0.45rem;
+  border: 1px solid var(--pav-border);
+  background: var(--pav-surface-button);
+  color: var(--pav-text);
+  font: inherit;
+}
+
+.pav-root .accounts-server-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5.7rem 6.5rem;
+  gap: 0.45rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.pav-root .accounts-server-fields select:disabled {
+  opacity: 1;
+  color: var(--pav-text-muted);
+}
+
+.pav-root .accounts-port {
+  font-variant-numeric: tabular-nums;
+}
+
+.pav-root .accounts-account-value {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.pav-root .accounts-account-value .accounts-form-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: inherit;
+  font-weight: 400;
+}
+
+.pav-root .accounts-account-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex: none;
+}
+
+.pav-root .accounts-summary {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--pav-text-muted);
+}
+
+.pav-root .accounts-off {
+  color: var(--pav-text-muted);
+}
+
+.pav-root .accounts-funcs {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pav-root .accounts-funcs button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.35rem;
+  box-sizing: border-box;
+  height: 2rem;
+  padding: 0.3rem 0.55rem;
+  border: 1px solid var(--pav-border);
+  background: var(--pav-surface-button);
+  color: var(--pav-text);
+  font: inherit;
+}
+
+.pav-root .accounts-funcs button .icon {
+  width: 0.95rem;
+  height: 0.95rem;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+.pav-root .accounts-funcs button[hidden] {
+  display: none;
+}
+
+.pav-root .accounts-feedback {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pav-root .accounts-feedback > span + span:not(:empty)::before {
+  content: " ";
 }
 
 /* D-10 module bars (D-UI.md): toolbar on top (title, actions, spacer,

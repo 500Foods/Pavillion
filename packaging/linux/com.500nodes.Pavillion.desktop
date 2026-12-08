@@ -7,4 +7,4 @@ Icon=com.500nodes.Pavillion
 Terminal=false
 Categories=Network;Email;Calendar;ContactManagement;
 MimeType=x-scheme-handler/mailto;text/calendar;text/vcard;
-StartupWMClass=pavillion
+StartupWMClass=com.500nodes.pavillion

@@ -31,6 +31,9 @@ function iconButton(spec, documentRef) {
   if (spec.className) {
     button.className = spec.className;
   }
+  if (spec.text) {
+    button.classList.add("pav-labeled-action");
+  }
   if (spec.icon) {
     const icon = documentRef.createElement("i");
     icon.className = iconClassName(spec.icon);

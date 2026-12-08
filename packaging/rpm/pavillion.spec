@@ -30,7 +30,7 @@ system WebKitGTK and system libraries; none are bundled.
 %install
 install -Dm0755 %{_sourcedir}/dist/pavillion %{buildroot}%{_bindir}/pavillion
 install -Dm0644 %{_sourcedir}/packaging/linux/com.500nodes.Pavillion.desktop \
-  %{buildroot}%{_datadir}/applications/com.500nodes.Pavillion.desktop
+  %{buildroot}%{_datadir}/applications/com.500nodes.pavillion.desktop
 install -Dm0644 %{_sourcedir}/src-tauri/icons/128x128.png \
   %{buildroot}%{_datadir}/icons/hicolor/128x128/apps/com.500nodes.Pavillion.png
 install -Dm0644 %{_sourcedir}/src-tauri/icons/128x128@2x.png \
@@ -38,6 +38,6 @@ install -Dm0644 %{_sourcedir}/src-tauri/icons/128x128@2x.png \
 
 %files
 %{_bindir}/pavillion
-%{_datadir}/applications/com.500nodes.Pavillion.desktop
+%{_datadir}/applications/com.500nodes.pavillion.desktop
 %{_datadir}/icons/hicolor/128x128/apps/com.500nodes.Pavillion.png
 %{_datadir}/icons/hicolor/256x256/apps/com.500nodes.Pavillion.png

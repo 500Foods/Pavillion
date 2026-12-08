@@ -5,7 +5,7 @@
    Rows are grouped by server (serverGroup) and the footer counts them.
    A box is on when the stored capabilities (K-Q10) include it and the
    account syncs it.
-   Files has no sync flag yet, so it shows the capability only. */
+   Files uses syncFiles the same way (K-Q18). Absent means on. */
 import { clampWidth } from "../common/column-widths.js";
 import { iconClass } from "../common/icons/registry.js";
 import { formatInstant } from "../formats.js";
@@ -15,7 +15,7 @@ export const FEATURES = [
   { key: "mail", section: "mail", title: "Mail", fallback: iconClass("accounts.column.mail"), cap: "mail", flag: "syncMail" },
   { key: "contacts", section: "contacts", title: "Contacts", fallback: iconClass("nav.contacts"), cap: "contacts", flag: "syncContacts" },
   { key: "calendars", section: "calendars", title: "Calendars", fallback: iconClass("nav.calendars"), cap: "calendars", flag: "syncCalendars" },
-  { key: "files", section: "files", title: "Files", fallback: iconClass("nav.files"), cap: "files", flag: null },
+  { key: "files", section: "files", title: "Files", fallback: iconClass("nav.files"), cap: "files", flag: "syncFiles" },
 ];
 
 /* Protocol columns (K-Q11, header-row round): JMAP is on when the account

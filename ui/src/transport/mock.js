@@ -347,6 +347,7 @@ export function mockTransport() {
          syncMail: input.syncMail !== false,
          syncContacts: input.syncContacts !== false,
          syncCalendars: input.syncCalendars !== false,
+         syncFiles: input.syncFiles !== false,
          fetchBodies: input.fetchBodies || "recent",
          icon: typeof input.icon === "string" ? input.icon : "",
          capabilities: Array.isArray(input.capabilities) ? input.capabilities.filter((c) => CAP_WORDS.includes(c)) : [],
@@ -354,6 +355,14 @@ export function mockTransport() {
          ...(typeof input.caFile === "string" && input.caFile !== "" ? { caFile: input.caFile } : {}),
          ...(typeof input.apiUrl === "string" && input.apiUrl.startsWith("https://") ? { apiUrl: input.apiUrl } : {}),
          ...(typeof input.apiUrlDetected === "string" && input.apiUrlDetected.startsWith("https://") ? { apiUrlDetected: input.apiUrlDetected } : {}),
+         ...(typeof input.displayName === "string" && input.displayName !== "" ? { displayName: input.displayName } : {}),
+         ...(typeof input.groupName === "string" && input.groupName !== "" ? { groupName: input.groupName } : {}),
+         ...(typeof input.organization === "string" && input.organization !== "" ? { organization: input.organization } : {}),
+         ...(typeof input.replyAddress === "string" && input.replyAddress !== "" ? { replyAddress: input.replyAddress } : {}),
+         ...(typeof input.sessionOn === "boolean" ? { sessionOn: input.sessionOn } : {}),
+         ...(typeof input.apiOn === "boolean" ? { apiOn: input.apiOn } : {}),
+         ...(typeof input.imapOn === "boolean" ? { imapOn: input.imapOn } : {}),
+         ...(typeof input.smtpOn === "boolean" ? { smtpOn: input.smtpOn } : {}),
        };
        accounts = [...accounts, account];
        savedSecrets.set(id, input.secret);
@@ -399,6 +408,9 @@ export function mockTransport() {
        if (input.patch.syncCalendars !== undefined) {
          updated.syncCalendars = input.patch.syncCalendars;
        }
+       if (input.patch.syncFiles !== undefined) {
+         updated.syncFiles = input.patch.syncFiles;
+       }
        if (input.patch.fetchBodies !== undefined) {
          updated.fetchBodies = input.patch.fetchBodies;
        }
@@ -432,6 +444,14 @@ export function mockTransport() {
            throw fail("bad_args", "mailVia must be jmap or imap");
          }
          updated.mailVia = input.patch.mailVia;
+       }
+       for (const label of ["displayName", "groupName", "organization", "replyAddress"]) {
+         if (input.patch[label] === undefined) continue;
+         if (input.patch[label] === "") delete updated[label];
+         else updated[label] = input.patch[label];
+       }
+       for (const flag of ["sessionOn", "apiOn", "imapOn", "smtpOn"]) {
+         if (typeof input.patch[flag] === "boolean") updated[flag] = input.patch[flag];
        }
        if (input.patch.kind !== undefined) {
          if (input.patch.kind !== "jmap" && input.patch.kind !== "imap") {
@@ -473,6 +493,19 @@ export function mockTransport() {
        if (accounts.length === before) {
          throw fail("not_found", "account not found");
        }
+       return { id: input.id };
+     }
+     if (cmd === "account.set_secret") {
+       if (typeof input.id !== "string" || input.id === "") {
+         throw fail("bad_args", "id is required");
+       }
+       if (!accounts.find((a) => a.id === input.id)) {
+         throw fail("not_found", "account not found");
+       }
+       if (typeof input.secret !== "string" || input.secret === "") {
+         throw fail("bad_args", "secret is required");
+       }
+       savedSecrets.set(input.id, input.secret);
        return { id: input.id };
      }
      if (cmd === "account.discover") {

@@ -508,107 +508,173 @@ export const shellMarkup = `<div class="shell">
                 <button type="button" class="split-resize" data-split="accounts" aria-label="Resize accounts panes"></button>
                 <div class="accounts-form-pane">
                   <div id="accounts-form" class="accounts-form">
-                    <div class="accounts-form-header" id="accounts-form-header">
-                      <span id="account-form-swatch" class="accounts-form-swatch"></span>
-                      <h2 class="accounts-form-title" id="account-form-title">Accounts</h2>
-                      <span class="accounts-form-number" id="account-form-number"></span>
-                    </div>
                     <form id="account-form" autocomplete="off">
-                      <fieldset class="accounts-group" data-group="identity">
-                        <legend>Identity</legend>
-                        <label class="accounts-line"><span class="accounts-label">Display name</span>
-                          <input id="account-name-input" type="text" spellcheck="true" autocomplete="off" />
-                          <input id="account-color-input" class="accounts-color" type="text" value="#2a7" aria-label="Color" spellcheck="false" autocomplete="off" />
-                          <button type="button" id="account-icon-choose" class="accounts-icon-choices" aria-label="Choose icon"></button>
-                        </label>
-                        <label class="accounts-line"><span class="accounts-label">Email</span>
-                          <input id="account-email-input" type="email" spellcheck="false" autocomplete="off" placeholder="you@example.com" />
-                          <button type="button" id="account-detect" disabled>Detect</button>
-                        </label>
-                      </fieldset>
-                      <fieldset class="accounts-group" data-group="server">
-                        <legend>Mail</legend>
-                        <div class="accounts-line">
-                          <span class="accounts-label">Use</span>
-                          <label class="accounts-choice"><input type="radio" name="account-mail-via" id="account-mail-via-jmap" value="jmap" checked /> JMAP</label>
-                          <label class="accounts-choice"><input type="radio" name="account-mail-via" id="account-mail-via-imap" value="imap" /> IMAP and SMTP</label>
+                      <section class="accounts-band" data-group="account" id="accounts-form-header">
+                        <h3 class="accounts-spine" data-pav-tip="Account" aria-label="Account"><i class="icon fa-solid fa-user" data-icon-key="accounts.section.account" aria-hidden="true" draggable="false"></i></h3>
+                        <div class="accounts-band-body">
+                          <div class="accounts-row">
+                            <span class="accounts-check"><input id="account-enabled" type="checkbox" checked aria-label="Enabled" data-pav-tip="Enabled" /></span>
+                            <span class="accounts-label accounts-form-number" id="account-form-number"></span>
+                            <div class="accounts-account-value">
+                              <h2 class="accounts-form-title" id="account-form-title">Accounts</h2>
+                              <span class="accounts-account-mark">
+                                <input id="account-color-input" class="accounts-color" type="text" value="#2a7" aria-label="Color" spellcheck="false" autocomplete="off" />
+                                <button type="button" id="account-icon-choose" class="accounts-icon-choices" aria-label="Choose icon"></button>
+                              </span>
+                            </div>
+                          </div>
                         </div>
-                        <p class="accounts-line accounts-result"><span class="accounts-label"></span><span id="account-detect-status" class="accounts-test-status"></span><span id="account-detect-error" class="accounts-error"></span></p>
-                        <p class="accounts-subhead">JMAP</p>
-                        <label class="accounts-line"><span class="accounts-label">Session URL</span>
-                          <input id="account-session-url-input" type="url" spellcheck="false" autocomplete="off" placeholder="https://example.com/.well-known/jmap" />
-                        </label>
-                        <label class="accounts-line"><span class="accounts-label">API URL</span>
-                          <input id="account-api-url-input" type="url" spellcheck="false" autocomplete="off" placeholder="https://jmap.example.com/jmap/" />
-                        </label>
-                        <p class="accounts-subhead">IMAP</p>
-                        <label class="accounts-line"><span class="accounts-label">Server</span>
-                          <input id="account-imap-host" type="text" spellcheck="false" autocomplete="off" placeholder="imap.example.com" aria-label="IMAP server" />
-                          <input id="account-imap-port" class="accounts-port" type="number" min="1" max="65535" inputmode="numeric" aria-label="IMAP port" placeholder="993" />
-                          <select id="account-imap-security" aria-label="IMAP security">
-                            <option value="ssl">SSL</option>
-                            <option value="starttls">STARTTLS</option>
-                          </select>
-                        </label>
-                        <p class="accounts-subhead">SMTP</p>
-                        <label class="accounts-line"><span class="accounts-label">Server</span>
-                          <input id="account-smtp-host" type="text" spellcheck="false" autocomplete="off" placeholder="smtp.example.com" aria-label="SMTP server" />
-                          <input id="account-smtp-port" class="accounts-port" type="number" min="1" max="65535" inputmode="numeric" aria-label="SMTP port" placeholder="465" />
-                          <select id="account-smtp-security" aria-label="SMTP security">
-                            <option value="ssl">SSL</option>
-                            <option value="starttls">STARTTLS</option>
-                          </select>
-                        </label>
-                        <div class="accounts-line"><span class="accounts-label">Auth method</span>
-                          <span id="account-auth">basic</span>
+                      </section>
+                      <section class="accounts-band" data-group="identity">
+                        <h3 class="accounts-spine" data-pav-tip="Identity" aria-label="Identity"><i class="icon fa-solid fa-id-card" data-icon-key="accounts.section.identity" aria-hidden="true" draggable="false"></i></h3>
+                        <div class="accounts-band-body">
+                          <div class="accounts-row">
+                            <span class="accounts-check"></span>
+                            <span class="accounts-label">Account Name</span>
+                            <input id="account-name-input" type="text" spellcheck="true" autocomplete="off" aria-label="Account Name" />
+                          </div>
+                          <div class="accounts-row">
+                            <span class="accounts-check"></span>
+                            <span class="accounts-label">Display Name</span>
+                            <input id="account-display-input" type="text" spellcheck="true" autocomplete="off" aria-label="Display Name" />
+                          </div>
+                          <div class="accounts-row">
+                            <span class="accounts-check"></span>
+                            <span class="accounts-label">Email Address</span>
+                            <input id="account-email-input" type="email" spellcheck="false" autocomplete="off" placeholder="you@example.com" aria-label="Email Address" />
+                          </div>
+                          <div class="accounts-row">
+                            <span class="accounts-check"></span>
+                            <span class="accounts-label">Group Name</span>
+                            <input id="account-group-input" type="text" spellcheck="true" autocomplete="off" aria-label="Group Name" />
+                          </div>
+                          <div class="accounts-row">
+                            <span class="accounts-check"></span>
+                            <span class="accounts-label">Organization</span>
+                            <input id="account-org-input" type="text" spellcheck="true" autocomplete="off" aria-label="Organization" />
+                          </div>
+                          <div class="accounts-row">
+                            <span class="accounts-check"></span>
+                            <span class="accounts-label">Reply Address</span>
+                            <input id="account-reply-input" type="email" spellcheck="false" autocomplete="off" aria-label="Reply Address" />
+                          </div>
                         </div>
-                        <details class="accounts-advanced">
-                          <summary>Advanced</summary>
-                          <label class="accounts-line"><span class="accounts-label">CA file</span>
-                            <input id="account-ca-file-input" type="text" spellcheck="false" autocomplete="off" placeholder="/path/to/ca.pem (blank: system store)" />
-                          </label>
-                        </details>
-                      </fieldset>
-                      <fieldset class="accounts-group" data-group="credentials">
-                        <legend>Credentials</legend>
-                        <label class="accounts-line"><span class="accounts-label">Username</span>
-                          <input id="account-username-input" type="text" spellcheck="false" autocomplete="off" />
-                        </label>
-                        <label class="accounts-line"><span class="accounts-label">Password</span>
-                          <input id="account-secret-input" type="password" autocomplete="new-password" />
-                          <span id="account-credentials-status" class="accounts-saved">Not saved yet</span>
-                        </label>
-                      </fieldset>
-                      <fieldset class="accounts-group" data-group="options">
-                        <legend>Options</legend>
-                        <div class="accounts-line"><span class="accounts-label">Sync</span>
-                          <label><input id="account-sync-mail" type="checkbox" checked /> Mail</label>
-                          <label><input id="account-sync-contacts" type="checkbox" checked /> Contacts</label>
-                          <label><input id="account-sync-calendars" type="checkbox" checked /> Calendars</label>
+                      </section>
+                      <section class="accounts-band" data-group="server">
+                        <h3 class="accounts-spine" data-pav-tip="Server" aria-label="Server"><i class="icon fa-solid fa-server" data-icon-key="accounts.section.server" aria-hidden="true" draggable="false"></i></h3>
+                        <div class="accounts-band-body">
+                          <div class="accounts-row">
+                            <span class="accounts-check"><input id="account-session-on" type="checkbox" aria-label="JMAP Session enabled" /></span>
+                            <span class="accounts-label">JMAP Session</span>
+                            <div class="accounts-server-fields">
+                              <input id="account-session-url-input" type="url" spellcheck="false" autocomplete="off" placeholder="https://example.com/.well-known/jmap" aria-label="JMAP Session URL" />
+                              <input id="account-session-port" class="accounts-port" type="number" min="1" max="65535" inputmode="numeric" aria-label="JMAP Session port" placeholder="443" />
+                              <select id="account-session-kind" aria-label="JMAP Session connection" disabled><option value="url" selected>URL</option></select>
+                            </div>
+                          </div>
+                          <div class="accounts-row">
+                            <span class="accounts-check"><input id="account-api-on" type="checkbox" aria-label="JMAP API enabled" /></span>
+                            <span class="accounts-label">JMAP API</span>
+                            <div class="accounts-server-fields">
+                              <input id="account-api-url-input" type="url" spellcheck="false" autocomplete="off" placeholder="https://jmap.example.com/jmap/" aria-label="JMAP API URL" />
+                              <input id="account-api-port" class="accounts-port" type="number" min="1" max="65535" inputmode="numeric" aria-label="JMAP API port" placeholder="443" />
+                              <select id="account-api-kind" aria-label="JMAP API connection" disabled><option value="url" selected>URL</option></select>
+                            </div>
+                          </div>
+                          <div class="accounts-row">
+                            <span class="accounts-check"><input id="account-imap-on" type="checkbox" aria-label="IMAP Server enabled" /></span>
+                            <span class="accounts-label">IMAP Server</span>
+                            <div class="accounts-server-fields">
+                              <input id="account-imap-host" type="text" spellcheck="false" autocomplete="off" placeholder="imap.example.com" aria-label="IMAP server" />
+                              <input id="account-imap-port" class="accounts-port" type="number" min="1" max="65535" inputmode="numeric" aria-label="IMAP port" placeholder="993" />
+                              <select id="account-imap-security" aria-label="IMAP security">
+                                <option value="ssl">SSL</option>
+                                <option value="starttls">STARTTLS</option>
+                              </select>
+                            </div>
+                          </div>
+                          <div class="accounts-row">
+                            <span class="accounts-check"><input id="account-smtp-on" type="checkbox" aria-label="SMTP Server enabled" /></span>
+                            <span class="accounts-label">SMTP Server</span>
+                            <div class="accounts-server-fields">
+                              <input id="account-smtp-host" type="text" spellcheck="false" autocomplete="off" placeholder="smtp.example.com" aria-label="SMTP server" />
+                              <input id="account-smtp-port" class="accounts-port" type="number" min="1" max="65535" inputmode="numeric" aria-label="SMTP port" placeholder="465" />
+                              <select id="account-smtp-security" aria-label="SMTP security">
+                                <option value="ssl">SSL</option>
+                                <option value="starttls">STARTTLS</option>
+                              </select>
+                            </div>
+                          </div>
+                          <div class="accounts-row">
+                            <span class="accounts-check"></span>
+                            <span class="accounts-label">CA File</span>
+                            <div class="accounts-server-fields">
+                              <input id="account-ca-file-input" type="text" spellcheck="false" autocomplete="off" placeholder="/path/to/ca.pem" aria-label="CA file" />
+                              <button type="button" id="account-ca-browse">Browse</button>
+                              <span></span>
+                            </div>
+                          </div>
                         </div>
-                        <label class="accounts-line"><span class="accounts-label">Fetch bodies</span>
-                          <select id="account-fetch-bodies">
-                            <option value="recent">Recent</option>
-                            <option value="all">All</option>
-                            <option value="none">None</option>
-                          </select>
-                        </label>
-                        <label class="accounts-line"><span class="accounts-label">Enabled</span>
-                          <input id="account-enabled" type="checkbox" checked />
-                        </label>
-                      </fieldset>
-                      <div class="accounts-line accounts-form-actions">
-                        <span class="accounts-label"></span>
-                        <button type="button" id="account-test" disabled>Test</button>
-                        <button type="button" id="account-add">Add</button>
-                        <button type="button" id="account-save" disabled>Save</button>
-                        <button type="button" id="account-remove" disabled>Remove</button>
-                        <span id="account-test-status" class="accounts-test-status"></span>
-                        <span id="account-url-note" class="accounts-test-status"></span>
-                      </div>
-                      <p class="accounts-line accounts-result"><span class="accounts-label"></span><span id="account-test-error" class="accounts-error"></span><span id="account-test-capabilities" class="accounts-capabilities"></span></p>
+                      </section>
+                      <section class="accounts-band" data-group="credentials">
+                        <h3 class="accounts-spine" data-pav-tip="Credentials" aria-label="Credentials"><i class="icon fa-solid fa-key" data-icon-key="accounts.section.credentials" aria-hidden="true" draggable="false"></i></h3>
+                        <div class="accounts-band-body">
+                          <div class="accounts-row">
+                            <span class="accounts-check"></span>
+                            <span class="accounts-label">Username</span>
+                            <input id="account-username-input" type="text" spellcheck="false" autocomplete="off" aria-label="Username" />
+                          </div>
+                          <div class="accounts-row">
+                            <span class="accounts-check"></span>
+                            <span class="accounts-label">Password</span>
+                            <input id="account-secret-input" type="password" autocomplete="new-password" aria-label="Password" />
+                          </div>
+                        </div>
+                      </section>
+                      <section class="accounts-band" data-group="services">
+                        <h3 class="accounts-spine" data-pav-tip="Services" aria-label="Services"><i class="icon fa-solid fa-layer-group" data-icon-key="accounts.section.services" aria-hidden="true" draggable="false"></i></h3>
+                        <div class="accounts-band-body">
+                          <div class="accounts-row">
+                            <span class="accounts-check"><input id="account-sync-mail" type="checkbox" checked aria-label="Mail" /></span>
+                            <span class="accounts-label">Mail</span>
+                            <span class="accounts-summary" id="account-mail-summary"></span>
+                          </div>
+                          <div class="accounts-row">
+                            <span class="accounts-check"><input id="account-sync-contacts" type="checkbox" checked aria-label="Contacts" /></span>
+                            <span class="accounts-label">Contacts</span>
+                            <span class="accounts-summary" id="account-contacts-summary"></span>
+                          </div>
+                          <div class="accounts-row">
+                            <span class="accounts-check"><input id="account-sync-calendars" type="checkbox" checked aria-label="Calendars" /></span>
+                            <span class="accounts-label">Calendars</span>
+                            <span class="accounts-summary" id="account-calendars-summary"></span>
+                          </div>
+                          <div class="accounts-row">
+                            <span class="accounts-check"><input id="account-sync-files" type="checkbox" checked aria-label="Files" /></span>
+                            <span class="accounts-label">Files</span>
+                            <span class="accounts-summary" id="account-files-summary"></span>
+                          </div>
+                        </div>
+                      </section>
+                      <section class="accounts-band" data-group="functions">
+                        <h3 class="accounts-spine" data-pav-tip="Functions" aria-label="Functions"><i class="icon fa-solid fa-bolt" data-icon-key="accounts.section.functions" aria-hidden="true" draggable="false"></i></h3>
+                        <div class="accounts-band-body">
+                          <div class="accounts-row">
+                            <span class="accounts-check"></span>
+                            <span class="accounts-label"></span>
+                            <div class="accounts-funcs">
+                              <button type="button" id="account-test" disabled><i class="icon fa-solid fa-flask" data-icon-key="accounts.test" aria-hidden="true" draggable="false"></i>Test</button>
+                              <button type="button" id="account-save" disabled><i class="icon fa-solid fa-floppy-disk" data-icon-key="accounts.save" aria-hidden="true" draggable="false"></i>Save</button>
+                              <button type="button" id="account-add"><i class="icon fa-solid fa-plus" data-icon-key="accounts.add" aria-hidden="true" draggable="false"></i>Add</button>
+                              <button type="button" id="account-form-clone"><i class="icon fa-solid fa-clone" data-icon-key="accounts.clone" aria-hidden="true" draggable="false"></i>Clone</button>
+                              <button type="button" id="account-remove" disabled><i class="icon fa-solid fa-trash" data-icon-key="accounts.delete" aria-hidden="true" draggable="false"></i>Delete</button>
+                              <button type="button" id="account-detect" disabled><i class="icon fa-solid fa-wand-magic-sparkles" data-icon-key="accounts.detect" aria-hidden="true" draggable="false"></i>Autodetect</button>
+                              <span class="accounts-feedback"><span id="account-test-status" class="accounts-test-status"></span><span id="account-url-note" class="accounts-test-status"></span><span id="account-detect-status" class="accounts-test-status"></span><span id="account-detect-error" class="accounts-error"></span><span id="account-test-error" class="accounts-error"></span><span id="account-test-capabilities" class="accounts-capabilities"></span></span>
+                            </div>
+                          </div>
+                        </div>
+                      </section>
                     </form>
-
                   </div>
                 </div>
               </div>

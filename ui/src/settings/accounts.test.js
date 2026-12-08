@@ -478,7 +478,7 @@ test("the Advanced CA file field is sent with add, test, and save", async () => 
 
     const caInput = document.querySelector("#account-ca-file-input");
     expect(caInput).not.toBeNull();
-    expect(caInput.closest("details.accounts-advanced")).not.toBeNull();
+    expect(caInput.closest('[data-group="server"]')).not.toBeNull();
 
     document.querySelector("#account-name-input").value = "Pinned";
     document.querySelector("#account-session-url-input").value = "https://localhost:1443/.well-known/jmap";
@@ -584,7 +584,7 @@ test("Test with a blank password uses the saved credential", async () => {
     await addSavedAccount();
 
     expect(document.querySelector("#account-secret-input").value).toBe("");
-    expect(document.querySelector("#account-credentials-status").textContent).toBe("Saved in keyring");
+    expect(document.querySelector("#account-secret-input").placeholder).toBe("••••••••••••");
     expect(document.querySelector("#account-test").disabled).toBe(false);
     document.querySelector("#account-test").click();
     await vi.waitFor(() => {
@@ -610,7 +610,7 @@ test("a typed password wins over the saved one", async () => {
     openAccountsPanel();
     await addSavedAccount();
     typeInto("#account-secret-input", "wrong");
-    expect(document.querySelector("#account-credentials-status").textContent).toBe("Replaces the saved password");
+    expect(document.querySelector("#account-secret-input").value).toBe("wrong");
     document.querySelector("#account-test").click();
     await vi.waitFor(() => {
       expect(document.querySelector("#account-test-error").textContent).toContain("rejected");
@@ -618,6 +618,33 @@ test("a typed password wins over the saved one", async () => {
     const testCall = callSpy.mock.calls.filter(([cmd]) => cmd === "account.test").pop();
     expect(testCall[1].secret).toBe("wrong");
     expect(testCall[1].id).toBeUndefined();
+  } finally {
+    unmount();
+    el.remove();
+  }
+});
+
+test("Save on an existing account stores a typed password", async () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  try {
+    const transport = mockTransport();
+    const callSpy = vi.spyOn(transport, "call");
+    const api = createApi(transport);
+    await mount(el, api, {});
+    openAccountsPanel();
+    await addSavedAccount();
+    document.querySelector("#account-test").click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("#account-save").disabled).toBe(false);
+    });
+    typeInto("#account-secret-input", "next-secret");
+    document.querySelector("#account-save").click();
+    await vi.waitFor(() => {
+      const stored = callSpy.mock.calls.find(([cmd, body]) => cmd === "account.set_secret" && body.id === "saved-one");
+      expect(stored[1].secret).toBe("next-secret");
+    });
+    expect(document.querySelector("#account-secret-input").value).toBe("");
   } finally {
     unmount();
     el.remove();
@@ -634,7 +661,7 @@ test("a new account still needs a password to test", async () => {
     typeInto("#account-session-url-input", "https://example.com/.well-known/jmap");
     typeInto("#account-username-input", "new@example.com");
     expect(document.querySelector("#account-test").disabled).toBe(true);
-    expect(document.querySelector("#account-credentials-status").textContent).toBe("Not saved yet");
+    expect(document.querySelector("#account-secret-input").placeholder).toBe("");
   } finally {
     unmount();
     el.remove();
@@ -698,17 +725,23 @@ test("the account form groups fields in order", async () => {
     const { api } = getTransport();
     await mount(el, api, {});
     openAccountsPanel();
-    const groups = [...document.querySelectorAll("#account-form fieldset.accounts-group")].map((g) => g.dataset.group);
-    expect(groups).toEqual(["identity", "server", "credentials", "options"]);
+    const groups = [...document.querySelectorAll("#account-form [data-group]")].map((g) => g.dataset.group);
+    expect(groups).toEqual(["account", "identity", "server", "credentials", "services", "functions"]);
     const identity = document.querySelector('[data-group="identity"]');
-    expect(identity.querySelector("#account-email-input").nextElementSibling.id).toBe("account-detect");
+    expect(identity.querySelector("#account-email-input")).not.toBeNull();
+    expect(identity.querySelector("#account-display-input")).not.toBeNull();
+    expect(identity.querySelector("#account-group-input")).not.toBeNull();
+    expect(identity.querySelector("#account-org-input")).not.toBeNull();
+    expect(identity.querySelector("#account-reply-input")).not.toBeNull();
     const server = document.querySelector('[data-group="server"]');
-    expect(server.querySelector("#account-kind")).toBeNull();
-    expect(server.querySelector("#account-mail-via-jmap").checked).toBe(true);
-    expect(server.querySelector("#account-mail-via-imap").value).toBe("imap");
+    expect(document.querySelector('[data-group="functions"] #account-detect')).not.toBeNull();
+    expect(server.querySelector("#account-session-kind").disabled).toBe(true);
+    expect(server.querySelector("#account-ca-file-input")).not.toBeNull();
     for (const id of [
       "account-session-url-input",
+      "account-session-port",
       "account-api-url-input",
+      "account-api-port",
       "account-imap-host",
       "account-imap-port",
       "account-imap-security",
@@ -717,18 +750,6 @@ test("the account form groups fields in order", async () => {
       "account-smtp-security",
     ]) {
       expect(server.querySelector(`#${id}`)).not.toBeNull();
-    }
-    const advanced = server.querySelector("details.accounts-advanced");
-    expect(advanced.querySelector("#account-ca-file-input")).not.toBeNull();
-    for (const id of [
-      "account-mail-via-jmap",
-      "account-mail-via-imap",
-      "account-session-url-input",
-      "account-api-url-input",
-      "account-imap-host",
-      "account-smtp-host",
-    ]) {
-      expect(advanced.contains(document.querySelector(`#${id}`))).toBe(false);
     }
   } finally {
     unmount();
@@ -842,7 +863,7 @@ test("Detect on a new account keeps the URL in the form for Add", async () => {
   });
 });
 
-test("a typed API URL stays until the field is cleared", async () => {
+test("Autodetect clears the server fields and writes what it found", async () => {
   await withView(async () => {
     typeInto("#account-email-input", "me@500foods.com");
     document.querySelector("#account-detect").click();
@@ -854,12 +875,7 @@ test("a typed API URL stays until the field is cleared", async () => {
     await vi.waitFor(() => {
       expect(document.querySelector("#account-detect-status").textContent).toBe("Found via SRV");
     });
-    expect(document.querySelector("#account-api-url-input").value).toBe("https://jmap.500foods.com/jmap/");
-    typeInto("#account-api-url-input", "");
-    document.querySelector("#account-detect").click();
-    await vi.waitFor(() => {
-      expect(document.querySelector("#account-api-url-input").value).toBe("https://mail.500foods.com/jmap/");
-    });
+    expect(document.querySelector("#account-api-url-input").value).toBe("https://mail.500foods.com/jmap/");
   });
 });
 
@@ -871,7 +887,7 @@ test("Detect fills IMAP and SMTP and keeps JMAP when a session is found", async 
     await vi.waitFor(() => {
       expect(document.querySelector("#account-detect-status").textContent).toBe("Found via autoconfig · Saved");
     });
-    expect(document.querySelector("#account-mail-via-jmap").checked).toBe(true);
+    expect(document.querySelector("#account-session-on").checked).toBe(true);
     expect(document.querySelector("#account-session-url-input").value).toBe("https://mail.both.example/jmap/session");
     expect(document.querySelector("#account-imap-host").value).toBe("imap.both.example");
     expect(document.querySelector("#account-imap-port").value).toBe("993");
@@ -895,7 +911,7 @@ test("Detect fills IMAP and SMTP and keeps JMAP when a session is found", async 
       },
     });
 
-    document.querySelector("#account-mail-via-imap").click();
+    document.querySelector("#account-session-on").click();
     await vi.waitFor(() => {
       expect(document.querySelector("#account-save").disabled).toBe(false);
     });
@@ -917,7 +933,9 @@ test("Detect of IMAP and SMTP with no session selects that choice and Add stores
     await vi.waitFor(() => {
       expect(document.querySelector("#account-detect-status").textContent).toBe("Found via autoconfig");
     });
-    expect(document.querySelector("#account-mail-via-imap").checked).toBe(true);
+    expect(document.querySelector("#account-session-on").checked).toBe(false);
+    expect(document.querySelector("#account-imap-on").checked).toBe(true);
+    expect(document.querySelector("#account-smtp-on").checked).toBe(true);
     expect(document.querySelector("#account-session-url-input").value).toBe("");
     expect(document.querySelector("#account-username-input").value).toBe("me@imap.example");
     expect(document.querySelector("#account-imap-host").value).toBe("imap.imap.example");

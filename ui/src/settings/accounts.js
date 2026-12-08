@@ -37,14 +37,21 @@ export function createAccountsView(api, root, options = {}) {
   let selectedId = null;
   let testPending = false;
   let testResult = { ok: false, capabilities: [], error: "" };
+  /* Elapsed Test time, and server counts from cache.usage when that read has them. */
+  let accessMs = null;
+  let serviceCounts = null;
   let formError = "";
-  /* Email and Detect stay in the form; they are not account fields. */
+  /* Email follows the username until the field is edited. */
   let email = "";
   let emailTouched = false;
   let detectPending = false;
   let detectResult = { text: "", error: "" };
   const formState = {
     name: "",
+    displayName: "",
+    groupName: "",
+    organization: "",
+    replyAddress: "",
     sessionUrl: "",
     apiUrl: "",
     apiUrlDetected: "",
@@ -57,10 +64,15 @@ export function createAccountsView(api, root, options = {}) {
     syncMail: true,
     syncContacts: true,
     syncCalendars: true,
+    syncFiles: true,
     fetchBodies: "recent",
     enabled: true,
     caFile: "",
     mailVia: "jmap",
+    sessionOn: null,
+    apiOn: null,
+    imapOn: null,
+    smtpOn: null,
     imapHost: "",
     imapPort: "",
     imapSecurity: "ssl",
@@ -81,6 +93,10 @@ export function createAccountsView(api, root, options = {}) {
     formCaps = null;
     detectResult = { text: "", error: "" };
     formState.name = "";
+    formState.displayName = "";
+    formState.groupName = "";
+    formState.organization = "";
+    formState.replyAddress = "";
     formState.sessionUrl = "";
     formState.apiUrl = "";
     formState.apiUrlDetected = "";
@@ -94,10 +110,17 @@ export function createAccountsView(api, root, options = {}) {
     formState.syncMail = true;
     formState.syncContacts = true;
     formState.syncCalendars = true;
+    formState.syncFiles = true;
     formState.fetchBodies = "recent";
+    accessMs = null;
+    serviceCounts = null;
     formState.enabled = true;
     formState.caFile = "";
     formState.mailVia = "jmap";
+    formState.sessionOn = null;
+    formState.apiOn = null;
+    formState.imapOn = null;
+    formState.smtpOn = null;
     formState.imapHost = "";
     formState.imapPort = "";
     formState.imapSecurity = "ssl";
@@ -131,6 +154,68 @@ export function createAccountsView(api, root, options = {}) {
 
   function portOk(port) {
     return Number.isInteger(port) && port >= 1 && port <= 65535;
+  }
+
+  /* The port shown beside a JMAP URL. https with no port is 443. */
+  function urlPort(url) {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== "https:") return "";
+      return parsed.port ? Number(parsed.port) : 443;
+    } catch {
+      return "";
+    }
+  }
+
+  function urlWithPort(url, port) {
+    try {
+      const parsed = new URL(url);
+      parsed.port = !portOk(port) || port === 443 ? "" : String(port);
+      return parsed.toString();
+    } catch {
+      return url;
+    }
+  }
+
+  function flagOr(flag, present) {
+    if (flag === true || flag === false) return flag;
+    return Boolean(present);
+  }
+
+  function boxOn(id, flag, present) {
+    const el = root.querySelector(id);
+    if (el) return el.checked;
+    return flagOr(flag, present);
+  }
+
+  /* One line after Test. Counts stay off the line until cache.usage has an integer. */
+  function serviceSentence(available, noun, count) {
+    if (accessMs == null || !available) return "";
+    const seconds = accessMs / 1000;
+    const shown = seconds < 10 ? seconds.toFixed(1) : String(Math.round(seconds));
+    let line = `Accessed in ${shown}s`;
+    if (Number.isInteger(count) && count >= 0) {
+      line += `, ${count.toLocaleString("en-US")} ${count === 1 ? noun.one : noun.many}`;
+    }
+    return line;
+  }
+
+  function clearServerFields() {
+    formState.sessionUrl = "";
+    formState.apiUrl = "";
+    formState.apiUrlDetected = "";
+    formState.sessionOn = false;
+    formState.apiOn = false;
+    formState.imapOn = false;
+    formState.smtpOn = false;
+    formState.imapHost = "";
+    formState.imapPort = "";
+    formState.imapSecurity = "ssl";
+    formState.smtpHost = "";
+    formState.smtpPort = "";
+    formState.smtpSecurity = "ssl";
+    formState.mailVia = "jmap";
+    formState.kind = kindForStore();
   }
 
   function readPort(value) {
@@ -197,11 +282,7 @@ export function createAccountsView(api, root, options = {}) {
     }
     const selected = selectedAccount();
     textContent(header.querySelector("#account-form-title"), selected ? selected.name || selected.id : "Add account");
-    textContent(header.querySelector("#account-form-number"), selected ? selected.number || "" : "");
-    const swatchHost = header.querySelector("#account-form-swatch");
-    if (swatchHost) {
-      swatchHost.replaceChildren(accountSwatch({ icon: formState.icon, color: formState.color }, document));
-    }
+    textContent(header.querySelector("#account-form-number"), selected && selected.number ? selected.number : "");
   }
 
   function selectAccount(id) {
@@ -220,6 +301,8 @@ export function createAccountsView(api, root, options = {}) {
     urlNote = "";
     clearSecretField();
     testResult = { ok: false, capabilities: [], error: "" };
+    accessMs = null;
+    serviceCounts = null;
     if (table) {
       table.select(id);
       paintNavState();
@@ -638,7 +721,14 @@ export function createAccountsView(api, root, options = {}) {
     if (nameInput) {
       nameInput.value = formValue("name") || "";
     }
-    textContent(formEl.querySelector("#account-number"), formValue("number"));
+    const displayInput = formEl.querySelector("#account-display-input");
+    const groupInput = formEl.querySelector("#account-group-input");
+    const orgInput = formEl.querySelector("#account-org-input");
+    const replyInput = formEl.querySelector("#account-reply-input");
+    if (displayInput) displayInput.value = formValue("displayName") || "";
+    if (groupInput) groupInput.value = formValue("groupName") || "";
+    if (orgInput) orgInput.value = formValue("organization") || "";
+    if (replyInput) replyInput.value = formValue("replyAddress") || "";
 
     const sessionUrlInput = formEl.querySelector("#account-session-url-input");
     if (sessionUrlInput) {
@@ -664,11 +754,24 @@ export function createAccountsView(api, root, options = {}) {
         field.style.color = colorInput.value;
       }
     }
-    const via = formValue("mailVia") === "imap" ? "imap" : "jmap";
-    const jmapVia = formEl.querySelector("#account-mail-via-jmap");
-    const imapVia = formEl.querySelector("#account-mail-via-imap");
-    if (jmapVia) jmapVia.checked = via === "jmap";
-    if (imapVia) imapVia.checked = via === "imap";
+    const sessionOn = formEl.querySelector("#account-session-on");
+    const apiOn = formEl.querySelector("#account-api-on");
+    const imapOn = formEl.querySelector("#account-imap-on");
+    const smtpOn = formEl.querySelector("#account-smtp-on");
+    if (sessionOn) sessionOn.checked = flagOr(formValue("sessionOn"), Boolean(formValue("sessionUrl")));
+    if (apiOn) apiOn.checked = flagOr(formValue("apiOn"), Boolean(formValue("apiUrl")));
+    if (imapOn) imapOn.checked = flagOr(formValue("imapOn"), Boolean(formValue("imapHost")));
+    if (smtpOn) smtpOn.checked = flagOr(formValue("smtpOn"), Boolean(formValue("smtpHost")));
+    const sessionPort = formEl.querySelector("#account-session-port");
+    const apiPort = formEl.querySelector("#account-api-port");
+    if (sessionPort && document.activeElement !== sessionPort) {
+      const port = urlPort(formValue("sessionUrl"));
+      sessionPort.value = port === "" ? "" : String(port);
+    }
+    if (apiPort && document.activeElement !== apiPort) {
+      const port = urlPort(formValue("apiUrl"));
+      apiPort.value = port === "" ? "" : String(port);
+    }
     const imapHost = formEl.querySelector("#account-imap-host");
     const imapPort = formEl.querySelector("#account-imap-port");
     const imapSecurity = formEl.querySelector("#account-imap-security");
@@ -682,11 +785,39 @@ export function createAccountsView(api, root, options = {}) {
     if (smtpPort) smtpPort.value = portOk(formValue("smtpPort")) ? String(formValue("smtpPort")) : "";
     if (smtpSecurity) smtpSecurity.value = securityOk(formValue("smtpSecurity")) ? formValue("smtpSecurity") : "ssl";
 
-    formEl.querySelector("#account-sync-mail").checked = formValue("syncMail") !== false;
-    formEl.querySelector("#account-sync-contacts").checked = formValue("syncContacts") !== false;
-    formEl.querySelector("#account-sync-calendars").checked = formValue("syncCalendars") !== false;
-    formEl.querySelector("#account-fetch-bodies").value = formValue("fetchBodies") || "recent";
-    formEl.querySelector("#account-enabled").checked = formValue("enabled") !== false;
+    const known = (word) => {
+      const selectedNow = selectedAccount();
+      const caps = selectedNow ? selectedNow.capabilities : (formCaps && formCaps.capabilities);
+      const checked = selectedNow ? selectedNow.capabilitiesChecked : (formCaps && formCaps.checked);
+      if (!checked) return true;
+      return Array.isArray(caps) && caps.includes(word);
+    };
+    const paintFeature = (id, on, word) => {
+      const box = formEl.querySelector(id);
+      if (!box) return;
+      box.checked = on;
+      box.disabled = !known(word);
+      const row = box.closest(".accounts-row");
+      const label = row ? row.querySelector(".accounts-label") : null;
+      if (label) label.classList.toggle("accounts-off", box.disabled);
+    };
+    paintFeature("#account-sync-mail", formValue("syncMail") !== false, "mail");
+    paintFeature("#account-sync-contacts", formValue("syncContacts") !== false, "contacts");
+    paintFeature("#account-sync-calendars", formValue("syncCalendars") !== false, "calendars");
+    paintFeature("#account-sync-files", formValue("syncFiles") !== false, "files");
+    const counts = serviceCounts || {};
+    textContent(formEl.querySelector("#account-mail-summary"), serviceSentence(known("mail"), { one: "message found", many: "messages found" }, counts.mail));
+    textContent(formEl.querySelector("#account-contacts-summary"), serviceSentence(known("contacts"), { one: "contact found", many: "contacts found" }, counts.contacts));
+    textContent(formEl.querySelector("#account-calendars-summary"), serviceSentence(known("calendars"), { one: "calendar entry found", many: "calendar entries found" }, counts.calendars));
+    textContent(formEl.querySelector("#account-files-summary"), serviceSentence(known("files"), { one: "file found", many: "files found" }, counts.files));
+    for (const id of ["#account-session-kind", "#account-api-kind", "#account-imap-security", "#account-smtp-security"]) {
+      const sel = formEl.querySelector(id);
+      if (!sel || sel.options.length > 1) continue;
+      if (sel.options[0]) sel.value = sel.options[0].value;
+      sel.disabled = true;
+    }
+    const enabledBox = formEl.querySelector("#account-enabled");
+    if (enabledBox) enabledBox.checked = formValue("enabled") !== false;
 
     const testBtn = formEl.querySelector("#account-test");
     testBtn.disabled = testPending || !isTestReady();
@@ -717,13 +848,14 @@ export function createAccountsView(api, root, options = {}) {
     removeBtn.hidden = !editing;
     removeBtn.disabled = !editing;
 
-    const credentialsEl = formEl.querySelector("#account-credentials-status");
-    if (!editing) {
-      credentialsEl.textContent = "Not saved yet";
-    } else if (formState.secret) {
-      credentialsEl.textContent = "Replaces the saved password";
-    } else {
-      credentialsEl.textContent = "Saved in keyring";
+    const secretInput = formEl.querySelector("#account-secret-input");
+    if (secretInput && document.activeElement !== secretInput) {
+      secretInput.placeholder = editing && !formState.secret ? "••••••••••••" : "";
+    }
+    const formClone = formEl.querySelector("#account-form-clone");
+    if (formClone) {
+      formClone.hidden = !editing;
+      formClone.disabled = !editing;
     }
 
     const emailInput = formEl.querySelector("#account-email-input");
@@ -741,10 +873,16 @@ export function createAccountsView(api, root, options = {}) {
     paintHeader();
   }
 
-  function updateFormState() {
+  function updateFormState(event) {
     const nameInput = root.querySelector("#account-name-input");
+    const displayInput = root.querySelector("#account-display-input");
+    const groupInput = root.querySelector("#account-group-input");
+    const orgInput = root.querySelector("#account-org-input");
+    const replyInput = root.querySelector("#account-reply-input");
     const sessionUrlInput = root.querySelector("#account-session-url-input");
+    const sessionPortInput = root.querySelector("#account-session-port");
     const apiUrlInput = root.querySelector("#account-api-url-input");
+    const apiPortInput = root.querySelector("#account-api-port");
     const usernameInput = root.querySelector("#account-username-input");
     const colorInput = root.querySelector("#account-color-input");
     const secretInput = root.querySelector("#account-secret-input");
@@ -764,11 +902,27 @@ export function createAccountsView(api, root, options = {}) {
     if (nameInput) {
       formState.name = nameInput.value;
     }
+    if (displayInput) formState.displayName = displayInput.value;
+    if (groupInput) formState.groupName = groupInput.value;
+    if (orgInput) formState.organization = orgInput.value;
+    if (replyInput) formState.replyAddress = replyInput.value;
     if (sessionUrlInput) {
-      formState.sessionUrl = sessionUrlInput.value;
+      const typed = sessionUrlInput.value;
+      const port = sessionPortInput ? readPort(sessionPortInput.value) : "";
+      if (document.activeElement === sessionPortInput && port !== "" && port !== urlPort(typed) && typed.startsWith("https://")) {
+        formState.sessionUrl = urlWithPort(typed, port);
+      } else {
+        formState.sessionUrl = typed;
+      }
     }
     if (apiUrlInput) {
-      formState.apiUrl = apiUrlInput.value.trim();
+      const typed = apiUrlInput.value.trim();
+      const port = apiPortInput ? readPort(apiPortInput.value) : "";
+      if (document.activeElement === apiPortInput && port !== "" && port !== urlPort(typed) && typed.startsWith("https://")) {
+        formState.apiUrl = urlWithPort(typed, port);
+      } else {
+        formState.apiUrl = typed;
+      }
     }
     if (usernameInput) {
       formState.username = usernameInput.value;
@@ -776,15 +930,26 @@ export function createAccountsView(api, root, options = {}) {
     if (colorInput) {
       formState.color = colorInput.value;
     }
-    if (viaInput) {
-      formState.mailVia = viaInput.value === "imap" ? "imap" : "jmap";
-    }
+    const takeFlag = (id, key) => {
+      const el = root.querySelector(id);
+      if (el && event && event.target === el) formState[key] = el.checked;
+    };
+    takeFlag("#account-session-on", "sessionOn");
+    takeFlag("#account-api-on", "apiOn");
+    takeFlag("#account-imap-on", "imapOn");
+    takeFlag("#account-smtp-on", "smtpOn");
     if (imapHostInput) formState.imapHost = imapHostInput.value.trim();
     if (imapPortInput) formState.imapPort = readPort(imapPortInput.value);
     if (imapSecurityInput) formState.imapSecurity = imapSecurityInput.value === "starttls" ? "starttls" : "ssl";
     if (smtpHostInput) formState.smtpHost = smtpHostInput.value.trim();
     if (smtpPortInput) formState.smtpPort = readPort(smtpPortInput.value);
     if (smtpSecurityInput) formState.smtpSecurity = smtpSecurityInput.value === "starttls" ? "starttls" : "ssl";
+    const sessionLive = flagOr(formState.sessionOn, (formState.sessionUrl || "").trim().startsWith("https://"));
+    if (sessionLive) formState.mailVia = "jmap";
+    else if (flagOr(formState.imapOn, formState.imapHost) && flagOr(formState.smtpOn, formState.smtpHost) && imapReady() && smtpReady()) {
+      formState.mailVia = "imap";
+    } else if (viaInput) formState.mailVia = viaInput.value === "imap" ? "imap" : "jmap";
+    else formState.mailVia = "jmap";
     formState.kind = kindForStore();
     if (caFileInput) {
       formState.caFile = caFileInput.value.trim();
@@ -792,11 +957,26 @@ export function createAccountsView(api, root, options = {}) {
     if (secretInput) {
       formState.secret = secretInput.value;
     }
+    const syncMail = root.querySelector("#account-sync-mail");
+    const syncContacts = root.querySelector("#account-sync-contacts");
+    const syncCalendars = root.querySelector("#account-sync-calendars");
+    const syncFiles = root.querySelector("#account-sync-files");
+    const enabledInput = root.querySelector("#account-enabled");
+    if (syncMail && !syncMail.disabled) formState.syncMail = syncMail.checked;
+    if (syncContacts && !syncContacts.disabled) formState.syncContacts = syncContacts.checked;
+    if (syncCalendars && !syncCalendars.disabled) formState.syncCalendars = syncCalendars.checked;
+    if (syncFiles && !syncFiles.disabled) formState.syncFiles = syncFiles.checked;
+    if (enabledInput) formState.enabled = enabledInput.checked;
+    formState.fetchBodies = "recent";
   }
 
   function syncFormState(selected) {
     if (selected) {
       formState.name = selected.name;
+      formState.displayName = typeof selected.displayName === "string" ? selected.displayName : "";
+      formState.groupName = typeof selected.groupName === "string" ? selected.groupName : "";
+      formState.organization = typeof selected.organization === "string" ? selected.organization : "";
+      formState.replyAddress = typeof selected.replyAddress === "string" ? selected.replyAddress : "";
       formState.sessionUrl = selected.sessionUrl;
       formState.apiUrl = selected.apiUrl || "";
       formState.apiUrlDetected = selected.apiUrlDetected || "";
@@ -808,10 +988,15 @@ export function createAccountsView(api, root, options = {}) {
       formState.syncMail = selected.syncMail !== false;
       formState.syncContacts = selected.syncContacts !== false;
       formState.syncCalendars = selected.syncCalendars !== false;
-      formState.fetchBodies = selected.fetchBodies || "recent";
+      formState.syncFiles = selected.syncFiles !== false;
       formState.enabled = selected.enabled !== false;
       formState.caFile = selected.caFile || "";
       formState.mailVia = selected.mailVia === "imap" ? "imap" : "jmap";
+      formState.sessionOn = typeof selected.sessionOn === "boolean" ? selected.sessionOn : null;
+      formState.apiOn = typeof selected.apiOn === "boolean" ? selected.apiOn : null;
+      formState.imapOn = typeof selected.imapOn === "boolean" ? selected.imapOn : null;
+      formState.smtpOn = typeof selected.smtpOn === "boolean" ? selected.smtpOn : null;
+      formState.fetchBodies = "recent";
       formState.imapHost = typeof selected.imapHost === "string" ? selected.imapHost : "";
       formState.imapPort = portOk(selected.imapPort) ? selected.imapPort : "";
       formState.imapSecurity = securityOk(selected.imapSecurity) ? selected.imapSecurity : "ssl";
@@ -946,6 +1131,16 @@ export function createAccountsView(api, root, options = {}) {
     }
     body.mailVia = body.mailVia === "imap" ? "imap" : "jmap";
     body.kind = kindForStore();
+    body.fetchBodies = "recent";
+    body.syncFiles = formState.syncFiles !== false;
+    body.sessionOn = boxOn("#account-session-on", formState.sessionOn, body.sessionUrl);
+    body.apiOn = boxOn("#account-api-on", formState.apiOn, body.apiUrl);
+    body.imapOn = boxOn("#account-imap-on", formState.imapOn, body.imapHost);
+    body.smtpOn = boxOn("#account-smtp-on", formState.smtpOn, body.smtpHost);
+    if (!body.displayName) delete body.displayName;
+    if (!body.groupName) delete body.groupName;
+    if (!body.organization) delete body.organization;
+    if (!body.replyAddress) delete body.replyAddress;
     putEndpoint(body, "imap", imapReady(), body.imapHost, body.imapPort, body.imapSecurity);
     putEndpoint(body, "smtp", smtpReady(), body.smtpHost, body.smtpPort, body.smtpSecurity);
     if (!body.sessionUrl || !String(body.sessionUrl).trim()) {
@@ -1010,8 +1205,17 @@ export function createAccountsView(api, root, options = {}) {
           syncMail: formState.syncMail,
           syncContacts: formState.syncContacts,
           syncCalendars: formState.syncCalendars,
-          fetchBodies: formState.fetchBodies,
+          syncFiles: formState.syncFiles !== false,
+          fetchBodies: "recent",
           enabled: formState.enabled,
+          displayName: formState.displayName,
+          groupName: formState.groupName,
+          organization: formState.organization,
+          replyAddress: formState.replyAddress,
+          sessionOn: boxOn("#account-session-on", formState.sessionOn, formState.sessionUrl),
+          apiOn: boxOn("#account-api-on", formState.apiOn, formState.apiUrl),
+          imapOn: boxOn("#account-imap-on", formState.imapOn, formState.imapHost),
+          smtpOn: boxOn("#account-smtp-on", formState.smtpOn, formState.smtpHost),
           caFile: formState.caFile,
           mailVia: formState.mailVia === "imap" ? "imap" : "jmap",
           kind: kindForStore(),
@@ -1034,6 +1238,9 @@ export function createAccountsView(api, root, options = {}) {
           patch.smtpHost = "";
         }
         await api.account.update(selectedId, patch);
+        if (typeof formState.secret === "string" && formState.secret !== "") {
+          await api.account.setSecret(selectedId, formState.secret);
+        }
         await refresh();
         clearSecretField();
         const selected = accounts.find((a) => a.id === selectedId);
@@ -1134,6 +1341,10 @@ export function createAccountsView(api, root, options = {}) {
       formState.sessionUrl = session;
       patch.sessionUrl = session;
     }
+    formState.sessionOn = session.startsWith("https://");
+    formState.apiOn = typeof result.apiUrl === "string" && result.apiUrl.startsWith("https://");
+    formState.imapOn = Boolean(imap);
+    formState.smtpOn = Boolean(smtp);
     if (adoptApi(typeof result.apiUrl === "string" ? result.apiUrl : "")) {
       patch.apiUrl = formState.apiUrl;
       patch.apiUrlDetected = formState.apiUrlDetected;
@@ -1170,6 +1381,25 @@ export function createAccountsView(api, root, options = {}) {
     return "SRV";
   }
 
+  async function loadServiceCounts() {
+    serviceCounts = null;
+    if (!selectedId || !api.cache || typeof api.cache.usage !== "function") return;
+    try {
+      const usage = await api.cache.usage();
+      const row = Array.isArray(usage && usage.accounts) ? usage.accounts.find((item) => item.id === selectedId) : null;
+      if (!row) return;
+      const count = (store) => (store && Number.isInteger(store.count) ? store.count : null);
+      serviceCounts = {
+        mail: count(row.mail),
+        contacts: count(row.contacts),
+        calendars: count(row.calendars),
+        files: count(row.files),
+      };
+    } catch (err) {
+      logFailure("service counts", err);
+    }
+  }
+
   async function testOnce(sessionUrl, secret) {
     return api.account.test({
       sessionUrl,
@@ -1190,6 +1420,9 @@ export function createAccountsView(api, root, options = {}) {
     testPending = true;
     urlNote = "";
     testResult = { ok: false, capabilities: [], error: "" };
+    accessMs = null;
+    serviceCounts = null;
+    const started = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
     paintForm();
     try {
       let result = await testOnce(formState.sessionUrl, secret);
@@ -1228,8 +1461,18 @@ export function createAccountsView(api, root, options = {}) {
       } else if (result.authSent !== false) {
         formCaps = { capabilities: testResult.capabilities, checked: new Date().toISOString() };
       }
+      const now = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+      accessMs = now - started;
+      await loadServiceCounts();
+      const caps = (result.capabilities || []).join(", ");
+      if (api.log && typeof api.log.client === "function") {
+        void Promise.resolve(api.log.client({ subsystem: "accounts", level: "info", message: caps ? `account test ok: ${caps}` : "account test ok" })).catch(() => {});
+      }
     } catch (err) {
       testResult = { ok: false, capabilities: [], error: err instanceof Error ? err.message : String(err ?? "") };
+      accessMs = null;
+      serviceCounts = null;
+      logFailure("account test", err);
     } finally {
       testPending = false;
       paintForm();
@@ -1243,6 +1486,7 @@ export function createAccountsView(api, root, options = {}) {
       return;
     }
     detectPending = true;
+    clearServerFields();
     detectResult = { text: "", error: "" };
     urlNote = "";
     paintForm();
@@ -1257,6 +1501,7 @@ export function createAccountsView(api, root, options = {}) {
       detectResult = { text: saved ? `${via} · Saved` : via, error: "" };
     } catch (err) {
       detectResult = { text: "", error: err instanceof Error ? err.message : String(err ?? "") };
+      logFailure("account detect", err);
     } finally {
       detectPending = false;
       paintForm();
@@ -1312,13 +1557,28 @@ export function createAccountsView(api, root, options = {}) {
         mountColoris(colorInput, typeof options.swatches === "function" ? options.swatches() : undefined);
       });
     }
+    const browse = formEl.querySelector("#account-ca-browse");
+    if (browse) {
+      browse.addEventListener("click", () => {
+        const dialog = options.host && options.host.dialog;
+        if (!dialog || typeof dialog.open !== "function") return;
+        void Promise.resolve(dialog.open({ title: "CA file" })).then((picked) => {
+          if (typeof picked !== "string" || picked === "") return;
+          formState.caFile = picked;
+          const input = formEl.querySelector("#account-ca-file-input");
+          if (input) input.value = picked;
+        });
+      });
+    }
+    const formClone = formEl.querySelector("#account-form-clone");
+    if (formClone) formClone.addEventListener("click", () => cloneSelected());
     formEl.addEventListener("submit", (event) => event.preventDefault());
-    formEl.addEventListener("input", () => {
-      updateFormState();
+    formEl.addEventListener("input", (event) => {
+      updateFormState(event);
       paintForm();
     });
-    formEl.addEventListener("change", () => {
-      updateFormState();
+    formEl.addEventListener("change", (event) => {
+      updateFormState(event);
       paintForm();
     });
   }
