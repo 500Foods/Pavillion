@@ -34,8 +34,11 @@ test("a library script resolves when it loads and remembers that", async () => {
   const script = {
     src: "",
     dataset: {},
+    attrs: {},
     crossOrigin: "",
-    setAttribute() {},
+    setAttribute(name, value) {
+      this.attrs[name] = value;
+    },
     addEventListener(name, fn) {
       handlers[name] = fn;
     },
@@ -58,6 +61,8 @@ test("a library script resolves when it loads and remembers that", async () => {
   ], documentRef);
   expect(script.src).toBe(url);
   expect(script.dataset.pavLibrary).toBe("fontawesome");
+  expect(script.attrs["data-auto-replace-svg"]).toBe("svg");
+  expect(script.attrs["data-mutate-approach"]).toBe("sync");
   handlers.load();
   await expect(pending).resolves.toEqual(["load"]);
   const again = loadIconLibraries([
@@ -71,8 +76,11 @@ test("a library script that fails is an error and does not hang", async () => {
   const script = {
     src: "",
     dataset: {},
+    attrs: {},
     crossOrigin: "",
-    setAttribute() {},
+    setAttribute(name, value) {
+      this.attrs[name] = value;
+    },
     addEventListener(name, fn) {
       handlers[name] = fn;
     },

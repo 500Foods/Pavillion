@@ -136,14 +136,15 @@ function kitFailed() {
   ));
 }
 
-/* The kit script only loads a loader: it then fetches the Font Awesome
-   bundle, which swaps <i class="fa-..."> for <svg> in a later animation
-   frame, so the script load event comes before any icon is drawn. While it
+/* The kit script only loads a loader: it then fetches the bundle and runs
+   it. data-mutate-approach="sync" on that tag makes the swap happen in the
+   turn that finds the icons, not on a later animation frame. The loader's
+   own load event still comes before any icon is drawn. While the bundle
    converts, Font Awesome puts fontawesome-i2svg-pending on <html> and then
-   swaps it for fontawesome-i2svg-complete (docs: SVG Async Loading). The
-   class can arrive on an empty document and go pending again once mount
-   adds icons, so the wait is after the local DOM exists, and it is quiet
-   only when complete is set and pending is not. */
+   swaps it for fontawesome-i2svg-complete. The class can arrive on an empty
+   document and go pending again once mount adds icons, so the wait is after
+   the local DOM exists, and it is quiet only when complete is set and
+   pending is not. */
 function iconsQuiet() {
   const html = document.documentElement;
   return html.classList.contains("fontawesome-i2svg-complete")
