@@ -50,6 +50,8 @@ typedef struct PavPlatform {
     /* Fills info with current RSS, peak RSS, and child-process summary.
        Returns 0, or -1 when unavailable. */
     int (*memory_info)(PavMemoryInfo *out);
+    /* Opens url in the system handler. 0, or -1. The caller checks the scheme. */
+    int (*open_url)(const char *url);
 } PavPlatform;
 
 /* The first install wins. pavillion_start will not replace a test's fake. */
@@ -76,6 +78,8 @@ void pav_platform_fake_set_usage_kb(int kb);
 /* Sets the values returned by the next memory_info call. */
 void pav_platform_fake_set_memory_info(int current_rss_kb, int peak_rss_kb,
                                        int children_rss_kb, int child_count);
+/* The last url passed to the fake open_url, or an empty string. */
+const char *pav_platform_fake_opened_url(void);
 
 int pav_path_join(char *out, size_t len, const char *a, const char *b);
 int pav_path_is_absolute(const char *path);

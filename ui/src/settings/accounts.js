@@ -1,3 +1,4 @@
+import { formatInstant } from "../formats.js";
 import { postStatus } from "../common/status.js";
 import { createTable, INDICATOR_WIDTH } from "../common/table.js";
 import { iconClass } from "../common/icons/registry.js";
@@ -37,6 +38,9 @@ export function createAccountsView(api, root, options = {}) {
   let selectedId = null;
   let testPending = false;
   let testResult = { ok: false, capabilities: [], error: "" };
+  /* IMAP/SMTP Test has no server call. These lines replace the JMAP result. */
+  let probeLines = null;
+  const TEST_WAIT_MS = 30000;
   /* Elapsed Test time, and server counts from cache.usage when that read has them. */
   let accessMs = null;
   let serviceCounts = null;
@@ -68,6 +72,7 @@ export function createAccountsView(api, root, options = {}) {
     fetchBodies: "recent",
     enabled: true,
     caFile: "",
+    caOn: null,
     mailVia: "jmap",
     sessionOn: null,
     apiOn: null,
@@ -116,6 +121,7 @@ export function createAccountsView(api, root, options = {}) {
     serviceCounts = null;
     formState.enabled = true;
     formState.caFile = "";
+    formState.caOn = null;
     formState.mailVia = "jmap";
     formState.sessionOn = null;
     formState.apiOn = null;
@@ -129,6 +135,7 @@ export function createAccountsView(api, root, options = {}) {
     formState.smtpSecurity = "ssl";
     selectedId = null;
     testResult = { ok: false, capabilities: [], error: "" };
+    probeLines = null;
     formError = "";
   }
 
@@ -180,6 +187,20 @@ export function createAccountsView(api, root, options = {}) {
   function flagOr(flag, present) {
     if (flag === true || flag === false) return flag;
     return Boolean(present);
+  }
+
+  function fieldFilled(id) {
+    const el = root.querySelector(id);
+    return Boolean(el && String(el.value).trim() !== "");
+  }
+
+  /* A server row is on only when every value is filled and the user has not
+     turned it off. An incomplete row stays off and cannot be checked. */
+  function paintSwitch(id, key, complete) {
+    const box = root.querySelector(id);
+    if (!box) return;
+    box.disabled = !complete;
+    box.checked = complete && flagOr(formValue(key), true);
   }
 
   function boxOn(id, flag, present) {
@@ -240,9 +261,59 @@ export function createAccountsView(api, root, options = {}) {
     return endpointReady(formState.smtpHost, formState.smtpPort, formState.smtpSecurity);
   }
 
-  /* A blank password is fine when the selected account has one saved. */
+  /* A server row counts only while its checkbox is on. */
+  function switchOn(id) {
+    const el = root.querySelector(id);
+    return Boolean(el && el.checked && !el.disabled);
+  }
+
+  /* A blank password is fine when the selected account has one saved.
+     JMAP, IMAP, or SMTP is enough. The session row has to be on. */
   function isTestReady() {
-    return Boolean(formState.sessionUrl) && Boolean(formState.username) && (Boolean(formState.secret) || Boolean(selectedId));
+    const username = typeof formState.username === "string" ? formState.username.trim() : "";
+    const creds = username !== "" && (Boolean(formState.secret) || Boolean(selectedId));
+    if (!creds) return false;
+    return switchOn("#account-session-on") || switchOn("#account-imap-on") || switchOn("#account-smtp-on");
+  }
+
+  function endpointPhrase(kind, host, port, security) {
+    const mode = security === "starttls" ? "STARTTLS" : "SSL";
+    return `${kind} ${host}:${port} ${mode}`;
+  }
+
+  /* One line per mail server. M-8 logs in; this pass only names them. */
+  function mailServerLines() {
+    const lines = [];
+    if (switchOn("#account-imap-on")) {
+      lines.push(endpointPhrase("IMAP", formState.imapHost, formState.imapPort, formState.imapSecurity));
+    }
+    if (switchOn("#account-smtp-on")) {
+      lines.push(endpointPhrase("SMTP", formState.smtpHost, formState.smtpPort, formState.smtpSecurity));
+    }
+    return lines.join("\n");
+  }
+
+  function mailProbeLines() {
+    return {
+      mail: mailServerLines(),
+      contacts: "CardDAV is not set.",
+      calendars: "CalDAV is not set.",
+      files: "WebDAV is not set.",
+    };
+  }
+
+  /* One budget for the whole Test, including a redirect's second call. */
+  function raceTest(work, deadline) {
+    const left = deadline - Date.now();
+    if (left <= 0) return Promise.resolve({ timedOut: true });
+    let timer = 0;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve({ timedOut: true }), left);
+    });
+    return Promise.race([
+      Promise.resolve(work).then((result) => ({ result }), (err) => ({ err })),
+      timeout,
+    ]).finally(() => clearTimeout(timer));
   }
 
   /* JMAP still needs a successful Test. IMAP and SMTP can be saved from the servers alone. */
@@ -275,14 +346,59 @@ export function createAccountsView(api, root, options = {}) {
     }
   }
 
+  /* Date and time, unless the last click asked for Relative. The shell
+     remembers that choice. A string option is only the starting value. */
+  let stampKind = options.stampKind === "relative" ? "relative" : "datetime";
+
+  function currentStampKind() {
+    const fromOpt = typeof options.stampKind === "function" ? options.stampKind() : null;
+    if (fromOpt === "relative" || fromOpt === "datetime") {
+      return fromOpt;
+    }
+    return stampKind;
+  }
+
   function paintHeader() {
     const header = root.querySelector("#accounts-form-header");
     if (!header) {
       return;
     }
     const selected = selectedAccount();
-    textContent(header.querySelector("#account-form-title"), selected ? selected.name || selected.id : "Add account");
+    const title = header.querySelector("#account-form-title");
     textContent(header.querySelector("#account-form-number"), selected && selected.number ? selected.number : "");
+    const modified = selected && typeof selected.modified === "number" && Number.isFinite(selected.modified)
+      ? selected.modified
+      : null;
+    if (!title) {
+      return;
+    }
+    if (modified === null) {
+      textContent(title, selected ? "" : "Add account");
+      title.removeAttribute("aria-label");
+      return;
+    }
+    const kind = currentStampKind();
+    const when = formatInstant(modified, kind);
+    textContent(title, when ? `Last Modified ${when}` : "Last Modified");
+    title.setAttribute(
+      "aria-label",
+      kind === "relative"
+        ? "Last modified, relative. Click for the date and time."
+        : "Last modified, date and time. Click for relative.",
+    );
+  }
+
+  function toggleStamp() {
+    const selected = selectedAccount();
+    if (!selected || typeof selected.modified !== "number") {
+      return;
+    }
+    const next = currentStampKind() === "relative" ? "datetime" : "relative";
+    stampKind = next;
+    if (typeof options.onStampKind === "function") {
+      options.onStampKind(next);
+    }
+    paintHeader();
   }
 
   function selectAccount(id) {
@@ -301,6 +417,7 @@ export function createAccountsView(api, root, options = {}) {
     urlNote = "";
     clearSecretField();
     testResult = { ok: false, capabilities: [], error: "" };
+    probeLines = null;
     accessMs = null;
     serviceCounts = null;
     if (table) {
@@ -754,14 +871,6 @@ export function createAccountsView(api, root, options = {}) {
         field.style.color = colorInput.value;
       }
     }
-    const sessionOn = formEl.querySelector("#account-session-on");
-    const apiOn = formEl.querySelector("#account-api-on");
-    const imapOn = formEl.querySelector("#account-imap-on");
-    const smtpOn = formEl.querySelector("#account-smtp-on");
-    if (sessionOn) sessionOn.checked = flagOr(formValue("sessionOn"), Boolean(formValue("sessionUrl")));
-    if (apiOn) apiOn.checked = flagOr(formValue("apiOn"), Boolean(formValue("apiUrl")));
-    if (imapOn) imapOn.checked = flagOr(formValue("imapOn"), Boolean(formValue("imapHost")));
-    if (smtpOn) smtpOn.checked = flagOr(formValue("smtpOn"), Boolean(formValue("smtpHost")));
     const sessionPort = formEl.querySelector("#account-session-port");
     const apiPort = formEl.querySelector("#account-api-port");
     if (sessionPort && document.activeElement !== sessionPort) {
@@ -784,6 +893,19 @@ export function createAccountsView(api, root, options = {}) {
     if (smtpHost) smtpHost.value = formValue("smtpHost") || "";
     if (smtpPort) smtpPort.value = portOk(formValue("smtpPort")) ? String(formValue("smtpPort")) : "";
     if (smtpSecurity) smtpSecurity.value = securityOk(formValue("smtpSecurity")) ? formValue("smtpSecurity") : "ssl";
+    paintSwitch(
+      "#account-session-on",
+      "sessionOn",
+      fieldFilled("#account-session-url-input") && fieldFilled("#account-session-port") && fieldFilled("#account-session-kind") && urlPort(formValue("sessionUrl")) !== "",
+    );
+    paintSwitch(
+      "#account-api-on",
+      "apiOn",
+      fieldFilled("#account-api-url-input") && fieldFilled("#account-api-port") && fieldFilled("#account-api-kind") && urlPort(formValue("apiUrl")) !== "",
+    );
+    paintSwitch("#account-imap-on", "imapOn", imapReady() && fieldFilled("#account-imap-host") && fieldFilled("#account-imap-port") && fieldFilled("#account-imap-security"));
+    paintSwitch("#account-smtp-on", "smtpOn", smtpReady() && fieldFilled("#account-smtp-host") && fieldFilled("#account-smtp-port") && fieldFilled("#account-smtp-security"));
+    paintSwitch("#account-ca-on", "caOn", fieldFilled("#account-ca-file-input"));
 
     const known = (word) => {
       const selectedNow = selectedAccount();
@@ -806,10 +928,29 @@ export function createAccountsView(api, root, options = {}) {
     paintFeature("#account-sync-calendars", formValue("syncCalendars") !== false, "calendars");
     paintFeature("#account-sync-files", formValue("syncFiles") !== false, "files");
     const counts = serviceCounts || {};
-    textContent(formEl.querySelector("#account-mail-summary"), serviceSentence(known("mail"), { one: "message found", many: "messages found" }, counts.mail));
-    textContent(formEl.querySelector("#account-contacts-summary"), serviceSentence(known("contacts"), { one: "contact found", many: "contacts found" }, counts.contacts));
-    textContent(formEl.querySelector("#account-calendars-summary"), serviceSentence(known("calendars"), { one: "calendar entry found", many: "calendar entries found" }, counts.calendars));
-    textContent(formEl.querySelector("#account-files-summary"), serviceSentence(known("files"), { one: "file found", many: "files found" }, counts.files));
+    const serviceRows = [
+      ["#account-mail-summary", "mail", { one: "message found", many: "messages found" }, counts.mail],
+      ["#account-contacts-summary", "contacts", { one: "contact found", many: "contacts found" }, counts.contacts],
+      ["#account-calendars-summary", "calendars", { one: "calendar entry found", many: "calendar entries found" }, counts.calendars],
+      ["#account-files-summary", "files", { one: "file found", many: "files found" }, counts.files],
+    ];
+    for (const [id, word, noun, count] of serviceRows) {
+      const el = formEl.querySelector(id);
+      if (!el) continue;
+      let text = "";
+      const servers = word === "mail" ? mailServerLines() : "";
+      if (testPending) text = "Testing….";
+      else if (probeLines) text = probeLines[word] || "";
+      else if (testResult.error) text = testResult.error;
+      else if (word === "mail" && testResult.ok && servers) {
+        const jmap = known("mail") ? serviceSentence(true, noun, count) : "Not offered";
+        text = `JMAP ${jmap}\n${servers}`;
+      } else if (testResult.ok && !known(word)) text = "Not offered";
+      else text = serviceSentence(known(word), noun, count);
+      textContent(el, text);
+      if (text) el.title = text;
+      else el.removeAttribute("title");
+    }
     for (const id of ["#account-session-kind", "#account-api-kind", "#account-imap-security", "#account-smtp-security"]) {
       const sel = formEl.querySelector(id);
       if (!sel || sel.options.length > 1) continue;
@@ -821,26 +962,16 @@ export function createAccountsView(api, root, options = {}) {
 
     const testBtn = formEl.querySelector("#account-test");
     testBtn.disabled = testPending || !isTestReady();
-    if (testPending) {
-      textContent(formEl.querySelector("#account-test-status"), "Testing…");
-    } else if (testResult.ok) {
-      textContent(formEl.querySelector("#account-test-status"), "OK");
-    } else {
-      textContent(formEl.querySelector("#account-test-status"), "");
-    }
+    textContent(formEl.querySelector("#account-test-status"), "");
 
     const saveBtn = formEl.querySelector("#account-save");
     saveBtn.disabled = !isSaveReady();
 
     const capabilitiesEl = formEl.querySelector("#account-test-capabilities");
-    if (testResult.ok) {
-      capabilitiesEl.textContent = testResult.capabilities.join(", ");
-    } else {
-      capabilitiesEl.textContent = "";
-    }
+    capabilitiesEl.textContent = "";
 
     const errorEl = formEl.querySelector("#account-test-error");
-    errorEl.textContent = formError || testResult.error || "";
+    errorEl.textContent = formError || "";
 
     const addBtn = formEl.querySelector("#account-add");
     const removeBtn = formEl.querySelector("#account-remove");
@@ -938,6 +1069,7 @@ export function createAccountsView(api, root, options = {}) {
     takeFlag("#account-api-on", "apiOn");
     takeFlag("#account-imap-on", "imapOn");
     takeFlag("#account-smtp-on", "smtpOn");
+    takeFlag("#account-ca-on", "caOn");
     if (imapHostInput) formState.imapHost = imapHostInput.value.trim();
     if (imapPortInput) formState.imapPort = readPort(imapPortInput.value);
     if (imapSecurityInput) formState.imapSecurity = imapSecurityInput.value === "starttls" ? "starttls" : "ssl";
@@ -991,6 +1123,7 @@ export function createAccountsView(api, root, options = {}) {
       formState.syncFiles = selected.syncFiles !== false;
       formState.enabled = selected.enabled !== false;
       formState.caFile = selected.caFile || "";
+      formState.caOn = typeof selected.caOn === "boolean" ? selected.caOn : null;
       formState.mailVia = selected.mailVia === "imap" ? "imap" : "jmap";
       formState.sessionOn = typeof selected.sessionOn === "boolean" ? selected.sessionOn : null;
       formState.apiOn = typeof selected.apiOn === "boolean" ? selected.apiOn : null;
@@ -1137,6 +1270,7 @@ export function createAccountsView(api, root, options = {}) {
     body.apiOn = boxOn("#account-api-on", formState.apiOn, body.apiUrl);
     body.imapOn = boxOn("#account-imap-on", formState.imapOn, body.imapHost);
     body.smtpOn = boxOn("#account-smtp-on", formState.smtpOn, body.smtpHost);
+    body.caOn = boxOn("#account-ca-on", formState.caOn, body.caFile);
     if (!body.displayName) delete body.displayName;
     if (!body.groupName) delete body.groupName;
     if (!body.organization) delete body.organization;
@@ -1216,6 +1350,7 @@ export function createAccountsView(api, root, options = {}) {
           apiOn: boxOn("#account-api-on", formState.apiOn, formState.apiUrl),
           imapOn: boxOn("#account-imap-on", formState.imapOn, formState.imapHost),
           smtpOn: boxOn("#account-smtp-on", formState.smtpOn, formState.smtpHost),
+          caOn: boxOn("#account-ca-on", formState.caOn, formState.caFile),
           caFile: formState.caFile,
           mailVia: formState.mailVia === "imap" ? "imap" : "jmap",
           kind: kindForStore(),
@@ -1345,6 +1480,16 @@ export function createAccountsView(api, root, options = {}) {
     formState.apiOn = typeof result.apiUrl === "string" && result.apiUrl.startsWith("https://");
     formState.imapOn = Boolean(imap);
     formState.smtpOn = Boolean(smtp);
+    /* The table reads these flags. A saved account has to store them with the hosts. */
+    patch.sessionOn = formState.sessionOn;
+    patch.apiOn = formState.apiOn;
+    patch.imapOn = formState.imapOn;
+    patch.smtpOn = formState.smtpOn;
+    /* No JMAP session means no file store yet. CardDAV and CalDAV stay for S-5 and T-7. */
+    if (!session.startsWith("https://")) {
+      formState.syncFiles = false;
+      patch.syncFiles = false;
+    }
     if (adoptApi(typeof result.apiUrl === "string" ? result.apiUrl : "")) {
       patch.apiUrl = formState.apiUrl;
       patch.apiUrlDetected = formState.apiUrlDetected;
@@ -1400,41 +1545,73 @@ export function createAccountsView(api, root, options = {}) {
     }
   }
 
+  /* The path is sent only while the CA row is on. Off keeps the path. */
+  function caForRequest() {
+    const path = (formState.caFile || "").trim();
+    if (!path) return "";
+    const box = root.querySelector("#account-ca-on");
+    if (box && !box.checked) return "";
+    return path;
+  }
+
   async function testOnce(sessionUrl, secret) {
+    const caFile = caForRequest();
     return api.account.test({
       sessionUrl,
       username: formState.username,
       auth: formState.auth,
       secret,
       ...(selectedId && !secret ? { id: selectedId } : {}),
-      ...(formState.caFile ? { caFile: formState.caFile } : {}),
+      ...(caFile ? { caFile } : {}),
     });
   }
 
   async function runTest() {
     updateFormState();
     const secret = formState.secret;
-    if (!isTestReady()) {
+    if (testPending || !isTestReady()) {
       return;
     }
-    testPending = true;
+    probeLines = null;
     urlNote = "";
     testResult = { ok: false, capabilities: [], error: "" };
     accessMs = null;
     serviceCounts = null;
+    /* IMAP and SMTP have no connection test yet. Report that at once. */
+    if (!switchOn("#account-session-on")) {
+      probeLines = mailProbeLines();
+      paintForm();
+      return;
+    }
+    testPending = true;
     const started = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
     paintForm();
+    const deadline = Date.now() + TEST_WAIT_MS;
     try {
-      let result = await testOnce(formState.sessionUrl, secret);
+      let raced = await raceTest(testOnce(formState.sessionUrl, secret), deadline);
+      if (raced.timedOut) {
+        testResult = { ok: false, capabilities: [], error: "Timed out" };
+        logFailure("account test", new Error("Timed out"));
+        return;
+      }
+      if (raced.err) throw raced.err;
+      let result = raced.result;
       /* K-Q7: a redirect ended elsewhere: keep the final URL, and when the
          hop changed host (Authorization dropped) test it once more so the
-         password is checked. */
+         password is checked. The 30s budget covers both calls. */
       let sessionChanged = false;
       if (typeof result.sessionUrl === "string" && result.sessionUrl !== "" && result.sessionUrl !== formState.sessionUrl) {
         formState.sessionUrl = result.sessionUrl;
         sessionChanged = true;
         if (result.authSent === false) {
-          result = await testOnce(formState.sessionUrl, secret);
+          raced = await raceTest(testOnce(formState.sessionUrl, secret), deadline);
+          if (raced.timedOut) {
+            testResult = { ok: false, capabilities: [], error: "Timed out" };
+            logFailure("account test", new Error("Timed out"));
+            return;
+          }
+          if (raced.err) throw raced.err;
+          result = raced.result;
         }
       }
       const apiChanged = adoptApi(result.apiUrl);
@@ -1489,16 +1666,19 @@ export function createAccountsView(api, root, options = {}) {
     clearServerFields();
     detectResult = { text: "", error: "" };
     urlNote = "";
+    probeLines = null;
     paintForm();
     try {
+      const caFile = caForRequest();
       const result = await api.account.discover({
         email: address,
-        ...(formState.caFile ? { caFile: formState.caFile } : {}),
+        ...(caFile ? { caFile } : {}),
       });
       const via = `Found via ${discoverViaLabel(result.via)}`;
       testResult = { ok: false, capabilities: [], error: "" };
       const saved = await applyDiscover(result, address);
       detectResult = { text: saved ? `${via} · Saved` : via, error: "" };
+      if (saved) paintTree();
     } catch (err) {
       detectResult = { text: "", error: err instanceof Error ? err.message : String(err ?? "") };
       logFailure("account detect", err);
@@ -1565,13 +1745,17 @@ export function createAccountsView(api, root, options = {}) {
         void Promise.resolve(dialog.open({ title: "CA file" })).then((picked) => {
           if (typeof picked !== "string" || picked === "") return;
           formState.caFile = picked;
+          formState.caOn = true;
           const input = formEl.querySelector("#account-ca-file-input");
           if (input) input.value = picked;
+          paintForm();
         });
       });
     }
     const formClone = formEl.querySelector("#account-form-clone");
     if (formClone) formClone.addEventListener("click", () => cloneSelected());
+    const stamp = formEl.querySelector("#account-form-title");
+    if (stamp) stamp.addEventListener("click", () => toggleStamp());
     formEl.addEventListener("submit", (event) => event.preventDefault());
     formEl.addEventListener("input", (event) => {
       updateFormState(event);
@@ -1596,6 +1780,7 @@ export function createAccountsView(api, root, options = {}) {
     if (table) {
       table.setData(accountRows(accounts, timeZone()));
     }
+    paintHeader();
   }
 
   return {

@@ -12,6 +12,7 @@
 
 #include "pav_sync.h"
 
+#include "account.h"
 #include "dispatch.h"
 #include "pav_activity.h"
 #include "pav_blob.h"
@@ -104,9 +105,13 @@ typedef struct SupRemote {
     int mbx_probe;
     int mbx_stored;
     /* Mailboxes this cycle already refreshed from Mailbox/get. An email
-       change names any that are missing, and those are fetched once. */
+       change names any that are missing, and those are fetched once.
+       A mailbox walk clears the list and records every id it stored.
+       The last page deletes stored ids that are absent from it.
+       mbx_seen_lost means an id was not recorded, so that delete is skipped. */
     SyncId *mbx_seen;
     int mbx_seen_n;
+    int mbx_seen_lost;
     EmailWalk *email;
 } SupRemote;
 
@@ -1972,6 +1977,7 @@ static void reset_sup_remote(SupRemote *remote) {
     free(remote->mbx_seen);
     remote->mbx_seen = NULL;
     remote->mbx_seen_n = 0;
+    remote->mbx_seen_lost = 0;
 }
 
 static int mbx_was_seen(const SupRemote *remote, const char *id) {
@@ -1988,17 +1994,22 @@ static int mbx_was_seen(const SupRemote *remote, const char *id) {
     return 0;
 }
 
-static void note_mbx_seen(SupRemote *remote, const MbxRow *rows, int n) {
+static int note_mbx_seen(SupRemote *remote, const MbxRow *rows, int n) {
     int i;
 
     if (remote == NULL || rows == NULL || n <= 0) {
-        return;
+        return 0;
     }
     for (i = 0; i < n; i++) {
-        if (!mbx_was_seen(remote, rows[i].id)) {
-            (void)append_id(&remote->mbx_seen, &remote->mbx_seen_n, rows[i].id);
+        if (mbx_was_seen(remote, rows[i].id)) {
+            continue;
+        }
+        if (append_id(&remote->mbx_seen, &remote->mbx_seen_n, rows[i].id) != 0 ||
+            !mbx_was_seen(remote, rows[i].id)) {
+            return -1;
         }
     }
+    return 0;
 }
 
 /* A new mailbox walk. The page cap and the one restart belong to this walk. */
@@ -2011,6 +2022,10 @@ static void begin_mbx_walk(SupRemote *remote) {
     remote->mbx_restarts = 0;
     remote->mbx_anchor[0] = '\0';
     remote->mbx_probe = 0;
+    free(remote->mbx_seen);
+    remote->mbx_seen = NULL;
+    remote->mbx_seen_n = 0;
+    remote->mbx_seen_lost = 0;
 }
 
 /* Reuse a supervisor node when the JMAP account id is unchanged, and zero its
@@ -2265,7 +2280,7 @@ typedef struct TypeWrite {
     char ra_id[256];
     int clear_mbx;
     int clear_idn;
-    int replace_mbx;
+    int prune_mbx;
     int replace_idn;
     const MbxRow *mailboxes;
     int mailbox_n;
@@ -2277,9 +2292,76 @@ typedef struct TypeWrite {
     int idn_del_n;
     const char *mbx_state;
     const char *idn_state;
+    const SyncId *keep;
+    int keep_n;
     int64_t now_ms;
     int missing;
 } TypeWrite;
+
+static int mailbox_kept(const TypeWrite *w, const char *id) {
+    int i;
+
+    if (id == NULL || id[0] == '\0') {
+        return 0;
+    }
+    for (i = 0; i < w->keep_n; i++) {
+        if (strcmp(w->keep[i].id, id) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Drop folder rows the finished walk did not see. One id at a time, after
+   the page has been upserted. A folder that remains is not deleted, so its
+   message links stay. */
+static int prune_mailboxes(sqlite3 *db, TypeWrite *w) {
+    sqlite3_stmt *stmt = NULL;
+    SyncId *drop = NULL;
+    int n = 0;
+    int cap = 0;
+    int rc;
+    int i;
+
+    if (pav_db_prepare(db, "sync.mbx_ids", "SELECT id FROM mailbox WHERE ra_id = ?", &stmt) != 0 ||
+        pav_db_bind_text(stmt, 1, w->ra_id) != 0) {
+        return -1;
+    }
+    while ((rc = pav_db_step(stmt)) == SQLITE_ROW) {
+        const char *id = (const char *)sqlite3_column_text(stmt, 0);
+        SyncId *grown;
+
+        if (id == NULL || mailbox_kept(w, id)) {
+            continue;
+        }
+        if (n == cap) {
+            cap = cap == 0 ? 8 : cap * 2;
+            grown = realloc(drop, (size_t)cap * sizeof(*drop));
+            if (grown == NULL) {
+                free(drop);
+                return -1;
+            }
+            drop = grown;
+        }
+        memset(&drop[n], 0, sizeof(drop[n]));
+        copy_fit(drop[n].id, sizeof(drop[n].id), id);
+        n++;
+    }
+    if (rc != SQLITE_DONE) {
+        free(drop);
+        return -1;
+    }
+    for (i = 0; i < n; i++) {
+        if (pav_db_prepare(db, "sync.mbx_del", "DELETE FROM mailbox WHERE ra_id = ? AND id = ?", &stmt) != 0 ||
+            pav_db_bind_text(stmt, 1, w->ra_id) != 0 || pav_db_bind_text(stmt, 2, drop[i].id) != 0 ||
+            step_done(stmt) != 0) {
+            free(drop);
+            return -1;
+        }
+    }
+    free(drop);
+    return 0;
+}
 
 static int bind_empty_null(sqlite3_stmt *stmt, int index, const char *text) {
     if (text == NULL || text[0] == '\0') {
@@ -2306,12 +2388,9 @@ static int write_type_job(void *ctx, sqlite3 *db) {
     if (i != SQLITE_ROW) {
         return -1;
     }
-    if (w->clear_mbx || w->replace_mbx) {
-        if (pav_db_prepare(db, "sync.mbx_clear", "DELETE FROM mailbox WHERE ra_id = ?", &stmt) != 0 ||
-            pav_db_bind_text(stmt, 1, w->ra_id) != 0 || step_done(stmt) != 0) {
-            return -1;
-        }
-    }
+    /* Clearing Mailbox state does not delete the folder rows. email_mailbox
+       references mailbox with ON DELETE CASCADE, so a refresh that deleted
+       every folder would drop every message link. */
     if (w->clear_mbx) {
         if (pav_db_prepare(db, "sync.state_del", "DELETE FROM sync_state WHERE ra_id = ? AND type = ?", &stmt) != 0 ||
             pav_db_bind_text(stmt, 1, w->ra_id) != 0 || pav_db_bind_text(stmt, 2, "Mailbox") != 0 ||
@@ -2371,6 +2450,9 @@ static int write_type_job(void *ctx, sqlite3 *db) {
                 return -1;
             }
         }
+    }
+    if (w->prune_mbx && prune_mailboxes(db, w) != 0) {
+        return -1;
     }
     if (!w->clear_idn) {
         for (i = 0; i < w->identity_n; i++) {
@@ -2982,7 +3064,6 @@ static void apply_one_type(TypeResult *t, SupRemote *remote, int mailbox, TypeWr
     }
     if (mode == TYPE_GET) {
         if (mailbox) {
-            w->replace_mbx = 1;
             w->mailboxes = t->mailboxes;
             w->mailbox_n = row_n;
             w->mbx_state = state;
@@ -3016,9 +3097,6 @@ static void apply_one_type(TypeResult *t, SupRemote *remote, int mailbox, TypeWr
         if (state[0] != '\0' && remote->mbx_anchor[0] == '\0') {
             copy_fit(remote->mbx_anchor, sizeof(remote->mbx_anchor), state);
         }
-        if (remote->mbx_pos == 0) {
-            w->replace_mbx = 1;
-        }
         w->mailboxes = t->mailboxes;
         w->mailbox_n = row_n;
         remote->mbx_pos += remote->mbx_last_n;
@@ -3031,6 +3109,7 @@ static void apply_one_type(TypeResult *t, SupRemote *remote, int mailbox, TypeWr
         }
         w->mbx_state = state[0] != '\0' ? state : remote->mbx_anchor;
         remote->mbx_paging = 0;
+        w->prune_mbx = 1;
         *emit = 1;
         return;
     }
@@ -3136,6 +3215,20 @@ static void apply_types(PavSup *s, TypeResult *t) {
     }
     apply_one_type(t, remote, 1, &w, &next_mbx, &emit, &mbx_fetch, &mbx_fetch_n);
     apply_one_type(t, remote, 0, &w, &next_idn, &emit, &idn_fetch, &idn_fetch_n);
+    if (w.prune_mbx) {
+        /* Record this page before the write. The earlier pages are already
+           in the list. An id that could not be recorded must not become a
+           delete, or that folder's message links would go with it. */
+        if (w.mailbox_n > 0 && note_mbx_seen(remote, w.mailboxes, w.mailbox_n) != 0) {
+            remote->mbx_seen_lost = 1;
+        }
+        if (remote->mbx_seen_lost) {
+            w.prune_mbx = 0;
+        } else {
+            w.keep = remote->mbx_seen;
+            w.keep_n = remote->mbx_seen_n;
+        }
+    }
     if (pav_db_call(write_type_job, &w) != 0) {
         pav_log("sync", PAV_ERROR, 1, "cannot store mailboxes for %s", s->account_id);
         publish_state(s, "error:server", "cannot store mailboxes", 0, PAV_ACT_FAILED);
@@ -3148,8 +3241,8 @@ static void apply_types(PavSup *s, TypeResult *t) {
     if (emit) {
         emit_mailboxes(s->account_id);
     }
-    if (w.mailbox_n > 0) {
-        note_mbx_seen(remote, w.mailboxes, w.mailbox_n);
+    if (w.mailbox_n > 0 && note_mbx_seen(remote, w.mailboxes, w.mailbox_n) != 0) {
+        remote->mbx_seen_lost = 1;
     }
     if (fatal_mbx || fatal_idn) {
         publish_state(s, "error:server", "cannot calculate changes", 0, PAV_ACT_FAILED);
@@ -3221,7 +3314,7 @@ static void read_account(json_t *account, int *is_jmap, int *enabled, char *id, 
     copy_fit(url, url_n, json_string_value(json_object_get(account, "sessionUrl")));
     copy_fit(user, user_n, json_string_value(json_object_get(account, "username")));
     copy_fit(auth, auth_n, auth_in != NULL && auth_in[0] != '\0' ? auth_in : "basic");
-    copy_fit(ca, ca_n, json_string_value(json_object_get(account, "caFile")));
+    copy_fit(ca, ca_n, pav_account_ca_path(account));
     copy_fit(api, api_n, json_string_value(json_object_get(account, "apiUrl")));
 }
 

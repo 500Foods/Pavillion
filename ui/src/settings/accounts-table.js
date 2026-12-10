@@ -2,7 +2,7 @@
    the number, the color swatch with the account icon (not sortable), Name,
    JMAP, IMAP, SMTP, then one read-only checkbox per feature with the main
    nav icon as its header.
-   Rows are grouped by server (serverGroup) and the footer counts them.
+   Rows are grouped by server (accountServer) and the footer counts them.
    A box is on when the stored capabilities (K-Q10) include it and the
    account syncs it.
    Files uses syncFiles the same way (K-Q18). Absent means on. */
@@ -69,8 +69,8 @@ export function checkedTitle(iso, timeZone) {
 
 export const NO_SERVER = "(no server)";
 
-/* Group key for an account: the session URL's host only (TABULATOR.md
-   Table look); "(no server)" when the URL is empty or does not parse. */
+/* Host of a session URL (TABULATOR.md Table look). "(no server)" when the
+   URL is empty or does not parse. accountServer chooses which host to show. */
 export function serverGroup(sessionUrl) {
   const text = typeof sessionUrl === "string" ? sessionUrl.trim() : "";
   if (text === "") {
@@ -86,6 +86,28 @@ export function serverGroup(sessionUrl) {
     return NO_SERVER;
   }
   return url.hostname;
+}
+
+/* The table's server: the JMAP session host when that row is on, otherwise
+   the IMAP host, then the SMTP host. A row that is off (flag false) is
+   skipped. Absent means on. "(no server)" when none of those is set. */
+function endpointHost(account, prefix) {
+  if (!account || account[`${prefix}On`] === false) return "";
+  const host = account[`${prefix}Host`];
+  return typeof host === "string" ? host.trim() : "";
+}
+
+export function accountServer(account) {
+  if (!account || typeof account !== "object") return NO_SERVER;
+  if (account.sessionOn !== false) {
+    const host = serverGroup(account.sessionUrl);
+    if (host !== NO_SERVER) return host;
+  }
+  const imap = endpointHost(account, "imap");
+  if (imap) return imap;
+  const smtp = endpointHost(account, "smtp");
+  if (smtp) return smtp;
+  return NO_SERVER;
 }
 
 /* The footer: "1 account", "3 accounts". */
@@ -122,7 +144,7 @@ export function accountRows(accounts, timeZone) {
       id: account.id,
       name: account.name || account.id,
       number: account.number || "",
-      server: serverGroup(account.sessionUrl),
+      server: accountServer(account),
       email: typeof account.email === "string" ? account.email : "",
       account,
       checked: checkedTitle(account.capabilitiesChecked, timeZone),

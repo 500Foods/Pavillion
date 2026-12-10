@@ -183,6 +183,12 @@ An account object in `accounts`:
 
 `displayName`, `groupName`, `organization`, and `replyAddress` are optional local labels (K-Q18, 2026-12-07). Each is a string under 256 bytes with no control characters, or absent. `replyAddress` is empty or an email address. An empty string on `account.update` removes the key. They are not the server identity. `sessionOn`, `apiOn`, `imapOn`, and `smtpOn` are optional booleans. Absent means that row is on when its address is present. `syncFiles` is an optional boolean, the same kind of switch as `syncMail`. Absent means on. File sync itself is later. The sample above is not extended.
 
+`caOn` is an optional boolean (2026-12-09). Absent means a set `caFile` is used. `false` keeps the path, and sync, body fetch, and cache usage do not pass it. `account.test` and `account.discover` take `caFile` on the call. The page omits it when the row is off.
+
+`modified` is optional UTC milliseconds, an integer (2026-12-09). The core writes it on `account.add`, `account.update`, and a stored Test. It is not an argument and not a patch key. It stays absent until the next save. The sample above is not extended.
+
+`preferences.ui.accountStamp` is `relative` or absent (2026-12-09). Absent means the account header uses the Date and time format. The core does not read it. The sample above is not extended.
+
 `mailVia`, `imapHost`, `imapPort`, `imapSecurity`, `smtpHost`, `smtpPort`, and `smtpSecurity` are the send and receive choice and the IMAP and SMTP servers (K-Q17, 2026-12-01). `mailVia` is `jmap` or `imap`. Absent means `jmap`. A host is a hostname under 256 bytes. A port is an integer from 1 to 65535. Security is `ssl` or `starttls`. The three IMAP fields are stored together or not at all, and the same for SMTP. `""` for `imapHost` or `smtpHost` on `account.update` removes that trio. No cleartext. The sample above is not extended.
 
 No password, token, or connection secret is a JSON field. A profile that contains a key named `password`, `token`, `secret`, or `refresh_token` is rejected. The keyring is service `pavillion`, user `<profile id>/<account id>`. Keyring calls are not part of B. Rejecting the key is.

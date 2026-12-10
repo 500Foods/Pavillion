@@ -114,15 +114,15 @@ static size_t dec_digits(int64_t n) {
 
 static const char k_row_skel[] =
     "{\"id\":,\"from\":,\"to\":,\"subject\":,\"preview\":,\"receivedAt\":,\"seen\":,\"flagged\":,"
-    "\"answered\":,\"forwarded\":,\"hasAttachment\":,\"accountId\":},";
+    "\"answered\":,\"forwarded\":,\"hasAttachment\":,\"accountId\":,\"raId\":},";
 
 static size_t row_bytes(const char *id, const char *from, const char *to, const char *subject,
                         const char *preview, int64_t received_at, int seen, int flagged, int answered,
-                        int forwarded, int has_attachment, const char *account_id) {
+                        int forwarded, int has_attachment, const char *account_id, const char *ra_id) {
     return (sizeof(k_row_skel) - 1) + json_string_bytes(id) + json_string_bytes(from) + json_string_bytes(to) +
            json_string_bytes(subject) + json_string_bytes(preview) + json_string_bytes(account_id) +
-           dec_digits(received_at) + (seen ? 4 : 5) + (flagged ? 4 : 5) + (answered ? 4 : 5) +
-           (forwarded ? 4 : 5) + (has_attachment ? 4 : 5);
+           json_string_bytes(ra_id) + dec_digits(received_at) + (seen ? 4 : 5) + (flagged ? 4 : 5) +
+           (answered ? 4 : 5) + (forwarded ? 4 : 5) + (has_attachment ? 4 : 5);
 }
 
 static int copy_col(char *dst, size_t n, sqlite3_stmt *stmt, int col) {
@@ -163,6 +163,7 @@ int pav_list_append_row(json_t *messages, size_t *used, size_t max_bytes, sqlite
     int forwarded = sqlite3_column_int(stmt, 9) != 0;
     int has_attachment = sqlite3_column_int(stmt, 10) != 0;
     const char *account_id = col_text(stmt, 11);
+    const char *ra_id = col_text(stmt, 12);
     char *from;
     char *to;
     json_t *row;
@@ -179,7 +180,7 @@ int pav_list_append_row(json_t *messages, size_t *used, size_t max_bytes, sqlite
         return -1;
     }
     next = row_bytes(id, from, to, subject, preview, received_at, seen, flagged, answered, forwarded,
-                     has_attachment, account_id);
+                     has_attachment, account_id, ra_id);
     if (json_array_size(messages) > 0 && *used + next > max_bytes) {
         free(from);
         free(to);
@@ -198,6 +199,7 @@ int pav_list_append_row(json_t *messages, size_t *used, size_t max_bytes, sqlite
         json_object_set_new(row, "forwarded", forwarded ? json_true() : json_false()) != 0 ||
         json_object_set_new(row, "hasAttachment", has_attachment ? json_true() : json_false()) != 0 ||
         json_object_set_new(row, "accountId", json_string(account_id)) != 0 ||
+        json_object_set_new(row, "raId", json_string(ra_id)) != 0 ||
         json_array_append_new(messages, row) != 0) {
         json_decref(row);
         free(from);
@@ -453,12 +455,14 @@ static int step_rows(sqlite3_stmt *stmt, json_t *messages, size_t *used, PavErro
 #define LIST_COLS_EM \
     "e.id, IFNULL(e.subject, ''), IFNULL(e.from_json, ''), IFNULL(e.to_json, ''), " \
     "IFNULL(e.preview, ''), IFNULL(em.received_at, 0), IFNULL(e.seen, 0), IFNULL(e.flagged, 0), " \
-    "IFNULL(e.answered, 0), IFNULL(e.forwarded, 0), IFNULL(e.has_attachment, 0), IFNULL(r.account_id, '')"
+    "IFNULL(e.answered, 0), IFNULL(e.forwarded, 0), IFNULL(e.has_attachment, 0), IFNULL(r.account_id, ''), " \
+    "IFNULL(e.ra_id, '')"
 
 #define LIST_COLS_EMAIL \
     "e.id, IFNULL(e.subject, ''), IFNULL(e.from_json, ''), IFNULL(e.to_json, ''), " \
     "IFNULL(e.preview, ''), IFNULL(e.received_at, 0), IFNULL(e.seen, 0), IFNULL(e.flagged, 0), " \
-    "IFNULL(e.answered, 0), IFNULL(e.forwarded, 0), IFNULL(e.has_attachment, 0), IFNULL(r.account_id, '')"
+    "IFNULL(e.answered, 0), IFNULL(e.forwarded, 0), IFNULL(e.has_attachment, 0), IFNULL(r.account_id, ''), " \
+    "IFNULL(e.ra_id, '')"
 
 static int find_mailbox(sqlite3 *db, const char *node_id, char *account_id, size_t account_n, char *ra_id,
                         size_t ra_n, char *mailbox_id, size_t mailbox_n, PavError *err) {

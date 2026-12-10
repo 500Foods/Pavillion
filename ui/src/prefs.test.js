@@ -249,6 +249,9 @@ test("formats keeps valid kind strings and drops the rest", () => {
   });
   expect(clampUi({ formats: { time: "nope" } }).formats).toEqual({});
   expect(clampUi({}).formats).toEqual({});
+  expect(clampUi({ accountStamp: "relative" }).accountStamp).toBe("relative");
+  expect(clampUi({ accountStamp: "datetime" }).accountStamp).toBeUndefined();
+  expect(clampUi({ accountStamp: "nope" }).accountStamp).toBeUndefined();
 });
 
 test("the color picker zoom starts at 200% and steps by 5%", () => {

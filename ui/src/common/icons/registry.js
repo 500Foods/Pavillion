@@ -123,7 +123,7 @@ export const REGISTRY = [
   row("accounts.test", "Accounts", "Test", `${SOLID} fa-flask`),
   row("accounts.save", "Accounts", "Save", `${SOLID} fa-floppy-disk`),
   row("accounts.detect", "Accounts", "Autodetect", `${SOLID} fa-wand-magic-sparkles`),
-  row("accounts.section.account", "Accounts", "Account", `${SOLID} fa-user`),
+  row("accounts.section.account", "Accounts", "Account", `${SOLID} fa-mailbox-flag-up`),
   row("accounts.section.identity", "Accounts", "Identity", `${SOLID} fa-id-card`),
   row("accounts.section.server", "Accounts", "Server", `${SOLID} fa-server`),
   row("accounts.section.credentials", "Accounts", "Credentials", `${SOLID} fa-key`),
@@ -133,6 +133,7 @@ export const REGISTRY = [
 
   row("settings.help", "Settings", "Help", `${SOLID} fa-circle-question`, { smallChrome: true, sizeHint: 16 }),
   row("settings.apply", "Settings", "Apply", `${SOLID} fa-check`),
+  row("ui.checkbox", "UI", "Checkbox", "fa-regular fa-square"),
   row("ui.check", "UI", "Check", `${SOLID} fa-check`),
   row("ui.cancel", "UI", "Cancel", `${SOLID} fa-xmark`),
   row("ui.export", "UI", "Export", `${SOLID} fa-download`),

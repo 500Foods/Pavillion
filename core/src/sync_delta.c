@@ -1576,7 +1576,9 @@ static void on_boxes(PavSup *s, SupRemote *remote, EmailResult *r) {
             email_fail(s, remote, write.missing ? "request rejected" : "cannot store messages");
             return;
         }
-        note_mbx_seen(remote, r->mailboxes, r->mailbox_n);
+        if (note_mbx_seen(remote, r->mailboxes, r->mailbox_n) != 0) {
+            remote->mbx_seen_lost = 1;
+        }
         emit_mailboxes(s->account_id);
     }
     start_boxes(s, remote);

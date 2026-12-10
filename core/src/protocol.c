@@ -1,8 +1,12 @@
 #include "pavillion.h"
+#include "dispatch.h"
+#include "pav_body.h"
 #include "pav_icon.h"
+#include "pav_platform.h"
 #include "themes.h"
 
 #include <jansson.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +35,32 @@ static int fill_bytes(PavBytes *out, int status, const char *content_type, const
     if (n > 0) {
         memcpy(out->body, body, n);
     }
+    out->body_len = n;
+    return 0;
+}
+
+static int fill_html(PavBytes *out, const void *body, size_t n) {
+    static const char headers[] =
+        "{\"Content-Type\":\"text/html; charset=utf-8\",\"Cache-Control\":\"no-store\","
+        "\"Content-Security-Policy\":\"default-src 'none'; img-src pav-cid: data:; "
+        "style-src 'unsafe-inline'; font-src data:; frame-src pav-link:\"}";
+
+    out->status = 200;
+    out->headers_json = malloc(sizeof(headers));
+    out->body = malloc(n + 1);
+    if (out->headers_json == NULL || out->body == NULL) {
+        free(out->headers_json);
+        free(out->body);
+        out->headers_json = NULL;
+        out->body = NULL;
+        out->body_len = 0;
+        return -1;
+    }
+    memcpy(out->headers_json, headers, sizeof(headers));
+    if (n > 0 && body != NULL) {
+        memcpy(out->body, body, n);
+    }
+    ((char *)out->body)[n] = '\0';
     out->body_len = n;
     return 0;
 }
@@ -161,6 +191,82 @@ static int handle_pav_system(json_t *root, PavBytes *out) {
     return fill_bytes(out, 200, type, body, len);
 }
 
+/* pav-html://<paneId>/<rowid>. paneId matches pav-link. rowid is a positive
+   decimal int64 with no leading zero. */
+static int parse_pav_html(const char *url, char *pane, size_t pane_cap, int64_t *rowid_out) {
+    static const char prefix[] = "pav-html://";
+    const char *rest;
+    const char *slash;
+    const char *digits;
+    size_t pane_len;
+    size_t i;
+    int64_t rowid = 0;
+
+    if (url == NULL || strncmp(url, prefix, sizeof(prefix) - 1) != 0) {
+        return -1;
+    }
+    rest = url + (sizeof(prefix) - 1);
+    slash = strchr(rest, '/');
+    if (slash == NULL || slash == rest) {
+        return -1;
+    }
+    pane_len = (size_t)(slash - rest);
+    if (pane_len < 1 || pane_len > 64 || pane_len + 1 > pane_cap) {
+        return -1;
+    }
+    for (i = 0; i < pane_len; i++) {
+        if (!pane_char(rest[i])) {
+            return -1;
+        }
+    }
+    digits = slash + 1;
+    if (digits[0] < '1' || digits[0] > '9') {
+        return -1;
+    }
+    for (; *digits != '\0'; digits++) {
+        int digit;
+
+        if (*digits < '0' || *digits > '9') {
+            return -1;
+        }
+        digit = *digits - '0';
+        if (rowid > (INT64_MAX - digit) / 10) {
+            return -1;
+        }
+        rowid = rowid * 10 + digit;
+    }
+    memcpy(pane, rest, pane_len);
+    pane[pane_len] = '\0';
+    *rowid_out = rowid;
+    return 0;
+}
+
+static int handle_pav_html(json_t *root, PavBytes *out) {
+    const char *url = json_string_value(json_object_get(root, "url"));
+    char pane[65];
+    int64_t rowid = 0;
+    char *body = NULL;
+    size_t n = 0;
+    int served;
+    int rc;
+
+    if (parse_pav_html(url, pane, sizeof(pane), &rowid) != 0) {
+        return fill_status(out, 404, "not found");
+    }
+    served = pav_html_serve(rowid, pane, &body, &n);
+    if (served == 1) {
+        free(body);
+        return fill_status(out, 404, "not found");
+    }
+    if (served != 0 || body == NULL) {
+        free(body);
+        return fill_status(out, 500, "error");
+    }
+    rc = fill_html(out, body, n);
+    free(body);
+    return rc;
+}
+
 static int handle_pav_link(json_t *root, PavBytes *out) {
     const char *url = json_string_value(json_object_get(root, "url"));
     char pane[65];
@@ -199,6 +305,8 @@ int pav_protocol(const char *req_json, PavBytes *out) {
         rc = handle_pav_blob(root, out);
     } else if (scheme != NULL && strcmp(scheme, "pav-link") == 0) {
         rc = handle_pav_link(root, out);
+    } else if (scheme != NULL && strcmp(scheme, "pav-html") == 0) {
+        rc = handle_pav_html(root, out);
     } else if (scheme != NULL && strcmp(scheme, "pav-theme") == 0) {
         rc = handle_pav_theme(root, out);
     } else if (scheme != NULL && strcmp(scheme, "pav-asset") == 0) {
@@ -210,4 +318,82 @@ int pav_protocol(const char *req_json, PavBytes *out) {
     }
     json_decref(root);
     return rc;
+}
+
+/* http or https, no userinfo, no whitespace or quotes. The URL is not logged. */
+static int http_url_ok(const char *url) {
+    const char *rest;
+    size_t n;
+    size_t i;
+
+    if (url == NULL) {
+        return 0;
+    }
+    n = strlen(url);
+    if (n < 8 || n > 8192) {
+        return 0;
+    }
+    if (strncmp(url, "https://", 8) == 0) {
+        rest = url + 8;
+    } else if (strncmp(url, "http://", 7) == 0) {
+        rest = url + 7;
+    } else {
+        return 0;
+    }
+    if (rest[0] == '\0' || rest[0] == '/' || rest[0] == '.') {
+        return 0;
+    }
+    for (i = 0; url[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)url[i];
+
+        if (c <= 0x20 || c == 0x7f || c == '\\' || c == '"' || c == '\'' || c == '`' || c == '<' || c == '>' ||
+            c == '@') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int pav_cmd_link_open(json_t *args, json_t **data, PavError *err) {
+    const char *key;
+    json_t *value;
+    const char *url = NULL;
+    int saw = 0;
+    const PavPlatform *platform;
+
+    if (!json_is_object(args)) {
+        pav_error_set(err, "bad_args", "arguments are not an object", 0);
+        return -1;
+    }
+    json_object_foreach(args, key, value) {
+        if (strcmp(key, "url") == 0) {
+            if (!json_is_string(value)) {
+                pav_error_set(err, "bad_args", "url must be http or https", 0);
+                return -1;
+            }
+            url = json_string_value(value);
+            saw = 1;
+        } else {
+            char buf[128];
+
+            snprintf(buf, sizeof(buf), "unknown argument %s", key);
+            pav_error_set(err, "bad_args", buf, 0);
+            return -1;
+        }
+    }
+    if (!saw || !http_url_ok(url)) {
+        pav_error_set(err, "bad_args", "url must be http or https", 0);
+        return -1;
+    }
+    platform = pav_platform();
+    if (platform == NULL || platform->open_url == NULL || platform->open_url(url) != 0) {
+        pav_error_set(err, "internal", "cannot open url", 0);
+        return -1;
+    }
+    *data = json_object();
+    if (*data == NULL) {
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    return 0;
 }

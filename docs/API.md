@@ -51,7 +51,7 @@ State: real (K-2)
 
 Creates an account and stores its secret in the keyring. When `id` is absent it is generated from `name` (lowercase, non-alphanum to `-`, deduplicated with a `-2` suffix).
 
-Args: `{name?, kind, sessionUrl?, username, auth?, secret, color?, syncMail?, syncContacts?, syncCalendars?, syncFiles?, fetchBodies?, enabled?, caFile?, apiUrl?, apiUrlDetected?, mailVia?, imapHost?, imapPort?, imapSecurity?, smtpHost?, smtpPort?, smtpSecurity?, displayName?, groupName?, organization?, replyAddress?, sessionOn?, apiOn?, imapOn?, smtpOn?}`. `sessionUrl` is required unless `mailVia` is `imap`, `kind` is `imap`, and both IMAP and SMTP servers are complete (K-Q17). `caFile` is an absolute path to a PEM CA bundle trusted for this account (B Lock); it is omitted from the account object when unset. `apiUrl` and `apiUrlDetected` are optional `https://` URLs under 2048 bytes with a host (K-Q15); an empty string is omitted. An absent `apiUrl` means sync uses the session's `apiUrl`. `auth` defaults to `basic` and is the only K-2 method. `kind` is `jmap` or `imap`. `sessionUrl`, when present, must be `https://`. The form sends `kind` `jmap` whenever a session URL is set, so sync keeps using it. `kind` `imap` with a session URL is still accepted (K-Q17). `color` is `#rgb` or `#rrggbb`. `fetchBodies` is `none`, `recent`, or `all`. Booleans default true except `enabled` which defaults true. `name` is required when `id` is absent.
+Args: `{name?, kind, sessionUrl?, username, auth?, secret, color?, syncMail?, syncContacts?, syncCalendars?, syncFiles?, fetchBodies?, enabled?, caFile?, apiUrl?, apiUrlDetected?, mailVia?, imapHost?, imapPort?, imapSecurity?, smtpHost?, smtpPort?, smtpSecurity?, displayName?, groupName?, organization?, replyAddress?, sessionOn?, apiOn?, imapOn?, smtpOn?, caOn?}`. `sessionUrl` is required unless `mailVia` is `imap`, `kind` is `imap`, and both IMAP and SMTP servers are complete (K-Q17). `caFile` is an absolute path to a PEM CA bundle trusted for this account (B Lock); it is omitted from the account object when unset. `apiUrl` and `apiUrlDetected` are optional `https://` URLs under 2048 bytes with a host (K-Q15); an empty string is omitted. An absent `apiUrl` means sync uses the session's `apiUrl`. `auth` defaults to `basic` and is the only K-2 method. `kind` is `jmap` or `imap`. `sessionUrl`, when present, must be `https://`. The form sends `kind` `jmap` whenever a session URL is set, so sync keeps using it. `kind` `imap` with a session URL is still accepted (K-Q17). `color` is `#rgb` or `#rrggbb`. `fetchBodies` is `none`, `recent`, or `all`. Booleans default true except `enabled` which defaults true. `name` is required when `id` is absent.
 
 From 2026-10-19 (Andrew): `email?` is the account's address, stored on every account as a string. It is `""` or `name@domain` (under 256 bytes); absent, it defaults to `username` when that looks like an address, else `""`.
 
@@ -63,7 +63,9 @@ From 2026-12-01 (K-Q17): `mailVia?` is `jmap` or `imap` (absent means `jmap`). `
 
 From 2026-10-19 (Andrew): `email?` is the account's address, stored on every account as a string. It is `""` or `name@domain` (under 256 bytes); absent, it defaults to `username` when that looks like an address, else `""`.
 
-Result: the account object (without the secret). Includes `number`.
+From 2026-12-09: `caOn?` is a boolean. Absent means a set `caFile` is used. `false` keeps the path, and sync, body fetch, and cache usage do not pass it. `modified` is UTC milliseconds. The core writes it on add, update, and a stored Test. It is not an argument. A caller that sends it gets `unknown argument`. Adding these fields does not bump `PAVILLION_API_VERSION`.
+
+Result: the account object (without the secret). Includes `number`. Includes `modified` after the core has stamped it.
 
 Errors: `bad_args`, `forbidden` (secret in profile), `failed` (keyring), `internal`. A keyring failure rolls back the profile write and the `account_state` row insertion. A profile write failure deletes the keyring entry.
 
@@ -135,7 +137,7 @@ From 2026-10-19 (Andrew): `id?` names a saved account. When `secret` is absent o
 
 State: real (K-2)
 
-`{id, patch}`. Changes account fields other than the secret. `sessionUrl`, `username`, `color`, `syncMail`, `syncContacts`, `syncCalendars`, `syncFiles`, `fetchBodies`, `enabled`, `name`, `email`, `icon`, `caFile`, `apiUrl`, `apiUrlDetected`, `mailVia`, `imapHost`, `imapPort`, `imapSecurity`, `smtpHost`, `smtpPort`, `smtpSecurity`, and `kind` may be patched. `caFile: ""` removes the field. `apiUrl: ""` and `apiUrlDetected: ""` remove those fields (K-Q15). `imapHost: ""` removes `imapHost`, `imapPort`, and `imapSecurity`. `smtpHost: ""` removes that trio (K-Q17). `mailVia` is `jmap` or `imap`. `kind` is `jmap` or `imap`. `auth` is not patchable. `displayName`, `groupName`, and `organization` are optional strings under 256 bytes with no control characters (K-Q18). `replyAddress` is empty or an email address. An empty string removes the key. `sessionOn`, `apiOn`, `imapOn`, and `smtpOn` are booleans. Adding these fields does not bump `PAVILLION_API_VERSION`. A result with `mailVia` `imap` and without both servers is `bad_args`. A result with no session URL, `kind` other than `imap`, or without both servers, is `bad_args`.
+`{id, patch}`. Changes account fields other than the secret. `sessionUrl`, `username`, `color`, `syncMail`, `syncContacts`, `syncCalendars`, `syncFiles`, `fetchBodies`, `enabled`, `name`, `email`, `icon`, `caFile`, `apiUrl`, `apiUrlDetected`, `mailVia`, `imapHost`, `imapPort`, `imapSecurity`, `smtpHost`, `smtpPort`, `smtpSecurity`, and `kind` may be patched. `caFile: ""` removes the field. `apiUrl: ""` and `apiUrlDetected: ""` remove those fields (K-Q15). `imapHost: ""` removes `imapHost`, `imapPort`, and `imapSecurity`. `smtpHost: ""` removes that trio (K-Q17). `mailVia` is `jmap` or `imap`. `kind` is `jmap` or `imap`. `auth` is not patchable. `displayName`, `groupName`, and `organization` are optional strings under 256 bytes with no control characters (K-Q18). `replyAddress` is empty or an email address. An empty string removes the key. `sessionOn`, `apiOn`, `imapOn`, `smtpOn`, and `caOn` are booleans. `modified` is not a patch key (`unknown patch key`). The result includes `modified`, UTC milliseconds written by the core. Adding these fields does not bump `PAVILLION_API_VERSION`. A result with `mailVia` `imap` and without both servers is `bad_args`. A result with no session URL, `kind` other than `imap`, or without both servers, is `bad_args`.
 
 Result: the updated account object (without the secret).
 
@@ -550,9 +552,13 @@ Errors: `bad_args`, `not_ready`, `internal`.
 
 ### link.open
 
-State: planned (N-4)
+State: real (N-4)
 
-`{url}`. Opens a confirmed link in the system browser. The UI asks first.
+`{url}`. Opens an http or https URL in the system browser. The page asks first. Any other scheme, including mailto, is `bad_args`. The command does not ask. The URL is not logged.
+
+Result: `{}`.
+
+Errors: `bad_args`, `internal`.
 
 ### log.client
 
@@ -690,7 +696,7 @@ State: real (N-1)
 
 One stored message. Args: `{id, allowRemote}`. `id` is `msg:<ra_id>:<emailId>`, the same non-splitting shape as a mailbox id. `allowRemote` is a boolean and defaults to false. It is accepted and does not change the bytes in this phase. Any other key, a missing or empty id, an id that does not start with `msg:`, or a non-boolean `allowRemote` is `bad_args`. A well-formed id that is not a stored row is `not_found`.
 
-A cached body is returned when `body_state` is `fetched` and every stored body file is still on disk. Anything else fetches. `htmlSanitized` is null until N-4. `hasRemote` is false until N-4. N-2 builds the sanitizer. This command does not call it. Attachment rows carry part id, name, mime, size, cid, and disposition. Their bytes are not downloaded.
+A cached body is returned when `body_state` is `fetched` and every stored body file is still on disk. Anything else fetches. When an HTML file is present, this command sanitizes it and returns `htmlUrl` plus `links`. `hasRemote` is true when that HTML referred to a remote image. `allowRemote` is accepted and does not fetch those images. Attachment rows carry part id, name, mime, size, cid, and disposition. Their bytes are not downloaded.
 
 Result:
 
@@ -709,7 +715,8 @@ Result:
   "authenticationResults": "",
   "text": "",
   "textOmitted": false,
-  "htmlSanitized": null,
+  "htmlUrl": "pav-html://mail/1",
+  "links": ["https://example.test/a"],
   "hasRemote": false,
   "attachments": [
     {"partId": "2", "name": "a.png", "mime": "image/png", "size": 68, "cid": "logo@pavillion.test", "disposition": "inline"}
@@ -719,7 +726,7 @@ Result:
 }
 ```
 
-`date` is `sent_at`, then `received_at`, then null. Address fields are the stored arrays, or `[]`. `messageId` is the stored array of strings, a bare string wrapped as one entry, or `[]`. `identityHint` is the identity on that remote account whose email equals the first From address, or null. `text` is the whole plain-text file when that file is at most `preferences.cache.inlineMb` megabytes (default 2). A larger file leaves `text` null and sets `textOmitted` true. The reply never contains a prefix of the part. `htmlSanitized` stays null. The HTML file is not included. N-4's decided reply replaces that field with an opaque `htmlUrl` and adds `links`. This command keeps the shape above until that phase. Strings are data.
+`date` is `sent_at`, then `received_at`, then null. Address fields are the stored arrays, or `[]`. `messageId` is the stored array of strings, a bare string wrapped as one entry, or `[]`. `identityHint` is the identity on that remote account whose email equals the first From address, or null. `text` is the whole plain-text file when that file is at most `preferences.cache.inlineMb` megabytes (default 2). A larger file leaves `text` null and sets `textOmitted` true. The reply never contains a prefix of the part. `htmlUrl` is `pav-html://mail/<rowid>` when a sanitized file is ready, and null when the message has no HTML. `links` is the real URLs in order, or `[]`. HTML bytes are not in the reply. The cached file uses the sentinel pane id `pav-sentinel`. `pav-html` rewrites that to the pane id in the URL as it serves. Strings are data.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `auth`, `network`, `server`, `internal`.
 
@@ -748,6 +755,7 @@ Result:
   "messages": [
     {
       "id": "e3",
+      "raId": "andrew-500foods-com/a1",
       "from": "Ann",
       "to": "Pat",
       "subject": "Hello",
@@ -764,7 +772,7 @@ Result:
 }
 ```
 
-`messages` is at most `preferences.cache.listRows` (default 10,000, from 1 to 10,000). `total` counts every matching row, including rows past that cap and past the 2 MB cut. A row whose `keywords` object contains `$deleted` is omitted, and `total` counts the rows that remain. Null or invalid keywords stay. The keyword stays stored. Order for a mailbox, a role, or a flat thread is `received_at` descending, then `email.rowid` descending. `receivedAt` for those is the mailbox membership time. Unread, flagged, and search use the message's `received_at`. Search order is bm25, then that time, then `email.rowid`. `from` and `to` are the first address's name, or its email when the name is empty, or `""`. `subject` and `preview` are `""` when stored null. The result `accountId` is the profile account for `mailbox` and `threaded`, and null for `unified` and for a search that is not pinned to one account. Each row's `accountId` is the profile account that owns that message. Strings are data. The reply stays under 2 MB: a further row that would pass that is left out, and the first row is kept even when it alone passes 2 MB. `total` does not change.
+`messages` is at most `preferences.cache.listRows` (default 10,000, from 1 to 10,000). `total` counts every matching row, including rows past that cap and past the 2 MB cut. A row whose `keywords` object contains `$deleted` is omitted, and `total` counts the rows that remain. Null or invalid keywords stay. The keyword stays stored. Order for a mailbox, a role, or a flat thread is `received_at` descending, then `email.rowid` descending. `receivedAt` for those is the mailbox membership time. Unread, flagged, and search use the message's `received_at`. Search order is bm25, then that time, then `email.rowid`. `from` and `to` are the first address's name, or its email when the name is empty, or `""`. `subject` and `preview` are `""` when stored null. The result `accountId` is the profile account for `mailbox` and `threaded`, and null for `unified` and for a search that is not pinned to one account. Each row's `accountId` is the profile account that owns that message. Each row includes `raId`, the remote account id. The row `id` stays the stored email id, and the page asks `message.get` for `msg:<raId>:<id>`. Strings are data. The reply stays under 2 MB: a further row that would pass that is left out, and the first row is kept even when it alone passes 2 MB. `total` does not change.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `internal`, `too_large`.
 
@@ -994,7 +1002,7 @@ Args: `{query, scope?, server, limit?}`. `query` is required, non-empty, and at 
 
 The query syntax is `from:`, `to:`, `cc:`, `subject:`, `has:attachment`, `is:unread`, `is:read`, `is:flagged`, `is:answered`, `before:YYYY-MM-DD`, `after:YYYY-MM-DD`, `in:<mailbox name or role>`, `account:<number|name>`, `"exact phrase"`, bare words, `-word`, and `OR`. An unknown `key:` is text. Dates are local days in the profile timezone. `before:` is strictly before local midnight. `after:` is at or after it. `account:` is not an error when nothing matches. An `in:` that matches nothing is an empty result.
 
-Result: the same shape as `message.list`: `{accountId, total, messages:[{id, from, to, subject, preview, receivedAt, seen, flagged, answered, forwarded, hasAttachment, accountId}]}`. `accountId` is the one profile account the search is pinned to, or null. Each row's `accountId` is that message's profile account. `total` is the full match count. A row whose keywords contain `$deleted` is omitted from the page and from `total`. `messages` is the first page, ranked by bm25, then `received_at` descending, then `email.rowid` descending, and also cut so the reply stays under 2 MB. Message ids are the stored email ids.
+Result: the same shape as `message.list`: `{accountId, total, messages:[{id, raId, from, to, subject, preview, receivedAt, seen, flagged, answered, forwarded, hasAttachment, accountId}]}`. `accountId` is the one profile account the search is pinned to, or null. Each row's `accountId` is that message's profile account. `raId` is that message's remote account id. `total` is the full match count. A row whose keywords contain `$deleted` is omitted from the page and from `total`. `messages` is the first page, ranked by bm25, then `received_at` descending, then `email.rowid` descending, and also cut so the reply stays under 2 MB. Message ids are the stored email ids. The page asks `message.get` for `msg:<raId>:<id>`.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `internal`, `too_large`.
 

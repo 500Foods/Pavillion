@@ -36,9 +36,9 @@ test("a load this pane did not write asks for the same srcdoc again", () => {
   expect(htmlPaneAfterLoad(navigated.pending)).toEqual({ pending: 0, restore: false });
 });
 
-test("the release frame-src allows pav-link and no remote host", () => {
+test("the release frame-src allows pav-link and pav-html and no remote host", () => {
   const file = join(dirname(fileURLToPath(import.meta.url)), "../../../src-tauri/tauri.conf.json");
   const csp = JSON.parse(readFileSync(file, "utf8")).app.security.csp;
   const frame = csp.split(";").map((part) => part.trim()).find((part) => part.startsWith("frame-src "));
-  expect(frame).toBe("frame-src 'self' pav-link:");
+  expect(frame).toBe("frame-src 'self' pav-link: pav-html:");
 });

@@ -1,5 +1,6 @@
-/* N-1. Fetch one message body, cache the render text, and answer message.get.
-   htmlSanitized stays null until N-4. Attachment bytes stay on the server. */
+/* N-1 and N-4. Fetch one message body, cache the render text, sanitize HTML
+   into a file, and answer message.get. The reply carries htmlUrl, not HTML
+   bytes. Attachment bytes stay on the server. */
 
 #define _POSIX_C_SOURCE 200809L
 
@@ -201,7 +202,7 @@ static int profile_account_copy(const char *account_id, char *user, size_t user_
         if (copy_fit(auth, auth_n, auth_in != NULL && auth_in[0] != '\0' ? auth_in : "basic") != 0) {
             return -1;
         }
-        if (copy_fit(ca, ca_n, json_string_value(json_object_get(acct, "caFile"))) != 0) {
+        if (copy_fit(ca, ca_n, pav_account_ca_path(acct)) != 0) {
             return -1;
         }
         if ((size_t)snprintf(keyring, key_n, "%s/%s", load->profile->id, account_id) >= key_n) {
@@ -1121,6 +1122,9 @@ typedef struct MailRow {
     char *session_json;
     char *text_path;
     char *html_path;
+    char *san_path;
+    int has_remote;
+    int san_version;
 } MailRow;
 
 static void mail_row_free(MailRow *row) {
@@ -1139,6 +1143,7 @@ static void mail_row_free(MailRow *row) {
     free(row->session_json);
     free(row->text_path);
     free(row->html_path);
+    free(row->san_path);
 }
 
 static char *col_dup(sqlite3_stmt *stmt, int col) {
@@ -1157,7 +1162,7 @@ static int load_row(const char *wire_id, MailRow *row) {
         "SELECT e.rowid, e.ra_id, e.id, e.blob_id, e.message_id, e.subject, e.from_json, e.to_json, "
         "e.cc_json, e.bcc_json, e.reply_to_json, e.sent_at, e.received_at, e.draft, e.body_state, "
         "e.list_id, e.auth_summary, r.account_id, r.jmap_account_id, s.session_json, "
-        "b.text_plain_path, b.html_raw_path "
+        "b.text_plain_path, b.html_raw_path, b.html_sanitized_path, b.has_remote, b.sanitizer_version "
         "FROM email e JOIN remote_account r ON r.id = e.ra_id "
         "LEFT JOIN account_state s ON s.account_id = r.account_id "
         "LEFT JOIN body_cache b ON b.email_rowid = e.rowid "
@@ -1201,6 +1206,9 @@ static int load_row(const char *wire_id, MailRow *row) {
     row->session_json = col_dup(stmt, 19);
     row->text_path = col_dup(stmt, 20);
     row->html_path = col_dup(stmt, 21);
+    row->san_path = col_dup(stmt, 22);
+    row->has_remote = sqlite3_column_int(stmt, 23);
+    row->san_version = sqlite3_column_type(stmt, 24) == SQLITE_NULL ? 0 : sqlite3_column_int(stmt, 24);
     pav_db_read_end(read);
     if (strcmp(row->body_state, "fetched") == 0) {
         int text_ok = row->text_path == NULL || pav_exists(row->text_path);
@@ -1376,16 +1384,475 @@ static json_t *attachment_json(int64_t rowid) {
     return arr;
 }
 
-static int build_reply(const char *wire_id, MailRow *row, json_t **data, PavError *err) {
+typedef struct HtmlReady {
+    char *url;
+    json_t *links;
+    int has_remote;
+} HtmlReady;
+
+static void html_ready_clear(HtmlReady *ready) {
+    if (ready == NULL) {
+        return;
+    }
+    free(ready->url);
+    json_decref(ready->links);
+    memset(ready, 0, sizeof(*ready));
+}
+
+static char *read_file_all(const char *path, size_t *out_n) {
+    int64_t size;
+    FILE *fp;
+    char *buf;
+    size_t n = 0;
+
+    if (out_n != NULL) {
+        *out_n = 0;
+    }
+    if (path == NULL || path[0] == '\0') {
+        return NULL;
+    }
+    size = pav_file_size(path);
+    if (size < 0 || size > 32LL * 1024LL * 1024LL) {
+        return NULL;
+    }
+    fp = fopen(path, "rb");
+    if (fp == NULL) {
+        return NULL;
+    }
+    buf = malloc((size_t)size + 1);
+    if (buf == NULL) {
+        fclose(fp);
+        return NULL;
+    }
+    while (n < (size_t)size) {
+        size_t got = fread(buf + n, 1, (size_t)size - n, fp);
+
+        if (got == 0) {
+            break;
+        }
+        n += got;
+    }
+    fclose(fp);
+    if (n != (size_t)size) {
+        free(buf);
+        return NULL;
+    }
+    buf[n] = '\0';
+    if (out_n != NULL) {
+        *out_n = n;
+    }
+    return buf;
+}
+
+static int links_blob_id(int64_t rowid, char *out, size_t n) {
+    int wrote = snprintf(out, n, "body-links:%lld", (long long)rowid);
+
+    return wrote > 0 && (size_t)wrote < n ? 0 : -1;
+}
+
+static json_t *links_from_file(const char *ra, int64_t rowid) {
+    char id[64];
+    char path[4096];
+    char *text;
+    json_t *arr;
+    size_t i;
+
+    if (links_blob_id(rowid, id, sizeof(id)) != 0 || pav_blob_path(ra, id, path, sizeof(path)) != 0) {
+        return NULL;
+    }
+    text = read_file_all(path, NULL);
+    if (text == NULL) {
+        return NULL;
+    }
+    arr = json_loads(text, 0, NULL);
+    free(text);
+    if (!json_is_array(arr)) {
+        json_decref(arr);
+        return NULL;
+    }
+    for (i = 0; i < json_array_size(arr); i++) {
+        if (!json_is_string(json_array_get(arr, i))) {
+            json_decref(arr);
+            return NULL;
+        }
+    }
+    return arr;
+}
+
+static int links_save(const char *ra, int64_t rowid, char **links, size_t nlinks) {
+    json_t *arr = json_array();
+    char *text = NULL;
+    size_t i;
+    int rc;
+
+    if (arr == NULL) {
+        return -1;
+    }
+    for (i = 0; i < nlinks; i++) {
+        if (json_array_append_new(arr, json_string(links[i] != NULL ? links[i] : "")) != 0) {
+            json_decref(arr);
+            return -1;
+        }
+    }
+    text = json_dumps(arr, JSON_COMPACT);
+    json_decref(arr);
+    if (text == NULL) {
+        return -1;
+    }
+    rc = write_body_file(ra, rowid, "links", text, NULL, 0);
+    free(text);
+    return rc;
+}
+
+typedef struct SanSave {
+    int64_t rowid;
+    const char *path;
+    int has_remote;
+    int version;
+} SanSave;
+
+static int san_save_job(void *ctx, sqlite3 *db) {
+    SanSave *s = ctx;
+    sqlite3_stmt *stmt = NULL;
+
+    if (pav_db_prepare(db, "body.san.save",
+                       "UPDATE body_cache SET html_sanitized_path = ?, has_remote = ?, sanitizer_version = ? "
+                       "WHERE email_rowid = ?",
+                       &stmt) != 0) {
+        return -1;
+    }
+    if (s->path == NULL || s->path[0] == '\0') {
+        if (pav_db_bind_null(stmt, 1) != 0) {
+            return -1;
+        }
+    } else if (pav_db_bind_text(stmt, 1, s->path) != 0) {
+        return -1;
+    }
+    if (pav_db_bind_int(stmt, 2, s->has_remote) != 0 || pav_db_bind_int(stmt, 3, s->version) != 0 ||
+        pav_db_bind_int64(stmt, 4, s->rowid) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+        return -1;
+    }
+    return 0;
+}
+
+/* Copies allowed names onto the stack. The profile document can change on
+   the core thread while this worker is inside pav_sanitize. */
+static void css_extra_fill(char store[][64], const char **out, size_t cap) {
+    PavConfigLoad *load = pav_core_load();
+    json_t *prefs;
+    json_t *mail;
+    json_t *extra;
+    size_t i;
+    size_t n = 0;
+
+    out[0] = NULL;
+    if (cap == 0 || load == NULL || load->profile == NULL || load->profile->doc == NULL) {
+        return;
+    }
+    prefs = json_object_get((json_t *)load->profile->doc, "preferences");
+    mail = json_is_object(prefs) ? json_object_get(prefs, "mail") : NULL;
+    extra = json_is_object(mail) ? json_object_get(mail, "cssExtra") : NULL;
+    if (!json_is_array(extra)) {
+        return;
+    }
+    for (i = 0; i < json_array_size(extra) && n + 1 < cap; i++) {
+        const char *name = json_string_value(json_array_get(extra, i));
+        size_t len;
+
+        if (name == NULL || !pav_css_property_extra_ok(name)) {
+            continue;
+        }
+        len = strlen(name);
+        if (len == 0 || len >= 64) {
+            continue;
+        }
+        memcpy(store[n], name, len + 1);
+        out[n] = store[n];
+        n++;
+    }
+    out[n] = NULL;
+}
+
+static json_t *links_json(char **links, size_t nlinks) {
+    json_t *arr = json_array();
+    size_t i;
+
+    if (arr == NULL) {
+        return NULL;
+    }
+    for (i = 0; i < nlinks; i++) {
+        if (json_array_append_new(arr, json_string(links[i] != NULL ? links[i] : "")) != 0) {
+            json_decref(arr);
+            return NULL;
+        }
+    }
+    return arr;
+}
+
+static int html_url_for(int64_t rowid, char **out) {
+    char buf[64];
+    int wrote;
+
+    *out = NULL;
+    wrote = snprintf(buf, sizeof(buf), "pav-html://%s/%lld", PAV_HTML_HOME_PANE, (long long)rowid);
+    if (wrote < 0 || (size_t)wrote >= sizeof(buf)) {
+        return -1;
+    }
+    *out = dup_text(buf);
+    return *out != NULL ? 0 : -1;
+}
+
+/* Writes the sanitized file when the raw HTML is present. A failure leaves
+   the plain-text reply usable and logs the row id, not the body. */
+static int prepare_html(MailRow *row, HtmlReady *ready) {
+    char extra_store[PAV_CSS_EXTRA_MAX][64];
+    const char *extra[PAV_CSS_EXTRA_MAX + 1];
+    char path[4096];
+    char *raw = NULL;
+    char *safe = NULL;
+    char **links = NULL;
+    size_t nlinks = 0;
+    int remote = 0;
+    int version = 0;
+    int cache_hit;
+    SanSave save;
+
+    memset(ready, 0, sizeof(*ready));
+    ready->links = json_array();
+    if (ready->links == NULL) {
+        return -1;
+    }
+    if (row->html_path == NULL || row->html_path[0] == '\0' || !pav_exists(row->html_path)) {
+        return 0;
+    }
+    cache_hit = row->san_version == PAV_SANITIZER_VERSION && row->san_path != NULL && row->san_path[0] != '\0' &&
+                pav_exists(row->san_path);
+    if (cache_hit) {
+        json_t *cached = links_from_file(row->ra, row->rowid);
+
+        if (cached != NULL) {
+            json_decref(ready->links);
+            ready->links = cached;
+            ready->has_remote = row->has_remote ? 1 : 0;
+            return html_url_for(row->rowid, &ready->url);
+        }
+    }
+    raw = read_file_all(row->html_path, NULL);
+    if (raw == NULL) {
+        pav_log("mail", PAV_WARN, 1, "html not shown row %lld", (long long)row->rowid);
+        return 0;
+    }
+    if (raw[0] == '\0') {
+        free(raw);
+        return 0;
+    }
+    css_extra_fill(extra_store, extra, sizeof(extra) / sizeof(extra[0]));
+    {
+        PavSanitizeOpts opts;
+
+        memset(&opts, 0, sizeof(opts));
+        opts.allow_remote = 0;
+        opts.email_rowid = row->rowid;
+        opts.pane_id = PAV_HTML_SENTINEL;
+        opts.extra_properties = extra[0] != NULL ? extra : NULL;
+        if (pav_sanitize(raw, strlen(raw), &opts, &safe, &links, &nlinks, &remote, &version) != 0 || safe == NULL) {
+            free(raw);
+            pav_sanitize_result_free(safe, links, nlinks);
+            pav_log("mail", PAV_WARN, 1, "sanitize failed row %lld", (long long)row->rowid);
+            return 0;
+        }
+    }
+    free(raw);
+    path[0] = '\0';
+    if (safe[0] == '\0' || write_body_file(row->ra, row->rowid, "san", safe, path, sizeof(path)) != 0 ||
+        path[0] == '\0' || links_save(row->ra, row->rowid, links, nlinks) != 0) {
+        pav_sanitize_result_free(safe, links, nlinks);
+        pav_log("mail", PAV_WARN, 1, "sanitize failed row %lld", (long long)row->rowid);
+        return 0;
+    }
+    {
+        json_t *fresh = links_json(links, nlinks);
+
+        pav_sanitize_result_free(safe, links, nlinks);
+        safe = NULL;
+        links = NULL;
+        if (fresh == NULL) {
+            return -1;
+        }
+        json_decref(ready->links);
+        ready->links = fresh;
+    }
+    memset(&save, 0, sizeof(save));
+    save.rowid = row->rowid;
+    save.path = path;
+    save.has_remote = remote ? 1 : 0;
+    save.version = version > 0 ? version : PAV_SANITIZER_VERSION;
+    if (pav_db_call(san_save_job, &save) != 0 || html_url_for(row->rowid, &ready->url) != 0) {
+        html_ready_clear(ready);
+        ready->links = json_array();
+        pav_log("mail", PAV_WARN, 1, "sanitize failed row %lld", (long long)row->rowid);
+        return ready->links != NULL ? 0 : -1;
+    }
+    ready->has_remote = remote ? 1 : 0;
+    return 0;
+}
+
+static char *stamp_pane(const char *html, size_t n, const char *pane, size_t *out_n) {
+    char from[96];
+    char to[96];
+    int from_n;
+    int to_n;
+    size_t count = 0;
+    size_t i = 0;
+    size_t extra = 0;
+    size_t shrink = 0;
+    size_t need;
+    char *out;
+    size_t w = 0;
+
+    *out_n = 0;
+    from_n = snprintf(from, sizeof(from), "pav-link://%s/", PAV_HTML_SENTINEL);
+    to_n = snprintf(to, sizeof(to), "pav-link://%s/", pane);
+    if (from_n < 1 || to_n < 1 || from_n >= (int)sizeof(from) || to_n >= (int)sizeof(to)) {
+        return NULL;
+    }
+    while (i + (size_t)from_n <= n) {
+        if (memcmp(html + i, from, (size_t)from_n) == 0) {
+            count++;
+            i += (size_t)from_n;
+        } else {
+            i++;
+        }
+    }
+    if (to_n >= from_n) {
+        extra = (size_t)(to_n - from_n);
+    } else {
+        shrink = (size_t)(from_n - to_n);
+    }
+    if (count > 0 && shrink > 0 && n < count * shrink) {
+        return NULL;
+    }
+    need = n - count * shrink + count * extra;
+    out = malloc(need + 1);
+    if (out == NULL) {
+        return NULL;
+    }
+    i = 0;
+    while (i < n) {
+        if (i + (size_t)from_n <= n && memcmp(html + i, from, (size_t)from_n) == 0) {
+            memcpy(out + w, to, (size_t)to_n);
+            w += (size_t)to_n;
+            i += (size_t)from_n;
+        } else {
+            out[w++] = html[i++];
+        }
+    }
+    out[w] = '\0';
+    *out_n = w;
+    return out;
+}
+
+static int pane_token_ok(const char *id) {
+    size_t i;
+    size_t n;
+
+    if (id == NULL) {
+        return 0;
+    }
+    n = strlen(id);
+    if (n < 1 || n > 64) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)id[i];
+
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int pav_html_serve(int64_t email_rowid, const char *pane, char **out, size_t *out_n) {
+    static const char prefix[] =
+        "<!DOCTYPE html><html><head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
+        "img-src pav-cid: data:; style-src 'unsafe-inline'; font-src data:; frame-src pav-link:\"><style>"
+        ":root{color-scheme:light dark}body{margin:0;font:16px/1.45 system-ui,sans-serif;color:CanvasText;"
+        "background:Canvas}img{max-width:100%;height:auto}</style></head><body>";
+    static const char suffix[] = "</body></html>";
+    PavDbRead *read = NULL;
+    sqlite3_stmt *stmt = NULL;
+    char *path = NULL;
+    char *file = NULL;
+    char *stamped = NULL;
+    char *doc = NULL;
+    size_t file_n = 0;
+    size_t stamped_n = 0;
+    size_t doc_n;
+    static const char sql[] = "SELECT html_sanitized_path FROM body_cache WHERE email_rowid = ?";
+
+    if (out == NULL || out_n == NULL) {
+        return -1;
+    }
+    *out = NULL;
+    *out_n = 0;
+    if (email_rowid <= 0 || !pane_token_ok(pane)) {
+        return 1;
+    }
+    if (pav_db_read_begin(&read) != 0) {
+        return -1;
+    }
+    if (pav_db_prepare(pav_db_read_handle(read), "body.san.path", sql, &stmt) != 0 ||
+        pav_db_bind_int64(stmt, 1, email_rowid) != 0) {
+        pav_db_read_end(read);
+        return -1;
+    }
+    if (pav_db_step(stmt) == SQLITE_ROW && sqlite3_column_type(stmt, 0) != SQLITE_NULL) {
+        path = col_dup(stmt, 0);
+    }
+    pav_db_read_end(read);
+    if (path == NULL || path[0] == '\0' || !pav_exists(path)) {
+        free(path);
+        return 1;
+    }
+    file = read_file_all(path, &file_n);
+    free(path);
+    if (file == NULL) {
+        return -1;
+    }
+    stamped = stamp_pane(file, file_n, pane, &stamped_n);
+    free(file);
+    if (stamped == NULL) {
+        return -1;
+    }
+    doc_n = strlen(prefix) + stamped_n + strlen(suffix);
+    doc = malloc(doc_n + 1);
+    if (doc == NULL) {
+        free(stamped);
+        return -1;
+    }
+    memcpy(doc, prefix, strlen(prefix));
+    memcpy(doc + strlen(prefix), stamped, stamped_n);
+    memcpy(doc + strlen(prefix) + stamped_n, suffix, strlen(suffix) + 1);
+    free(stamped);
+    *out = doc;
+    *out_n = doc_n;
+    return 0;
+}
+
+static int build_reply(const char *wire_id, MailRow *row, const HtmlReady *html, json_t **data, PavError *err) {
     json_t *obj;
     json_t *from;
     json_t *msgid;
     json_t *attachments;
+    json_t *links;
+    json_t *html_url;
     char *text;
     char *hint;
     int64_t when = 0;
     int when_null = 1;
     int omitted = 0;
+    int remote = 0;
 
     text = read_inline(row->text_path, &omitted);
     if (text == NULL) {
@@ -1414,6 +1881,53 @@ static int build_reply(const char *wire_id, MailRow *row, json_t **data, PavErro
         when = row->received_at;
         when_null = 0;
     }
+    if (html != NULL && html->links != NULL) {
+        links = json_incref(html->links);
+    } else {
+        links = json_array();
+    }
+    if (html != NULL && html->url != NULL && html->url[0] != '\0') {
+        html_url = json_string(html->url);
+    } else {
+        html_url = json_null();
+    }
+    remote = html != NULL && html->has_remote ? 1 : 0;
+    if (links == NULL || html_url == NULL) {
+        free(text);
+        free(hint);
+        json_decref(from);
+        json_decref(msgid);
+        json_decref(attachments);
+        json_decref(obj);
+        json_decref(links);
+        json_decref(html_url);
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    if (json_object_set_new(obj, "htmlUrl", html_url) != 0) {
+        json_decref(links);
+        free(text);
+        free(hint);
+        json_decref(from);
+        json_decref(msgid);
+        json_decref(attachments);
+        json_decref(obj);
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    if (json_object_set_new(obj, "links", links) != 0 ||
+        json_object_set_new(obj, "hasRemote", remote ? json_true() : json_false()) != 0) {
+        free(text);
+        free(hint);
+        json_decref(from);
+        json_decref(msgid);
+        json_decref(attachments);
+        json_decref(obj);
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    links = NULL;
+    html_url = NULL;
     if (json_object_set_new(obj, "id", json_string(wire_id)) != 0 ||
         json_object_set_new(obj, "from", from) != 0 ||
         json_object_set_new(obj, "to", parse_array(row->to_json)) != 0 ||
@@ -1427,8 +1941,6 @@ static int build_reply(const char *wire_id, MailRow *row, json_t **data, PavErro
         json_object_set_new(obj, "authenticationResults", json_string(row->auth != NULL ? row->auth : "")) != 0 ||
         json_object_set_new(obj, "text", omitted ? json_null() : json_string(text)) != 0 ||
         json_object_set_new(obj, "textOmitted", omitted ? json_true() : json_false()) != 0 ||
-        json_object_set_new(obj, "htmlSanitized", json_null()) != 0 ||
-        json_object_set_new(obj, "hasRemote", json_false()) != 0 ||
         json_object_set_new(obj, "attachments", attachments) != 0 ||
         json_object_set_new(obj, "isDraft", row->draft ? json_true() : json_false()) != 0 ||
         json_object_set_new(obj, "identityHint", hint != NULL ? json_string(hint) : json_null()) != 0) {
@@ -2391,9 +2903,22 @@ int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {
             return -1;
         }
     }
-    if (build_reply(id, &row, data, err) != 0) {
-        mail_row_free(&row);
-        return -1;
+    {
+        HtmlReady ready;
+
+        memset(&ready, 0, sizeof(ready));
+        if (prepare_html(&row, &ready) != 0) {
+            html_ready_clear(&ready);
+            mail_row_free(&row);
+            pav_error_set(err, "internal", "out of memory", 0);
+            return -1;
+        }
+        if (build_reply(id, &row, &ready, data, err) != 0) {
+            html_ready_clear(&ready);
+            mail_row_free(&row);
+            return -1;
+        }
+        html_ready_clear(&ready);
     }
     touch_opened(row.rowid);
     mail_row_free(&row);

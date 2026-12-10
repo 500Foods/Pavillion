@@ -131,6 +131,7 @@ const KNOWN = new Set([
   "iconWizardZoom",
   "iconResultZoom",
   "iconFlagBox",
+  "accountStamp",
 ]);
 
 function isObject(value) {
@@ -494,6 +495,9 @@ export function clampUi(raw) {
     chords: chordsOf(src.chords, rail),
     formats: normalizeFormats(src.formats),
   };
+  if (src.accountStamp === "relative") {
+    out.accountStamp = "relative";
+  }
   const libraries = librariesOf(src.iconLibraries);
   if (libraries) {
     out.iconLibraries = libraries;

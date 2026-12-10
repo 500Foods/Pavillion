@@ -80,6 +80,27 @@ describe("createApi over the mock transport", () => {
     expect(sent.args.level).toBe("error");
   });
 
+  test("message.get and link.open send the reading-pane arguments", async () => {
+    const transport = mockTransport();
+    const api = createApi(transport);
+    await expect(api.message.get({ id: "msg:foods/a1:e1", allowRemote: false })).resolves.toMatchObject({
+      id: "msg:foods/a1:e1",
+      htmlUrl: null,
+      links: [],
+      hasRemote: false,
+    });
+    expect(transport.seen.at(-1)).toEqual({
+      cmd: "message.get",
+      args: { id: "msg:foods/a1:e1", allowRemote: false },
+    });
+    await expect(api.link.open({ url: "https://example.test/a" })).resolves.toEqual({});
+    expect(transport.seen.at(-1)).toEqual({
+      cmd: "link.open",
+      args: { url: "https://example.test/a" },
+    });
+    await expect(api.link.open({ url: "mailto:a@b.test" })).rejects.toMatchObject({ code: "bad_args" });
+  });
+
   test("message.list sends the mailbox view", async () => {
     const transport = mockTransport();
     const api = createApi(transport);

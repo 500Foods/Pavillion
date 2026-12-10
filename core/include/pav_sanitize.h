@@ -4,8 +4,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* N-2. Not the FFI. message.get does not call this until N-4. */
+/* N-2. message.get calls this when it caches a body (N-4). */
 #define PAV_SANITIZER_VERSION 1
+/* Cached HTML is sanitized with this pane id. pav-html rewrites it on serve.
+   The home reader asks for PAV_HTML_HOME_PANE. Neither id is an email rowid. */
+#define PAV_HTML_SENTINEL "pav-sentinel"
+#define PAV_HTML_HOME_PANE "mail"
 #define PAV_CSS_EXTRA_MAX 32
 #define PAV_SANITIZE_MAX_LINKS 10000
 #define PAV_SANITIZE_PIXEL \

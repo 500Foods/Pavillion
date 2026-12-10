@@ -21,10 +21,11 @@ import { createHelpView } from "./help/view.js";
 import { createBackTracker } from "./help/back.js";
 import { createLogView } from "./log/view.js";
 import { createMailList } from "./mail/list.js";
+import { createMailReader } from "./mail/reader.js";
 import { createMailNav } from "./mail/nav.js";
 import { renderRow } from "./tree/render.js";
 import { defaultLibraries, mergeShippedLibraries } from "./common/iconhosts.js";
-import { iconNode, navEntries, setAppliedIcons } from "./common/icons/registry.js";
+import { iconNode, navEntries, registryEntry, setAppliedIcons } from "./common/icons/registry.js";
 import { refreshTableMenuIcons } from "./common/table.js";
 import { librariesFromKit } from "./common/icons/libraries.js";
 import { readAssetBytes, storeRenderedPng } from "./common/icons/bytes.js";
@@ -478,6 +479,65 @@ function fileDecl(name) {
   return unquote(themeMap(theme.text).get(name) || "").trim();
 }
 
+/* Classes the markup adds around the glyph: toggle layers, the table menu. */
+function keepIconClasses(from, to) {
+  const extras = (from.getAttribute("class") || "").split(/\s+/).filter((cls) => cls && cls !== "icon" && !cls.startsWith("fa-"));
+  for (const cls of extras) {
+    try {
+      to.classList.add(cls);
+    } catch {
+      const prev = to.getAttribute("class") || "";
+      if (!prev.split(/\s+/).includes(cls)) {
+        to.setAttribute("class", `${prev} ${cls}`.trim());
+      }
+    }
+  }
+  if (from.getAttribute("draggable") === "false") {
+    try {
+      to.draggable = false;
+    } catch {
+      to.setAttribute("draggable", "false");
+    }
+  }
+  if ((to.localName || "").toLowerCase() !== "i") {
+    return;
+  }
+  const def = (to.getAttribute("class") || "").split(/\s+/).filter((cls) => cls.startsWith("fa-")).join(" ");
+  if (def) {
+    to.setAttribute("data-icon-definition", def);
+  }
+}
+
+/* Every data-icon-key outside the nav. The rail icons are painted by
+   data-rail, because Font Awesome can swap <i> for <svg> and drop the key.
+   A saved override was reaching the nav and the Icons table, and stopping there. */
+function paintKeyedIcons() {
+  const file = activeFile();
+  const nodes = [...mountRoot.querySelectorAll("[data-icon-key]")];
+  for (const el of nodes) {
+    const key = el.getAttribute("data-icon-key");
+    if (!key || key.startsWith("nav.")) {
+      continue;
+    }
+    const entry = registryEntry(key);
+    if (!entry || !el.parentNode) {
+      continue;
+    }
+    const themeHtml = file && entry.cssVar ? fileDecl(entry.cssVar) : "";
+    const node = iconNode(key, {
+      icons: ui.icons,
+      themeHtml,
+      documentRef: document,
+      log: (failed) => log("ui", "warn", `icon ${failed} failed the sanitizer`),
+    });
+    if (!node) {
+      continue;
+    }
+    keepIconClasses(el, node);
+    el.replaceWith(node);
+  }
+}
+
 /* Override wins, then a file theme's --pav-icon-*, then the shipped default.
    Replace the node: WebKit's SVG className is read-only after Font Awesome swaps <i>. */
 function applyIcons() {
@@ -485,7 +545,7 @@ function applyIcons() {
   if (!mountRoot) {
     return;
   }
-  refreshTableMenuIcons(mountRoot);
+  paintKeyedIcons();
   const file = activeFile();
   for (const entry of navEntries()) {
     const rail = entry.key.slice("nav.".length);
@@ -498,12 +558,15 @@ function applyIcons() {
       icons: ui.icons,
       themeHtml,
       documentRef: document,
-      log: (key) => log("ui", "warn", `icon ${key} failed the sanitizer`),
+      log: (failed) => log("ui", "warn", `icon ${failed} failed the sanitizer`),
     });
-    if (node) {
-      el.replaceWith(node);
+    if (!node) {
+      continue;
     }
+    keepIconClasses(el, node);
+    el.replaceWith(node);
   }
+  refreshTableMenuIcons(mountRoot);
   /* Settings help marks follow the nav Help button, including a saved override. */
   const helpTheme = fileDecl("--pav-icon-help");
   for (const jump of mountRoot.querySelectorAll(".help-jump")) {
@@ -1104,6 +1167,7 @@ async function loadPrefs() {
   ui.tables = stored.tables && typeof stored.tables === "object" && !Array.isArray(stored.tables) ? stored.tables : {};
   paintFeatures();
   ui.formats = stored.formats;
+  ui.accountStamp = stored.accountStamp === "relative" ? "relative" : "datetime";
   ui.session = stored.session;
   sessionSnapshot = JSON.stringify(ui.session);
   sessionDirty = false;
@@ -1372,6 +1436,7 @@ let logTimeZone = "America/Vancouver";
 let mailTree = null;
 let mailNav = null;
 let mailList = null;
+let mailReader = null;
 let syncing = 0;
 let syncTurn = null;
 let syncIds = [];
@@ -2695,6 +2760,10 @@ export function stopShell() {
     mailSettings.destroy();
     mailSettings = null;
   }
+  if (mailReader) {
+    mailReader.stop();
+    mailReader = null;
+  }
   if (mailList) {
     mailList.stop();
     mailList = null;
@@ -3333,6 +3402,11 @@ export async function startShell(surface, nextApi, nextHost, result) {
     host,
     ...tableStore(),
     timeZone: () => logTimeZone,
+    stampKind: () => (ui.accountStamp === "relative" ? "relative" : "datetime"),
+    onStampKind(next) {
+      ui.accountStamp = next === "relative" ? "relative" : "datetime";
+      persistLayout();
+    },
     confirm(text, name) {
       if (!widgets) {
         return Promise.resolve(false);
@@ -3413,10 +3487,27 @@ export async function startShell(surface, nextApi, nextHost, result) {
   if (mountRoot.querySelector("[data-settings='accounts']")) {
     accountsView.refresh();
   }
+  const mailDetail = mountRoot.querySelector("#panel-mail .pane-detail");
+  if (mailDetail) {
+    mailReader = createMailReader(mailDetail, {
+      api,
+      confirm(spec) {
+        if (!widgets || !widgets.dialogs) {
+          return Promise.resolve(false);
+        }
+        return widgets.dialogs.confirm(spec);
+      },
+    });
+  }
   const mailListEl = mountRoot.querySelector("#mail-list");
   if (mailListEl) {
     mailList = createMailList(api, mailListEl, {
       keys,
+      onSelect(id) {
+        if (mailReader) {
+          void mailReader.open(id);
+        }
+      },
       ...tableStore(),
       mailboxOf(id) {
         if (!mailTree || typeof mailTree.getNode !== "function") {

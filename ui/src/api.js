@@ -107,6 +107,21 @@ export function createApi(transport) {
         const view = body && body.view;
         return call("message.list", { view });
       },
+      get(body) {
+        const args = {};
+        if (body && typeof body.id === "string") {
+          args.id = body.id;
+        }
+        if (body && typeof body.allowRemote === "boolean") {
+          args.allowRemote = body.allowRemote;
+        }
+        return call("message.get", args);
+      },
+    },
+    link: {
+      open(body) {
+        return call("link.open", { url: body && typeof body.url === "string" ? body.url : "" });
+      },
     },
     debug: {
       activityDemo(body) {

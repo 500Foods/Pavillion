@@ -33,6 +33,9 @@ struct EmailWalk {
     int thread_id_n;
     int thread_off;
     int kind;
+    /* 1 while re-reading folders whose local membership is short of the
+       stored total. That walk must not replace Email state or clear mail. */
+    int repair;
     int step;
     int changes_max;
     int changes_pages;
@@ -1410,6 +1413,12 @@ static int email_state_conflict(PavSup *s, SupRemote *remote, const EmailResult 
     if (strcmp(w->anchor, state) == 0) {
         return 0;
     }
+    if (w->repair) {
+        /* The repair walk is not the record of Email state. Wiping here would
+           delete every stored message because one new message arrived. */
+        copy_fit(w->anchor, sizeof(w->anchor), state);
+        return 0;
+    }
     if (w->restarts < 1) {
         if (pav_db_call(clear_email_job, remote->ra_id) != 0) {
             email_fail(s, remote, "cannot store messages");
@@ -1726,6 +1735,13 @@ static void finish_email_state(PavSup *s, SupRemote *remote) {
         finish_email_cancel(s, remote);
         return;
     }
+    if (w->repair) {
+        /* The query anchor is not the changes token. The delta still starts
+           from the Email state this walk found. */
+        clear_email_walk(remote);
+        begin_email_delta(s, remote);
+        return;
+    }
     memset(&job, 0, sizeof(job));
     if (!copy_fit(job.ra_id, sizeof(job.ra_id), remote->ra_id)) {
         email_fail(s, remote, "request rejected");
@@ -1774,7 +1790,9 @@ static void sub_email_total(PavSup *s, int sub) {
 }
 
 /* Folder counts are already stored. Seeding the activity total from them
-   keeps the first small folder from looking like the whole sync. */
+   keeps the first small folder from looking like the whole sync. A folder
+   already marked done is left out, so a membership repair does not count
+   folders it will not read. */
 static void seed_email_total(PavSup *s, EmailWalk *w) {
     int i;
 
@@ -1782,6 +1800,9 @@ static void seed_email_total(PavSup *s, EmailWalk *w) {
         return;
     }
     for (i = 0; i < w->box_n; i++) {
+        if (w->boxes[i].done) {
+            continue;
+        }
         if (w->boxes[i].total_hint > 0) {
             add_email_total(s, w->boxes[i].total_hint);
             w->boxes[i].seeded = 1;
@@ -1822,7 +1843,15 @@ static void note_email_page(PavSup *s, EmailWalk *w, const EmailPage *page, int 
     }
     pos = page->position + (page->id_n > 0 ? page->id_n : 0);
     box->pos = pos > 0 ? pos : 0;
-    if (page->id_n < page->limit || (box->total >= 0 && box->pos >= box->total)) {
+    /* A short page used to finish the folder even when the server total was
+       still ahead. That left the rest of the folder unread, and a saved Email
+       state never walked it again. An empty page still finishes, or the next
+       position would repeat forever. */
+    if (page->id_n <= 0) {
+        box->done = 1;
+    } else if (box->total >= 0 && box->pos >= box->total) {
+        box->done = 1;
+    } else if (page->id_n < page->limit && box->total < 0) {
         box->done = 1;
     }
     if (wrote > 0) {
@@ -2051,8 +2080,68 @@ static void apply_email(PavSup *s, void *result) {
     }
 }
 
+/* Marks a folder done when its local membership already covers the stored
+   total. Returns 1 when some folder is still short, 0 when none are, and -1
+   when the count cannot be read. A total of 0 is not short. */
+static int mark_complete_mailboxes(const char *ra_id, EmailWalk *w) {
+    PavDbRead *read = NULL;
+    sqlite3_stmt *stmt = NULL;
+    int rc;
+    int i;
+    int open = 0;
+
+    if (w == NULL || ra_id == NULL || ra_id[0] == '\0') {
+        return -1;
+    }
+    for (i = 0; i < w->box_n; i++) {
+        if (w->boxes[i].total_hint <= 0) {
+            w->boxes[i].done = 1;
+        }
+    }
+    if (pav_db_read_begin(&read) != 0) {
+        return -1;
+    }
+    if (sqlite3_prepare_v2(pav_db_read_handle(read),
+                           "SELECT mailbox_id, count(*) FROM email_mailbox WHERE ra_id = ? GROUP BY mailbox_id", -1,
+                           &stmt, NULL) != SQLITE_OK ||
+        sqlite3_bind_text(stmt, 1, ra_id, -1, SQLITE_TRANSIENT) != SQLITE_OK) {
+        sqlite3_finalize(stmt);
+        pav_db_read_end(read);
+        return -1;
+    }
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        const char *id = (const char *)sqlite3_column_text(stmt, 0);
+        int n = sqlite3_column_int(stmt, 1);
+
+        if (id == NULL) {
+            continue;
+        }
+        for (i = 0; i < w->box_n; i++) {
+            if (strcmp(w->boxes[i].id, id) == 0) {
+                if (n >= w->boxes[i].total_hint) {
+                    w->boxes[i].done = 1;
+                }
+                break;
+            }
+        }
+    }
+    sqlite3_finalize(stmt);
+    pav_db_read_end(read);
+    if (rc != SQLITE_DONE) {
+        return -1;
+    }
+    for (i = 0; i < w->box_n; i++) {
+        if (!w->boxes[i].done) {
+            open = 1;
+            break;
+        }
+    }
+    return open;
+}
+
 static void begin_email(PavSup *s, SupRemote *remote) {
     EmailWalk *w;
+    int repair = 0;
 
     if (remote == NULL) {
         finish_sync_ok(s);
@@ -2063,11 +2152,11 @@ static void begin_email(PavSup *s, SupRemote *remote) {
         return;
     }
     if (email_has_state(remote->ra_id)) {
-        if (!email_backfill(remote->ra_id)) {
-            begin_email_delta(s, remote);
-            return;
+        if (email_backfill(remote->ra_id)) {
+            pav_log("sync", PAV_INFO, 1, "mail backfill %s", s->account_id);
+        } else {
+            repair = 1;
         }
-        pav_log("sync", PAV_INFO, 1, "mail backfill %s", s->account_id);
     }
     s->email_delta = 0;
     w = calloc(1, sizeof(*w));
@@ -2081,6 +2170,21 @@ static void begin_email(PavSup *s, SupRemote *remote) {
     if (load_email_boxes(remote->ra_id, &w->boxes, &w->box_n) != 0) {
         email_fail(s, remote, "cannot store messages");
         return;
+    }
+    if (repair) {
+        int open = mark_complete_mailboxes(remote->ra_id, w);
+
+        if (open < 0) {
+            email_fail(s, remote, "cannot store messages");
+            return;
+        }
+        if (open == 0) {
+            clear_email_walk(remote);
+            begin_email_delta(s, remote);
+            return;
+        }
+        w->repair = 1;
+        pav_log("sync", PAV_INFO, 1, "mail membership %s", s->account_id);
     }
     seed_email_total(s, w);
     s->saw_email = 1;

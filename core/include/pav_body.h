@@ -39,4 +39,9 @@ int pav_body_begin_wave(const char *account_id, const char *api_url, int64_t act
 /* activity.cancel for a body.fetch. Other ids are ignored. */
 void pav_body_cancel(int64_t activity_id);
 
+/* The sanitized file for one email, with pane stamped into pav-link hrefs
+   and wrapped as a document. *out is malloc'd. 0 served, 1 nothing to
+   serve, -1 on failure. *out is NULL unless the return is 0. */
+int pav_html_serve(int64_t email_rowid, const char *pane, char **out, size_t *out_n);
+
 #endif

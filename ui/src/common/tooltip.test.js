@@ -107,3 +107,29 @@ test("an open tooltip follows a later data-pav-tip", async () => {
   expect(tip.textContent).toBe("40%");
   tips.destroy();
 });
+
+test("a tip anchor places the tooltip on the named child", () => {
+  vi.useFakeTimers();
+  Object.defineProperty(window, "innerWidth", { value: 800, configurable: true });
+  Object.defineProperty(window, "innerHeight", { value: 800, configurable: true });
+  const root = document.createElement("div");
+  document.body.append(root);
+  const tips = createTooltip(root);
+  const host = document.createElement("h3");
+  host.setAttribute("data-pav-tip", "Account");
+  host.setAttribute("data-pav-tip-anchor", ".icon");
+  const icon = document.createElement("i");
+  icon.className = "icon";
+  host.append(icon);
+  root.append(host);
+  host.getBoundingClientRect = () => ({ top: 100, left: 0, width: 40, height: 200, bottom: 300, right: 40, x: 0, y: 100 });
+  icon.getBoundingClientRect = () => ({ top: 180, left: 8, width: 24, height: 20, bottom: 200, right: 32, x: 8, y: 180 });
+  host.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+  vi.advanceTimersByTime(500);
+  const tip = root.querySelector(".pav-tooltip");
+  expect(tip.hidden).toBe(false);
+  expect(tip.dataset.side).toBe("top");
+  expect(Number.parseFloat(tip.style.top)).toBeGreaterThan(150);
+  expect(host.getAttribute("aria-describedby")).toBe("pav-tooltip");
+  tips.destroy();
+});

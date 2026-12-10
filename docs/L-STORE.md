@@ -115,6 +115,8 @@ CREATE TABLE draft_local (id TEXT PRIMARY KEY, ra_id TEXT, json TEXT, server_ema
 CREATE TABLE recent_address (email TEXT PRIMARY KEY, name TEXT, last_used INT, count INT);
 ```
 
+A message can sit in more than one mailbox, so the folder is `email_mailbox`, not a column on `email`. `ON DELETE CASCADE` drops that folder's links when that folder row is deleted, and removing the account still cascades. A folder refresh upserts. It deletes only mailbox ids the server no longer returns. It does not delete every mailbox row. M-SYNC owns that walk.
+
 ### Schema v3 (L-3)
 
 ```sql

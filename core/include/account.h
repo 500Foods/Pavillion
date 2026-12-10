@@ -27,6 +27,9 @@ int pav_account_store_capabilities(const char *id, json_t *caps, const char *che
 void pav_account_test_host(const char *url, char *out, size_t len);
 /* The account's saved apiUrl when it is https. 0 and a copy, or -1. */
 int pav_account_saved_api_url(const char *account_id, char *out, size_t out_len);
+/* caFile when caOn is not false and the path is non-empty. Else NULL.
+   The pointer is into acct. */
+const char *pav_account_ca_path(json_t *acct);
 /* account.discover (K-Q5). */
 int pav_account_discover(json_t *args, json_t **data, PavError *err);
 /* Test seam: the well-known fallback uses this port (0: 443). */

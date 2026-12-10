@@ -276,6 +276,49 @@ export function mockTransport() {
       }
       return { nodes: structuredClone(SAMPLE_MAILBOXES) };
     }
+    if (cmd === "message.get") {
+      const extra = Object.keys(input).filter((key) => key !== "id" && key !== "allowRemote");
+      if (extra.length > 0) {
+        throw fail("bad_args", `unknown argument ${extra[0]}`);
+      }
+      if (typeof input.id !== "string" || !input.id.startsWith("msg:")) {
+        throw fail("bad_args", "id is required");
+      }
+      if (input.allowRemote !== undefined && typeof input.allowRemote !== "boolean") {
+        throw fail("bad_args", "allowRemote must be a boolean");
+      }
+      return {
+        id: input.id,
+        from: [],
+        to: [],
+        cc: [],
+        bcc: [],
+        replyTo: [],
+        subject: "",
+        date: null,
+        messageId: [],
+        listId: "",
+        authenticationResults: "",
+        text: "",
+        textOmitted: false,
+        htmlUrl: null,
+        links: [],
+        hasRemote: false,
+        attachments: [],
+        isDraft: false,
+        identityHint: null,
+      };
+    }
+    if (cmd === "link.open") {
+      const extra = Object.keys(input).filter((key) => key !== "url");
+      if (extra.length > 0) {
+        throw fail("bad_args", `unknown argument ${extra[0]}`);
+      }
+      if (typeof input.url !== "string" || (!input.url.startsWith("https://") && !input.url.startsWith("http://"))) {
+        throw fail("bad_args", "url must be http or https");
+      }
+      return {};
+    }
     if (cmd === "message.list") {
       const view = input.view;
       const extra = Object.keys(input).filter((key) => key !== "view");
@@ -363,6 +406,8 @@ export function mockTransport() {
          ...(typeof input.apiOn === "boolean" ? { apiOn: input.apiOn } : {}),
          ...(typeof input.imapOn === "boolean" ? { imapOn: input.imapOn } : {}),
          ...(typeof input.smtpOn === "boolean" ? { smtpOn: input.smtpOn } : {}),
+         ...(typeof input.caOn === "boolean" ? { caOn: input.caOn } : {}),
+         modified: Date.now(),
        };
        accounts = [...accounts, account];
        savedSecrets.set(id, input.secret);
@@ -450,9 +495,10 @@ export function mockTransport() {
          if (input.patch[label] === "") delete updated[label];
          else updated[label] = input.patch[label];
        }
-       for (const flag of ["sessionOn", "apiOn", "imapOn", "smtpOn"]) {
+       for (const flag of ["sessionOn", "apiOn", "imapOn", "smtpOn", "caOn"]) {
          if (typeof input.patch[flag] === "boolean") updated[flag] = input.patch[flag];
        }
+       updated.modified = Date.now();
        if (input.patch.kind !== undefined) {
          if (input.patch.kind !== "jmap" && input.patch.kind !== "imap") {
            throw fail("bad_args", "kind must be jmap or imap");

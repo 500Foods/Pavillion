@@ -460,6 +460,25 @@ static int store_flag(json_t *obj, const char *key, int val) {
     return json_object_set_new(obj, key, val ? json_true() : json_false()) == 0 ? 0 : -1;
 }
 
+/* UTC milliseconds. The core writes it. Callers do not. 0, or -1. */
+static int stamp_modified(json_t *acct) {
+    if (!json_is_object(acct)) return -1;
+    return json_object_set_new(acct, "modified", json_integer(pav_now_ms())) == 0 ? 0 : -1;
+}
+
+/* The pinned CA, or NULL when caOn is false or the path is empty. */
+const char *pav_account_ca_path(json_t *acct) {
+    json_t *on;
+    const char *path;
+
+    if (!json_is_object(acct)) return NULL;
+    on = json_object_get(acct, "caOn");
+    if (json_is_false(on)) return NULL;
+    path = json_string_value(json_object_get(acct, "caFile"));
+    if (path == NULL || path[0] == '\0') return NULL;
+    return path;
+}
+
 /* K-Q9: "" (the default envelope) or an HTML snippet under 4096 bytes.
    The core only bounds it; the page sanitizes it before drawing. */
 static int icon_is_valid(const char *s) {
@@ -668,6 +687,9 @@ int pav_account_store_capabilities(const char *id, json_t *caps, const char *che
     caps_text(caps, text, sizeof(text));
     json_object_set_new(acct, "capabilities", caps);
     json_object_set_new(acct, "capabilitiesChecked", json_string(checked));
+    if (stamp_modified(acct) != 0) {
+        pav_log("account", PAV_WARN, 1, "cannot stamp modified on %s", id);
+    }
     errbuf[0] = '\0';
     if (pav_profile_store(load->profile_path, load->profile, errbuf, sizeof(errbuf)) != 0) {
         pav_log("account", PAV_WARN, 1, "cannot store capabilities of %s: %s", id, errbuf);
@@ -941,6 +963,7 @@ int pav_account_add(json_t *args, json_t **data, PavError *err) {
     int api_on = -1;
     int imap_on = -1;
     int smtp_on = -1;
+    int ca_on = -1;
     json_t *caps = NULL;
     const char *checked = NULL;
     int sync_mail = 1;
@@ -1163,7 +1186,8 @@ int pav_account_add(json_t *args, json_t **data, PavError *err) {
             }
             reply_address = json_string_value(value);
         } else if (strcmp(key, "sessionOn") == 0 || strcmp(key, "apiOn") == 0 ||
-                   strcmp(key, "imapOn") == 0 || strcmp(key, "smtpOn") == 0) {
+                   strcmp(key, "imapOn") == 0 || strcmp(key, "smtpOn") == 0 ||
+                   strcmp(key, "caOn") == 0) {
             int bit;
             if (!json_is_boolean(value)) {
                 snprintf(errbuf, sizeof(errbuf), "%s must be a boolean", key);
@@ -1174,6 +1198,7 @@ int pav_account_add(json_t *args, json_t **data, PavError *err) {
             if (key[0] == 's' && key[1] == 'e') session_on = bit;
             else if (key[0] == 'a') api_on = bit;
             else if (key[0] == 'i') imap_on = bit;
+            else if (key[0] == 'c') ca_on = bit;
             else smtp_on = bit;
         } else {
             snprintf(errbuf, sizeof(errbuf), "unknown argument %s", key);
@@ -1313,7 +1338,9 @@ int pav_account_add(json_t *args, json_t **data, PavError *err) {
              store_flag(acct, "sessionOn", session_on) != 0 ||
              store_flag(acct, "apiOn", api_on) != 0 ||
              store_flag(acct, "imapOn", imap_on) != 0 ||
-             store_flag(acct, "smtpOn", smtp_on) != 0)) {
+             store_flag(acct, "smtpOn", smtp_on) != 0 ||
+             store_flag(acct, "caOn", ca_on) != 0 ||
+             stamp_modified(acct) != 0)) {
             json_decref(acct);
             acct = NULL;
         }
@@ -1644,7 +1671,8 @@ int pav_account_update(json_t *args, json_t **data, PavError *err) {
                     return -1;
                 }
             } else if (strcmp(pkey, "sessionOn") == 0 || strcmp(pkey, "apiOn") == 0 ||
-                       strcmp(pkey, "imapOn") == 0 || strcmp(pkey, "smtpOn") == 0) {
+                       strcmp(pkey, "imapOn") == 0 || strcmp(pkey, "smtpOn") == 0 ||
+                       strcmp(pkey, "caOn") == 0) {
                 if (!json_is_boolean(pval)) {
                     snprintf(buf, sizeof(buf), "%s must be a boolean", pkey);
                     pav_error_set(err, "bad_args", buf, 0);
@@ -1714,6 +1742,10 @@ int pav_account_update(json_t *args, json_t **data, PavError *err) {
                 pav_error_set(err, "internal", "out of memory", 0);
                 return -1;
             }
+        }
+        if (stamp_modified(acct) != 0) {
+            pav_error_set(err, "internal", "out of memory", 0);
+            return -1;
         }
 
         errbuf[0] = '\0';

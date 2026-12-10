@@ -49,6 +49,25 @@ function themePx(style, name, rootPx, emPx, fallback) {
   return parsed === null ? fallback : parsed;
 }
 
+/* A tall host can name a child. The tip still belongs to the host, and it
+   sits on that child, so an account band tip is above the icon. */
+function tipAnchor(host) {
+  if (!(host instanceof Element)) {
+    return host;
+  }
+  const sel = host.getAttribute("data-pav-tip-anchor");
+  if (!sel) {
+    return host;
+  }
+  let child = null;
+  try {
+    child = host.querySelector(sel);
+  } catch {
+    child = null;
+  }
+  return child || host;
+}
+
 function place(tip, anchor) {
   const view = tip.ownerDocument.defaultView;
   if (!view) {
@@ -161,7 +180,7 @@ export function createTooltip(root) {
       parts.push(tip.id);
       next.setAttribute("aria-describedby", parts.join(" "));
     }
-    place(tip, next);
+    place(tip, tipAnchor(next));
   }
 
   function onOver(event) {
@@ -250,7 +269,7 @@ export function createTooltip(root) {
       return;
     }
     tip.textContent = text;
-    place(tip, anchor);
+    place(tip, tipAnchor(anchor));
   });
   tipWatch.observe(root, { subtree: true, attributes: true, attributeFilter: ["data-pav-tip"] });
 

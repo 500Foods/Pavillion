@@ -1,3 +1,9 @@
+/* Static checkbox face: a square, with a check or an x drawn on it. */
+function accountToggle(id, label, attrs) {
+  const extra = attrs ? ` ${attrs}` : "";
+  return `<label class="accounts-check"><input id="${id}" type="checkbox" aria-label="${label}"${extra}><span class="accounts-toggle" aria-hidden="true"><i class="icon fa-regular fa-square" data-icon-key="ui.checkbox" data-icon-definition="fa-regular fa-square" draggable="false"></i><i class="icon fa-solid fa-check accounts-toggle-on" data-icon-key="ui.check" data-icon-definition="fa-solid fa-check" draggable="false"></i><i class="icon fa-solid fa-xmark accounts-toggle-off" data-icon-key="ui.cancel" data-icon-definition="fa-solid fa-xmark" draggable="false"></i></span></label>`;
+}
+
 // html-ok: static shell markup. No outside data is interpolated.
 export const shellMarkup = `<div class="shell">
       <nav class="nav" id="nav" aria-label="Sections">
@@ -510,13 +516,13 @@ export const shellMarkup = `<div class="shell">
                   <div id="accounts-form" class="accounts-form">
                     <form id="account-form" autocomplete="off">
                       <section class="accounts-band" data-group="account" id="accounts-form-header">
-                        <h3 class="accounts-spine" data-pav-tip="Account" aria-label="Account"><i class="icon fa-solid fa-user" data-icon-key="accounts.section.account" aria-hidden="true" draggable="false"></i></h3>
+                        <h3 class="accounts-spine" data-pav-tip-anchor=".icon" data-pav-tip="Account" aria-label="Account"><i class="icon fa-solid fa-mailbox-flag-up" data-icon-key="accounts.section.account" aria-hidden="true" draggable="false"></i></h3>
                         <div class="accounts-band-body">
                           <div class="accounts-row">
-                            <span class="accounts-check"><input id="account-enabled" type="checkbox" checked aria-label="Enabled" data-pav-tip="Enabled" /></span>
+                            ${accountToggle("account-enabled", "Enabled", "checked data-pav-tip=\"Enabled\"")}
                             <span class="accounts-label accounts-form-number" id="account-form-number"></span>
                             <div class="accounts-account-value">
-                              <h2 class="accounts-form-title" id="account-form-title">Accounts</h2>
+                              <button type="button" class="accounts-form-title" id="account-form-title">Add account</button>
                               <span class="accounts-account-mark">
                                 <input id="account-color-input" class="accounts-color" type="text" value="#2a7" aria-label="Color" spellcheck="false" autocomplete="off" />
                                 <button type="button" id="account-icon-choose" class="accounts-icon-choices" aria-label="Choose icon"></button>
@@ -526,7 +532,7 @@ export const shellMarkup = `<div class="shell">
                         </div>
                       </section>
                       <section class="accounts-band" data-group="identity">
-                        <h3 class="accounts-spine" data-pav-tip="Identity" aria-label="Identity"><i class="icon fa-solid fa-id-card" data-icon-key="accounts.section.identity" aria-hidden="true" draggable="false"></i></h3>
+                        <h3 class="accounts-spine" data-pav-tip-anchor=".icon" data-pav-tip="Identity" aria-label="Identity"><i class="icon fa-solid fa-id-card" data-icon-key="accounts.section.identity" aria-hidden="true" draggable="false"></i></h3>
                         <div class="accounts-band-body">
                           <div class="accounts-row">
                             <span class="accounts-check"></span>
@@ -561,10 +567,10 @@ export const shellMarkup = `<div class="shell">
                         </div>
                       </section>
                       <section class="accounts-band" data-group="server">
-                        <h3 class="accounts-spine" data-pav-tip="Server" aria-label="Server"><i class="icon fa-solid fa-server" data-icon-key="accounts.section.server" aria-hidden="true" draggable="false"></i></h3>
+                        <h3 class="accounts-spine" data-pav-tip-anchor=".icon" data-pav-tip="Server" aria-label="Server"><i class="icon fa-solid fa-server" data-icon-key="accounts.section.server" aria-hidden="true" draggable="false"></i></h3>
                         <div class="accounts-band-body">
                           <div class="accounts-row">
-                            <span class="accounts-check"><input id="account-session-on" type="checkbox" aria-label="JMAP Session enabled" /></span>
+                            ${accountToggle("account-session-on", "JMAP Session enabled")}
                             <span class="accounts-label">JMAP Session</span>
                             <div class="accounts-server-fields">
                               <input id="account-session-url-input" type="url" spellcheck="false" autocomplete="off" placeholder="https://example.com/.well-known/jmap" aria-label="JMAP Session URL" />
@@ -573,7 +579,7 @@ export const shellMarkup = `<div class="shell">
                             </div>
                           </div>
                           <div class="accounts-row">
-                            <span class="accounts-check"><input id="account-api-on" type="checkbox" aria-label="JMAP API enabled" /></span>
+                            ${accountToggle("account-api-on", "JMAP API enabled")}
                             <span class="accounts-label">JMAP API</span>
                             <div class="accounts-server-fields">
                               <input id="account-api-url-input" type="url" spellcheck="false" autocomplete="off" placeholder="https://jmap.example.com/jmap/" aria-label="JMAP API URL" />
@@ -582,7 +588,7 @@ export const shellMarkup = `<div class="shell">
                             </div>
                           </div>
                           <div class="accounts-row">
-                            <span class="accounts-check"><input id="account-imap-on" type="checkbox" aria-label="IMAP Server enabled" /></span>
+                            ${accountToggle("account-imap-on", "IMAP Server enabled")}
                             <span class="accounts-label">IMAP Server</span>
                             <div class="accounts-server-fields">
                               <input id="account-imap-host" type="text" spellcheck="false" autocomplete="off" placeholder="imap.example.com" aria-label="IMAP server" />
@@ -594,7 +600,7 @@ export const shellMarkup = `<div class="shell">
                             </div>
                           </div>
                           <div class="accounts-row">
-                            <span class="accounts-check"><input id="account-smtp-on" type="checkbox" aria-label="SMTP Server enabled" /></span>
+                            ${accountToggle("account-smtp-on", "SMTP Server enabled")}
                             <span class="accounts-label">SMTP Server</span>
                             <div class="accounts-server-fields">
                               <input id="account-smtp-host" type="text" spellcheck="false" autocomplete="off" placeholder="smtp.example.com" aria-label="SMTP server" />
@@ -606,7 +612,7 @@ export const shellMarkup = `<div class="shell">
                             </div>
                           </div>
                           <div class="accounts-row">
-                            <span class="accounts-check"></span>
+                            ${accountToggle("account-ca-on", "CA File enabled")}
                             <span class="accounts-label">CA File</span>
                             <div class="accounts-server-fields">
                               <input id="account-ca-file-input" type="text" spellcheck="false" autocomplete="off" placeholder="/path/to/ca.pem" aria-label="CA file" />
@@ -617,7 +623,7 @@ export const shellMarkup = `<div class="shell">
                         </div>
                       </section>
                       <section class="accounts-band" data-group="credentials">
-                        <h3 class="accounts-spine" data-pav-tip="Credentials" aria-label="Credentials"><i class="icon fa-solid fa-key" data-icon-key="accounts.section.credentials" aria-hidden="true" draggable="false"></i></h3>
+                        <h3 class="accounts-spine" data-pav-tip-anchor=".icon" data-pav-tip="Credentials" aria-label="Credentials"><i class="icon fa-solid fa-key" data-icon-key="accounts.section.credentials" aria-hidden="true" draggable="false"></i></h3>
                         <div class="accounts-band-body">
                           <div class="accounts-row">
                             <span class="accounts-check"></span>
@@ -632,43 +638,43 @@ export const shellMarkup = `<div class="shell">
                         </div>
                       </section>
                       <section class="accounts-band" data-group="services">
-                        <h3 class="accounts-spine" data-pav-tip="Services" aria-label="Services"><i class="icon fa-solid fa-layer-group" data-icon-key="accounts.section.services" aria-hidden="true" draggable="false"></i></h3>
+                        <h3 class="accounts-spine" data-pav-tip-anchor=".icon" data-pav-tip="Services" aria-label="Services"><i class="icon fa-solid fa-layer-group" data-icon-key="accounts.section.services" aria-hidden="true" draggable="false"></i></h3>
                         <div class="accounts-band-body">
                           <div class="accounts-row">
-                            <span class="accounts-check"><input id="account-sync-mail" type="checkbox" checked aria-label="Mail" /></span>
+                            ${accountToggle("account-sync-mail", "Mail", "checked")}
                             <span class="accounts-label">Mail</span>
                             <span class="accounts-summary" id="account-mail-summary"></span>
                           </div>
                           <div class="accounts-row">
-                            <span class="accounts-check"><input id="account-sync-contacts" type="checkbox" checked aria-label="Contacts" /></span>
+                            ${accountToggle("account-sync-contacts", "Contacts", "checked")}
                             <span class="accounts-label">Contacts</span>
                             <span class="accounts-summary" id="account-contacts-summary"></span>
                           </div>
                           <div class="accounts-row">
-                            <span class="accounts-check"><input id="account-sync-calendars" type="checkbox" checked aria-label="Calendars" /></span>
+                            ${accountToggle("account-sync-calendars", "Calendars", "checked")}
                             <span class="accounts-label">Calendars</span>
                             <span class="accounts-summary" id="account-calendars-summary"></span>
                           </div>
                           <div class="accounts-row">
-                            <span class="accounts-check"><input id="account-sync-files" type="checkbox" checked aria-label="Files" /></span>
+                            ${accountToggle("account-sync-files", "Files", "checked")}
                             <span class="accounts-label">Files</span>
                             <span class="accounts-summary" id="account-files-summary"></span>
                           </div>
                         </div>
                       </section>
                       <section class="accounts-band" data-group="functions">
-                        <h3 class="accounts-spine" data-pav-tip="Functions" aria-label="Functions"><i class="icon fa-solid fa-bolt" data-icon-key="accounts.section.functions" aria-hidden="true" draggable="false"></i></h3>
+                        <h3 class="accounts-spine" data-pav-tip-anchor=".icon" data-pav-tip="Functions" aria-label="Functions"><i class="icon fa-solid fa-bolt" data-icon-key="accounts.section.functions" aria-hidden="true" draggable="false"></i></h3>
                         <div class="accounts-band-body">
                           <div class="accounts-row">
                             <span class="accounts-check"></span>
                             <span class="accounts-label"></span>
                             <div class="accounts-funcs">
+                              <button type="button" id="account-detect" disabled><i class="icon fa-solid fa-wand-magic-sparkles" data-icon-key="accounts.detect" aria-hidden="true" draggable="false"></i>Autodetect</button>
                               <button type="button" id="account-test" disabled><i class="icon fa-solid fa-flask" data-icon-key="accounts.test" aria-hidden="true" draggable="false"></i>Test</button>
                               <button type="button" id="account-save" disabled><i class="icon fa-solid fa-floppy-disk" data-icon-key="accounts.save" aria-hidden="true" draggable="false"></i>Save</button>
                               <button type="button" id="account-add"><i class="icon fa-solid fa-plus" data-icon-key="accounts.add" aria-hidden="true" draggable="false"></i>Add</button>
                               <button type="button" id="account-form-clone"><i class="icon fa-solid fa-clone" data-icon-key="accounts.clone" aria-hidden="true" draggable="false"></i>Clone</button>
                               <button type="button" id="account-remove" disabled><i class="icon fa-solid fa-trash" data-icon-key="accounts.delete" aria-hidden="true" draggable="false"></i>Delete</button>
-                              <button type="button" id="account-detect" disabled><i class="icon fa-solid fa-wand-magic-sparkles" data-icon-key="accounts.detect" aria-hidden="true" draggable="false"></i>Autodetect</button>
                               <span class="accounts-feedback"><span id="account-test-status" class="accounts-test-status"></span><span id="account-url-note" class="accounts-test-status"></span><span id="account-detect-status" class="accounts-test-status"></span><span id="account-detect-error" class="accounts-error"></span><span id="account-test-error" class="accounts-error"></span><span id="account-test-capabilities" class="accounts-capabilities"></span></span>
                             </div>
                           </div>

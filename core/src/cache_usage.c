@@ -1946,7 +1946,7 @@ static int fill_server(json_t *row, const char *profile_id, json_t *acct, int me
     const char *kind = json_string_value(json_object_get(acct, "kind"));
     const char *username = json_string_value(json_object_get(acct, "username"));
     const char *auth_method = json_string_value(json_object_get(acct, "auth"));
-    const char *ca = json_string_value(json_object_get(acct, "caFile"));
+    const char *ca = pav_account_ca_path(acct);
     char *session_json = NULL;
     json_t *session = NULL;
     const char *files_urn = NULL;

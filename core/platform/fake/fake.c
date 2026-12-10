@@ -236,6 +236,20 @@ void pav_platform_fake_set_now_ms(int64_t ms) {
     g_now_set = 1;
 }
 
+static char g_opened_url[8192];
+
+static int fake_open_url(const char *url) {
+    if (url == NULL) {
+        return -1;
+    }
+    snprintf(g_opened_url, sizeof(g_opened_url), "%s", url);
+    return 0;
+}
+
+const char *pav_platform_fake_opened_url(void) {
+    return g_opened_url;
+}
+
 void pav_platform_fake_reset(void) {
     g_now_set = 0;
     g_now_ms = 0;
@@ -250,6 +264,7 @@ void pav_platform_fake_reset(void) {
     g_usage_kb = 0;
     g_mem_set = 0;
     memset(&g_mem_info, 0, sizeof(g_mem_info));
+    g_opened_url[0] = '\0';
 }
 
 void pav_platform_fake_set_srv(const char *name, const char *target, int port) {
@@ -341,6 +356,7 @@ const PavPlatform *pav_platform_fake(void) {
         platform.volume_free = fake_volume_free;
         platform.usage_kb = fake_usage_kb;
         platform.memory_info = fake_memory_info;
+        platform.open_url = fake_open_url;
         ready = 1;
     }
     return &platform;

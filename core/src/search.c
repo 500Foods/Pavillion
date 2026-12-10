@@ -464,7 +464,7 @@ int pav_search_exec(sqlite3 *db, const PavQuery *query, const PavSearchIn *in, j
                      "SELECT e.id, IFNULL(e.subject, ''), IFNULL(e.from_json, ''), IFNULL(e.to_json, ''), "
                      "IFNULL(e.preview, ''), IFNULL(e.received_at, 0), IFNULL(e.seen, 0), IFNULL(e.flagged, 0), "
                      "IFNULL(e.answered, 0), IFNULL(e.forwarded, 0), IFNULL(e.has_attachment, 0), "
-                     "IFNULL(r.account_id, '') %s%s%s %sLIMIT ?",
+                     "IFNULL(r.account_id, ''), IFNULL(e.ra_id, '') %s%s%s %sLIMIT ?",
                      from, where, filter, order);
     if (wrote < 0 || (size_t)wrote >= sizeof(sql) || sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK ||
         bind_all(stmt, binds, bind_n) != 0) {

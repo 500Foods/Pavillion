@@ -3,8 +3,12 @@
 #include "platform_internal.h"
 #include "pav_platform.h"
 
+#include <spawn.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+
+extern char **environ;
 
 #ifdef PAV_HAVE_LIBSECRET
 void pav_linux_secret_bind(PavPlatform *platform);
@@ -96,6 +100,23 @@ static int linux_dir(int which, char *out, size_t len) {
     }
 }
 
+static int linux_open_url(const char *url) {
+    pid_t pid;
+    char *argv[3];
+
+    if (url == NULL || url[0] == '\0') {
+        return -1;
+    }
+    argv[0] = "xdg-open";
+    argv[1] = (char *)url;
+    argv[2] = NULL;
+    if (posix_spawnp(&pid, "xdg-open", NULL, NULL, argv, environ) != 0) {
+        return -1;
+    }
+    (void)waitpid(pid, NULL, 0);
+    return 0;
+}
+
 static const PavPlatform *linux_platform(void) {
     static PavPlatform platform;
     static int ready;
@@ -119,6 +140,7 @@ static const PavPlatform *linux_platform(void) {
         platform.volume_free = pav_posix_volume_free;
         platform.usage_kb = pav_posix_usage_kb;
         platform.memory_info = pav_posix_memory_info;
+        platform.open_url = linux_open_url;
         ready = 1;
     }
     return &platform;

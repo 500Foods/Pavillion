@@ -101,6 +101,11 @@ test("Help lists the format tokens and the export split", () => {
     expect(text).toContain(token);
   }
   expect(text).toContain("https://moment.github.io/luxon/#/formatting?id=table-of-tokens");
+  const tokens = settings.sections.find((section) => section.id === "tokens").paragraphs.join("\n");
+  expect(tokens).toContain("yyyy-MMM-dd (EEE) HH:mm");
+  expect(tokens).toContain("2026-Oct-14 (Wed) 15:04");
+  expect(tokens).toContain("EEEE");
+  expect(tokens).toContain("Wednesday");
   const activity = helpPages.find((page) => page.id === "activity").sections[0].paragraphs.join("\n");
   expect(activity).toContain("display lines");
   const logging = helpPages.find((page) => page.id === "developer").sections.find((section) => section.id === "logging").paragraphs.join("\n");

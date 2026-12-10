@@ -262,10 +262,14 @@ test("Test with valid credentials shows capabilities", async () => {
 
     document.querySelector("#account-test").click();
     await vi.waitFor(() => {
-      const caps = document.querySelector("#account-test-capabilities");
-      expect(caps.textContent).toContain("mail");
+      expect(document.querySelector("#account-mail-summary").textContent).toMatch(/^Accessed in /);
     });
-    expect(document.querySelector("#account-test-status").textContent).toBe("OK");
+    expect(document.querySelector("#account-contacts-summary").textContent).toMatch(/^Accessed in /);
+    expect(document.querySelector("#account-calendars-summary").textContent).toMatch(/^Accessed in /);
+    expect(document.querySelector("#account-files-summary").textContent).toMatch(/^Accessed in /);
+    expect(document.querySelector("#account-test-status").textContent).toBe("");
+    expect(document.querySelector("#account-test-capabilities").textContent).toBe("");
+    expect(document.querySelector("#account-test-error").textContent).toBe("");
   } finally {
     unmount();
     el.remove();
@@ -288,9 +292,12 @@ test("Test with wrong password shows an error", async () => {
 
     document.querySelector("#account-test").click();
     await vi.waitFor(() => {
-      const err = document.querySelector("#account-test-error");
-      expect(err.textContent).toContain("rejected");
+      expect(document.querySelector("#account-mail-summary").textContent).toContain("rejected");
     });
+    expect(document.querySelector("#account-contacts-summary").textContent).toContain("rejected");
+    expect(document.querySelector("#account-files-summary").textContent).toContain("rejected");
+    expect(document.querySelector("#account-test-error").textContent).toBe("");
+    expect(document.querySelector("#account-test-status").textContent).toBe("");
   } finally {
     unmount();
     el.remove();
@@ -317,7 +324,7 @@ test("Save is disabled until Test succeeds", async () => {
 
     document.querySelector("#account-test").click();
     await vi.waitFor(() => {
-      expect(document.querySelector("#account-test-status").textContent).toBe("OK");
+      expect(document.querySelector("#account-mail-summary").textContent).toMatch(/^Accessed in /);
     });
     expect(document.querySelector("#account-save").disabled).toBe(false);
   } finally {
@@ -449,7 +456,7 @@ test("Save updates account details", async () => {
 
     document.querySelector("#account-test").click();
     await vi.waitFor(() => {
-      expect(document.querySelector("#account-test-status").textContent).toBe("OK");
+      expect(document.querySelector("#account-mail-summary").textContent).toMatch(/^Accessed in /);
     });
 
     document.querySelector("#account-name-input").value = "Renamed Account";
@@ -457,7 +464,7 @@ test("Save updates account details", async () => {
 
     document.querySelector("#account-save").click();
     await vi.waitFor(() => {
-      expect(document.querySelector("#account-form-title").textContent).toBe("Renamed Account");
+      expect(document.querySelector("#account-form-title").textContent).toMatch(/^Last Modified \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
     });
     expect(document.querySelector("#tabs-message").textContent).toBe("Account saved");
   } finally {
@@ -489,7 +496,7 @@ test("the Advanced CA file field is sent with add, test, and save", async () => 
 
     document.querySelector("#account-test").click();
     await vi.waitFor(() => {
-      expect(document.querySelector("#account-test-status").textContent).toBe("OK");
+      expect(document.querySelector("#account-mail-summary").textContent).toMatch(/^Accessed in /);
     });
     const testCall = callSpy.mock.calls.find(([cmd]) => cmd === "account.test");
     expect(testCall[1].caFile).toBe("/tmp/test-ca.crt");
@@ -507,7 +514,7 @@ test("the Advanced CA file field is sent with add, test, and save", async () => 
     document.querySelector("#account-secret-input").dispatchEvent(new Event("input", { bubbles: true }));
     document.querySelector("#account-test").click();
     await vi.waitFor(() => {
-      expect(document.querySelector("#account-test-status").textContent).toBe("OK");
+      expect(document.querySelector("#account-mail-summary").textContent).toMatch(/^Accessed in /);
     });
     document.querySelector("#account-ca-file-input").value = "";
     document.querySelector("#account-save").click();
@@ -538,7 +545,7 @@ test("a blank CA file is left out of add and test", async () => {
     document.querySelector("#account-secret-input").dispatchEvent(new Event("input", { bubbles: true }));
     document.querySelector("#account-test").click();
     await vi.waitFor(() => {
-      expect(document.querySelector("#account-test-status").textContent).toBe("OK");
+      expect(document.querySelector("#account-mail-summary").textContent).toMatch(/^Accessed in /);
     });
     document.querySelector("#account-add").click();
     await vi.waitFor(() => {
@@ -548,6 +555,120 @@ test("a blank CA file is left out of add and test", async () => {
     const addCall = callSpy.mock.calls.find(([cmd]) => cmd === "account.add");
     expect("caFile" in testCall[1]).toBe(false);
     expect("caFile" in addCall[1]).toBe(false);
+  } finally {
+    unmount();
+    el.remove();
+  }
+});
+
+test("the account form header, switches, and function order", async () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  try {
+    const transport = mockTransport();
+    const callSpy = vi.spyOn(transport, "call");
+    const api = createApi(transport);
+    await mount(el, api, {});
+    openAccountsPanel();
+
+    const order = [...document.querySelectorAll(".accounts-funcs button")].map((button) => button.id);
+    expect(order).toEqual([
+      "account-detect",
+      "account-test",
+      "account-save",
+      "account-add",
+      "account-form-clone",
+      "account-remove",
+    ]);
+    for (const spine of document.querySelectorAll("h3.accounts-spine")) {
+      expect(spine.getAttribute("data-pav-tip-anchor")).toBe(".icon");
+    }
+    const accountMark = document.querySelector('#accounts-form-header [data-icon-key="accounts.section.account"]');
+    expect(accountMark.className).toContain("fa-mailbox-flag-up");
+    expect(accountMark.getAttribute("draggable")).toBe("false");
+
+    const enabled = document.querySelector("#account-enabled");
+    const marks = [...enabled.parentElement.querySelectorAll("[data-icon-key]")].map((node) => node.getAttribute("data-icon-key"));
+    expect(marks).toEqual(["ui.checkbox", "ui.check", "ui.cancel"]);
+
+    const session = document.querySelector("#account-session-on");
+    const ca = document.querySelector("#account-ca-on");
+    expect(session.checked).toBe(false);
+    expect(session.disabled).toBe(true);
+    expect(ca.checked).toBe(false);
+    expect(ca.disabled).toBe(true);
+    expect(document.querySelector("#account-form-title").textContent).toBe("Add account");
+
+    typeInto("#account-session-url-input", "https://example.com/.well-known/jmap");
+    expect(session.disabled).toBe(false);
+    expect(session.checked).toBe(true);
+
+    typeInto("#account-ca-file-input", "/tmp/test-ca.crt");
+    expect(ca.disabled).toBe(false);
+    expect(ca.checked).toBe(true);
+    ca.checked = false;
+    ca.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(ca.checked).toBe(false);
+
+    typeInto("#account-name-input", "Pinned Off");
+    typeInto("#account-username-input", "andrew@example.com");
+    typeInto("#account-secret-input", "pw");
+    document.querySelector("#account-test").click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("#account-mail-summary").textContent).toMatch(/^Accessed in /);
+    });
+    const testCall = callSpy.mock.calls.find(([cmd]) => cmd === "account.test");
+    expect("caFile" in testCall[1]).toBe(false);
+
+    document.querySelector("#account-add").click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("#account-form-title").textContent).toMatch(/^Last Modified /);
+    });
+    const title = document.querySelector("#account-form-title");
+    const dated = title.textContent;
+    title.click();
+    expect(title.textContent).not.toBe(dated);
+    expect(title.textContent.startsWith("Last Modified ")).toBe(true);
+    expect(title.getAttribute("aria-label")).toContain("relative");
+    await vi.waitFor(() => {
+      const saved = callSpy.mock.calls.filter(([cmd]) => cmd === "prefs.ui.set").map((call) => call[1]);
+      expect(saved.some((blob) => blob.accountStamp === "relative")).toBe(true);
+    });
+    title.click();
+    expect(title.textContent).toBe(dated);
+  } finally {
+    unmount();
+    el.remove();
+  }
+});
+
+test("a saved Account icon is drawn on the band", async () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  try {
+    const transport = mockTransport();
+    const api = createApi(transport);
+    await api.prefs.ui.set({
+      iconsResetD9: true,
+      icons: {
+        "accounts.section.account": '<i class="fa-solid fa-star"></i>',
+        "ui.check": '<i class="fa-solid fa-heart"></i>',
+      },
+    });
+    await mount(el, api, {});
+    openAccountsPanel();
+    const mark = document.querySelector('#accounts-form-header [data-icon-key="accounts.section.account"]');
+    expect(mark.className).toContain("fa-star");
+    expect(mark.className).not.toContain("fa-mailbox-flag-up");
+    expect(mark.getAttribute("draggable")).toBe("false");
+    const toggle = document.querySelector("#account-enabled").parentElement;
+    const check = toggle.querySelector(".accounts-toggle-on");
+    expect(check.className).toContain("fa-heart");
+    expect(check.classList.contains("accounts-toggle-on")).toBe(true);
+    expect(check.getAttribute("data-icon-key")).toBe("ui.check");
+    const off = toggle.querySelector(".accounts-toggle-off");
+    expect(off.classList.contains("accounts-toggle-off")).toBe(true);
+    expect(off.getAttribute("data-icon-key")).toBe("ui.cancel");
   } finally {
     unmount();
     el.remove();
@@ -588,7 +709,7 @@ test("Test with a blank password uses the saved credential", async () => {
     expect(document.querySelector("#account-test").disabled).toBe(false);
     document.querySelector("#account-test").click();
     await vi.waitFor(() => {
-      expect(document.querySelector("#account-test-status").textContent).toBe("OK");
+      expect(document.querySelector("#account-mail-summary").textContent).toMatch(/^Accessed in /);
     });
     const testCall = callSpy.mock.calls.filter(([cmd]) => cmd === "account.test").pop();
     expect(testCall[1].id).toBe("saved-one");
@@ -613,8 +734,9 @@ test("a typed password wins over the saved one", async () => {
     expect(document.querySelector("#account-secret-input").value).toBe("wrong");
     document.querySelector("#account-test").click();
     await vi.waitFor(() => {
-      expect(document.querySelector("#account-test-error").textContent).toContain("rejected");
+      expect(document.querySelector("#account-mail-summary").textContent).toContain("rejected");
     });
+    expect(document.querySelector("#account-test-error").textContent).toBe("");
     const testCall = callSpy.mock.calls.filter(([cmd]) => cmd === "account.test").pop();
     expect(testCall[1].secret).toBe("wrong");
     expect(testCall[1].id).toBeUndefined();
@@ -783,7 +905,7 @@ test("the email is saved with the account and read back", async () => {
     typeInto("#account-email-input", "new@example.com");
     document.querySelector("#account-test").click();
     await vi.waitFor(() => {
-      expect(document.querySelector("#account-test-status").textContent).toBe("OK");
+      expect(document.querySelector("#account-mail-summary").textContent).toMatch(/^Accessed in /);
     });
     document.querySelector("#account-save").click();
     await vi.waitFor(() => {
@@ -832,6 +954,10 @@ test("Detect on an existing account saves the session URL at once", async () => 
         sessionUrl: "https://mail.500foods.com/jmap/session",
         apiUrl: "https://mail.500foods.com/jmap/",
         apiUrlDetected: "https://mail.500foods.com/jmap/",
+        sessionOn: true,
+        apiOn: true,
+        imapOn: false,
+        smtpOn: false,
       },
     });
     expect(document.querySelector("#account-session-url-input").value).toBe("https://mail.500foods.com/jmap/session");
@@ -902,6 +1028,10 @@ test("Detect fills IMAP and SMTP and keeps JMAP when a session is found", async 
         sessionUrl: "https://mail.both.example/jmap/session",
         apiUrl: "https://mail.both.example/jmap/",
         apiUrlDetected: "https://mail.both.example/jmap/",
+        sessionOn: true,
+        apiOn: true,
+        imapOn: true,
+        smtpOn: true,
         imapHost: "imap.both.example",
         imapPort: 993,
         imapSecurity: "ssl",
@@ -944,16 +1074,29 @@ test("Detect of IMAP and SMTP with no session selects that choice and Add stores
     expect(document.querySelector("#account-smtp-host").value).toBe("smtp.imap.example");
     expect(document.querySelector("#account-smtp-port").value).toBe("587");
     expect(document.querySelector("#account-smtp-security").value).toBe("starttls");
+    expect(document.querySelector("#account-sync-files").checked).toBe(false);
+    expect(document.querySelector("#account-sync-contacts").checked).toBe(true);
+    expect(document.querySelector("#account-sync-calendars").checked).toBe(true);
     expect(document.querySelector("#account-test").disabled).toBe(true);
     expect(document.querySelector("#account-save").disabled).toBe(true);
     typeInto("#account-name-input", "Imap Only");
     typeInto("#account-secret-input", "pw");
-    expect(document.querySelector("#account-test").disabled).toBe(true);
+    expect(document.querySelector("#account-test").disabled).toBe(false);
     expect(document.querySelector("#account-save").disabled).toBe(false);
+    document.querySelector("#account-test").click();
+    expect(document.querySelector("#account-mail-summary").textContent).toBe(
+      "IMAP imap.imap.example:993 SSL\nSMTP smtp.imap.example:587 STARTTLS",
+    );
+    expect(document.querySelector("#account-contacts-summary").textContent).toBe("CardDAV is not set.");
+    expect(document.querySelector("#account-calendars-summary").textContent).toBe("CalDAV is not set.");
+    expect(document.querySelector("#account-files-summary").textContent).toBe("WebDAV is not set.");
+    expect(document.querySelector("#account-test-status").textContent).toBe("");
+    expect(callSpy.mock.calls.some(([cmd]) => cmd === "account.test")).toBe(false);
     document.querySelector("#account-add").click();
     await vi.waitFor(() => {
       expect(document.querySelector('[data-account-id="imap-only"]')).not.toBeNull();
     });
+    expect(document.querySelector("#accounts-tree .pav-group-label").textContent).toBe("imap.imap.example");
     const add = callSpy.mock.calls.filter(([cmd]) => cmd === "account.add").pop();
     expect(add[1].kind).toBe("imap");
     expect(add[1].sessionUrl).toBeUndefined();
@@ -964,7 +1107,132 @@ test("Detect of IMAP and SMTP with no session selects that choice and Add stores
     expect(add[1].imapSecurity).toBe("ssl");
     expect(add[1].smtpHost).toBe("smtp.imap.example");
     expect(add[1].smtpSecurity).toBe("starttls");
+    expect(add[1].syncFiles).toBe(false);
   });
+});
+
+test("a JMAP Test lists IMAP and SMTP on their own lines under Mail", async () => {
+  await withView(async () => {
+    typeInto("#account-session-url-input", "https://example.com/.well-known/jmap");
+    typeInto("#account-username-input", "p@example.com");
+    typeInto("#account-secret-input", "pw");
+    typeInto("#account-imap-host", "imap.example");
+    typeInto("#account-imap-port", "993");
+    typeInto("#account-smtp-host", "smtp.example");
+    typeInto("#account-smtp-port", "587");
+    const smtpSecurity = document.querySelector("#account-smtp-security");
+    smtpSecurity.value = "starttls";
+    smtpSecurity.dispatchEvent(new Event("change", { bubbles: true }));
+    document.querySelector("#account-test").click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("#account-mail-summary").textContent).toContain("JMAP Accessed in ");
+    });
+    const mail = document.querySelector("#account-mail-summary").textContent;
+    expect(mail).toContain("IMAP imap.example:993 SSL");
+    expect(mail).toContain("SMTP smtp.example:587 STARTTLS");
+    expect(document.querySelector("#account-contacts-summary").textContent).toMatch(/^Accessed in /);
+    expect(document.querySelector("#account-files-summary").textContent).toMatch(/^Accessed in /);
+  });
+});
+
+test("Autodetect on a saved account regroups the table by the new server", async () => {
+  await withView(async () => {
+    typeInto("#account-email-input", "me@imap.example");
+    document.querySelector("#account-detect").click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("#account-detect-status").textContent).toBe("Found via autoconfig");
+    });
+    typeInto("#account-name-input", "Imap Only");
+    typeInto("#account-secret-input", "pw");
+    document.querySelector("#account-add").click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("#accounts-tree .pav-group-label").textContent).toBe("imap.imap.example");
+    });
+    typeInto("#account-email-input", "me@both.example");
+    document.querySelector("#account-detect").click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("#account-detect-status").textContent).toBe("Found via autoconfig · Saved");
+    });
+    expect(document.querySelector("#accounts-tree .pav-group-label").textContent).toBe("mail.both.example");
+  });
+});
+
+test("a JMAP Test that omits a service says Not offered on that line", async () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  try {
+    const transport = mockTransport();
+    const realCall = transport.call.bind(transport);
+    vi.spyOn(transport, "call").mockImplementation((cmd, body) => {
+      if (cmd !== "account.test") return realCall(cmd, body);
+      return Promise.resolve({
+        ok: true,
+        capabilities: ["mail"],
+        accounts: [{ id: "a", name: "A" }],
+        sessionUrl: body.sessionUrl,
+        apiUrl: "https://example.com/jmap/",
+        authSent: true,
+      });
+    });
+    await mount(el, createApi(transport), {});
+    openAccountsPanel();
+    typeInto("#account-name-input", "Partial");
+    typeInto("#account-session-url-input", "https://example.com/.well-known/jmap");
+    typeInto("#account-username-input", "p@example.com");
+    typeInto("#account-secret-input", "pw");
+    document.querySelector("#account-test").click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("#account-mail-summary").textContent).toMatch(/^Accessed in /);
+    });
+    expect(document.querySelector("#account-contacts-summary").textContent).toBe("Not offered");
+    expect(document.querySelector("#account-calendars-summary").textContent).toBe("Not offered");
+    expect(document.querySelector("#account-files-summary").textContent).toBe("Not offered");
+    expect(document.querySelector("#account-test-capabilities").textContent).toBe("");
+    expect(document.querySelector("#account-test-status").textContent).toBe("");
+  } finally {
+    unmount();
+    el.remove();
+  }
+});
+
+test("a JMAP Test shows Testing…. and then Timed out after 30 seconds", async () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  try {
+    const transport = mockTransport();
+    const realCall = transport.call.bind(transport);
+    vi.spyOn(transport, "call").mockImplementation((cmd, body) => {
+      if (cmd === "account.test") return new Promise(() => {});
+      return realCall(cmd, body);
+    });
+    await mount(el, createApi(transport), {});
+    openAccountsPanel();
+    typeInto("#account-session-url-input", "https://example.com/.well-known/jmap");
+    typeInto("#account-username-input", "p@example.com");
+    typeInto("#account-secret-input", "pw");
+    vi.useFakeTimers();
+    document.querySelector("#account-test").click();
+    expect(document.querySelector("#account-mail-summary").textContent).toBe("Testing….");
+    expect(document.querySelector("#account-contacts-summary").textContent).toBe("Testing….");
+    expect(document.querySelector("#account-calendars-summary").textContent).toBe("Testing….");
+    expect(document.querySelector("#account-files-summary").textContent).toBe("Testing….");
+    expect(document.querySelector("#account-test-status").textContent).toBe("");
+    expect(document.querySelector("#account-test").disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(29999);
+    expect(document.querySelector("#account-mail-summary").textContent).toBe("Testing….");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(document.querySelector("#account-mail-summary").textContent).toBe("Timed out");
+    expect(document.querySelector("#account-contacts-summary").textContent).toBe("Timed out");
+    expect(document.querySelector("#account-calendars-summary").textContent).toBe("Timed out");
+    expect(document.querySelector("#account-files-summary").textContent).toBe("Timed out");
+    expect(document.querySelector("#account-test-error").textContent).toBe("");
+    expect(document.querySelector("#account-test-status").textContent).toBe("");
+    expect(document.querySelector("#account-test").disabled).toBe(false);
+  } finally {
+    vi.useRealTimers();
+    unmount();
+    el.remove();
+  }
 });
 
 test("a Test redirect to another host stores the final URL and tests it again", async () => {
@@ -973,7 +1241,7 @@ test("a Test redirect to another host stores the final URL and tests it again", 
     typeInto("#account-session-url-input", "https://redirect.500foods.com/.well-known/jmap");
     document.querySelector("#account-test").click();
     await vi.waitFor(() => {
-      expect(document.querySelector("#account-test-status").textContent).toBe("OK");
+      expect(document.querySelector("#account-mail-summary").textContent).toMatch(/^Accessed in /);
     });
     expect(document.querySelector("#account-url-note").textContent).toBe("Session URL updated");
     expect(document.querySelector("#account-session-url-input").value).toBe("https://mail.500foods.com/jmap/session");
@@ -1077,7 +1345,7 @@ test("a Test from an unsaved form sends its capabilities on Add", async () => {
     typeInto("#account-secret-input", "pw");
     document.querySelector("#account-test").click();
     await vi.waitFor(() => {
-      expect(document.querySelector("#account-test-status").textContent).toBe("OK");
+      expect(document.querySelector("#account-mail-summary").textContent).toMatch(/^Accessed in /);
     });
     document.querySelector("#account-add").click();
     await vi.waitFor(() => {

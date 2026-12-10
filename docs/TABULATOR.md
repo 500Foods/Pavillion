@@ -15,7 +15,7 @@ Andrew paused the Tabulator work on 2026-10-20. This section is the current stat
 **2026-10-30.** The shared table keeps the row area the width of its holder: fixed columns keep a real width, and `widthGrow` columns take the rest. See "Columns fill the pane". Open issue (a) stays open until the window shows that a split drag no longer leaves a gap or a horizontal bar.
 
 **Works (seen in Andrew's real window unless noted):**
-- **Grouping:** rows grouped by host (`(no server)` for an empty or bad URL). The whole group header toggles, with a chevron; groups start open and the open state is not saved.
+- **Grouping:** rows grouped by server. The label is the JMAP session host when that row is on, otherwise the IMAP host, otherwise the SMTP host (`(no server)` when none of those is set). The whole group header toggles, with a chevron; groups start open and the open state is not saved.
 - **Sorting:** tri-state sort on every column except the swatch, with Font Awesome arrows pinned to the right edge of the header cell.
 - **Footer counts:** the account count under `#`, and checked counts under JMAP, IMAP, SMTP, Mail, Contacts, Calendars and Files.
 - **Module footer:** Refresh, the navigator (First, Previous, Next, Last, Up and Down) and Export. Export writes CSV through the core's `export.write_text` (API.md).
@@ -192,7 +192,7 @@ Column headers use the shared tooltip (D-UI.md Tooltips), never a native `title`
 
 ## Table look and features (2026-10-20, Andrew; Lock)
 
-- **Group header.** The label is the server **host** only (`mail.500foods.com`); an empty or unparsable session URL is `(no server)`. The row count is a separate muted badge (`.pav-group-count`) pushed to the right, never run into the label. Built with `textContent`.
+- **Group header.** The label is the server **host** only (`mail.500foods.com`); an empty or unparsable session URL is `(no server)`. (2026-12-09) When the JMAP session row is off or the session URL is empty, the label is the IMAP host, then the SMTP host. The row count is a separate muted badge (`.pav-group-count`) pushed to the right, never run into the label. Built with `textContent`.
 - **Expand and collapse.** `groupToggleElement:"header"` (the whole header row toggles; a larger target than the arrow) and `groupStartOpen:true`; the open state is not saved. Tabulator's own `.tabulator-group-toggle` arrow is hidden; the header draws `fa-solid fa-chevron-down` in `.pav-group-toggle`, rotated −90° (pointing right) while the row lacks `.tabulator-group-visible`. Chevron, not caret: the module footer navigator already uses chevrons, so the shapes match, and one icon rotated by CSS needs no re-render when Tabulator toggles.
 - **Header.** The sort icon sits inline after the title (`.tabulator-col-title-holder` is a flex row; the title takes the free width, the sorter does not wrap), so the header is one line high.
 - **Theme variables.** Every Tabulator colour in `theme.css` comes from `--pav-table-*`, defined in `dark.css`, `light.css`, and both starter `*.theme` files: `header-bg`, `header-fg`, `row-bg`, `row-alt-bg`, `row-hover-bg`, `selected-bg`, `selected-fg`, `group-bg`, `group-fg`, `group-count-bg`, `group-count-fg`, `border`, `footer-bg`, `footer-fg`, `sort-icon`, `group-toggle`, `indicator`, `check-size`, `divider`, `header-pad-y`, `header-pad-x`. Selected rows and group headers are deliberately stronger than the old button surfaces.

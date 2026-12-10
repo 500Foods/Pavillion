@@ -470,6 +470,83 @@
   background: var(--pav-surface-detail);
 }
 
+.pav-root .mail-reader {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  color: var(--pav-text);
+}
+
+.pav-root .mail-reader-head,
+.pav-root .mail-reader-remote,
+.pav-root .mail-reader-files,
+.pav-root .mail-reader-status,
+.pav-root .mail-reader-empty {
+  flex: none;
+}
+
+.pav-root .mail-reader-head,
+.pav-root .mail-reader-empty,
+.pav-root .mail-reader-remote,
+.pav-root .mail-reader-status {
+  margin: 0;
+  padding: 0.55rem 0.8rem 0;
+}
+
+.pav-root .mail-reader-subject {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.pav-root .mail-reader-from,
+.pav-root .mail-reader-date {
+  margin: 0.2rem 0 0;
+}
+
+.pav-root .mail-reader-more {
+  margin: 0.45rem 0 0;
+}
+
+.pav-root .mail-reader-more dd {
+  margin: 0 0 0.25rem;
+}
+
+.pav-root .mail-reader-details,
+.pav-root .mail-reader-toggle {
+  margin-top: 0.4rem;
+}
+
+.pav-root .mail-reader-files {
+  margin: 0.35rem 0 0;
+  padding: 0 0.8rem;
+  list-style: none;
+}
+
+.pav-root .mail-reader-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pav-root .mail-reader-frame-host {
+  flex: 1;
+  min-height: 0;
+}
+
+.pav-root .mail-reader-text {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0.8rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .pav-root .split-resize {
   flex: none;
   width: 6px;
@@ -2120,18 +2197,23 @@
 
 .pav-root .accounts-form-title {
   margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
   font-size: 1.15rem;
   font-weight: 500;
+  text-align: left;
+  cursor: default;
+}
+
+.pav-root .accounts-form-title[aria-label] {
+  cursor: pointer;
 }
 
 .pav-root .accounts-form-number {
   color: var(--pav-text-muted);
   font-variant-numeric: tabular-nums;
   font-weight: 400;
-}
-
-.pav-root .accounts-form-number:not(:empty)::after {
-  content: ":";
 }
 
 .pav-root .accounts-title-spacer {
@@ -2146,6 +2228,7 @@
 }
 
 .pav-root .accounts-account-mark .accounts-icon-choices {
+  box-sizing: border-box;
   width: 2rem;
   height: 2rem;
   display: inline-flex;
@@ -2155,6 +2238,19 @@
   border: 1px solid var(--pav-border);
   background: transparent;
   color: var(--pav-text);
+}
+
+.pav-root .accounts-account-mark .account-swatch {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border-radius: 0;
+}
+
+.pav-root .accounts-account-mark .account-icon {
+  width: 1.15rem;
+  height: 1.15rem;
+  font-size: 1.15rem;
 }
 
 /* Account form (2026-10-19): grouped fieldsets, one label column. */
@@ -2777,12 +2873,14 @@
   min-width: 0;
 }
 
+/* Opaque against the canvas. A transparent mix followed the workspace
+   gradient, so the first band looked like its own stripe. */
 .pav-root .accounts-band:nth-of-type(odd) {
-  background: color-mix(in srgb, var(--pav-border) 45%, transparent);
+  background: color-mix(in srgb, var(--pav-border) 45%, var(--pav-surface-canvas));
 }
 
 .pav-root .accounts-band:nth-of-type(even) {
-  background: color-mix(in srgb, var(--pav-border) 18%, transparent);
+  background: color-mix(in srgb, var(--pav-border) 18%, var(--pav-surface-canvas));
 }
 
 .pav-root .accounts-spine {
@@ -2792,7 +2890,7 @@
   align-items: center;
   justify-content: center;
   color: var(--pav-text-muted);
-  background: color-mix(in srgb, var(--pav-border) 70%, transparent);
+  background: color-mix(in srgb, var(--pav-border) 70%, var(--pav-surface-canvas));
 }
 
 .pav-root .accounts-spine :is(.icon, svg, i) {
@@ -2811,10 +2909,28 @@
 
 .pav-root .accounts-row {
   display: grid;
-  grid-template-columns: 2.5rem 8.5rem minmax(0, 1fr);
+  /* Longest label is "Email Address" (~6rem at 0.75rem). 8.5rem left a gap. */
+  grid-template-columns: 2.5rem 6.75rem minmax(0, 1fr);
   gap: 0.45rem;
   align-items: center;
   margin: 0 0 0.4rem;
+}
+
+.pav-root #accounts-form-header {
+  align-items: stretch;
+}
+
+.pav-root #accounts-form-header .accounts-band-body {
+  display: flex;
+  align-items: center;
+  padding-top: 0.55rem;
+  padding-bottom: 0.55rem;
+}
+
+.pav-root #accounts-form-header .accounts-row {
+  width: 100%;
+  margin: 0;
+  grid-template-columns: 2.5rem max-content minmax(0, 1fr);
 }
 
 .pav-root .accounts-check {
@@ -2823,16 +2939,68 @@
   justify-content: center;
 }
 
-.pav-root .accounts-check input[type="checkbox"] {
+.pav-root .accounts-check:has(input) {
+  position: relative;
   width: 1.75rem;
   height: 1.75rem;
+  margin-inline: auto;
+}
+
+.pav-root .accounts-check input[type="checkbox"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   margin: 0;
-  accent-color: var(--pav-accent);
+  opacity: 0;
+  cursor: pointer;
+}
+
+.pav-root .accounts-check input[type="checkbox"]:disabled {
+  cursor: default;
+}
+
+.pav-root .accounts-toggle {
+  position: relative;
+  display: block;
+  width: 1.35rem;
+  height: 1.35rem;
+  color: var(--pav-text-muted);
+  pointer-events: none;
+}
+
+.pav-root .accounts-toggle :is(.icon, svg, i) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+.pav-root .accounts-toggle :is(.accounts-toggle-on, .accounts-toggle-off) {
+  inset: 16%;
+  width: 68%;
+  height: 68%;
+}
+
+.pav-root .accounts-check input:checked ~ .accounts-toggle {
+  color: var(--pav-accent);
+}
+
+.pav-root .accounts-check input:checked ~ .accounts-toggle .accounts-toggle-off,
+.pav-root .accounts-check input:not(:checked) ~ .accounts-toggle .accounts-toggle-on {
+  display: none;
+}
+
+.pav-root .accounts-check input:disabled ~ .accounts-toggle {
+  opacity: 0.4;
 }
 
 .pav-root .accounts-label {
   font-size: 0.75rem;
   color: var(--pav-text-muted);
+  white-space: nowrap;
 }
 
 .pav-root .accounts-row > input,
@@ -2856,6 +3024,23 @@
   min-width: 0;
 }
 
+.pav-root .accounts-server-fields > select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 2rem;
+  min-height: 2rem;
+  max-height: 2rem;
+  line-height: calc(2rem - 2px);
+  padding: 0 1.35rem 0 0.45rem;
+  background-color: var(--pav-surface-button);
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 0.72rem) 50%, calc(100% - 0.46rem) 50%;
+  background-size: 0.28rem 0.28rem, 0.28rem 0.28rem;
+  background-repeat: no-repeat;
+}
+
 .pav-root .accounts-server-fields select:disabled {
   opacity: 1;
   color: var(--pav-text-muted);
@@ -2875,8 +3060,12 @@
 .pav-root .accounts-account-value .accounts-form-title {
   flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
   font-size: inherit;
   font-weight: 400;
+  text-align: center;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .pav-root .accounts-account-mark {
@@ -2888,9 +3077,8 @@
 
 .pav-root .accounts-summary {
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  white-space: pre-line;
+  line-height: 1.35;
   color: var(--pav-text-muted);
 }
 

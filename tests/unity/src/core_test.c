@@ -7033,6 +7033,18 @@ void test_account_api_url_round_trip(void) {
 void test_account_ca_file_round_trip(void) {
     json_t *root = NULL;
     json_t *data;
+    json_t *packed;
+    json_int_t stamped;
+
+    packed = json_pack("{s:s}", "caFile", "/tmp/a.crt");
+    TEST_ASSERT_NOT_NULL(packed);
+    TEST_ASSERT_EQUAL_STRING("/tmp/a.crt", pav_account_ca_path(packed));
+    TEST_ASSERT_EQUAL_INT(0, json_object_set_new(packed, "caOn", json_false()));
+    TEST_ASSERT_NULL(pav_account_ca_path(packed));
+    TEST_ASSERT_EQUAL_INT(0, json_object_set_new(packed, "caOn", json_true()));
+    TEST_ASSERT_EQUAL_STRING("/tmp/a.crt", pav_account_ca_path(packed));
+    json_decref(packed);
+    TEST_ASSERT_NULL(pav_account_ca_path(NULL));
 
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
@@ -7048,31 +7060,72 @@ void test_account_ca_file_round_trip(void) {
         "\"username\":\"alice\",\"secret\":\"pw\",\"id\":\"ca\",\"caFile\":\"rel/ca.crt\"}");
     assert_call_error(root, "bad_args", "caFile");
     json_decref(root);
+    root = call_reply("account.add",
+        "{\"kind\":\"jmap\",\"sessionUrl\":\"https://example.com/jmap\","
+        "\"username\":\"alice\",\"secret\":\"pw\",\"id\":\"ca\",\"modified\":1}");
+    assert_call_error(root, "bad_args", "modified");
+    json_decref(root);
+    root = call_reply("account.add",
+        "{\"kind\":\"jmap\",\"sessionUrl\":\"https://example.com/jmap\","
+        "\"username\":\"alice\",\"secret\":\"pw\",\"id\":\"ca\",\"caOn\":1}");
+    assert_call_error(root, "bad_args", "caOn");
+    json_decref(root);
 
+    pav_platform_fake_set_now_ms(1700000000000LL);
     root = call_reply("account.add",
         "{\"kind\":\"jmap\",\"sessionUrl\":\"https://example.com/jmap\","
         "\"username\":\"alice\",\"secret\":\"pw\",\"id\":\"ca\",\"caFile\":\"/tmp/a.crt\"}");
     assert_ok(root);
     data = json_object_get(root, "data");
     TEST_ASSERT_EQUAL_STRING("/tmp/a.crt", json_string_value(json_object_get(data, "caFile")));
+    stamped = json_integer_value(json_object_get(data, "modified"));
     json_decref(root);
+    TEST_ASSERT_EQUAL_INT64(1700000000000LL, stamped);
 
     root = call_reply("account.update", "{\"id\":\"ca\",\"patch\":{\"caFile\":false}}");
     assert_call_error(root, "bad_args", "caFile");
     json_decref(root);
+    root = call_reply("account.update", "{\"id\":\"ca\",\"patch\":{\"modified\":1700000000000}}");
+    assert_call_error(root, "bad_args", "modified");
+    json_decref(root);
+    root = call_reply("account.update", "{\"id\":\"ca\",\"patch\":{\"caOn\":\"no\"}}");
+    assert_call_error(root, "bad_args", "caOn");
+    json_decref(root);
 
+    pav_platform_fake_set_now_ms(1700000005000LL);
     root = call_reply("account.update", "{\"id\":\"ca\",\"patch\":{\"caFile\":\"/tmp/b.crt\"}}");
     assert_ok(root);
+    data = json_object_get(root, "data");
+    stamped = json_integer_value(json_object_get(data, "modified"));
+    TEST_ASSERT_EQUAL_STRING("/tmp/b.crt", json_string_value(json_object_get(data, "caFile")));
     json_decref(root);
+    TEST_ASSERT_EQUAL_INT64(1700000005000LL, stamped);
+
     root = call_reply("account.list", "{}");
     assert_ok(root);
     data = json_array_get(json_object_get(json_object_get(root, "data"), "accounts"), 0);
     TEST_ASSERT_EQUAL_STRING("/tmp/b.crt", json_string_value(json_object_get(data, "caFile")));
     json_decref(root);
 
+    root = call_reply("account.update", "{\"id\":\"ca\",\"patch\":{\"caOn\":false}}");
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    TEST_ASSERT_TRUE(json_is_false(json_object_get(data, "caOn")));
+    TEST_ASSERT_EQUAL_STRING("/tmp/b.crt", json_string_value(json_object_get(data, "caFile")));
+    TEST_ASSERT_NULL(pav_account_ca_path(data));
+    json_decref(root);
+
+    root = call_reply("account.update", "{\"id\":\"ca\",\"patch\":{\"caOn\":true}}");
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    TEST_ASSERT_EQUAL_STRING("/tmp/b.crt", pav_account_ca_path(data));
+    json_decref(root);
+
     root = call_reply("account.update", "{\"id\":\"ca\",\"patch\":{\"caFile\":\"\"}}");
     assert_ok(root);
-    TEST_ASSERT_NULL(json_object_get(json_object_get(root, "data"), "caFile"));
+    data = json_object_get(root, "data");
+    TEST_ASSERT_NULL(json_object_get(data, "caFile"));
+    TEST_ASSERT_NULL(pav_account_ca_path(data));
     json_decref(root);
     pavillion_stop();
 }
@@ -8882,6 +8935,99 @@ static void sync_one(const char *id) {
     json_decref(root);
 }
 
+/* Dropped folder links come back on the next sync. The email rows and the
+   Email state stay. The fixture Inbox total is 0, so the test raises it. */
+void test_email_membership_repair(void) {
+    char path[160];
+    char got[192];
+    json_t *root;
+    json_t *lines;
+
+    start_email_account("erep", "?emails=4", path, sizeof(path));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path, "SELECT count(*) FROM email WHERE ra_id='erep/a1'", 4, "erep",
+                                                 got, sizeof(got)),
+                                  got);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM email_mailbox WHERE ra_id='erep/a1' AND mailbox_id='in'", 4, "erep", got, sizeof(got)),
+        got);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM account_state WHERE account_id='erep' AND state='idle'", 1, "erep", got, sizeof(got)),
+        got);
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path,
+        "SELECT count(*) FROM sync_state WHERE ra_id='erep/a1' AND type='Email' AND state='em-1'"));
+    TEST_ASSERT_EQUAL_INT(1, exec_sql(path, "UPDATE mailbox SET total=4 WHERE ra_id='erep/a1' AND id='in'"));
+    TEST_ASSERT_TRUE(exec_sql(path, "DELETE FROM email_mailbox WHERE ra_id='erep/a1'") >= 4);
+    TEST_ASSERT_EQUAL_INT(4, scalar_int(path, "SELECT count(*) FROM email WHERE ra_id='erep/a1'"));
+    TEST_ASSERT_EQUAL_INT(0, scalar_int(path, "SELECT count(*) FROM email_mailbox WHERE ra_id='erep/a1'"));
+    sync_one("erep");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM email_mailbox WHERE ra_id='erep/a1' AND mailbox_id='in'", 4, "erep", got, sizeof(got)),
+        got);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM account_state WHERE account_id='erep' AND state='idle'", 1, "erep", got, sizeof(got)),
+        got);
+    TEST_ASSERT_EQUAL_INT(4, scalar_int(path, "SELECT count(*) FROM email WHERE ra_id='erep/a1'"));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path,
+        "SELECT count(*) FROM sync_state WHERE ra_id='erep/a1' AND type='Email' AND state='em-1'"));
+    root = call_reply("log.tail", "{\"minLevel\":\"info\",\"subsystems\":[\"sync\"],\"limit\":10000}");
+    lines = tail_lines(root);
+    TEST_ASSERT_TRUE(lines_contain(lines, "mail membership erep"));
+    json_decref(root);
+    /* The fake keyring holds 32 secrets for the whole process. Drop this one. */
+    root = call_reply("account.remove", "{\"id\":\"erep\"}");
+    assert_ok(root);
+    json_decref(root);
+}
+
+/* The cap is 2 and two local folders are missing, so the next sync walks the
+   tree again. That walk must not drop the Inbox links. A folder the server
+   does not return is still removed, and its link goes with it. */
+void test_sync_mailbox_refresh_keeps_links(void) {
+    char path[160];
+    char got[192];
+    json_t *root;
+    int n;
+
+    start_email_account("mkeep", "?maxObjectsInGet=2&emails=3", path, sizeof(path));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM email_mailbox WHERE ra_id='mkeep/a1' AND mailbox_id='in'", 3, "mkeep", got,
+        sizeof(got)),
+        got);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM account_state WHERE account_id='mkeep' AND state='idle'", 1, "mkeep", got, sizeof(got)),
+        got);
+    TEST_ASSERT_EQUAL_INT(4, scalar_int(path, "SELECT count(*) FROM mailbox WHERE ra_id='mkeep/a1'"));
+    TEST_ASSERT_TRUE(exec_sql(path, "DELETE FROM mailbox WHERE ra_id='mkeep/a1' AND id IN ('sent','drafts')") >= 2);
+    TEST_ASSERT_EQUAL_INT(1, exec_sql(path,
+        "INSERT INTO mailbox (ra_id, id, name, sort_order, total, unread, total_threads, unread_threads, "
+        "my_rights, is_subscribed) VALUES ('mkeep/a1', 'stale', 'Stale', 99, 0, 0, 0, 0, '', 1)"));
+    TEST_ASSERT_EQUAL_INT(1, exec_sql(path,
+        "INSERT INTO email_mailbox (email_rowid, ra_id, mailbox_id, received_at) "
+        "SELECT rowid, ra_id, 'stale', received_at FROM email WHERE ra_id='mkeep/a1' LIMIT 1"));
+    n = pav_sync_attempt_count("mkeep");
+    root = call_reply("sync.now", "{\"accountId\":\"mkeep\"}");
+    assert_ok(root);
+    json_decref(root);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_attempts("mkeep", n + 1, got, sizeof(got)), got);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM mailbox m JOIN account_state a ON a.account_id='mkeep' "
+        "WHERE m.ra_id='mkeep/a1' AND m.id='sent' AND a.state='idle'",
+        1, "mkeep", got, sizeof(got)),
+        got);
+    TEST_ASSERT_EQUAL_INT(3, scalar_int(path,
+        "SELECT count(*) FROM email_mailbox WHERE ra_id='mkeep/a1' AND mailbox_id='in'"));
+    TEST_ASSERT_EQUAL_INT(3, scalar_int(path, "SELECT count(*) FROM email WHERE ra_id='mkeep/a1'"));
+    TEST_ASSERT_EQUAL_INT(0, scalar_int(path, "SELECT count(*) FROM mailbox WHERE ra_id='mkeep/a1' AND id='stale'"));
+    TEST_ASSERT_EQUAL_INT(0, scalar_int(path,
+        "SELECT count(*) FROM email_mailbox WHERE ra_id='mkeep/a1' AND mailbox_id='stale'"));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM mailbox WHERE ra_id='mkeep/a1' AND id='drafts'"));
+    TEST_ASSERT_EQUAL_INT(4, scalar_int(path, "SELECT count(*) FROM mailbox WHERE ra_id='mkeep/a1'"));
+    /* The fake keyring holds 32 secrets for the whole process. Drop this one. */
+    root = call_reply("account.remove", "{\"id\":\"mkeep\"}");
+    assert_ok(root);
+    json_decref(root);
+}
+
 static void wait_typed_state(const char *path, const char *id, const char *type, const char *state) {
     char sql[384];
     char got[192];
@@ -9486,6 +9632,7 @@ void test_message_list_folder(void) {
     TEST_ASSERT_TRUE(json_is_false(json_object_get(row, "answered")));
     TEST_ASSERT_TRUE(json_is_false(json_object_get(row, "hasAttachment")));
     TEST_ASSERT_EQUAL_STRING("foods", json_string_value(json_object_get(row, "accountId")));
+    TEST_ASSERT_EQUAL_STRING("foods/a1", json_string_value(json_object_get(row, "raId")));
     row = json_array_get(messages, 2);
     TEST_ASSERT_EQUAL_STRING("Pat", json_string_value(json_object_get(row, "to")));
     TEST_ASSERT_TRUE(json_is_false(json_object_get(row, "seen")));
@@ -9552,6 +9699,8 @@ void test_message_list_folder(void) {
     assert_message(messages, 0, "other", "Bea", "Courses");
     assert_message(messages, 1, "tie", "", "");
     assert_message(messages, 2, "mid", "a@b", "Say \"hi\"");
+    TEST_ASSERT_EQUAL_STRING("foods/a1", json_string_value(json_object_get(json_array_get(messages, 2), "raId")));
+    TEST_ASSERT_EQUAL_STRING("courses/b1", json_string_value(json_object_get(json_array_get(messages, 0), "raId")));
     assert_message(messages, 3, "old", "Ann", "<b>Hi</b>");
     json_decref(root);
 
@@ -11260,7 +11409,9 @@ void test_message_get_cached(void) {
     TEST_ASSERT_NOT_NULL(strstr(json_string_value(json_object_get(data, "text")), "Hello plain"));
     TEST_ASSERT_NOT_NULL(strstr(json_string_value(json_object_get(data, "listId")), "list.example"));
     TEST_ASSERT_NOT_NULL(strstr(json_string_value(json_object_get(data, "authenticationResults")), "dkim=pass"));
-    TEST_ASSERT_TRUE(json_is_null(json_object_get(data, "htmlSanitized")));
+    TEST_ASSERT_NULL(json_object_get(data, "htmlSanitized"));
+    TEST_ASSERT_TRUE(json_is_null(json_object_get(data, "htmlUrl")));
+    TEST_ASSERT_EQUAL_INT(0, (int)json_array_size(json_object_get(data, "links")));
     TEST_ASSERT_TRUE(json_is_false(json_object_get(data, "hasRemote")));
     TEST_ASSERT_TRUE(json_is_false(json_object_get(data, "isDraft")));
     TEST_ASSERT_EQUAL_INT64(1700000000000LL, json_integer_value(json_object_get(data, "date")));
@@ -11273,6 +11424,107 @@ void test_message_get_cached(void) {
     root = call_reply("message.get", "{\"id\":\"msg:foods/a1:e:2\"}");
     assert_call_error(root, "not_ready", "session");
     json_decref(root);
+}
+
+void test_message_get_html_pane(void) {
+    static const char mime[] =
+        "From: Ann <a@b>\r\n"
+        "Subject: Html\r\n"
+        "MIME-Version: 1.0\r\n"
+        "Content-Type: multipart/alternative; boundary=bnd\r\n"
+        "\r\n"
+        "--bnd\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n"
+        "\r\n"
+        "Plain hello\r\n"
+        "--bnd\r\n"
+        "Content-Type: text/html; charset=utf-8\r\n"
+        "\r\n"
+        "<p>Visible hello</p><a href=\"https://example.test/a\">Go</a>"
+        "<img src=\"https://images.example.test/x.png\"><script>SCRIPTSECRET</script>\r\n"
+        "--bnd--\r\n";
+    json_t *root;
+    json_t *data;
+    json_t *links;
+    char *reply = NULL;
+    char *cached = NULL;
+    char path[4096];
+    PavBytes page;
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    seed_body_account();
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol("{\"scheme\":\"pav-html\",\"url\":\"pav-html://mail/1\",\"method\":\"GET\"}",
+                                          &page));
+    TEST_ASSERT_EQUAL_INT(404, page.status);
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol("{\"scheme\":\"pav-html\",\"url\":\"pav-html://mail/0\",\"method\":\"GET\"}",
+                                          &page));
+    TEST_ASSERT_EQUAL_INT(404, page.status);
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    TEST_ASSERT_EQUAL_INT(0, pav_body_store_bytes(1, "foods/a1", mime, strlen(mime)));
+    root = call_reply("message.get", "{\"id\":\"msg:foods/a1:e1\",\"allowRemote\":true}");
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    TEST_ASSERT_EQUAL_STRING("pav-html://mail/1", json_string_value(json_object_get(data, "htmlUrl")));
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(data, "hasRemote")));
+    TEST_ASSERT_NULL(json_object_get(data, "htmlSanitized"));
+    links = json_object_get(data, "links");
+    TEST_ASSERT_EQUAL_INT(1, (int)json_array_size(links));
+    TEST_ASSERT_EQUAL_STRING("https://example.test/a", json_string_value(json_array_get(links, 0)));
+    reply = json_dumps(data, JSON_COMPACT);
+    TEST_ASSERT_NOT_NULL(reply);
+    TEST_ASSERT_NULL(strstr(reply, "SCRIPTSECRET"));
+    TEST_ASSERT_NULL(strstr(reply, "images.example.test"));
+    TEST_ASSERT_NULL(strstr(reply, "<script"));
+    free(reply);
+    json_decref(root);
+
+    TEST_ASSERT_EQUAL_INT(0, pav_blob_path("foods/a1", "body-san:1", path, sizeof(path)));
+    cached = slurp(path);
+    TEST_ASSERT_NOT_NULL(cached);
+    TEST_ASSERT_NOT_NULL(strstr(cached, "pav-link://pav-sentinel/"));
+    TEST_ASSERT_NULL(strstr(cached, "pav-link://mail/"));
+    TEST_ASSERT_NULL(strstr(cached, "SCRIPTSECRET"));
+    free(cached);
+
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol("{\"scheme\":\"pav-html\",\"url\":\"pav-html://mail/1\",\"method\":\"GET\"}",
+                                          &page));
+    TEST_ASSERT_EQUAL_INT(200, page.status);
+    TEST_ASSERT_NOT_NULL(page.body);
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "Visible hello"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "pav-link://mail/0"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "pav-sentinel"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "SCRIPTSECRET"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "images.example.test"));
+    TEST_ASSERT_NOT_NULL(strstr(page.headers_json, "default-src 'none'"));
+    TEST_ASSERT_NOT_NULL(strstr(page.headers_json, "frame-src pav-link:"));
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    pav_platform_fake_reset();
+    root = call_reply("link.open", "{\"url\":\"https://example.test/a\"}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_STRING("https://example.test/a", pav_platform_fake_opened_url());
+    json_decref(root);
+    root = call_reply("link.open", "{\"url\":\"javascript:alert(1)\"}");
+    assert_call_error(root, "bad_args", "http");
+    json_decref(root);
+    TEST_ASSERT_EQUAL_STRING("https://example.test/a", pav_platform_fake_opened_url());
+    root = call_reply("link.open", "{\"url\":\"mailto:a@b.test\"}");
+    assert_call_error(root, "bad_args", "http");
+    json_decref(root);
+    TEST_ASSERT_EQUAL_STRING("https://example.test/a", pav_platform_fake_opened_url());
+    root = call_reply("link.open", "{\"url\":\"https://user@example.test/a\"}");
+    assert_call_error(root, "bad_args", "http");
+    json_decref(root);
+    TEST_ASSERT_EQUAL_STRING("https://example.test/a", pav_platform_fake_opened_url());
 }
 
 void test_message_get_args(void) {
@@ -11343,8 +11595,24 @@ void test_body_apply_jmap(void) {
     assert_ok(root);
     data = json_object_get(root, "data");
     TEST_ASSERT_NOT_NULL(strstr(json_string_value(json_object_get(data, "text")), "Hello stored"));
-    TEST_ASSERT_TRUE(json_is_null(json_object_get(data, "htmlSanitized")));
+    TEST_ASSERT_NULL(json_object_get(data, "htmlSanitized"));
+    TEST_ASSERT_EQUAL_STRING("pav-html://mail/10", json_string_value(json_object_get(data, "htmlUrl")));
+    TEST_ASSERT_EQUAL_INT(0, (int)json_array_size(json_object_get(data, "links")));
     TEST_ASSERT_TRUE(json_is_false(json_object_get(data, "hasRemote")));
+    {
+        PavBytes page;
+
+        memset(&page, 0, sizeof(page));
+        TEST_ASSERT_EQUAL_INT(0, pav_protocol(
+                                  "{\"scheme\":\"pav-html\",\"url\":\"pav-html://mail/10\",\"method\":\"GET\"}", &page));
+        TEST_ASSERT_EQUAL_INT(200, page.status);
+        TEST_ASSERT_NOT_NULL(page.body);
+        TEST_ASSERT_NOT_NULL(strstr((char *)page.body, ">Hi<"));
+        TEST_ASSERT_NULL(strstr((char *)page.body, "pav-sentinel"));
+        TEST_ASSERT_NOT_NULL(strstr(page.headers_json, "default-src 'none'"));
+        pavillion_free(page.headers_json);
+        pavillion_free(page.body);
+    }
     TEST_ASSERT_EQUAL_INT(1, (int)json_array_size(json_object_get(data, "attachments")));
     part = json_array_get(json_object_get(data, "attachments"), 0);
     TEST_ASSERT_EQUAL_STRING("3", json_string_value(json_object_get(part, "partId")));
@@ -11469,8 +11737,26 @@ void test_message_get_from_fixture(void) {
     TEST_ASSERT_EQUAL_STRING("list.example", json_string_value(json_object_get(data, "listId")));
     TEST_ASSERT_EQUAL_STRING("example.com; dkim=pass",
                              json_string_value(json_object_get(data, "authenticationResults")));
-    TEST_ASSERT_TRUE(json_is_null(json_object_get(data, "htmlSanitized")));
-    TEST_ASSERT_TRUE(json_is_false(json_object_get(data, "hasRemote")));
+    TEST_ASSERT_NULL(json_object_get(data, "htmlSanitized"));
+    {
+        const char *html_url = json_string_value(json_object_get(data, "htmlUrl"));
+        PavBytes page;
+        char req[320];
+
+        TEST_ASSERT_NOT_NULL(html_url);
+        TEST_ASSERT_EQUAL_INT(0, strncmp(html_url, "pav-html://mail/", 16));
+        TEST_ASSERT_EQUAL_INT(0, (int)json_array_size(json_object_get(data, "links")));
+        TEST_ASSERT_TRUE(json_is_false(json_object_get(data, "hasRemote")));
+        snprintf(req, sizeof(req), "{\"scheme\":\"pav-html\",\"url\":\"%s\",\"method\":\"GET\"}", html_url);
+        memset(&page, 0, sizeof(page));
+        TEST_ASSERT_EQUAL_INT(0, pav_protocol(req, &page));
+        TEST_ASSERT_EQUAL_INT(200, page.status);
+        TEST_ASSERT_NOT_NULL(page.body);
+        TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "Hello e0"));
+        TEST_ASSERT_NOT_NULL(strstr(page.headers_json, "default-src 'none'"));
+        pavillion_free(page.headers_json);
+        pavillion_free(page.body);
+    }
     json_decref(root);
 }
 
@@ -11773,7 +12059,9 @@ void test_body_index_once(void) {
     data = json_object_get(root, "data");
     TEST_ASSERT_NOT_NULL(strstr(json_string_value(json_object_get(data, "text")), "browser"));
     TEST_ASSERT_TRUE(json_is_false(json_object_get(data, "textOmitted")));
-    TEST_ASSERT_TRUE(json_is_null(json_object_get(data, "htmlSanitized")));
+    TEST_ASSERT_NULL(json_object_get(data, "htmlSanitized"));
+    TEST_ASSERT_EQUAL_STRING("pav-html://mail/1", json_string_value(json_object_get(data, "htmlUrl")));
+    TEST_ASSERT_TRUE(json_is_array(json_object_get(data, "links")));
     reply = json_dumps(data, JSON_COMPACT);
     TEST_ASSERT_NOT_NULL(reply);
     TEST_ASSERT_NULL(strstr(reply, "SVGSECRET"));
@@ -12437,6 +12725,7 @@ int main(void) {
     RUN_TEST(test_sync_mailboxes_initial);
     RUN_TEST(test_sync_mailboxes_paged);
     RUN_TEST(test_sync_mailboxes_refill);
+    RUN_TEST(test_sync_mailbox_refresh_keeps_links);
     RUN_TEST(test_mailbox_list_tree_shape);
     RUN_TEST(test_message_list_folder);
     RUN_TEST(test_mime_plain);
@@ -12451,6 +12740,7 @@ int main(void) {
     RUN_TEST(test_mime_huge_attachment);
     RUN_TEST(test_body_email_get_request);
     RUN_TEST(test_message_get_cached);
+    RUN_TEST(test_message_get_html_pane);
     RUN_TEST(test_message_get_args);
     RUN_TEST(test_body_apply_jmap);
     RUN_TEST(test_body_select_prefetch_window);
@@ -12462,6 +12752,7 @@ int main(void) {
     RUN_TEST(test_email_initial_first_page);
     RUN_TEST(test_email_batches_respect_max_objects);
     RUN_TEST(test_email_sync_cancel_resumes);
+    RUN_TEST(test_email_membership_repair);
     RUN_TEST(test_delta_created_updated_destroyed);
     RUN_TEST(test_delta_has_more_changes_loops);
     RUN_TEST(test_delta_cannot_calculate_resyncs);

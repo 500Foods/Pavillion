@@ -97,6 +97,7 @@ static const PavCommand k_commands[] = {
     {"iconlib.search", pav_cmd_iconlib_search, 0},
     {"identity.list", pav_cmd_identity_list, 0},
     {"index.rebuild", pav_cmd_index_rebuild, 0},
+    {"link.open", pav_cmd_link_open, PAV_CMD_WORKER},
     {"log.client", cmd_log_client, 0},
     {"log.export", cmd_log_export, 0},
     {"log.query", cmd_log_query, 0},

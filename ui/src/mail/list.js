@@ -1,6 +1,6 @@
 /* Mail list (N-3). One message.list reply for the selected folder.
    Columns are text, or an element built from a class name. The time column
-   calls formats.js. j and k move the selection. Enter keeps it here.
+   calls formats.js. j and k move the selection. Enter opens that row.
    A mail.messages_changed for that account loads the reply again and
    keeps the selected id when that row is still there. Rows past the cap
    are not fetched. */
@@ -91,6 +91,7 @@ export function createMailList(api, pane, options = {}) {
   let mailboxId = "";
   let accountId = "";
   let selected = "";
+  let shown = [];
   let scrollMailbox = "";
   let addressField = "from";
   let addressTitle = "From";
@@ -265,6 +266,7 @@ export function createMailList(api, pane, options = {}) {
   }
 
   function show(rows) {
+    shown = Array.isArray(rows) ? rows : [];
     const switching = scrollMailbox !== mailboxId;
     const place = readPlace();
     const placeMatches = Boolean(place && place.mailbox === mailboxId);
@@ -297,6 +299,7 @@ export function createMailList(api, pane, options = {}) {
           if (table && selected !== "") {
             table.select(selected);
           }
+          publish(selected);
         },
         onColumnResized(field, width) {
           if (typeof options.saveTableWidths !== "function") {
@@ -359,6 +362,27 @@ export function createMailList(api, pane, options = {}) {
     });
   }
 
+  /* The table keeps the stored email id. message.get wants msg:<raId>:<id>. */
+  function wireId(id) {
+    if (typeof id !== "string" || id === "") {
+      return "";
+    }
+    const row = shown.find((item) => item && item.id === id);
+    const raId = row && typeof row.raId === "string" ? row.raId : "";
+    if (raId !== "") {
+      return `msg:${raId}:${id}`;
+    }
+    return id;
+  }
+
+  function publish(id) {
+    if (typeof options.onSelect !== "function") {
+      return;
+    }
+    const stored = typeof id === "string" ? id : "";
+    options.onSelect(stored === "" ? "" : wireId(stored));
+  }
+
   function selectShown(rows, switching, scroll) {
     if (!table) {
       return;
@@ -373,6 +397,7 @@ export function createMailList(api, pane, options = {}) {
         savePlace({ selected: "" });
       }
     }
+    publish(selected);
   }
 
   function ids() {
@@ -395,6 +420,7 @@ export function createMailList(api, pane, options = {}) {
     table.select(selected);
     savePlace({ selected });
     host.focus();
+    publish(selected);
   }
 
   function move(delta) {
@@ -410,7 +436,7 @@ export function createMailList(api, pane, options = {}) {
     moveTo(index + delta);
   }
 
-  /* N-4 opens the message. Enter stays in the list. */
+  /* Enter loads the home pane, including when that row is already selected. */
   function choose() {
     const rows = ids();
     if (selected === "" && rows.length > 0) {
@@ -419,25 +445,35 @@ export function createMailList(api, pane, options = {}) {
       savePlace({ selected });
     }
     host.focus();
+    if (selected !== "") {
+      publish(selected);
+    }
   }
 
   function open(id) {
     const mine = generation + 1;
     const nextId = typeof id === "string" ? id : "";
     generation = mine;
-    if (nextId !== mailboxId) {
+    const switchingMailbox = nextId !== mailboxId;
+    if (switchingMailbox) {
       selected = "";
+      shown = [];
+      publish("");
     }
     mailboxId = nextId;
     applyMailbox(mailboxId);
     if (mailboxId === "") {
       accountId = "";
       selected = "";
+      shown = [];
       scrollMailbox = "";
       count.textContent = "Select a folder.";
       if (table) {
         table.select(null);
         table.setData([]);
+      }
+      if (!switchingMailbox) {
+        publish("");
       }
       return Promise.resolve();
     }
@@ -459,6 +495,8 @@ export function createMailList(api, pane, options = {}) {
         }
         accountId = "";
         selected = "";
+        shown = [];
+        publish("");
         count.textContent = "";
         if (table) {
           table.select(null);

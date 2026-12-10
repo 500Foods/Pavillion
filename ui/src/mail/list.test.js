@@ -469,3 +469,83 @@ test("page, home, and end move the selected message", async () => {
   keys.destroy();
   root.remove();
 });
+
+test("a click, j, and Enter tell the reader which message is selected", async () => {
+  const root = document.createElement("div");
+  const pane = document.createElement("div");
+  root.append(pane);
+  document.body.append(root);
+  const keys = createKeys(root);
+  const picked = [];
+  const list = createMailList(fakeApi([first]), pane, {
+    keys,
+    onSelect(id) {
+      picked.push(id);
+    },
+    mailboxOf() {
+      return { role: "inbox" };
+    },
+  });
+  const before = made.length;
+  await list.open("mbx:foods/a1:in");
+  await vi.waitFor(() => expect(made.length).toBe(before + 1));
+  const table = made[before];
+  expect(picked.at(-1)).toBe("");
+  table.handlers.tableBuilt();
+  table.handlers.rowClick(null, { getData: () => ({ id: "a" }) });
+  expect(picked.at(-1)).toBe("a");
+  expect(table.picked).toBe("a");
+  const host = pane.querySelector(".mail-list-table");
+  host.tabIndex = 0;
+  host.focus();
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }));
+  expect(picked.at(-1)).toBe("b");
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(picked.at(-1)).toBe("b");
+  expect(picked.filter((id) => id === "b").length).toBeGreaterThan(1);
+  list.stop();
+  keys.destroy();
+  root.remove();
+});
+
+test("a row with raId opens as msg:<raId>:<id>", async () => {
+  const root = document.createElement("div");
+  const pane = document.createElement("div");
+  root.append(pane);
+  document.body.append(root);
+  const keys = createKeys(root);
+  const picked = [];
+  const wired = {
+    accountId: "foods",
+    total: 2,
+    messages: [
+      { id: "e1", raId: "foods/a1", from: "Ann", subject: "One" },
+      { id: "e:2", raId: "foods/a1", from: "Bea", subject: "Two" },
+    ],
+  };
+  const list = createMailList(fakeApi([wired]), pane, {
+    keys,
+    onSelect(id) {
+      picked.push(id);
+    },
+  });
+  const before = made.length;
+  await list.open("mbx:foods/a1:in");
+  await vi.waitFor(() => expect(made.length).toBe(before + 1));
+  const table = made[before];
+  table.handlers.tableBuilt();
+  table.handlers.rowClick(null, { getData: () => ({ id: "e1" }) });
+  expect(picked.at(-1)).toBe("msg:foods/a1:e1");
+  expect(table.picked).toBe("e1");
+  const host = pane.querySelector(".mail-list-table");
+  host.tabIndex = 0;
+  host.focus();
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }));
+  expect(picked.at(-1)).toBe("msg:foods/a1:e:2");
+  expect(table.picked).toBe("e:2");
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(picked.at(-1)).toBe("msg:foods/a1:e:2");
+  list.stop();
+  keys.destroy();
+  root.remove();
+});
