@@ -546,22 +546,64 @@ static void release_item_resources(NetReqItem *item) {
     }
 }
 
-static int complete_request(PavNetServer *s, NetReqItem *item, CURLcode res) {
+/* Caller holds s->mu. The item leaves the active list. Counters move here so
+   a later on_done does not run while this mutex is held. */
+static void detach_active_locked(PavNetServer *s, NetReqItem *item) {
+    remove_active(s, item);
+    if (s->in_flight > 0) {
+        s->in_flight--;
+    }
+    if (item->req != NULL && item->req->account_id != NULL && item->req->account_id[0] != '\0') {
+        int idx = account_index(s, item->req->account_id);
+
+        if (idx >= 0 && s->accounts[idx].in_flight > 0) {
+            s->accounts[idx].in_flight--;
+        }
+    }
+    if (g_overall_cap > 0 && g_overall_in_flight > 0) {
+        pthread_mutex_lock(&g_overall_mu);
+        g_overall_in_flight--;
+        pthread_mutex_unlock(&g_overall_mu);
+    }
+    item->in_flight = 0;
+    item->next = NULL;
+}
+
+static void requeue_locked(PavNetServer *s, NetReqItem *item) {
+    item->next = NULL;
+    item->in_flight = 0;
+    if (s->q_tail != NULL) {
+        s->q_tail->next = item;
+    } else {
+        s->q_head = item;
+    }
+    s->q_tail = item;
+    s->q_count++;
+}
+
+/* Owner thread, s->mu not held. The item is on no list. curl_multi_wakeup
+   from another thread holds s->mu, and on_done may take g_sync_mu, so neither
+   runs while this mutex is held. Returns 1 when the caller should requeue. */
+static int settle_transfer(PavNetServer *s, NetReqItem *item, CURLcode res) {
     PavReq *req = item->req;
     int64_t end_ms = pav_now_ms();
     int64_t duration_ms = (end_ms - item->start_ms > 0) ? (end_ms - item->start_ms) : 0;
     int http_status = 0;
+    int retry = 0;
+    int64_t retry_after_ms = 0;
 
-    curl_multi_remove_handle(s->multi, item->eh);
+    if (item->eh != NULL && s->multi != NULL) {
+        curl_multi_remove_handle(s->multi, item->eh);
+    }
 
-    if (res == CURLE_OK) {
+    if (res == CURLE_OK && item->eh != NULL) {
         long http = 0;
         curl_easy_getinfo(item->eh, CURLINFO_RESPONSE_CODE, &http);
         http_status = (int)http;
     }
     req->status_code = http_status;
 
-    if (req->resp_headers && (http_status == 429 || http_status == 503)) {
+    if (req->resp_headers && (http_status == 429 || http_status == 503) && item->eh != NULL) {
         long retry_after_val = 0;
         curl_easy_getinfo(item->eh, CURLINFO_RETRY_AFTER, &retry_after_val);
         if (retry_after_val > 0) {
@@ -573,8 +615,6 @@ static int complete_request(PavNetServer *s, NetReqItem *item, CURLcode res) {
     log_transfer(req->method, req->url, req->status_code,
                  (int64_t)req->body_out_len, duration_ms);
 
-    int retry = 0;
-    int64_t retry_after_ms = 0;
     if (req->cancelled) {
         req->status_code = 0;
     } else {
@@ -602,20 +642,6 @@ static int complete_request(PavNetServer *s, NetReqItem *item, CURLcode res) {
     }
 
     release_item_resources(item);
-    remove_active(s, item);
-    s->in_flight--;
-
-    if (item->req->account_id && item->req->account_id[0] != '\0') {
-        int idx = account_index(s, item->req->account_id);
-        if (idx >= 0 && s->accounts[idx].in_flight > 0)
-            s->accounts[idx].in_flight--;
-    }
-
-    if (g_overall_cap > 0 && g_overall_in_flight > 0) {
-        pthread_mutex_lock(&g_overall_mu);
-        g_overall_in_flight--;
-        pthread_mutex_unlock(&g_overall_mu);
-    }
 
     if (retry && !req->cancelled) {
         item->ready_at_ms = pav_now_ms() + retry_after_ms;
@@ -629,8 +655,7 @@ static int complete_request(PavNetServer *s, NetReqItem *item, CURLcode res) {
     return 0;
 }
 
-/* Caller holds s->mu. A queued item has no easy handle. complete_request
-   would remove a null handle, so an unstarted item is finished here. */
+/* No lock. A queued item has no easy handle. */
 static void finish_unstarted(NetReqItem *item) {
     item->in_flight = 0;
     if (item->req != NULL) {
@@ -644,12 +669,14 @@ static void finish_unstarted(NetReqItem *item) {
     free(item);
 }
 
-/* Caller holds s->mu. Drop cancelled work before perform, so a wakeup
-   does not wait out the current transfer. Removing the handle before
-   CURLMSG_DONE means that message is not delivered. */
+/* Caller holds s->mu on entry and on return. The mutex is dropped around
+   curl and on_done. Removing the handle before CURLMSG_DONE means that
+   message is not delivered. */
 static void drop_cancelled_locked(PavNetServer *s) {
     NetReqItem *prev = NULL;
     NetReqItem *cur = s->q_head;
+    NetReqItem *queued = NULL;
+    NetReqItem *active = NULL;
 
     while (cur != NULL) {
         NetReqItem *next = cur->next;
@@ -664,8 +691,8 @@ static void drop_cancelled_locked(PavNetServer *s) {
                 s->q_tail = prev;
             }
             s->q_count--;
-            cur->next = NULL;
-            finish_unstarted(cur);
+            cur->next = queued;
+            queued = cur;
             cur = next;
             continue;
         }
@@ -678,24 +705,35 @@ static void drop_cancelled_locked(PavNetServer *s) {
         NetReqItem *next = cur->next;
 
         if (cur->req != NULL && cur->req->cancelled && cur->eh != NULL) {
-            int requeue = complete_request(s, cur, CURLE_ABORTED_BY_CALLBACK);
-
-            if (requeue) {
-                cur->in_flight = 0;
-                cur->next = NULL;
-                if (s->q_tail != NULL) {
-                    s->q_tail->next = cur;
-                } else {
-                    s->q_head = cur;
-                }
-                s->q_tail = cur;
-                s->q_count++;
-            } else {
-                free(cur);
-            }
+            detach_active_locked(s, cur);
+            cur->next = active;
+            active = cur;
         }
         cur = next;
     }
+
+    if (queued == NULL && active == NULL) {
+        return;
+    }
+
+    pthread_mutex_unlock(&s->mu);
+    while (queued != NULL) {
+        NetReqItem *item = queued;
+
+        queued = item->next;
+        item->next = NULL;
+        finish_unstarted(item);
+    }
+    while (active != NULL) {
+        NetReqItem *item = active;
+
+        active = item->next;
+        item->next = NULL;
+        /* Cancelled work is not retried. */
+        (void)settle_transfer(s, item, CURLE_ABORTED_BY_CALLBACK);
+        free(item);
+    }
+    pthread_mutex_lock(&s->mu);
 }
 
 static void *server_thread_main(void *arg) {
@@ -741,23 +779,20 @@ static void *server_thread_main(void *arg) {
         }
 
         if (s->stop) {
-            NetReqItem *it = s->q_head;
-            while (it) {
-                NetReqItem *next = it->next;
-                it->in_flight = 0;
-                if (it->req->on_done) {
-                    it->req->status_code = 0;
-                    it->req->on_done(it->req, it->req->user);
-                }
-                release_item_resources(it);
-                free(it);
-                it = next;
-            }
+            NetReqItem *pending = s->q_head;
+
             s->q_head = NULL;
             s->q_tail = NULL;
             s->q_count = 0;
             s->in_flight = 0;
             pthread_mutex_unlock(&s->mu);
+            while (pending != NULL) {
+                NetReqItem *next = pending->next;
+
+                pending->next = NULL;
+                finish_unstarted(pending);
+                pending = next;
+            }
             break;
         }
 
@@ -836,8 +871,10 @@ static void *server_thread_main(void *arg) {
 
             pthread_mutex_lock(&s->mu);
             if (rc != 0) {
-                if (picked->req->account_id && picked->req->account_id[0] != '\0') {
-                    int idx = account_index(s, picked->req->account_id);
+                PavReq *failed = picked->req;
+
+                if (failed != NULL && failed->account_id != NULL && failed->account_id[0] != '\0') {
+                    int idx = account_index(s, failed->account_id);
                     if (idx >= 0 && s->accounts[idx].in_flight > 0)
                         s->accounts[idx].in_flight--;
                 }
@@ -847,12 +884,14 @@ static void *server_thread_main(void *arg) {
                     pthread_mutex_unlock(&g_overall_mu);
                 }
                 release_item_resources(picked);
-                if (picked->req->on_done) {
-                    picked->req->status_code = 0;
-                    /* auth_rc stays. Locked and missing secrets land here. */
-                    picked->req->on_done(picked->req, picked->req->user);
-                }
                 free(picked);
+                pthread_mutex_unlock(&s->mu);
+                if (failed != NULL && failed->on_done != NULL) {
+                    failed->status_code = 0;
+                    /* auth_rc stays. Locked and missing secrets land here. */
+                    failed->on_done(failed, failed->user);
+                }
+                pthread_mutex_lock(&s->mu);
             } else {
                 s->in_flight++;
             }
@@ -882,23 +921,23 @@ static void *server_thread_main(void *arg) {
                         }
                     }
                     if (item_to_finish) {
-                        /* complete_request has already cleaned up eh. */
-                        int requeue = complete_request(s, item_to_finish, res);
-                        if (requeue) {
-                            item_to_finish->in_flight = 0;
-                            if (s->q_tail) s->q_tail->next = item_to_finish;
-                            else s->q_head = item_to_finish;
-                            s->q_tail = item_to_finish;
-                            s->q_count++;
+                        detach_active_locked(s, item_to_finish);
+                        pthread_mutex_unlock(&s->mu);
+                        if (settle_transfer(s, item_to_finish, res)) {
+                            pthread_mutex_lock(&s->mu);
+                            requeue_locked(s, item_to_finish);
+                            pthread_cond_broadcast(&s->cv);
+                            pthread_mutex_unlock(&s->mu);
                         } else {
                             free(item_to_finish);
                         }
-                    } else if (eh) {
-                        curl_multi_remove_handle(s->multi, eh);
-                        curl_easy_cleanup(eh);
+                    } else {
+                        pthread_mutex_unlock(&s->mu);
+                        if (eh != NULL && s->multi != NULL) {
+                            curl_multi_remove_handle(s->multi, eh);
+                            curl_easy_cleanup(eh);
+                        }
                     }
-                    pthread_cond_broadcast(&s->cv);
-                    pthread_mutex_unlock(&s->mu);
                 }
             }
 
@@ -935,30 +974,34 @@ static void *server_thread_main(void *arg) {
     }
 
     pthread_mutex_lock(&s->mu);
-    for (NetReqItem *it = s->active_head; it; ) {
-        NetReqItem *next = it->next;
-        if (it->eh) {
-            curl_multi_remove_handle(s->multi, it->eh);
-        }
-        release_item_resources(it);
-        it->in_flight = 0;
-        s->in_flight--;
-        if (it->req->on_done) {
-            it->req->status_code = 0;
-            it->req->on_done(it->req, it->req->user);
-        }
-        free(it);
-        it = next;
-    }
-    s->active_head = NULL;
     {
+        NetReqItem *left = s->active_head;
         CURLM *multi = s->multi;
 
+        s->active_head = NULL;
+        s->in_flight = 0;
         /* Retire the pointer under the same lock wakeup holds, then
            destroy it. A wakeup after this sees NULL. */
         s->multi = NULL;
         pthread_mutex_unlock(&s->mu);
-        if (multi) {
+        while (left != NULL) {
+            NetReqItem *next = left->next;
+
+            left->next = NULL;
+            if (left->eh != NULL && multi != NULL) {
+                curl_multi_remove_handle(multi, left->eh);
+            }
+            release_item_resources(left);
+            if (left->req != NULL) {
+                left->req->status_code = 0;
+                if (left->req->on_done != NULL) {
+                    left->req->on_done(left->req, left->req->user);
+                }
+            }
+            free(left);
+            left = next;
+        }
+        if (multi != NULL) {
             curl_multi_cleanup(multi);
         }
     }

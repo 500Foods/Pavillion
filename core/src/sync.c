@@ -528,17 +528,27 @@ static void sync_req_release(SyncReq *req) {
     }
 }
 
-static void drop_inflight(PavSup *s) {
+/* Caller holds g_sync_mu. Marks the in-flight request cancelled and drops the
+   supervisor's pointer. Returns 1 when the caller must pav_net_wakeup after
+   releasing g_sync_mu. Wakeup takes the server mutex, and on_done takes
+   g_sync_mu, so those two must not nest. */
+static int drop_inflight(PavSup *s) {
     SyncReq *req = s->inflight;
 
     s->inflight = NULL;
     if (req == NULL) {
-        return;
+        return 0;
     }
     req->req.cancelled = 1;
     sync_req_release(req);
+    return 1;
+}
+
+static void wake_cancelled(int wake) {
     /* The net thread only notices cancelled once it leaves poll. */
-    pav_net_wakeup();
+    if (wake) {
+        pav_net_wakeup();
+    }
 }
 
 static void clear_ui_ids(PavSup *s) {
@@ -986,6 +996,7 @@ static void fail_submit(PavSup *s, SyncReq *req) {
 static void start_connect(PavSup *s, int follow) {
     SyncReq *req;
     int64_t replaced = 0;
+    int wake = 0;
 
     if (s == NULL) {
         return;
@@ -1007,12 +1018,13 @@ static void start_connect(PavSup *s, int follow) {
         s->email_done = 0;
         s->email_total = 0;
         copy_fit(s->current_url, sizeof(s->current_url), s->session_url);
-        drop_inflight(s);
+        wake = drop_inflight(s);
         replaced = s->activity_id;
         s->activity_id = 0;
     }
     if (s->current_url[0] == '\0' || strncmp(s->current_url, "https://", 8) != 0) {
         pthread_mutex_unlock(&g_sync_mu);
+        wake_cancelled(wake);
         if (replaced > 0) {
             pav_activity_end(replaced, PAV_ACT_CANCELLED, NULL);
         }
@@ -1023,6 +1035,7 @@ static void start_connect(PavSup *s, int follow) {
     req = make_req(s);
     if (req == NULL) {
         pthread_mutex_unlock(&g_sync_mu);
+        wake_cancelled(wake);
         if (replaced > 0) {
             pav_activity_end(replaced, PAV_ACT_CANCELLED, NULL);
         }
@@ -1031,6 +1044,7 @@ static void start_connect(PavSup *s, int follow) {
     }
     s->inflight = req;
     pthread_mutex_unlock(&g_sync_mu);
+    wake_cancelled(wake);
 
     if (replaced > 0) {
         pav_activity_end(replaced, PAV_ACT_CANCELLED, NULL);
@@ -2785,6 +2799,7 @@ static void start_type_request(PavSup *s, SupRemote *remote, int mbx_mode, int i
     char idn_since[128];
     char *body;
     SyncReq *req;
+    int wake = 0;
 
     if (remote == NULL) {
         finish_sync_ok(s);
@@ -2846,10 +2861,11 @@ static void start_type_request(PavSup *s, SupRemote *remote, int mbx_mode, int i
         sync_req_release(req);
         return;
     }
-    drop_inflight(s);
+    wake = drop_inflight(s);
     req->generation = s->generation;
     s->inflight = req;
     pthread_mutex_unlock(&g_sync_mu);
+    wake_cancelled(wake);
     if (idn_mode != TYPE_SKIP && s->activity_id > 0) {
         pav_activity_progress(s->activity_id, 0, -1, NULL, "Identities");
     }
@@ -3264,6 +3280,7 @@ static void start_delta(PavSup *s) {
     int64_t replaced = 0;
     SupRemote *remote;
     SupRemote *cur;
+    int wake = 0;
 
     pthread_mutex_lock(&g_sync_mu);
     if (g_sync_stop || !s->enabled || s->inflight != NULL || strcmp(s->state, "idle") != 0 || s->api_url[0] == '\0' ||
@@ -3274,7 +3291,7 @@ static void start_delta(PavSup *s) {
     s->generation++;
     s->body_paused = 0;
     s->body_ra[0] = '\0';
-    drop_inflight(s);
+    wake = drop_inflight(s);
     replaced = s->activity_id;
     s->activity_id = 0;
     s->saw_mailbox = 0;
@@ -3289,6 +3306,7 @@ static void start_delta(PavSup *s) {
     }
     remote = s->remotes;
     pthread_mutex_unlock(&g_sync_mu);
+    wake_cancelled(wake);
     if (replaced > 0) {
         pav_activity_end(replaced, PAV_ACT_CANCELLED, NULL);
     }
@@ -3390,13 +3408,16 @@ static void note_account_held(json_t *account) {
     pthread_mutex_unlock(&g_sync_mu);
 
     if (!enabled) {
+        int wake;
+
         pthread_mutex_lock(&g_sync_mu);
         s->launch_wait = 0;
         s->generation++;
         s->body_paused = 0;
         s->body_ra[0] = '\0';
-        drop_inflight(s);
+        wake = drop_inflight(s);
         pthread_mutex_unlock(&g_sync_mu);
+        wake_cancelled(wake);
         publish_state(s, "disabled", "", 0, PAV_ACT_CANCELLED);
         return;
     }
@@ -3409,6 +3430,7 @@ static void note_removed_held(const char *account_id) {
     PavSup *prev = NULL;
     PavSup *s;
     int64_t act = 0;
+    int wake = 0;
 
     if (account_id == NULL) {
         return;
@@ -3431,10 +3453,11 @@ static void note_removed_held(const char *account_id) {
     s->generation++;
     s->body_paused = 0;
     s->body_ra[0] = '\0';
-    drop_inflight(s);
+    wake = drop_inflight(s);
     act = s->activity_id;
     s->activity_id = 0;
     pthread_mutex_unlock(&g_sync_mu);
+    wake_cancelled(wake);
     if (act > 0) {
         pav_activity_end(act, PAV_ACT_CANCELLED, NULL);
     }
@@ -3665,7 +3688,7 @@ void pav_sync_shutdown(void) {
         int64_t act;
 
         next = s->next;
-        drop_inflight(s);
+        wake_cancelled(drop_inflight(s));
         act = s->activity_id;
         s->activity_id = 0;
         if (act > 0) {
