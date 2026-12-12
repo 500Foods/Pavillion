@@ -422,6 +422,7 @@
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .pav-root .pav-icon-bar > .pav-module-title {
@@ -467,18 +468,18 @@
   background: var(--pav-surface-button-active);
 }
 
-.pav-root .pav-icon-bar button:not(.help-jump):not(.pav-dialog-ok):not(.pav-dialog-cancel):not(.pav-icon-close):not(.pav-icon-flag-clear):has(> :is(img, svg, i)) {
+.pav-root .pav-icon-bar button:not(.pav-scroll-arrow):not(.help-jump):not(.pav-dialog-ok):not(.pav-dialog-cancel):not(.pav-icon-close):not(.pav-icon-flag-clear):has(> :is(img, svg, i)) {
   position: relative;
   font-size: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
 }
 
-.pav-root .pav-icon-bar button:not(.help-jump):not(.pav-dialog-ok):not(.pav-dialog-cancel):not(.pav-icon-close):not(.pav-icon-flag-clear):has(> :is(img, svg, i))::after {
+.pav-root .pav-icon-bar button:not(.pav-scroll-arrow):not(.help-jump):not(.pav-dialog-ok):not(.pav-dialog-cancel):not(.pav-icon-close):not(.pav-icon-flag-clear):has(> :is(img, svg, i))::after {
   content: "";
   width: 1em;
   height: 1em;
 }
 
-.pav-root .pav-icon-bar button:not(.help-jump):not(.pav-dialog-ok):not(.pav-dialog-cancel):not(.pav-icon-close):not(.pav-icon-flag-clear) :is(img, svg, i, .icon) {
+.pav-root .pav-icon-bar button:not(.pav-scroll-arrow):not(.help-jump):not(.pav-dialog-ok):not(.pav-dialog-cancel):not(.pav-icon-close):not(.pav-icon-flag-clear) :is(img, svg, i, .icon) {
   position: absolute;
   left: 50%;
   top: 50%;
@@ -561,7 +562,7 @@
   width: auto;
 }
 
-.pav-root .pav-icon-bar button {
+.pav-root .pav-icon-bar button:not(.pav-scroll-arrow) {
   display: inline-flex;
   flex: none;
   align-items: center;

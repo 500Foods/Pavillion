@@ -2,7 +2,7 @@
    The caller owns the rows and the editor on the right. */
 import { clampWidth } from "../common/column-widths.js";
 import { createTable, INDICATOR_WIDTH } from "../common/table.js";
-import { iconClass } from "../common/icons/registry.js";
+import { appliedIcons, iconNode } from "../common/icons/registry.js";
 import { openColumnChooser } from "../common/column-chooser.js";
 import { moduleFooter, moduleToolbar, mountBar, navTarget, paintFooterNav, tableNavAction } from "../common/module-bar.js";
 
@@ -59,13 +59,13 @@ export function cleanWidths(widths, fields) {
   return out;
 }
 
-/* Group row: chevron, label, count. Built with textContent. */
+/* Group row: chevron, label, count. Built with textContent. The chevron
+   is Disclosure and turns when the group opens. */
 export function setGroupHeader(value, count, documentRef = globalThis.document) {
   const toggle = documentRef.createElement("span");
   toggle.className = "pav-group-toggle";
   toggle.setAttribute("aria-hidden", "true");
-  const chevron = documentRef.createElement("i");
-  chevron.className = `icon ${iconClass("tree.group.chevron")}`;
+  const chevron = iconNode("ui.disclosure", { icons: appliedIcons(), documentRef }) || documentRef.createElement("i");
   chevron.setAttribute("aria-hidden", "true");
   toggle.append(chevron);
   const span = documentRef.createElement("span");
@@ -453,6 +453,7 @@ export function mountModuleTable(root, spec) {
 
   toolbarEl = mountBar(root.querySelector(`#${ids.toolbar}`), moduleToolbar({
     title: spec.title,
+    iconKey: spec.iconKey,
     actions: spec.actions || [],
     search: {
       id: spec.searchId,

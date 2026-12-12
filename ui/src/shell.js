@@ -37,6 +37,7 @@ import { applyIconResultZoom, applyIconWizardZoom, openIconWizard } from "./comm
 import { bindColorPicker, colorZoomOf } from "./common/coloris.js";
 import { setStatusPoster, shortDuration, STATUS_FADE_MS, STATUS_HOLD_MS, zoomStatus } from "./common/status.js";
 import { DEFAULT_UI, FEATURE_KEYS, RAIL_KEYS, chordsOf, clampUi, railOf, snapZoom } from "./prefs.js";
+import { installScrollbars, refreshScrollbarIcons, relayoutScrollbars, scrollbarZoomTarget, setScrollbarScale } from "./common/scrollbar.js";
 import { cleanPlace, cleanScroll, cleanSelected } from "./common/table-place.js";
 import {
   THEME_TEMPLATES,
@@ -63,6 +64,7 @@ function log(subsystem, level, message) {
 }
 
 let ui = clampUi({});
+let scrollbars = null;
 
 /* shell is the master scale on the root; each pane multiplies on top of it.
    Tables and the mail list use setScale. Color picker, Icon Wizard, and Icon results do not. */
@@ -70,7 +72,7 @@ const SPLIT_SETTINGS = new Set(["accounts", "icons", "libraries", "assets"]);
 const zoomPanes = {
   navButtons: ".button-bar",
   navBody: ".nav-body",
-  mailDetail: "#panel-mail .pane-detail",
+  mailDetail: "#panel-mail .mail-reader-body",
   helpIndex: "#help-index",
   helpContent: "#help-article",
   details: ".accounts-form-pane, #libraries-form, #assets-form",
@@ -172,13 +174,107 @@ function showFont(select, value) {
   select.value = value;
 }
 
-/* WebKit zoom scales a label and leaves a rem-sized svg at its unzoomed size. */
+/* WebKit zoom scales a label and leaves a rem-sized svg at its unzoomed size.
+   Tree glyphs use --pav-tree-zoom instead of one inline size per icon: a
+   mailbox can hold hundreds of them, and an inline width fought the column. */
 function paintCssZoom(element, scale) {
   element.style.zoom = String(scale);
+  element.style.setProperty("--pav-tree-zoom", String(scale));
   for (const svg of element.querySelectorAll("svg")) {
+    if (svg.closest(".tree, .pav-scroll")) {
+      svg.style.removeProperty("width");
+      svg.style.removeProperty("height");
+      continue;
+    }
     svg.style.width = `${1.15 * scale}em`;
     svg.style.height = `${1.15 * scale}em`;
   }
+}
+
+function refreshScrollbars() {
+  const zoom = ui.zoom.scrollbars == null ? 1 : ui.zoom.scrollbars;
+  setScrollbarScale(ui.zoom.shell, zoom);
+}
+
+/* Mail detail zoom is the message body. The header stays at the shell size.
+   An open HTML frame was painted at the previous scale, so tell it to rebuild. */
+function paintMailDetailZoom() {
+  if (!mountRoot) {
+    return;
+  }
+  for (const pane of mountRoot.querySelectorAll("#panel-mail .pane-detail")) {
+    pane.style.removeProperty("zoom");
+  }
+  if (mailReader && typeof mailReader.noteZoom === "function") {
+    mailReader.noteZoom();
+  }
+}
+
+function applyZoomKey(key) {
+  if (!mountRoot || !(key in ui.zoom)) {
+    return;
+  }
+  const scale = ui.zoom.shell * ui.zoom[key];
+  if (key === "navButtons") {
+    mountRoot.style.setProperty("--pav-bar-zoom", String(scale));
+  }
+  const selector = zoomPanes[key];
+  if (selector) {
+    for (const element of mountRoot.querySelectorAll(selector)) {
+      if (key === "navButtons") {
+        if (element.closest(".pav-icon-wizard")) {
+          element.style.removeProperty("zoom");
+          element.style.setProperty("--pav-bar-zoom", String(scale));
+          continue;
+        }
+        element.style.zoom = String(scale);
+        element.style.setProperty("--pav-bar-zoom", String(scale));
+        continue;
+      }
+      paintCssZoom(element, scale);
+    }
+    if (key === "mailDetail") {
+      paintMailDetailZoom();
+    }
+    /* The bar scale did not change the scrollbar row. Measure the bars that
+       zoomed so their thickness stays put, and leave every other scroller. */
+    if (key === "navButtons") {
+      relayoutScrollbars((element) => !!element.closest(".button-bar"));
+    } else {
+      refreshScrollbars();
+    }
+    return;
+  }
+  if (key === "settings") {
+    for (const element of settingsZoomElements()) {
+      paintCssZoom(element, scale);
+    }
+    refreshScrollbars();
+    return;
+  }
+  if (key === "tables") {
+    scaleTables();
+    refreshScrollbars();
+    return;
+  }
+  if (key === "mailList") {
+    scaleMailList();
+    refreshScrollbars();
+    return;
+  }
+  if (key === "log") {
+    if (logView) {
+      logView.setZoom(ui.zoom.log);
+    }
+    refreshScrollbars();
+    return;
+  }
+  if (key === "filters") {
+    for (const panel of mountRoot.querySelectorAll(".help-filter-panel")) {
+      panel.style.setProperty("--pav-filter-zoom", String(scale));
+    }
+  }
+  refreshScrollbars();
 }
 
 function settingsZoomElements() {
@@ -262,6 +358,8 @@ function applyZoom() {
   }
   scaleTables();
   scaleMailList();
+  paintMailDetailZoom();
+  refreshScrollbars();
 }
 
 /* A mouse notch is about 100px. Smaller pixel deltas add up until then, so a trackpad flick is not one step per event.
@@ -286,6 +384,10 @@ function paintWheelSwitch() {
 function zoomKeyAt(target) {
   if (!(target instanceof Element)) {
     return "";
+  }
+  /* A bar has its own row, even when it sits on a zoomed pane. */
+  if (scrollbarZoomTarget(target)) {
+    return "scrollbars";
   }
   /* The four Wizard toolbars are button bars. The rest of the Wizard, its
      result grid, and the color picker zoom themselves. */
@@ -441,7 +543,7 @@ function stepZoom(key, steps) {
   if (next !== ui.zoom[key]) {
     ui.zoom[key] = next;
     paintZoomSliders();
-    applyZoom();
+    applyZoomKey(key);
     persistLayout();
   }
   showZoomStatus(key, ui.zoom[key]);
@@ -519,6 +621,11 @@ function paintKeyedIcons() {
     if (!key || key.startsWith("nav.")) {
       continue;
     }
+    /* Scroll arrows are painted from the button. The kit drops the key, and
+       replacing the node here would rebuild every bar on a later apply. */
+    if (el.closest(".pav-scroll-arrow")) {
+      continue;
+    }
     const entry = registryEntry(key);
     if (!entry || !el.parentNode) {
       continue;
@@ -535,6 +642,40 @@ function paintKeyedIcons() {
     }
     keepIconClasses(el, node);
     el.replaceWith(node);
+  }
+}
+
+/* Help marks follow the nav Help button, including a saved override.
+   The module title is not a rail button, so paintKeyedIcons does not own it. */
+function paintHelpMarks() {
+  if (!mountRoot) {
+    return;
+  }
+  const helpTheme = fileDecl("--pav-icon-help");
+  const hosts = [...mountRoot.querySelectorAll(".help-jump")];
+  const title = mountRoot.querySelector("#help-toolbar .pav-module-title");
+  if (title) {
+    hosts.push(title);
+  }
+  for (const host of hosts) {
+    const mark = iconNode("nav.help", {
+      icons: ui.icons,
+      themeHtml: helpTheme,
+      documentRef: document,
+      log: (key) => log("ui", "warn", `icon ${key} failed the sanitizer`),
+    });
+    if (!mark) {
+      continue;
+    }
+    mark.draggable = false;
+    const current = host.querySelector(".icon, svg, i, img");
+    if (current) {
+      current.replaceWith(mark);
+    } else if (host.classList.contains("pav-module-title")) {
+      host.prepend(mark);
+    } else {
+      host.append(mark);
+    }
   }
 }
 
@@ -567,26 +708,7 @@ function applyIcons() {
     el.replaceWith(node);
   }
   refreshTableMenuIcons(mountRoot);
-  /* Settings help marks follow the nav Help button, including a saved override. */
-  const helpTheme = fileDecl("--pav-icon-help");
-  for (const jump of mountRoot.querySelectorAll(".help-jump")) {
-    const mark = iconNode("nav.help", {
-      icons: ui.icons,
-      themeHtml: helpTheme,
-      documentRef: document,
-      log: (key) => log("ui", "warn", `icon ${key} failed the sanitizer`),
-    });
-    if (!mark) {
-      continue;
-    }
-    mark.draggable = false;
-    const current = jump.querySelector(".icon, svg, i");
-    if (current) {
-      current.replaceWith(mark);
-    } else {
-      jump.append(mark);
-    }
-  }
+  paintHelpMarks();
   applyThemeKit();
   if (tabCtl) {
     tabCtl.refreshIcons();
@@ -597,6 +719,8 @@ function applyIcons() {
   if (iconsPanel && typeof iconsPanel.paintRows === "function") {
     iconsPanel.paintRows();
   }
+  /* The kit may already have replaced the arrow node and dropped its key. */
+  refreshScrollbarIcons(mountRoot);
 }
 
 function applyThemeKit() {
@@ -2043,7 +2167,13 @@ function bindSettings() {
         }
       }
       value.textContent = zoomLabel(ui.zoom[key]);
-      applyZoom();
+      /* Shell multiplies every pane. Any other row changes only itself.
+         Button bars used to go through the full pass and measure every scroller. */
+      if (key === "shell") {
+        applyZoom();
+      } else {
+        applyZoomKey(key);
+      }
     };
     input.addEventListener("input", show);
     input.addEventListener("change", () => {
@@ -2760,6 +2890,9 @@ export function stopShell() {
     mailSettings.destroy();
     mailSettings = null;
   }
+  iconsPanel = null;
+  librariesPanel = null;
+  assetsPanel = null;
   if (mailReader) {
     mailReader.stop();
     mailReader = null;
@@ -2835,6 +2968,10 @@ export function stopShell() {
   canSave = false;
   dirty = false;
   saveChain = Promise.resolve();
+  if (scrollbars) {
+    scrollbars.disconnect();
+    scrollbars = null;
+  }
   mountRoot = null;
   api = null;
   host = null;
@@ -2849,6 +2986,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
   setStatusPoster(showStatus);
   onZoomWheel = onWheelZoom;
   mountRoot.addEventListener("wheel", onZoomWheel, { capture: true, passive: false });
+  scrollbars = installScrollbars(mountRoot);
   api = nextApi;
   host = nextHost || {};
   host.onQuit = () => {
@@ -3395,7 +3533,18 @@ export async function startShell(surface, nextApi, nextHost, result) {
   forwarder = createForwarder(log);
   unforward = forwardEvents(mountRoot, forwarder);
   bindMailTree();
-  helpView = createHelpView(mountRoot, undefined, { onBack: helpGoBack, tooltips: widgets && widgets.tooltips });
+  helpView = createHelpView(mountRoot, undefined, {
+    onBack: helpGoBack,
+    tooltips: widgets && widgets.tooltips,
+    state: ui.trees && ui.trees.help,
+    icons: () => ui.icons,
+    onPersist(treeId, patch) {
+      ui.trees = ui.trees || {};
+      ui.trees[treeId] = { ...(ui.trees[treeId] || {}), ...patch };
+      persistLayout();
+    },
+  });
+  paintHelpMarks();
   paintHelpBack();
   mountRoot.addEventListener("click", onHelpJump);
   accountsView = createAccountsView(api, mountRoot, {
@@ -3498,6 +3647,8 @@ export async function startShell(surface, nextApi, nextHost, result) {
         return widgets.dialogs.confirm(spec);
       },
     });
+    /* Prefs applied zoom before this body existed. Paint it now. */
+    applyZoomKey("mailDetail");
   }
   const mailListEl = mountRoot.querySelector("#mail-list");
   if (mailListEl) {

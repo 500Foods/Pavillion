@@ -605,6 +605,7 @@ export function createLimitsSettings(api, root, options = {}) {
 
   mountBar(root.querySelector("#limits-toolbar"), moduleToolbar({
     title: "Limits",
+    iconKey: "settings.nav.limits",
   }));
   mountBar(root.querySelector("#limits-footer"), moduleFooter({
     label: "Limits actions",

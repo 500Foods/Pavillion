@@ -46,6 +46,16 @@ test("the footer always starts with Refresh, then the navigator", () => {
   expect(only.querySelectorAll("button").length).toBe(1);
 });
 
+test("a title icon key paints that icon beside the title", () => {
+  const bar = moduleToolbar({ title: "Accounts", iconKey: "settings.nav.accounts" });
+  const title = bar.querySelector(".pav-module-title");
+  expect(title.textContent).toBe("Accounts");
+  const icon = title.querySelector("[data-icon-key]");
+  expect(icon.getAttribute("data-icon-key")).toBe("settings.nav.accounts");
+  expect(icon.className).toContain("fa-users");
+  expect(title.firstElementChild).toBe(icon);
+});
+
 test("mountBar keeps the host and its own children last", () => {
   const host = document.createElement("div");
   host.className = "button-bar";

@@ -22,6 +22,8 @@ compression = ["tauri/compression"]
 [target.'cfg(target_os = "linux")'.dependencies]
 # Native start splash (src/splash.rs). Already linked by Tauri on Linux.
 gtk = "0.19"
+# Same crate wry already links. Used to mark pav-html CORS-enabled.
+webkit2gtk = { version = "3", features = ["v2_38"] }
 
 [target.'cfg(windows)'.dependencies]
 # Native start splash (src/splash.rs). Both already in the tree via Tauri.

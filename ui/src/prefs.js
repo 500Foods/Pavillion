@@ -62,6 +62,7 @@ export const DEFAULT_UI = {
     tables: 1,
     details: 1,
     settings: 1,
+    scrollbars: 1,
     wheel: "away",
   },
   activity: { view: "log", history: false },
@@ -96,6 +97,7 @@ export const ZOOM_KEYS = [
   "tables",
   "details",
   "settings",
+  "scrollbars",
 ];
 const KNOWN = new Set([
   "nav",
@@ -159,14 +161,22 @@ function finite(value) {
 }
 
 /* Pane zoom is 5% through 500%. Shell, the master scale, is 50% through 200%.
-   Steps of 5% on the same grid. A missing or non-numeric value is 100%. */
+   Scrollbars, the bar thickness, is 20% through 200%. Steps of 5% on the
+   same grid. A missing or non-numeric value is 100%. */
 export function snapZoom(value, key) {
   const n = finite(value);
   if (n === null) {
     return 1;
   }
-  const min = key === "shell" ? 0.5 : 0.05;
-  const max = key === "shell" ? 2 : 5;
+  let min = 0.05;
+  let max = 5;
+  if (key === "shell") {
+    min = 0.5;
+    max = 2;
+  } else if (key === "scrollbars") {
+    min = 0.2;
+    max = 2;
+  }
   const clamped = Math.min(max, Math.max(min, n));
   const steps = Math.round((clamped - 0.05) / 0.05);
   return Math.round((0.05 + steps * 0.05) * 1000) / 1000;

@@ -223,6 +223,7 @@ export function mountAssetsPanel(root, ctx) {
     },
     tableId: "assets",
     title: "Assets",
+    iconKey: "settings.nav.assets",
     noun: "asset",
     searchId: "assets-search",
     searchLabel: "Search assets",

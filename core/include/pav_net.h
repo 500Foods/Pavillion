@@ -16,6 +16,11 @@ void pav_net_stop(void);
 /* Wake every server thread blocked in curl_multi_poll. Safe from another thread. */
 void pav_net_wakeup(void);
 
+/* Mark every queued and in-flight request cancelled and wake the server
+   threads. A request submitted after this is finished as cancelled and is
+   not sent. Cleared on the next pav_net_start from a stopped net. */
+void pav_net_cancel_all(void);
+
 /* Get or create the net thread for the endpoint (scheme+host+port) of url. */
 PavNetServer *pav_net_server_for(const char *url);
 

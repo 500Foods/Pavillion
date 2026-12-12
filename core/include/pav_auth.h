@@ -41,6 +41,8 @@ typedef struct PavReq {
     void *user;
     int cancelled;          /* set by the caller to abort */
     int retry_count;        /* internal: current retry attempt */
+    /* 0 keeps the default request timeout. A positive value is the cap. */
+    int timeout_ms;
     /* 1 when the memory buffer hit the cap. The caller downloads the file. */
     int body_capped;
 } PavReq;

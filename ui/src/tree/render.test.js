@@ -204,6 +204,24 @@ test("createTree update replaces all nodes", () => {
   expect(container.querySelector('[data-node-id="only"]')).not.toBeNull();
 });
 
+test("renderRow stamps data-icon-key when the node names one", () => {
+  const row = renderRow({
+    id: "zoom",
+    label: "Zooms",
+    icon: "fa-solid fa-magnifying-glass icon",
+    iconKey: "help.topic.settings.zoom",
+    hasChildren: false,
+    level: 2,
+  }, ["leading", "label"]);
+  const icon = row.querySelector("i:not(.tree-row-disclosure)");
+  expect(icon.getAttribute("data-icon-key")).toBe("help.topic.settings.zoom");
+  expect(icon.className).toContain("fa-magnifying-glass");
+  expect(icon.className).toContain("fa-fw");
+  const slot = row.querySelector(".tree-row-disclosure-slot");
+  expect(slot).not.toBeNull();
+  expect(slot.querySelector(".tree-row-disclosure")).toBeNull();
+});
+
 test("createTree destroy removes the tree from the DOM", () => {
   const container = document.createElement("div");
   const tree = createTree(container, placeholderNodes(), { label: "Test", regions: ["label"] });

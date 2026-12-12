@@ -7181,6 +7181,13 @@ static void net_done_init(struct NetDone *done) {
     done->body_len = 0;
 }
 
+static int64_t net_mono_ms(void) {
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000L;
+}
+
 static int net_wait_done(struct NetDone *done, int timeout_sec) {
     struct timespec ts;
     int rc;
@@ -7319,6 +7326,90 @@ void test_net_simple_get(void) {
     TEST_ASSERT_EQUAL_INT(200, req.status_code);
     TEST_ASSERT_NOT_NULL(req.body_out);
     TEST_ASSERT_NOT_NULL(strstr(req.body_out, "\"apiUrl\""));
+    pav_net_free(req.body_out);
+    pav_net_stop();
+}
+
+void test_net_timeout_ms_one_attempt(void) {
+    const char *url = getenv("PAV_FIXTURE_URL");
+    const char *ca = getenv("PAV_FIXTURE_CA");
+    PavReq req;
+    NetDone done;
+    char full[576];
+    int64_t ms;
+
+    TEST_ASSERT_NOT_NULL_MESSAGE(url, "PAV_FIXTURE_URL must be set by make test");
+    TEST_ASSERT_NOT_NULL_MESSAGE(ca, "PAV_FIXTURE_CA must be set by make test");
+    TEST_ASSERT_EQUAL_INT(0, pav_net_start());
+    snprintf(full, sizeof(full), "%s/jmap/session?slow=1", url);
+    net_done_init(&done);
+    memset(&req, 0, sizeof(req));
+    req.method = "GET";
+    req.url = full;
+    req.ca_file = ca;
+    req.timeout_ms = 800;
+    req.retry_count = PAV_NET_RETRY_MAX - 1;
+    req.on_done = net_done_cb;
+    req.user = &done;
+    ms = net_mono_ms();
+    TEST_ASSERT_EQUAL_INT(0, pav_net_request(&req));
+    NET_CHECK(net_wait_done(&done, 3));
+    ms = net_mono_ms() - ms;
+    TEST_ASSERT_TRUE_MESSAGE(ms < 1800, "short timeout waited for the slow body");
+    TEST_ASSERT_EQUAL_INT(0, req.status_code);
+    pav_net_free(req.body_out);
+    pav_net_stop();
+}
+
+void test_net_cancel_all_drops_inflight(void) {
+    const char *url = getenv("PAV_FIXTURE_URL");
+    const char *ca = getenv("PAV_FIXTURE_CA");
+    PavReq req;
+    NetDone done;
+    char full[576];
+    struct timespec pause;
+    int64_t ms;
+
+    TEST_ASSERT_NOT_NULL_MESSAGE(url, "PAV_FIXTURE_URL must be set by make test");
+    TEST_ASSERT_NOT_NULL_MESSAGE(ca, "PAV_FIXTURE_CA must be set by make test");
+    TEST_ASSERT_EQUAL_INT(0, pav_net_start());
+    snprintf(full, sizeof(full), "%s/jmap/session?slow=1", url);
+    net_done_init(&done);
+    memset(&req, 0, sizeof(req));
+    req.method = "GET";
+    req.url = full;
+    req.ca_file = ca;
+    req.timeout_ms = 30000;
+    req.retry_count = PAV_NET_RETRY_MAX - 1;
+    req.on_done = net_done_cb;
+    req.user = &done;
+    TEST_ASSERT_EQUAL_INT(0, pav_net_request(&req));
+    pause.tv_sec = 0;
+    pause.tv_nsec = 200000000L;
+    nanosleep(&pause, NULL);
+    ms = net_mono_ms();
+    pav_net_cancel_all();
+    NET_CHECK(net_wait_done(&done, 2));
+    ms = net_mono_ms() - ms;
+    TEST_ASSERT_TRUE_MESSAGE(ms < 1500, "cancel did not drop the transfer");
+    TEST_ASSERT_EQUAL_INT(0, req.status_code);
+    pav_net_free(req.body_out);
+
+    net_done_init(&done);
+    memset(&req, 0, sizeof(req));
+    req.method = "GET";
+    req.url = full;
+    req.ca_file = ca;
+    req.timeout_ms = 30000;
+    req.retry_count = PAV_NET_RETRY_MAX - 1;
+    req.on_done = net_done_cb;
+    req.user = &done;
+    ms = net_mono_ms();
+    TEST_ASSERT_EQUAL_INT(0, pav_net_request(&req));
+    NET_CHECK(net_wait_done(&done, 2));
+    ms = net_mono_ms() - ms;
+    TEST_ASSERT_TRUE_MESSAGE(ms < 1500, "a request after cancel was still sent");
+    TEST_ASSERT_EQUAL_INT(0, req.status_code);
     pav_net_free(req.body_out);
     pav_net_stop();
 }
@@ -11370,6 +11461,18 @@ void test_body_email_get_request(void) {
     TEST_ASSERT_NULL(pav_body_email_get_request("", "e0"));
 }
 
+void test_body_after_email_get_skips_download(void) {
+    /* 0 stored, 1 download, -1 stop. Status 0 must not download. */
+    TEST_ASSERT_EQUAL_INT(0, pav_body_after_email_get(200, 1, 0, 0));
+    TEST_ASSERT_EQUAL_INT(1, pav_body_after_email_get(200, 1, 0, 1));
+    TEST_ASSERT_EQUAL_INT(-1, pav_body_after_email_get(200, 1, 0, -1));
+    TEST_ASSERT_EQUAL_INT(-1, pav_body_after_email_get(200, 0, 1, 0));
+    TEST_ASSERT_EQUAL_INT(-1, pav_body_after_email_get(0, 0, 0, 0));
+    TEST_ASSERT_EQUAL_INT(-1, pav_body_after_email_get(404, 0, 0, 0));
+    TEST_ASSERT_EQUAL_INT(-1, pav_body_after_email_get(503, 0, 0, 0));
+    TEST_ASSERT_EQUAL_INT(1, pav_body_after_email_get(200, 0, 0, 0));
+}
+
 static void seed_body_account(void) {
     static const char sql[] =
         "INSERT INTO account_state (account_id) VALUES ('foods');"
@@ -11505,6 +11608,7 @@ void test_message_get_html_pane(void) {
     TEST_ASSERT_NULL(strstr((char *)page.body, "images.example.test"));
     TEST_ASSERT_NOT_NULL(strstr(page.headers_json, "default-src 'none'"));
     TEST_ASSERT_NOT_NULL(strstr(page.headers_json, "frame-src pav-link:"));
+    TEST_ASSERT_NOT_NULL(strstr(page.headers_json, "Access-Control-Allow-Origin"));
     pavillion_free(page.headers_json);
     pavillion_free(page.body);
 
@@ -12739,6 +12843,7 @@ int main(void) {
     RUN_TEST(test_mime_missing_charset);
     RUN_TEST(test_mime_huge_attachment);
     RUN_TEST(test_body_email_get_request);
+    RUN_TEST(test_body_after_email_get_skips_download);
     RUN_TEST(test_message_get_cached);
     RUN_TEST(test_message_get_html_pane);
     RUN_TEST(test_message_get_args);
@@ -12818,6 +12923,8 @@ int main(void) {
     RUN_TEST(test_net_start_and_stop);
     RUN_TEST(test_net_server_for_matches_url);
     RUN_TEST(test_net_simple_get);
+    RUN_TEST(test_net_timeout_ms_one_attempt);
+    RUN_TEST(test_net_cancel_all_drops_inflight);
     RUN_TEST(test_net_post_with_body);
     RUN_TEST(test_net_ca_file_rejected_for_wrong_ca);
     RUN_TEST(test_net_streaming_download_to_file);

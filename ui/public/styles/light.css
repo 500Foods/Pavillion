@@ -5,6 +5,10 @@
   --pav-text-muted: #6b5e5e;
   --pav-accent: #2a7;
   --pav-border: #d9cfcf;
+  --pav-scroll-track: #efe4e4;
+  --pav-scroll-thumb: #4a3030;
+  --pav-scroll-arrow: #1c1212;
+  --pav-scroll-radius: 4px;
   --pav-font: "Vanadium Sans", system-ui, sans-serif;
   --pav-font-mono: ui-monospace, monospace;
   --pav-icon-glow: #800000;

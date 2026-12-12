@@ -7,7 +7,7 @@
    account syncs it.
    Files uses syncFiles the same way (K-Q18). Absent means on. */
 import { clampWidth } from "../common/column-widths.js";
-import { iconClass } from "../common/icons/registry.js";
+import { appliedIcons, iconClass, iconNode } from "../common/icons/registry.js";
 import { formatInstant } from "../formats.js";
 import { accountSwatch } from "./account-icon.js";
 
@@ -116,13 +116,13 @@ export function accountCountText(count) {
 }
 
 /* A group header row: chevron toggle, the host, and a count badge, built
-   with textContent. The chevron turns by CSS when the group closes. */
+   with textContent. The chevron is Disclosure and turns when the group opens. */
 export function serverGroupHeader(value, count, documentRef = globalThis.document) {
   const toggle = documentRef.createElement("span");
   toggle.className = "pav-group-toggle";
   toggle.setAttribute("aria-hidden", "true");
-  const chevron = documentRef.createElement("i");
-  chevron.className = `icon ${iconClass("tree.group.chevron")}`;
+  const chevron = iconNode("ui.disclosure", { icons: appliedIcons(), documentRef }) || documentRef.createElement("i");
+  chevron.setAttribute("aria-hidden", "true");
   toggle.append(chevron);
   const span = documentRef.createElement("span");
   span.className = "pav-group-label";

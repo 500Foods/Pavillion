@@ -51,18 +51,33 @@ test("suite cells start hidden, and hiding Mail removes that cell and its home",
   expect(ids()).toContain("mail:home");
   expect([...root.querySelectorAll("[data-heading]")].map((node) => node.textContent)).toEqual([
     "Accounts",
-    "Features",
-    "Themes",
-    "Icons",
-    "Libraries",
     "Assets",
+    "Features",
     "Fonts",
     "Formats",
-    "Tabs",
-    "Zooms",
-    "Logs",
+    "Icons",
+    "Libraries",
     "Limits",
+    "Logs",
     "Mail",
+    "Tabs",
+    "Themes",
+    "Zooms",
+  ]);
+  expect([...root.querySelectorAll("[data-heading] [data-icon-key]")].map((node) => node.getAttribute("data-icon-key"))).toEqual([
+    "settings.nav.accounts",
+    "settings.nav.assets",
+    "settings.nav.features",
+    "settings.nav.fonts",
+    "settings.nav.formats",
+    "settings.nav.icons",
+    "settings.nav.libraries",
+    "settings.nav.limits",
+    "settings.nav.log",
+    "settings.nav.mail",
+    "settings.nav.tabs",
+    "settings.nav.theme",
+    "settings.nav.zoom",
   ]);
   expect(root.querySelector('[data-settings="features"]').hidden).toBe(false);
   expect(root.querySelector('[data-feature="bots"]').checked).toBe(false);
@@ -427,9 +442,42 @@ test("the Features help icon opens that topic", async () => {
   const root = await boot();
   root.querySelector('[data-help-section="features"]').click();
   expect(root.querySelector("#panel-help").hidden).toBe(false);
-  expect(root.querySelector("#help-article h2").textContent).toBe("Settings");
-  expect(root.querySelector("#help-sec-settings-features").textContent).toContain("Dragging an icon");
+  expect(root.querySelector("#help-article h2").textContent).toBe("Features");
+  expect(root.querySelector("#help-article").textContent).toContain("Dragging an icon");
   expect(root.querySelector('#help-index button[data-help-section="features"]').getAttribute("aria-current")).toBe("true");
+  expect(root.querySelector('#help-index [data-node-id="settings"] [role="treeitem"]').getAttribute("aria-expanded")).toBe("true");
+});
+
+test("a settings page shows its icon, and Help opens that topic", async () => {
+  const root = await boot();
+  root.querySelector('[data-section="settings"]').click();
+  const pages = [
+    ["accounts", "Accounts", "settings.accounts", "settings"],
+    ["assets", "Assets", "settings.assets", "settings"],
+    ["features", "Features", "settings.features", "settings"],
+    ["fonts", "Fonts", "settings.fonts", "settings"],
+    ["formats", "Formats", "settings.formats", "settings"],
+    ["icons", "Icons", "settings.icons", "settings"],
+    ["libraries", "Libraries", "settings.libraries", "settings"],
+    ["limits", "Limits", "settings.limits", "settings"],
+    ["log", "Logs", "settings.log", "settings"],
+    ["mail", "Mail", "settings.mail", "settings"],
+    ["tabs", "After a restart", "tabs.restore", "tabs"],
+    ["theme", "Themes", "settings.theme", "settings"],
+    ["zoom", "Zooms", "settings.zoom", "settings"],
+  ];
+  for (const [heading, title, nodeId, parentId] of pages) {
+    root.querySelector(`[data-heading="${heading}"]`).click();
+    const pane = root.querySelector(`[data-settings="${heading}"]`);
+    const icon = pane.querySelector(".settings-bar-title [data-icon-key], .pav-module-title [data-icon-key]");
+    expect(icon, heading).not.toBeNull();
+    expect(icon.getAttribute("data-icon-key"), heading).toBe(`settings.nav.${heading}`);
+    pane.querySelector(".help-jump").click();
+    expect(root.querySelector("#help-article h2").textContent, heading).toBe(title);
+    expect(root.querySelector(`#help-index [data-node-id="${nodeId}"] [role="treeitem"]`).getAttribute("aria-current"), heading).toBe("true");
+    expect(root.querySelector(`#help-index [data-node-id="${parentId}"] [role="treeitem"]`).getAttribute("aria-expanded"), heading).toBe("true");
+    root.querySelector("#help-back").click();
+  }
 });
 
 test("a rail press under 4 px does not reorder", async () => {

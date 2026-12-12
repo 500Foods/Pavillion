@@ -68,6 +68,9 @@ test("zoom sliders scale the panes, and theme history leaves zoom alone", async 
     slide(shell, "1.5");
     release(shell);
     expect(scales.at(-1)).toBe(1.5);
+    expect(document.querySelector("#panel-mail .mail-reader-body").style.zoom).toBe("1.5");
+    expect(document.querySelector("#panel-mail .pane-detail").style.zoom).toBe("");
+    expect(document.querySelector("#panel-mail .mail-reader-head").style.zoom).toBe("");
     release(log, "2");
     expect(shell.value).toBe("1.5");
     expect(log.value).toBe("2");

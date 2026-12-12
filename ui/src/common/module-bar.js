@@ -3,7 +3,7 @@
    module footer (navigator bottom left, Refresh always first; list actions
    on the right). DOM built with textContent; look on --pav-* in theme.css. */
 
-import { iconClass } from "./icons/registry.js";
+import { appliedIcons, iconClass, iconNode } from "./icons/registry.js";
 
 function iconClassName(specIcon) {
   const text = typeof specIcon === "string" ? specIcon.trim() : "";
@@ -68,6 +68,12 @@ export function moduleToolbar(options, documentRef = globalThis.document) {
   const title = documentRef.createElement("span");
   title.className = "pav-module-title";
   title.textContent = options.title || "";
+  if (options.iconKey) {
+    const icon = iconNode(options.iconKey, { icons: appliedIcons(), documentRef });
+    if (icon) {
+      title.prepend(icon);
+    }
+  }
   bar.append(title);
   for (const spec of options.actions || []) {
     bar.append(iconButton(spec, documentRef));

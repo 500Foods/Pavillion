@@ -1,4 +1,5 @@
-/* Every icon the page paints. Account icons and profile photos are callers, not rows. */
+/* Every icon the page paints. Account icons and profile photos are callers, not rows.
+   An entry with alias is hidden. It paints as that other icon. */
 import { paintIcon, warnIconOnce } from "../iconsan.js";
 
 const SOLID = "fa-solid";
@@ -77,8 +78,6 @@ export const REGISTRY = [
   row("tree.addressbook", "Tree", "Address book", `${SOLID} fa-address-book`, { smallChrome: true, sizeHint: 16 }),
   row("tree.group", "Tree", "Group", `${SOLID} fa-users`, { smallChrome: true, sizeHint: 16 }),
   row("tree.error", "Tree", "Error", `${SOLID} fa-circle-exclamation`, { smallChrome: true, sizeHint: 16 }),
-  row("tree.disclosure", "Tree", "Disclosure", `${SOLID} fa-chevron-right`, { smallChrome: true, sizeHint: 16 }),
-  row("tree.group.chevron", "Tree", "Group disclosure", `${SOLID} fa-chevron-down`, { smallChrome: true, sizeHint: 16 }),
 
   row("table.sort", "Tables", "Sort", `${SOLID} fa-sort`, { smallChrome: true, sizeHint: 14 }),
   row("table.sort.asc", "Tables", "Sort ascending", `${SOLID} fa-sort-up`, { smallChrome: true, sizeHint: 14 }),
@@ -102,8 +101,6 @@ export const REGISTRY = [
   row("help.copy", "Help", "Copy", `${SOLID} fa-copy`),
   row("help.save", "Help", "Save", `${SOLID} fa-save`),
   row("help.print", "Help", "Print", `${SOLID} fa-print`),
-  row("help.chevron", "Help", "Expand", `${SOLID} fa-chevron-right`, { smallChrome: true, sizeHint: 16 }),
-  row("help.chevron.left", "Help", "Collapse", `${SOLID} fa-chevron-left`, { smallChrome: true, sizeHint: 16 }),
   row("help.filter.all", "Help", "All", `${SOLID} fa-heart`, { smallChrome: true, sizeHint: 16 }),
   row("help.filter.pages", "Help", "Pages", `${SOLID} fa-star`, { smallChrome: true, sizeHint: 16 }),
   row("help.filter.dev", "Help", "Dev", `${SOLID} fa-flag`, { smallChrome: true, sizeHint: 16 }),
@@ -131,14 +128,34 @@ export const REGISTRY = [
   row("accounts.section.functions", "Accounts", "Functions", `${SOLID} fa-bolt`),
   row("accounts.column.mail", "Accounts", "Mail column", `${SOLID} fa-paper-plane fa-rotate-270`, { smallChrome: true, sizeHint: 16 }),
 
+  row("settings.nav.accounts", "Settings", "Accounts", `${SOLID} fa-users`, { smallChrome: true, sizeHint: 16 }),
+  row("settings.nav.assets", "Settings", "Assets", `${SOLID} fa-image`, { smallChrome: true, sizeHint: 16 }),
+  row("settings.nav.features", "Settings", "Features", `${SOLID} fa-sliders`, { smallChrome: true, sizeHint: 16 }),
+  row("settings.nav.fonts", "Settings", "Fonts", `${SOLID} fa-font`, { smallChrome: true, sizeHint: 16 }),
+  row("settings.nav.formats", "Settings", "Formats", `${SOLID} fa-calendar-day`, { smallChrome: true, sizeHint: 16 }),
+  row("settings.nav.icons", "Settings", "Icons", `${SOLID} fa-icons`, { smallChrome: true, sizeHint: 16 }),
+  row("settings.nav.libraries", "Settings", "Libraries", `${SOLID} fa-book`, { smallChrome: true, sizeHint: 16 }),
+  row("settings.nav.limits", "Settings", "Limits", `${SOLID} fa-gauge-high`, { smallChrome: true, sizeHint: 16 }),
+  row("settings.nav.log", "Settings", "Logs", `${SOLID} fa-scroll`, { smallChrome: true, sizeHint: 16 }),
+  row("settings.nav.mail", "Settings", "Mail", `${SOLID} fa-envelope`, { smallChrome: true, sizeHint: 16 }),
+  row("settings.nav.tabs", "Settings", "Tabs", `${SOLID} fa-window-restore`, { smallChrome: true, sizeHint: 16 }),
+  row("settings.nav.theme", "Settings", "Themes", `${SOLID} fa-palette`, { smallChrome: true, sizeHint: 16 }),
+  row("settings.nav.zoom", "Settings", "Zooms", `${SOLID} fa-magnifying-glass`, { smallChrome: true, sizeHint: 16 }),
   row("settings.help", "Settings", "Help", `${SOLID} fa-circle-question`, { smallChrome: true, sizeHint: 16 }),
   row("settings.apply", "Settings", "Apply", `${SOLID} fa-check`),
+  row("ui.disclosure", "UI", "Disclosure", `${SOLID} fa-chevron-right`, { smallChrome: true, sizeHint: 16 }),
+  row("ui.folder", "UI", "Folder", `${SOLID} fa-folder`, { smallChrome: true, sizeHint: 16 }),
+  row("ui.page", "UI", "Page", `${SOLID} fa-file-lines`, { smallChrome: true, sizeHint: 16 }),
   row("ui.checkbox", "UI", "Checkbox", "fa-regular fa-square"),
   row("ui.check", "UI", "Check", `${SOLID} fa-check`),
   row("ui.cancel", "UI", "Cancel", `${SOLID} fa-xmark`),
   row("ui.export", "UI", "Export", `${SOLID} fa-download`),
   row("ui.import", "UI", "Import", `${SOLID} fa-upload`),
   row("ui.revert", "UI", "Revert", `${SOLID} fa-rotate-left`),
+  row("ui.scroll.up", "UI", "Scroll up", `${SOLID} fa-chevron-up`, { smallChrome: true, sizeHint: 16 }),
+  row("ui.scroll.down", "UI", "Scroll down", `${SOLID} fa-chevron-down`, { smallChrome: true, sizeHint: 16 }),
+  row("ui.scroll.left", "UI", "Scroll left", `${SOLID} fa-chevron-left`, { smallChrome: true, sizeHint: 16 }),
+  row("ui.scroll.right", "UI", "Scroll right", `${SOLID} fa-chevron-right`, { smallChrome: true, sizeHint: 16 }),
   row("log.settings", "Logs", "Log settings", `${SOLID} fa-gear`, { smallChrome: true, sizeHint: 16 }),
 
   row("activity.mail", "Activity", "Mail", `${SOLID} fa-paper-plane fa-rotate-270`, { smallChrome: true, sizeHint: 16 }),
@@ -162,9 +179,27 @@ export const REGISTRY = [
   row("activity.queue", "Activity", "Flush queue", `${SOLID} fa-list-check`),
   row("activity.discover", "Activity", "Configure account", `${SOLID} fa-wand-magic-sparkles`),
   row("activity.test", "Activity", "Test account", `${SOLID} fa-plug`),
+  /* One Disclosure icon. These names keep painting it, including a saved
+     override that was stored under the old key. */
+  { key: "tree.disclosure", alias: "ui.disclosure" },
+  { key: "tree.group.chevron", alias: "ui.disclosure" },
+  { key: "tree.expand", alias: "ui.disclosure" },
+  { key: "tree.collapse", alias: "ui.disclosure" },
+  { key: "help.chevron", alias: "ui.disclosure" },
+  { key: "help.chevron.left", alias: "ui.disclosure" },
 ];
 
 const BY_KEY = new Map(REGISTRY.map((entry) => [entry.key, entry]));
+
+const ALIAS_KEYS = new Map();
+for (const entry of REGISTRY) {
+  if (!entry.alias) {
+    continue;
+  }
+  const list = ALIAS_KEYS.get(entry.alias) || [];
+  list.push(entry.key);
+  ALIAS_KEYS.set(entry.alias, list);
+}
 
 /* The override map the page is painting. The shell publishes it. Callers
    that paint outside Settings read it so a saved icon survives a reload. */
@@ -178,8 +213,17 @@ export function appliedIcons() {
   return applied;
 }
 
+/* The row Settings edits. An alias key resolves to that row. */
 export function registryEntry(key) {
-  return BY_KEY.get(key) || null;
+  const direct = BY_KEY.get(key);
+  if (!direct) {
+    return null;
+  }
+  if (!direct.alias) {
+    return direct;
+  }
+  const target = BY_KEY.get(direct.alias);
+  return target && !target.alias ? target : null;
 }
 
 export function navEntries() {
@@ -189,11 +233,26 @@ export function navEntries() {
 /* Class string from a shipped <i>. Empty when the default is not an <i>. */
 export function iconClass(key) {
   const entry = registryEntry(key);
-  if (!entry) {
+  if (!entry || typeof entry.default !== "string") {
     return "";
   }
   const match = /^<i class="([^"]+)"><\/i>$/.exec(entry.default);
   return match ? match[1] : "";
+}
+
+/* Canonical override first, then one still stored under an older key. */
+function storedOverride(icons, canonicalKey) {
+  const direct = typeof icons[canonicalKey] === "string" ? icons[canonicalKey].trim() : "";
+  if (direct) {
+    return direct;
+  }
+  for (const aliasKey of ALIAS_KEYS.get(canonicalKey) || []) {
+    const older = typeof icons[aliasKey] === "string" ? icons[aliasKey].trim() : "";
+    if (older) {
+      return older;
+    }
+  }
+  return "";
 }
 
 export function resolveIcon(key, options = {}) {
@@ -202,7 +261,7 @@ export function resolveIcon(key, options = {}) {
     return { html: "", source: "missing" };
   }
   const icons = options.icons && typeof options.icons === "object" ? options.icons : {};
-  const override = typeof icons[key] === "string" ? icons[key].trim() : "";
+  const override = storedOverride(icons, entry.key);
   if (override) {
     return { html: override, source: "override" };
   }
@@ -214,12 +273,14 @@ export function resolveIcon(key, options = {}) {
 }
 
 function addIconClass(node) {
-  try {
-    node.classList.add("icon");
-  } catch {
-    const prev = node.getAttribute("class") || "";
-    if (!prev.split(/\s+/).includes("icon")) {
-      node.setAttribute("class", `${prev} icon`.trim());
+  for (const cls of ["icon", "fa-fw"]) {
+    try {
+      node.classList.add(cls);
+    } catch {
+      const prev = node.getAttribute("class") || "";
+      if (!prev.split(/\s+/).includes(cls)) {
+        node.setAttribute("class", `${prev} ${cls}`.trim());
+      }
     }
   }
 }
@@ -249,7 +310,7 @@ export function iconNode(key, options = {}) {
   addIconClass(node);
   node.setAttribute("aria-hidden", "true");
   if (node.dataset) {
-    node.dataset.iconKey = key;
+    node.dataset.iconKey = entry.key;
     node.dataset.iconSource = source;
   }
   return node;

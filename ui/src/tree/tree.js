@@ -62,6 +62,54 @@ function rootVisible(node, viewState) {
   return true;
 }
 
+const animListener = new WeakMap();
+
+function reducedMotion() {
+  try {
+    return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return false;
+  }
+}
+
+/* Grow to the content height, then drop the cap so a tall mailbox is not
+   clipped. Shrink back to zero. max-height: none cannot interpolate, so the
+   pixel height is inline only while the transition runs. */
+function animateGroup(group, open) {
+  const previous = animListener.get(group);
+  if (previous) {
+    group.removeEventListener("transitionend", previous);
+    animListener.delete(group);
+  }
+  if (reducedMotion()) {
+    group.style.maxHeight = "";
+    group.classList.toggle("tree-group-expanded", open);
+    group.classList.toggle("tree-group-collapsed", !open);
+    return;
+  }
+  const from = group.offsetHeight;
+  group.style.maxHeight = `${from}px`;
+  group.classList.toggle("tree-group-expanded", open);
+  group.classList.toggle("tree-group-collapsed", !open);
+  const to = open ? group.scrollHeight : 0;
+  if (from === to) {
+    group.style.maxHeight = "";
+    return;
+  }
+  void group.offsetHeight;
+  group.style.maxHeight = `${to}px`;
+  function onEnd(event) {
+    if (event.target !== group || event.propertyName !== "max-height") {
+      return;
+    }
+    group.removeEventListener("transitionend", onEnd);
+    animListener.delete(group);
+    group.style.maxHeight = "";
+  }
+  animListener.set(group, onEnd);
+  group.addEventListener("transitionend", onEnd);
+}
+
 function renderTree(root, viewState, model, regions) {
   root.replaceChildren();
   const roots = model.rootIds();
@@ -103,9 +151,28 @@ export function createTreeController(container, options = {}) {
     }
   }
 
+  function markSelected(id, on) {
+    if (!id) {
+      return;
+    }
+    const row = findRow(id);
+    if (!row) {
+      return;
+    }
+    row.setAttribute("aria-selected", on ? "true" : "false");
+    if (on) {
+      row.setAttribute("aria-current", "true");
+    } else {
+      row.removeAttribute("aria-current");
+    }
+  }
+
   function select(id) {
     const prev = viewState.select(id);
-    renderTree(root, viewState, model, regions);
+    if (prev !== undefined) {
+      markSelected(prev, false);
+      markSelected(id, true);
+    }
     emit(selectionCallbacks, id, prev);
     if (persistFn) {
       persistFn(treeId, { expanded: [...viewState.expanded], selected: viewState.selected, focused: viewState.focused });
@@ -114,10 +181,7 @@ export function createTreeController(container, options = {}) {
   }
 
   function focus(id) {
-    if (viewState.focused !== id) {
-      viewState.focus(id);
-      renderTree(root, viewState, model, regions);
-    }
+    viewState.focus(id);
   }
 
   function toggleExpand(id) {
@@ -166,6 +230,14 @@ export function createTreeController(container, options = {}) {
     const removed = model.remove(ids);
     renderTree(root, viewState, model, regions);
     return removed;
+  }
+
+  /* Replace the node set. patch() only merges, so a filter that drops rows
+     uses this. hasChildren on the new nodes is what the renderer trusts. */
+  function setNodes(newNodes) {
+    model.clear();
+    model.patch(Array.isArray(newNodes) ? newNodes : []);
+    renderTree(root, viewState, model, regions);
   }
 
   function collapseAllReset() {
@@ -244,13 +316,7 @@ export function createTreeController(container, options = {}) {
     if (!group) {
       return;
     }
-    if (viewState.isExpanded(id)) {
-      group.classList.remove("tree-group-collapsed");
-      group.classList.add("tree-group-expanded");
-    } else {
-      group.classList.remove("tree-group-expanded");
-      group.classList.add("tree-group-collapsed");
-    }
+    animateGroup(group, viewState.isExpanded(id));
   }
 
   function syncRowExpanded(id) {
@@ -258,10 +324,10 @@ export function createTreeController(container, options = {}) {
     if (!row) {
       return;
     }
-    if (viewState.isExpanded(id)) {
-      row.classList.add("tree-row-expanded");
-    } else {
-      row.classList.remove("tree-row-expanded");
+    const open = viewState.isExpanded(id);
+    row.classList.toggle("tree-row-expanded", open);
+    if (row.hasAttribute("aria-expanded")) {
+      row.setAttribute("aria-expanded", open ? "true" : "false");
     }
   }
 
@@ -329,6 +395,7 @@ export function createTreeController(container, options = {}) {
     patch,
     patchNode,
     remove,
+    setNodes,
     collapseAllReset,
     collapseAllRemember,
     restoreAll,

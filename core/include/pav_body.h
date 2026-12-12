@@ -14,6 +14,13 @@ char *pav_body_email_get_request(const char *jmap_account, const char *email_id)
    truncated (body_state unchanged; the fetch path downloads), -1 on failure. */
 int pav_body_apply_jmap(int64_t email_rowid, const char *ra, const char *email_json);
 
+/* What the fetch does after Email/get. 0 means the body is stored and the
+   raw download must not start. 1 means download. -1 means stop. status 0 and
+   any other non-200 stop. A 200 that failed to store stops. A 200 with
+   headers only, or with no email object, downloads. missing stops.
+   have_email is 1 only when an email object was applied. */
+int pav_body_after_email_get(int status, int have_email, int missing, int applied);
+
 /* Core thread. A prefetch continuation posted from the net thread.
    Kind 5 asks the core thread to start the next prefetch. The net thread
    must not call pav_net_request while it still holds the server mutex. */
@@ -38,6 +45,10 @@ int pav_body_begin_wave(const char *account_id, const char *api_url, int64_t act
 
 /* activity.cancel for a body.fetch. Other ids are ignored. */
 void pav_body_cancel(int64_t activity_id);
+
+/* Cancel the interactive message.get that is still in flight, if any.
+   Prefetch is left running. Safe from the core thread. */
+void pav_body_cancel_all(void);
 
 /* The sanitized file for one email, with pane stamped into pav-link hrefs
    and wrapped as a document. *out is malloc'd. 0 served, 1 nothing to

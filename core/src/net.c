@@ -132,6 +132,8 @@ static int g_server_count;
 static pthread_mutex_t g_reg_mu = PTHREAD_MUTEX_INITIALIZER;
 static int g_net_started;
 static int g_net_refs;
+/* Set by pav_net_cancel_all. A later submit is finished as cancelled. */
+static int g_net_abandon;
 
 static int g_overall_cap;
 static int g_overall_in_flight;
@@ -391,6 +393,8 @@ static int setup_request(PavNetServer *s, NetReqItem *item) {
     struct curl_slist *chunks = NULL;
     FILE *up_file = NULL;
     FILE *dl_file = NULL;
+    long total_ms;
+    long connect_ms;
 
     req->body_out = NULL;
     req->body_out_len = 0;
@@ -401,11 +405,16 @@ static int setup_request(PavNetServer *s, NetReqItem *item) {
     eh = curl_easy_init();
     if (!eh) return -1;
 
+    total_ms = req->timeout_ms > 0 ? req->timeout_ms : PAV_NET_REQUEST_TIMEOUT_MS;
+    connect_ms = PAV_NET_CONNECT_TIMEOUT_MS;
+    if (total_ms < connect_ms) {
+        connect_ms = total_ms;
+    }
     curl_easy_setopt(eh, CURLOPT_URL, req->url);
     curl_easy_setopt(eh, CURLOPT_USERAGENT, PAV_HTTP_USER_AGENT);
     curl_easy_setopt(eh, CURLOPT_CUSTOMREQUEST, req->method);
-    curl_easy_setopt(eh, CURLOPT_CONNECTTIMEOUT_MS, PAV_NET_CONNECT_TIMEOUT_MS);
-    curl_easy_setopt(eh, CURLOPT_TIMEOUT_MS, PAV_NET_REQUEST_TIMEOUT_MS);
+    curl_easy_setopt(eh, CURLOPT_CONNECTTIMEOUT_MS, connect_ms);
+    curl_easy_setopt(eh, CURLOPT_TIMEOUT_MS, total_ms);
     curl_easy_setopt(eh, CURLOPT_LOW_SPEED_LIMIT, PAV_NET_LOW_SPEED_LIMIT);
     curl_easy_setopt(eh, CURLOPT_LOW_SPEED_TIME, PAV_NET_LOW_SPEED_TIME);
     curl_easy_setopt(eh, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_2TLS);
@@ -620,6 +629,75 @@ static int complete_request(PavNetServer *s, NetReqItem *item, CURLcode res) {
     return 0;
 }
 
+/* Caller holds s->mu. A queued item has no easy handle. complete_request
+   would remove a null handle, so an unstarted item is finished here. */
+static void finish_unstarted(NetReqItem *item) {
+    item->in_flight = 0;
+    if (item->req != NULL) {
+        item->req->status_code = 0;
+        item->req->cancelled = 1;
+        if (item->req->on_done != NULL) {
+            item->req->on_done(item->req, item->req->user);
+        }
+    }
+    release_item_resources(item);
+    free(item);
+}
+
+/* Caller holds s->mu. Drop cancelled work before perform, so a wakeup
+   does not wait out the current transfer. Removing the handle before
+   CURLMSG_DONE means that message is not delivered. */
+static void drop_cancelled_locked(PavNetServer *s) {
+    NetReqItem *prev = NULL;
+    NetReqItem *cur = s->q_head;
+
+    while (cur != NULL) {
+        NetReqItem *next = cur->next;
+
+        if (cur->req != NULL && cur->req->cancelled) {
+            if (prev != NULL) {
+                prev->next = next;
+            } else {
+                s->q_head = next;
+            }
+            if (s->q_tail == cur) {
+                s->q_tail = prev;
+            }
+            s->q_count--;
+            cur->next = NULL;
+            finish_unstarted(cur);
+            cur = next;
+            continue;
+        }
+        prev = cur;
+        cur = next;
+    }
+
+    cur = s->active_head;
+    while (cur != NULL) {
+        NetReqItem *next = cur->next;
+
+        if (cur->req != NULL && cur->req->cancelled && cur->eh != NULL) {
+            int requeue = complete_request(s, cur, CURLE_ABORTED_BY_CALLBACK);
+
+            if (requeue) {
+                cur->in_flight = 0;
+                cur->next = NULL;
+                if (s->q_tail != NULL) {
+                    s->q_tail->next = cur;
+                } else {
+                    s->q_head = cur;
+                }
+                s->q_tail = cur;
+                s->q_count++;
+            } else {
+                free(cur);
+            }
+        }
+        cur = next;
+    }
+}
+
 static void *server_thread_main(void *arg) {
     PavNetServer *s = arg;
 
@@ -650,6 +728,7 @@ static void *server_thread_main(void *arg) {
 
         pthread_mutex_lock(&s->mu);
         now_ms = pav_now_ms();
+        drop_cancelled_locked(s);
 
         if (s->in_flight == 0 && s->q_count == 0) {
             if (s->stop) {
@@ -966,6 +1045,7 @@ int pav_net_start(void) {
             }
         }
         g_net_started = 1;
+        g_net_abandon = 0;
         g_overall_cap = 0;
         g_overall_in_flight = 0;
     }
@@ -990,6 +1070,33 @@ void pav_net_wakeup(void) {
         PavNetServer *s = g_servers[i];
 
         pthread_mutex_lock(&s->mu);
+        server_wakeup_locked(s);
+        pthread_mutex_unlock(&s->mu);
+    }
+    pthread_mutex_unlock(&g_reg_mu);
+}
+
+void pav_net_cancel_all(void) {
+    int i;
+
+    pthread_mutex_lock(&g_reg_mu);
+    g_net_abandon = 1;
+    for (i = 0; i < g_server_count; i++) {
+        PavNetServer *s = g_servers[i];
+        NetReqItem *it;
+
+        pthread_mutex_lock(&s->mu);
+        for (it = s->q_head; it != NULL; it = it->next) {
+            if (it->req != NULL) {
+                it->req->cancelled = 1;
+            }
+        }
+        for (it = s->active_head; it != NULL; it = it->next) {
+            if (it->req != NULL) {
+                it->req->cancelled = 1;
+            }
+        }
+        pthread_cond_broadcast(&s->cv);
         server_wakeup_locked(s);
         pthread_mutex_unlock(&s->mu);
     }
@@ -1073,7 +1180,11 @@ int pav_net_request(PavReq *req) {
     item->ready_at_ms = pav_now_ms();
     item->next = NULL;
 
+    pthread_mutex_lock(&g_reg_mu);
     pthread_mutex_lock(&s->mu);
+    if (g_net_abandon) {
+        req->cancelled = 1;
+    }
     track_account(s, req->account_id);
 
     if (s->q_tail) s->q_tail->next = item;
@@ -1083,6 +1194,7 @@ int pav_net_request(PavReq *req) {
 
     pthread_cond_signal(&s->cv);
     pthread_mutex_unlock(&s->mu);
+    pthread_mutex_unlock(&g_reg_mu);
 
     return 0;
 }

@@ -1,12 +1,15 @@
 import { afterEach, expect, test } from "vitest";
 import { helpPages } from "./help/pages.js";
 import {
+  DATE_TOKEN_ROWS,
+  DURATION_TOKEN_ROWS,
   SAMPLE_DURATION_MS,
   SAMPLE_INSTANT,
   configureFormats,
   currentZone,
   defaultPattern,
   formatInstant,
+  formatTokenTables,
   localeError,
   patternError,
   zoneFallback,
@@ -95,20 +98,35 @@ test("relative and a French month follow the locale", () => {
 });
 
 test("Help lists the format tokens and the export split", () => {
-  const settings = helpPages.find((page) => page.id === "settings");
-  const text = settings.sections.find((section) => section.id === "formats").paragraphs.join("\n");
-  for (const token of ["yyyy", "yy", "MM", "M", "MMM", "MMMM", "dd", "d", "EEE", "EEEE", "HH", "H", "hh", "h", "mm", "ss", "SSS", "a", "ZZ", "ZZZZ", "z"]) {
-    expect(text).toContain(token);
-  }
+  const formats = helpPages.find((page) => page.id === "settings.formats");
+  const linkText = (formats.links || []).map((link) => `${link.before || ""}${link.label || ""}${link.after || ""}`).join("\n");
+  expect(`${formats.paragraphs.join("\n")}\n${linkText}`).toContain("Tokens");
+  expect(formats.links.some((link) => link.id === "settings.formats.tokens")).toBe(true);
+  const tokens = helpPages.find((page) => page.id === "settings.formats.tokens");
+  const text = tokens.paragraphs.join("\n");
+  expect(text).toContain("yyyy-MMM-dd (EEE) HH:mm");
+  expect(text).toContain("2026-Oct-14 (Wed) 15:04");
   expect(text).toContain("https://moment.github.io/luxon/#/formatting?id=table-of-tokens");
-  const tokens = settings.sections.find((section) => section.id === "tokens").paragraphs.join("\n");
-  expect(tokens).toContain("yyyy-MMM-dd (EEE) HH:mm");
-  expect(tokens).toContain("2026-Oct-14 (Wed) 15:04");
-  expect(tokens).toContain("EEEE");
-  expect(tokens).toContain("Wednesday");
-  const activity = helpPages.find((page) => page.id === "activity").sections[0].paragraphs.join("\n");
+  const tables = formatTokenTables();
+  const flat = tables.flatMap((table) => table.rows.flat()).join("\n");
+  for (const token of ["yyyy", "yy", "MM", "M", "MMM", "MMMM", "dd", "d", "EEE", "EEEE", "HH", "H", "hh", "h", "mm", "ss", "SSS", "a", "ZZ", "ZZZZ", "z"]) {
+    expect(flat).toContain(token);
+  }
+  expect(flat).toContain("Wednesday");
+  expect(tables[0].rows.find((row) => row[0] === "EEE")[2]).toBe("Wed");
+  expect(tables[1].rows.find((row) => row[0] === "m")[2]).toBe("184");
+  for (const row of DATE_TOKEN_ROWS) {
+    expect(patternError("date", row.token)).toBe("");
+  }
+  for (const row of DURATION_TOKEN_ROWS) {
+    expect(patternError("duration", row.token)).toBe("");
+  }
+  expect(patternError("date", "EE")).toBe("Unknown token EE");
+  expect(patternError("date", "SS")).toBe("Unknown token SS");
+  expect(patternError("duration", "EEE")).toBe("Unknown token EEE");
+  const activity = helpPages.find((page) => page.id === "activity").paragraphs.join("\n");
   expect(activity).toContain("display lines");
-  const logging = helpPages.find((page) => page.id === "developer").sections.find((section) => section.id === "logging").paragraphs.join("\n");
+  const logging = helpPages.find((page) => page.id === "developer.logging").paragraphs.join("\n");
   expect(logging).toContain("export.write_text");
   expect(logging).toContain("log.export still writes UTC lines");
 });

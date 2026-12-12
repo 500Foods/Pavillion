@@ -12,9 +12,13 @@ import { mockTransport } from "./transport/mock.js";
 const here = dirname(fileURLToPath(import.meta.url));
 
 const darkCss = readFileSync(join(here, "../public/styles/dark.css"), "utf8");
+const lightCss = readFileSync(join(here, "../public/styles/light.css"), "utf8");
 
-function tokenValue(name) {
-  const match = darkCss.match(new RegExp(`${name}\\s*:\\s*([^;]+)`));
+/* jsdom 31.1+ answers matchMedia, and 31.2 prefers light. System follows that,
+   so the root token is whichever theme the shell applied, not always dark. */
+function tokenValue(name, theme) {
+  const css = theme === "light" ? lightCss : darkCss;
+  const match = css.match(new RegExp(`${name}\\s*:\\s*([^;]+)`));
   if (!match) {
     throw new Error(`missing ${name}`);
   }
@@ -111,7 +115,10 @@ test("mount renders inside the element and unmount leaves the page", async () =>
     expect([...document.body.childNodes].map((node) => node.nodeName)).toEqual(["BUTTON", "DIV"]);
     expect(document.documentElement.style.fontSize).toBe("");
     expect(scales).toEqual([1]);
-    expect(getComputedStyle(root).getPropertyValue("--pav-surface-canvas").trim()).toBe(tokenValue("--pav-surface-canvas"));
+    const theme = root.getAttribute("data-theme") === "light" ? "light" : "dark";
+    const canvas = getComputedStyle(root).getPropertyValue("--pav-surface-canvas").trim();
+    expect(canvas).toBe(tokenValue("--pav-surface-canvas", theme));
+    expect(canvas).not.toBe("lime");
     expect(getComputedStyle(document.documentElement).getPropertyValue("--pav-surface-canvas").trim()).toBe("lime");
     expect(getComputedStyle(foreign).backgroundColor).toMatch(/lime|rgb\(0,\s*255,\s*0\)/);
     expect(getComputedStyle(foreign).color).toMatch(/purple|rgb\(128,\s*0,\s*128\)/);
@@ -124,6 +131,12 @@ test("mount renders inside the element and unmount leaves the page", async () =>
       expect(input.min).toBe("0.05");
       expect(input.max).toBe("5");
     }
+    const barZoom = root.querySelector('[data-zoom="scrollbars"] input');
+    expect(barZoom.min).toBe("0.2");
+    expect(barZoom.max).toBe("2");
+    expect(barZoom.step).toBe("0.05");
+    expect(barZoom.value).toBe("1");
+    expect(barZoom.closest("[data-zoom]").querySelector(".zoom-label").textContent).toBe("Scrollbars");
     const pickerZoom = root.querySelector('[data-zoom="colorPickerZoom"] input');
     const wizardZoom = root.querySelector('[data-zoom="iconWizardZoom"] input');
     const resultZoom = root.querySelector('[data-zoom="iconResultZoom"] input');

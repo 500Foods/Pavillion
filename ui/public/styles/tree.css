@@ -3,11 +3,13 @@
   margin: 0;
   padding: 0;
   --pav-tree-row-height: 1.875rem;
-  --pav-tree-indent: 1rem;
+  /* One step is the disclosure column. The icon beside it is the same width. */
   --pav-tree-icon-size: 1rem;
+  --pav-tree-indent: var(--pav-tree-icon-size);
+  --pav-tree-zoom: 1;
   --pav-tree-font-size: 0.8125rem;
   --pav-tree-row-radius: 0.25rem;
-  --pav-tree-transition-duration: 160ms;
+  --pav-tree-transition-duration: 250ms;
   --pav-tree-bg: transparent;
   --pav-tree-bg-hover: var(--pav-surface-button);
   --pav-tree-bg-selected: var(--pav-surface-button-active);
@@ -21,11 +23,7 @@
   padding-left: var(--pav-tree-indent);
 }
 
-/* Help index is a title list, not a mailbox tree. Loaded after theme.css. */
-.pav-root .help-index .tree,
-.pav-root .help-index .tree ul {
-  padding-left: 0;
-}
+/* Help rows use the bar's horizontal pad. Indent comes from the tree. */
 .pav-root .help-index .tree button {
   padding-left: var(--pav-bar-pad-x);
   padding-right: 0;
@@ -60,6 +58,9 @@
 
 .pav-root .tree button[aria-selected="true"] {
   background: var(--pav-tree-bg-selected);
+}
+
+.pav-root .tree button[aria-selected="true"] .tree-row-text {
   font-weight: 500;
 }
 
@@ -86,23 +87,44 @@
   cursor: default;
 }
 
+/* The arrow column and the icon column are the same fixed width. Font
+   Awesome's 1.25em default and a zoom pass must not resize the column.
+   The glyph itself multiplies by --pav-tree-zoom: WebKit zoom scales the
+   slot and leaves a rem-sized svg behind. */
+.pav-root .tree-row-disclosure-slot,
 .pav-root .tree-row-leading {
   position: relative;
   display: inline-flex;
-  flex: none;
+  flex: 0 0 var(--pav-tree-icon-size);
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
   width: var(--pav-tree-icon-size);
+  min-width: var(--pav-tree-icon-size);
+  max-width: var(--pav-tree-icon-size);
   height: var(--pav-tree-icon-size);
+  margin: 0;
   color: var(--pav-tree-text-muted);
   font-size: var(--pav-tree-icon-size);
   line-height: 1;
 }
 
-.pav-root .tree-row-leading .icon {
-  width: var(--pav-tree-icon-size);
-  height: var(--pav-tree-icon-size);
-  font-size: var(--pav-tree-icon-size);
+.pav-root .tree-row-leading {
+  margin-inline-start: -0.35rem;
+}
+
+.pav-root .tree-row-disclosure-slot > :is(.icon, svg, i, img),
+.pav-root .tree-row-leading > :is(.icon, svg, i, img) {
+  width: calc(var(--pav-tree-icon-size) * var(--pav-tree-zoom, 1));
+  height: calc(var(--pav-tree-icon-size) * var(--pav-tree-zoom, 1));
+  font-size: calc(var(--pav-tree-icon-size) * var(--pav-tree-zoom, 1));
+  --fa-width: calc(var(--pav-tree-icon-size) * var(--pav-tree-zoom, 1));
+  box-sizing: border-box;
+  flex: none;
+  object-fit: contain;
+  vertical-align: 0;
+  pointer-events: none;
+  -webkit-user-drag: none;
 }
 
 .pav-root .tree-row-label {
@@ -131,10 +153,14 @@
   font-size: var(--pav-tree-icon-size);
 }
 
-.pav-root .tree-row-status .icon {
-  width: var(--pav-tree-icon-size);
-  height: var(--pav-tree-icon-size);
-  font-size: var(--pav-tree-icon-size);
+.pav-root .tree-row-status > :is(.icon, svg, i) {
+  width: calc(var(--pav-tree-icon-size) * var(--pav-tree-zoom, 1));
+  height: calc(var(--pav-tree-icon-size) * var(--pav-tree-zoom, 1));
+  font-size: calc(var(--pav-tree-icon-size) * var(--pav-tree-zoom, 1));
+  --fa-width: calc(var(--pav-tree-icon-size) * var(--pav-tree-zoom, 1));
+  box-sizing: border-box;
+  flex: none;
+  vertical-align: 0;
 }
 
 .pav-root .tree-row-unread .tree-row-status {
@@ -160,14 +186,10 @@
 
 .pav-root .tree-row-disclosure {
   display: inline-flex;
-  flex: none;
   align-items: center;
   justify-content: center;
-  width: var(--pav-tree-icon-size);
-  height: var(--pav-tree-icon-size);
-  font-size: var(--pav-tree-icon-size);
   color: var(--pav-tree-text-muted);
-  transition: transform var(--pav-tree-transition-duration) ease;
+  transition: transform var(--pav-tree-transition-duration) ease-out;
   pointer-events: none;
   -webkit-user-drag: none;
 }
@@ -238,16 +260,16 @@
   margin: 0;
   padding-left: var(--pav-tree-indent);
   overflow: hidden;
-  max-height: 1000px;
-  transition: max-height var(--pav-tree-transition-duration) ease;
+  max-height: none;
+  transition: max-height var(--pav-tree-transition-duration) ease-out;
 }
 
 .pav-root .tree-group-collapsed {
   max-height: 0;
 }
 
-/* none, not a pixel cap. A real mailbox tree is taller than 1000px, and a
-   cap clips the expanded account. Collapse still goes to 0. */
+/* Resting open state is uncapped. A pixel cap clips a real mailbox. The
+   controller sets a pixel max-height only while the height is moving. */
 .pav-root .tree-group-expanded {
   max-height: none;
 }
@@ -301,9 +323,10 @@
 }
 
 .pav-root .tree-row-trailing .icon {
-  width: 0.85rem;
-  height: 0.85rem;
-  font-size: 0.85rem;
+  width: calc(0.85rem * var(--pav-tree-zoom, 1));
+  height: calc(0.85rem * var(--pav-tree-zoom, 1));
+  font-size: calc(0.85rem * var(--pav-tree-zoom, 1));
+  --fa-width: calc(0.85rem * var(--pav-tree-zoom, 1));
   pointer-events: none;
 }
 

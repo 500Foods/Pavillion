@@ -32,15 +32,21 @@ test("renderRow omits disclosure icon for leaf nodes", () => {
   expect(disclosure).toBeNull();
 });
 
-test("renderRow rotates disclosure via tree-row-expanded class", () => {
+test("renderRow paints one Disclosure glyph, open or closed", () => {
   const expanded = { id: "p", kind: "folder", label: "P", selected: false, hasChildren: true, expanded: true, level: 1 };
   const collapsed = { id: "p", kind: "folder", label: "P", selected: false, hasChildren: true, expanded: false, level: 1 };
 
   const expandedRow = renderRow(expanded, ["leading", "label"]);
   expect(expandedRow.classList.contains("tree-row-expanded")).toBe(true);
+  const openIcon = expandedRow.querySelector(".tree-row-disclosure");
+  expect(openIcon.getAttribute("data-icon-key")).toBe("ui.disclosure");
+  expect(openIcon.className).toContain("fa-chevron-right");
 
   const collapsedRow = renderRow(collapsed, ["leading", "label"]);
   expect(collapsedRow.classList.contains("tree-row-expanded")).toBe(false);
+  const closedIcon = collapsedRow.querySelector(".tree-row-disclosure");
+  expect(closedIcon.getAttribute("data-icon-key")).toBe("ui.disclosure");
+  expect(closedIcon.className).toContain("fa-chevron-right");
 });
 
 test("renderLevel applies tree-group classes instead of hidden attribute", () => {
@@ -94,9 +100,11 @@ test("controller toggleExpand toggles tree-row-expanded class on the row", () =>
 
   tree.expand("projects");
   expect(projectsRow.classList.contains("tree-row-expanded")).toBe(true);
+  expect(projectsRow.querySelector(".tree-row-disclosure").getAttribute("data-icon-key")).toBe("ui.disclosure");
 
   tree.collapse("projects");
   expect(projectsRow.classList.contains("tree-row-expanded")).toBe(false);
+  expect(projectsRow.querySelector(".tree-row-disclosure").getAttribute("data-icon-key")).toBe("ui.disclosure");
 
   tree.destroy();
 });
@@ -129,9 +137,11 @@ test("controller patchRow updates tree-row-expanded class", () => {
 
   patchRow({ id: "p", hasChildren: true, expanded: true }, row);
   expect(row.classList.contains("tree-row-expanded")).toBe(true);
+  expect(row.querySelector(".tree-row-disclosure").getAttribute("data-icon-key")).toBe("ui.disclosure");
 
   patchRow({ id: "p", hasChildren: true, expanded: false }, row);
   expect(row.classList.contains("tree-row-expanded")).toBe(false);
+  expect(row.querySelector(".tree-row-disclosure").getAttribute("data-icon-key")).toBe("ui.disclosure");
 });
 
 test("controller patchRow does not add tree-row-expanded for leaf nodes", () => {

@@ -89,6 +89,7 @@ export function createMailSettings(api, root, options = {}) {
 
   mountBar(root.querySelector("#mail-toolbar"), moduleToolbar({
     title: "Mail",
+    iconKey: "settings.nav.mail",
   }));
   mountBar(root.querySelector("#mail-footer"), moduleFooter({
     label: "Mail actions",

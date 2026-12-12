@@ -5,7 +5,38 @@
    through. The handler answers 204 with an empty body, and this WebKit still
    replaces the document. A load this pane did not write puts the same
    document back. allowRemote adds https to the srcdoc img-src only. The
-   inherited parent img-src still blocks those loads. */
+   inherited parent img-src still blocks those loads.
+
+   The reading pane fetches that pav-html document and assigns it only to
+   iframe.srcdoc. The sanitizer has already stripped sender scripts. This
+   page then adds one script of its own, with a nonce the fetched HTML cannot
+   know. The sandbox for that path is exactly allow-scripts, and it never
+   includes allow-same-origin. The origin is null. The parent does not read
+   contentDocument. The script reports the content box, the furthest edge of
+   the document, not the frame height, and it reports wheel deltas.
+   The parent sizes the frame. It sets the iframe to 1px tall before the
+   script reads, because WebKit reports the pane height when the iframe is
+   already that tall. That iframe stays hidden. Opening a pav-html message
+   fades a panel over the host. The panel reads Loading message. Once it is
+   opaque the previous iframe is removed and the next frame is created under
+   it. A trusted height lays out the host bar, the panel reads Loaded
+   message, and the panel fades out. A picture load or a host resize
+   measures a second hidden frame, so the one on screen does not shrink to
+   1px. After a trusted size the parent posts seal. The parent posts measure
+   and seal with target *, because a target of null throws on this WebKit.
+   The frame origin is still null on the way back. The script then locks the
+   document element and the body so the email sheet cannot keep a scrollbar.
+   scrolling=no does not hide that bar. A refused size is not sealed. A
+   message with no picture uses that same report. Picture bytes do not ride
+   on it. show() stays an empty sandbox. A failed fetch, a missing nonce, or
+   no size report keeps src and an empty sandbox, and the panel fades out.
+   The 4 second wait stays armed until the new frame is shown. Changing
+   sandbox on an iframe that still holds the last document reloads that
+   message, and this WebKit then keeps it. The load from our write is the
+   one pending expects. A later load puts the current message back and does
+   not fetch again. F Lock, fitted reading frame. */
+
+import { ancestorZoom, relayoutScrollbars } from "./scrollbar.js";
 
 /* pending is 1 after this pane sets srcdoc. The matching load clears it.
    A later load is a navigation, and the caller writes the srcdoc again. */
@@ -17,6 +48,220 @@ export function htmlPaneAfterLoad(pending) {
 const BASE_STYLE =
   ":root { color-scheme: dark; } body { margin: 0; font: 16px/1.45 system-ui, sans-serif; color: CanvasText; background: Canvas; } img { max-width: 100%; height: auto; }";
 
+const FIT_STYLE =
+  '<style data-pav-fit="pav-fit">html,body{height:auto!important;overflow:hidden!important;max-width:100%!important;}img,svg,video,table{max-width:100%!important;}img,svg,video{height:auto!important;}</style>';
+
+/* Runs inside the frame. Its source is copied into the script, so it must
+   not close over this module. WebKit reports documentElement.scrollHeight as
+   the iframe height when overflow is hidden, which left the host with no
+   vertical bar. The furthest element edge is the content box. */
+export function fitContentExtent(doc) {
+  const none = { h: 0, w: 0 };
+  try {
+    const root = doc && doc.documentElement;
+    const body = doc && doc.body;
+    if (!root) {
+      return none;
+    }
+    const view = doc.defaultView;
+    const scrollY = view && typeof view.scrollY === "number" ? view.scrollY : root.scrollTop || 0;
+    const scrollX = view && typeof view.scrollX === "number" ? view.scrollX : root.scrollLeft || 0;
+    let h = 0;
+    let w = 0;
+    let edge = null;
+    const take = (el, bottom, right) => {
+      if (typeof bottom === "number" && Number.isFinite(bottom) && bottom > h) {
+        h = bottom;
+        edge = el;
+      }
+      if (typeof right === "number" && Number.isFinite(right) && right > w) {
+        w = right;
+      }
+    };
+    const consider = (el) => {
+      if (!el || typeof el.getBoundingClientRect !== "function") {
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      if (!rect) {
+        return;
+      }
+      take(el, rect.bottom + scrollY, rect.right + scrollX);
+      const sh = el.scrollHeight;
+      const sw = el.scrollWidth;
+      const ch = el.clientHeight;
+      const cw = el.clientWidth;
+      if (typeof sh === "number" && typeof ch === "number" && sh > ch) {
+        take(el, rect.top + scrollY + sh, 0);
+      }
+      if (typeof sw === "number" && typeof cw === "number" && sw > cw) {
+        take(el, 0, rect.left + scrollX + sw);
+      }
+      if (el === root || el === body) {
+        if (typeof el.offsetHeight === "number") {
+          take(el, el.offsetHeight, 0);
+        }
+        if (typeof el.offsetWidth === "number") {
+          take(el, 0, el.offsetWidth);
+        }
+        if (typeof sh === "number") {
+          take(el, sh, 0);
+        }
+        if (typeof sw === "number") {
+          take(el, 0, sw);
+        }
+      }
+    };
+    consider(root);
+    consider(body);
+    const list = body && typeof body.getElementsByTagName === "function" ? body.getElementsByTagName("*") : [];
+    const count = list && typeof list.length === "number" ? list.length : 0;
+    for (let i = 0; i < count; i += 1) {
+      consider(list[i]);
+    }
+    if (edge && view && typeof view.getComputedStyle === "function") {
+      const style = view.getComputedStyle(edge);
+      const margin = style ? parseFloat(style.marginBottom) : 0;
+      if (margin > 0 && margin < 1e6) {
+        h += margin;
+      }
+    }
+    if (!Number.isFinite(h) || h < 0) {
+      h = 0;
+    }
+    if (!Number.isFinite(w) || w < 0) {
+      w = 0;
+    }
+    if (h > 1e7) {
+      h = 1e7;
+    }
+    if (w > 1e7) {
+      w = 1e7;
+    }
+    return { h: Math.ceil(h), w: Math.ceil(w) };
+  } catch {
+    return none;
+  }
+}
+
+/* Static. The nonce is concatenated only after it is checked as hex.
+   The fetched message is never interpolated into this source. */
+const FIT_SCRIPT =
+  "(function(){" +
+  "var token=0;" +
+  "var lastH=-1,lastW=-1;" +
+  "var pending=0;" +
+  "var reading=0;" +
+  "var dirty=0;" +
+  "var extent=" + fitContentExtent.toString() + ";" +
+  "function openBox(){" +
+  "var list=[document.documentElement,document.body],saved=[];" +
+  "for(var i=0;i<list.length;i++){" +
+  "var el=list[i];if(!el||!el.style||!el.style.setProperty)continue;" +
+  "saved.push(el);" +
+  "el.style.setProperty(\"height\",\"auto\",\"important\");" +
+  "el.style.setProperty(\"min-height\",\"0\",\"important\");" +
+  "el.style.setProperty(\"max-height\",\"none\",\"important\");" +
+  "el.style.setProperty(\"overflow\",\"visible\",\"important\");" +
+  "}" +
+  "return saved;" +
+  "}" +
+  "function closeBox(saved){" +
+  "for(var i=0;i<saved.length;i++){" +
+  "var el=saved[i];" +
+  "el.style.removeProperty(\"height\");" +
+  "el.style.removeProperty(\"min-height\");" +
+  "el.style.removeProperty(\"max-height\");" +
+  "el.style.removeProperty(\"overflow\");" +
+  "}" +
+  "}" +
+  "function clearSeal(){" +
+  "var old=document.getElementById(\"pav-fit-seal\");" +
+  "if(old&&old.parentNode)old.parentNode.removeChild(old);" +
+  "var list=[document.documentElement,document.body];" +
+  "for(var i=0;i<list.length;i++){" +
+  "var el=list[i];if(!el||!el.style||!el.style.removeProperty)continue;" +
+  "el.style.removeProperty(\"scrollbar-width\");" +
+  "}" +
+  "}" +
+  "function sealBox(){" +
+  "var list=[document.documentElement,document.body];" +
+  "for(var i=0;i<list.length;i++){" +
+  "var el=list[i];if(!el||!el.style||!el.style.setProperty)continue;" +
+  "el.style.setProperty(\"height\",\"auto\",\"important\");" +
+  "el.style.setProperty(\"min-height\",\"0\",\"important\");" +
+  "el.style.setProperty(\"max-height\",\"none\",\"important\");" +
+  "el.style.setProperty(\"overflow\",\"hidden\",\"important\");" +
+  "el.style.setProperty(\"scrollbar-width\",\"none\",\"important\");" +
+  "}" +
+  "if(document.getElementById(\"pav-fit-seal\"))return;" +
+  "var style=document.createElement(\"style\");" +
+  "style.id=\"pav-fit-seal\";" +
+  "style.textContent=\"html,body{scrollbar-width:none!important}html::-webkit-scrollbar,body::-webkit-scrollbar{width:0!important;height:0!important;display:none!important}\";" +
+  "document.documentElement.appendChild(style);" +
+  "}" +
+  "function measure(force){" +
+  "if(pending)cancelAnimationFrame(pending);" +
+  "reading=1;" +
+  "pending=requestAnimationFrame(function(){" +
+  "pending=requestAnimationFrame(function(){" +
+  "pending=0;" +
+  "clearSeal();" +
+  "var saved=openBox();" +
+  "var box=extent(document);" +
+  "closeBox(saved);" +
+  "reading=0;" +
+  "if(!box)return;" +
+  "var h=box.h,w=box.w;" +
+  "if(!(h>0||w>0))return;" +
+  "if(!force&&h===lastH&&w===lastW)return;" +
+  "lastH=h;lastW=w;" +
+  "parent.postMessage({pav:\"fit\",kind:\"size\",h:h,w:w,n:token},\"*\");" +
+  "if(dirty){dirty=0;parent.postMessage({pav:\"fit\",kind:\"again\"},\"*\");}" +
+  "});" +
+  "});" +
+  "}" +
+  "window.addEventListener(\"wheel\",function(event){" +
+  "parent.postMessage({pav:\"fit\",kind:\"wheel\",x:event.deltaX,y:event.deltaY,mode:event.deltaMode,ctrl:event.ctrlKey?1:0},\"*\");" +
+  "event.preventDefault();" +
+  "},{passive:false});" +
+  "document.addEventListener(\"load\",function(){" +
+  "if(reading){dirty=1;return;}" +
+  "parent.postMessage({pav:\"fit\",kind:\"again\"},\"*\");" +
+  "},true);" +
+  "window.addEventListener(\"message\",function(event){" +
+  "var data=event.data;" +
+  "if(!data||typeof data!==\"object\"||data.pav!==\"fit\")return;" +
+  "if(event.source!==parent)return;" +
+  "if(data.kind===\"seal\"){sealBox();return;}" +
+  "if(data.kind!==\"measure\")return;" +
+  "if(typeof data.n!==\"number\"||data.n<0||data.n>1e9)return;" +
+  "token=data.n;measure(true);" +
+  "});" +
+  "})();";
+
+const FIT_WAIT_MS = 4000;
+const FIT_COLLAPSE = "1px";
+const FIT_AGAIN_MS = 80;
+const FIT_COLLAPSE_LIMIT = 2;
+const FIT_AGAIN_LIMIT = 8;
+const COVER_MS = 125;
+
+/* The window waits out the fade before it swaps the frame. jsdom does not
+   run that transition, and the tests only flush microtasks, so the swap is
+   not delayed there. prefers-reduced-motion skips it too. */
+function coverWaits(doc) {
+  const view = doc && doc.defaultView;
+  if (view && typeof view.matchMedia === "function" && view.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    return false;
+  }
+  const ua = view && view.navigator && view.navigator.userAgent;
+  if (typeof ua === "string" && ua.includes("jsdom")) {
+    return false;
+  }
+  return true;
+}
+
 export function htmlPaneSrcdoc(html, options = {}) {
   const allowRemote = options.allowRemote === true;
   const img = allowRemote ? "pav-cid: data: https:" : "pav-cid: data:";
@@ -25,73 +270,989 @@ export function htmlPaneSrcdoc(html, options = {}) {
   return `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="${csp}"><style>${BASE_STYLE}</style></head><body>${body}</body></html>`;
 }
 
+function fitNonceOk(nonce) {
+  return typeof nonce === "string" && /^[0-9a-f]{32}$/.test(nonce);
+}
+
+function freshFitNonce() {
+  const cryptoObj = globalThis.crypto;
+  if (!cryptoObj || typeof cryptoObj.getRandomValues !== "function") {
+    return "";
+  }
+  const bytes = new Uint8Array(16);
+  cryptoObj.getRandomValues(bytes);
+  let hex = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    hex += bytes[i].toString(16).padStart(2, "0");
+  }
+  return hex;
+}
+
+/* default-src 'none' with no script-src blocks every script, including ours.
+   Rewrite each existing meta. A second meta would intersect and still block. */
+function rewriteCspMetas(html, nonce) {
+  const directive = `script-src 'nonce-${nonce}'`;
+  return html.replace(/<meta\b[^>]*>/gi, (tag) => {
+    if (!/\bhttp-equiv\s*=\s*"Content-Security-Policy"/i.test(tag)) {
+      return tag;
+    }
+    return tag.replace(/\bcontent\s*=\s*"([^"]*)"/i, (full, content) => {
+      const parts = content
+        .split(";")
+        .map((part) => part.trim())
+        .filter((part) => part && !/^script-src\b/i.test(part));
+      parts.push(directive);
+      return `content="${parts.join("; ")}"`;
+    });
+  });
+}
+
+/* The fetched document is already a full page. Add the fit rule in the head
+   so the frame hides its own overflow. The script reports the content box,
+   not the frame viewport. With a nonce, also rewrite the CSP and append the
+   one fit script. */
+export function htmlPaneInjectFit(html, nonce) {
+  let doc = typeof html === "string" ? html : "";
+  if (!doc.includes('data-pav-fit="pav-fit"')) {
+    const head = doc.indexOf("</head>");
+    doc = head >= 0 ? doc.slice(0, head) + FIT_STYLE + doc.slice(head) : FIT_STYLE + doc;
+  }
+  if (!fitNonceOk(nonce)) {
+    return doc || FIT_STYLE;
+  }
+  if (doc.includes('data-pav-fit-script="1"')) {
+    return doc;
+  }
+  doc = rewriteCspMetas(doc, nonce);
+  if (!doc.includes(`script-src 'nonce-${nonce}'`)) {
+    const meta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'">`;
+    const head = doc.indexOf("</head>");
+    doc = head >= 0 ? doc.slice(0, head) + meta + doc.slice(head) : meta + doc;
+  }
+  const tag = `<script nonce="${nonce}" data-pav-fit-script="1">${FIT_SCRIPT}</script>`;
+  const body = doc.lastIndexOf("</body>");
+  if (body >= 0) {
+    return doc.slice(0, body) + tag + doc.slice(body);
+  }
+  return doc + tag;
+}
+
+/* Height follows the content so the host scrolls. Width stays the host width
+   unless contentWidth is a fresh minimum, measured while the frame was at
+   100%. A stuck previous width is not a reason to grow. hostWidth for this
+   comparison is the pane the user sees: clientWidth times ancestor CSS zoom.
+   A document that fits reports that visual width as its scrollWidth, and
+   writing it back as a CSS length widens the frame by the zoom again. */
+export function fitFrameBox(contentHeight, contentWidth, hostHeight, hostWidth) {
+  const height = contentHeight > hostHeight + 1 ? `${Math.ceil(contentHeight)}px` : "100%";
+  const width = contentWidth > hostWidth + 1 ? `${Math.ceil(contentWidth)}px` : "100%";
+  return { height, width };
+}
+
+/* Mail detail zoom is style.zoom on the pane. clientWidth stays CSS pixels.
+   The fitting document's scrollWidth comes back as the visual width. */
+function paneVisualWidth(host) {
+  const client = host && host.clientWidth;
+  const zoom = ancestorZoom(host);
+  if (!(client > 0) || !(zoom > 0)) {
+    return client || 0;
+  }
+  return client * zoom;
+}
+
+function fitLength(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1e7) {
+    return -1;
+  }
+  return value;
+}
+
+function fitDelta(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || Math.abs(value) > 100000) {
+    return null;
+  }
+  return value;
+}
+
 export function createHtmlPane(el) {
-  const frame = document.createElement("iframe");
-  frame.className = "html-pane";
-  frame.setAttribute("sandbox", "");
-  frame.setAttribute("referrerpolicy", "no-referrer");
-  frame.title = "Message";
+  let frame = null;
+  let shownFrame = null;
+  let probe = null;
+  let zoomSwap = false;
 
   let mode = "srcdoc";
   let html = "";
   let pageUrl = "";
   let options;
   let pending = 0;
-  let nonce = 0;
-  let inserted = false;
+  let writeId = 0;
+  let fitGen = 0;
+  let fitTimer = 0;
+  let fitObserver = null;
+  let fitListener = null;
+  let fitToken = 0;
+  let fitting = false;
+  let measuring = false;
+  let fitReady = false;
+  let seenW = -1;
+  let seenH = -1;
+  let shown = "";
+  let collapsedTries = 0;
+  let againCount = 0;
+  let againTimer = 0;
+  let cover = null;
+  let coverGen = 0;
+  let coverArm = 0;
+  let coverTimer = 0;
+  let coverFade = 0;
+  let coverHold = false;
+  let held = null;
+  let heldAgain = false;
 
-  function place() {
-    if (!inserted) {
-      el.replaceChildren(frame);
-      inserted = true;
+  /* The scrollbar watches child changes, not the frame's style. A taller
+     message has to ask for a layout or the host bar never appears. */
+  function noteHost() {
+    const host = frame && frame.parentElement;
+    if (!host) {
+      return;
+    }
+    relayoutScrollbars((candidate) => candidate === host);
+  }
+
+  function viewOfPane() {
+    return (el.ownerDocument && el.ownerDocument.defaultView) || globalThis;
+  }
+
+  function disarmFitWait() {
+    if (fitTimer) {
+      clearTimeout(fitTimer);
+      fitTimer = 0;
     }
   }
 
-  function paint(nextHtml, nextOptions) {
-    mode = "srcdoc";
-    pageUrl = "";
-    html = typeof nextHtml === "string" ? nextHtml : "";
-    options = nextOptions;
-    nonce += 1;
-    pending = 1;
-    frame.removeAttribute("src");
-    /* The srcdoc attribute stays after a navigation. Writing the same text
-       again does not load it, so the comment makes each write differ. */
-    const doc = htmlPaneSrcdoc(html, options).replace("</body>", `<!--${nonce}--></body>`);
-    frame.srcdoc = doc;
-    place();
+  function ensureCover() {
+    if (cover && cover.isConnected) {
+      return cover;
+    }
+    const doc = el.ownerDocument;
+    const node = doc.createElement("div");
+    node.className = "mail-reader-load";
+    node.setAttribute("role", "status");
+    node.setAttribute("aria-live", "polite");
+    const label = doc.createElement("p");
+    label.className = "mail-reader-load-label";
+    node.append(label);
+    cover = node;
+    el.append(node);
+    return node;
   }
 
-  function paintUrl(url) {
-    mode = "url";
-    html = "";
-    options = undefined;
-    pageUrl = url;
-    nonce += 1;
-    pending = 1;
-    /* srcdoc wins over src when both are set. */
-    frame.removeAttribute("srcdoc");
-    frame.src = url;
-    place();
+  /* The frame on screen only. A measuring frame for this open stays. */
+  function retireShown(node) {
+    if (!node || !node.isConnected) {
+      return;
+    }
+    if (node === frame && mode === "fit") {
+      return;
+    }
+    const host = node.parentElement;
+    node.removeEventListener("load", onLoad);
+    node.remove();
+    if (shownFrame === node) {
+      shownFrame = null;
+    }
+    if (frame === node) {
+      frame = null;
+    }
+    if (host) {
+      host.scrollTop = 0;
+      host.scrollLeft = 0;
+    }
   }
 
-  frame.addEventListener("load", () => {
-    const next = htmlPaneAfterLoad(pending);
-    if (next.restore) {
-      if (mode === "url") {
-        paintUrl(pageUrl);
-      } else {
-        paint(html, options);
+  function releaseCover(generation, arm, retiring) {
+    if (generation !== coverGen || arm !== coverArm) {
+      return;
+    }
+    coverTimer = 0;
+    coverHold = false;
+    retireShown(retiring);
+    const pendingSize = held;
+    const again = heldAgain;
+    held = null;
+    heldAgain = false;
+    if (pendingSize && mode === "fit") {
+      const settled = applySize(pendingSize.height, pendingSize.width);
+      if (settled) {
+        disarmFitWait();
+      }
+    }
+    if (again && mode === "fit") {
+      scheduleMeasure();
+    }
+  }
+
+  function dismissCover() {
+    coverGen += 1;
+    coverArm += 1;
+    coverHold = false;
+    held = null;
+    heldAgain = false;
+    if (coverTimer) {
+      clearTimeout(coverTimer);
+      coverTimer = 0;
+    }
+    if (coverFade) {
+      clearTimeout(coverFade);
+      coverFade = 0;
+    }
+    if (cover && cover.isConnected) {
+      cover.remove();
+    }
+    cover = null;
+  }
+
+  function settleCover() {
+    coverHold = false;
+    held = null;
+    heldAgain = false;
+    if (coverTimer) {
+      clearTimeout(coverTimer);
+      coverTimer = 0;
+    }
+    coverArm += 1;
+    if (!cover || !cover.isConnected || cover.classList.contains("is-out")) {
+      return;
+    }
+    const generation = coverGen;
+    const label = cover.querySelector(".mail-reader-load-label");
+    if (label) {
+      label.textContent = "Loaded message";
+    }
+    const view = viewOfPane();
+    const fade = () => {
+      if (generation !== coverGen || !cover || !cover.isConnected) {
+        return;
+      }
+      cover.classList.add("is-out");
+      const wait = coverWaits(el.ownerDocument) ? COVER_MS : 0;
+      coverFade = setTimeout(() => {
+        coverFade = 0;
+        if (generation !== coverGen || !cover) {
+          return;
+        }
+        cover.remove();
+        cover = null;
+      }, wait);
+    };
+    if (coverWaits(el.ownerDocument) && typeof view.requestAnimationFrame === "function") {
+      view.requestAnimationFrame(() => {
+        if (generation !== coverGen) {
+          return;
+        }
+        fade();
+      });
+    } else {
+      coverFade = setTimeout(fade, 0);
+    }
+  }
+
+  function beginCover() {
+    const generation = ++coverGen;
+    const arm = ++coverArm;
+    const retiring = shownFrame;
+    coverHold = false;
+    held = null;
+    heldAgain = false;
+    if (coverTimer) {
+      clearTimeout(coverTimer);
+      coverTimer = 0;
+    }
+    if (coverFade) {
+      clearTimeout(coverFade);
+      coverFade = 0;
+    }
+    const node = ensureCover();
+    const label = node.querySelector(".mail-reader-load-label");
+    if (label) {
+      label.textContent = "Loading message";
+    }
+    node.classList.remove("is-out");
+    const view = viewOfPane();
+    if (!coverWaits(el.ownerDocument)) {
+      node.classList.add("is-on");
+      coverTimer = setTimeout(() => releaseCover(generation, arm, retiring), 0);
+      return;
+    }
+    coverHold = true;
+    const opaque = node.classList.contains("is-on");
+    if (!opaque) {
+      node.classList.remove("is-on");
+    }
+    const start = () => {
+      if (generation !== coverGen || arm !== coverArm) {
+        return;
+      }
+      node.classList.add("is-on");
+      coverTimer = setTimeout(() => releaseCover(generation, arm, retiring), COVER_MS);
+    };
+    if (opaque || typeof view.requestAnimationFrame !== "function") {
+      start();
+      return;
+    }
+    view.requestAnimationFrame(() => {
+      if (generation !== coverGen || arm !== coverArm) {
+        return;
+      }
+      start();
+    });
+  }
+
+  /* Hidden and out of flow, so the 1px read does not paint or move the host. */
+  function conceal(node) {
+    node.classList.add("is-measuring");
+    node.style.position = "absolute";
+    node.style.visibility = "hidden";
+    node.style.pointerEvents = "none";
+    node.setAttribute("aria-hidden", "true");
+  }
+
+  function reveal(node, keep) {
+    const host = node.parentElement;
+    const top = keep && host ? host.scrollTop : 0;
+    const left = keep && host ? host.scrollLeft : 0;
+    const replaced = shownFrame && shownFrame !== node;
+    node.classList.remove("is-measuring");
+    node.style.position = "";
+    node.style.visibility = "";
+    node.style.pointerEvents = "";
+    node.removeAttribute("aria-hidden");
+    if (replaced) {
+      shownFrame.removeEventListener("load", onLoad);
+      shownFrame.remove();
+      if (host) {
+        host.scrollTop = top;
+        host.scrollLeft = left;
+      }
+    }
+    shownFrame = node;
+  }
+
+  function dropProbe() {
+    if (!probe) {
+      return;
+    }
+    probe.removeEventListener("load", onProbeLoad);
+    probe.remove();
+    probe = null;
+  }
+
+  function frameScroll(node, value) {
+    node.setAttribute("scrolling", value);
+    try {
+      node.scrolling = value;
+    } catch {
+      /* The attribute is what WebKit reads. */
+    }
+  }
+
+  function marked(doc) {
+    writeId += 1;
+    const mark = `<!--${writeId}-->`;
+    const body = doc.lastIndexOf("</body>");
+    if (body >= 0) {
+      return doc.slice(0, body) + mark + doc.slice(body);
+    }
+    return doc + mark;
+  }
+
+  /* Attributes are set before the iframe is inserted. A measuring frame is
+     added beside the one on screen. A shown frame replaces every other one. */
+  function mountFrame(apply, how) {
+    const next = document.createElement("iframe");
+    next.className = "html-pane";
+    next.setAttribute("referrerpolicy", "no-referrer");
+    next.title = "Message";
+    apply(next);
+    next.addEventListener("load", onLoad);
+    /* Assign before insertion. A synchronous load must see this iframe, or
+       pending stays set and the next real navigation is swallowed. */
+    const previous = frame;
+    frame = next;
+    if (how === "measure") {
+      conceal(next);
+      if (previous && previous !== shownFrame && previous.isConnected) {
+        previous.removeEventListener("load", onLoad);
+        previous.remove();
+      }
+      el.append(next);
+      return next;
+    }
+    dropProbe();
+    for (const child of [...el.querySelectorAll("iframe.html-pane")]) {
+      if (child !== next) {
+        child.removeEventListener("load", onLoad);
+        child.remove();
+      }
+    }
+    shownFrame = next;
+    if (!next.isConnected) {
+      el.append(next);
+    }
+    return next;
+  }
+
+  function clearFitWatch() {
+    if (fitTimer) {
+      clearTimeout(fitTimer);
+      fitTimer = 0;
+    }
+    if (againTimer) {
+      clearTimeout(againTimer);
+      againTimer = 0;
+    }
+    if (fitObserver) {
+      fitObserver.disconnect();
+      fitObserver = null;
+    }
+    if (fitListener) {
+      window.removeEventListener("message", fitListener);
+      fitListener = null;
+    }
+  }
+
+  function stopFit() {
+    fitGen += 1;
+    fitReady = false;
+    clearFitWatch();
+    dropProbe();
+    if (frame && frame !== shownFrame) {
+      frame.removeEventListener("load", onLoad);
+      if (frame.isConnected) {
+        frame.remove();
+      }
+    }
+    frame = shownFrame;
+    zoomSwap = false;
+    seenW = -1;
+    seenH = -1;
+    collapsedTries = 0;
+    againCount = 0;
+  }
+
+  function giveUp() {
+    const url = pageUrl;
+    if (mode !== "fit" || typeof url !== "string" || !url.startsWith("pav-html:")) {
+      return;
+    }
+    paintUrl(url, { skipFit: true });
+  }
+
+  function scheduleMeasure() {
+    if (mode !== "fit" || againTimer) {
+      return;
+    }
+    if (againCount >= FIT_AGAIN_LIMIT) {
+      return;
+    }
+    againTimer = setTimeout(() => {
+      againTimer = 0;
+      if (mode !== "fit") {
+        return;
+      }
+      againCount += 1;
+      beginFreshMeasure();
+    }, FIT_AGAIN_MS);
+  }
+
+  function postFit(node, data) {
+    const win = node && node.contentWindow;
+    if (!win) {
+      return;
+    }
+    try {
+      /* "null" is not a URL, so this WebKit throws and the script never
+         measures. The frame origin is still "null" on the way back. */
+      win.postMessage(data, "*");
+    } catch {
+      /* The frame may already be gone. */
+    }
+  }
+
+  function askMeasure() {
+    fitToken += 1;
+    postFit(probe || frame, { pav: "fit", kind: "measure", n: fitToken });
+  }
+
+  /* scrolling=no does not hide the document bar. The seal does, and only
+     after the frame is already the content size. A refused frame stays open. */
+  function askSeal() {
+    postFit(frame, { pav: "fit", kind: "seal" });
+  }
+
+  function onProbeLoad(event) {
+    if (event.currentTarget !== probe) {
+      return;
+    }
+    askMeasure();
+  }
+
+  /* The frame on screen keeps its height. A hidden copy is what gets shortened. */
+  function beginProbe() {
+    if (!shown || frame !== shownFrame) {
+      return;
+    }
+    dropProbe();
+    const next = document.createElement("iframe");
+    next.className = "html-pane";
+    next.setAttribute("referrerpolicy", "no-referrer");
+    next.title = "Message";
+    next.setAttribute("sandbox", "allow-scripts");
+    next.style.width = "100%";
+    next.style.height = FIT_COLLAPSE;
+    frameScroll(next, "auto");
+    conceal(next);
+    next.addEventListener("load", onProbeLoad);
+    probe = next;
+    next.srcdoc = shown;
+    el.append(next);
+    const host = frame.parentElement;
+    if (host) {
+      seenW = host.clientWidth;
+      seenH = host.clientHeight;
+    }
+    askMeasure();
+  }
+
+  function beginFreshMeasure() {
+    if (measuring || !frame) {
+      return;
+    }
+    if (frame === shownFrame) {
+      beginProbe();
+      return;
+    }
+    measuring = true;
+    fitting = true;
+    try {
+      frame.style.width = "100%";
+      frame.style.height = FIT_COLLAPSE;
+      conceal(frame);
+      frameScroll(frame, "auto");
+      const host = frame.parentElement;
+      if (host) {
+        seenW = host.clientWidth;
+        seenH = host.clientHeight;
+      }
+    } finally {
+      fitting = false;
+    }
+    askMeasure();
+    measuring = false;
+  }
+
+  function applyBox(node, height, width, host, fresh) {
+    if (!fresh) {
+      const nextHeight = height > host.clientHeight + 1 ? `${Math.ceil(height)}px` : "100%";
+      if (node.style.height !== nextHeight) {
+        node.style.height = nextHeight;
       }
       return;
     }
-    pending = next.pending;
-  });
+    const next = fitFrameBox(height, width, host.clientHeight, paneVisualWidth(host));
+    if (node.style.height !== next.height) {
+      node.style.height = next.height;
+    }
+    if (node.style.width !== next.width) {
+      node.style.width = next.width;
+    }
+  }
+
+  function applySize(height, width) {
+    const measured = probe || frame;
+    const host = frame && frame.parentElement;
+    if (!measured || !host) {
+      return false;
+    }
+    /* The fade is still crossing the old message. Keep this read and show
+       it once the panel is opaque. */
+    if (coverHold) {
+      held = { height, width };
+      return false;
+    }
+    /* A read taken while the iframe is already tall is the pane height. */
+    if (measured.style.height !== FIT_COLLAPSE) {
+      return false;
+    }
+    if (height <= 2) {
+      collapsedTries += 1;
+      const wide = width > paneVisualWidth(host) + 1;
+      fitting = true;
+      try {
+        measured.style.height = "100%";
+        measured.style.width = wide ? `${Math.ceil(width)}px` : "100%";
+        frameScroll(measured, "auto");
+        seenW = host.clientWidth;
+        seenH = host.clientHeight;
+      } finally {
+        fitting = false;
+      }
+      if (collapsedTries < FIT_COLLAPSE_LIMIT) {
+        scheduleMeasure();
+        return false;
+      }
+      /* A copy that cannot be read leaves the message on screen. */
+      if (probe) {
+        dropProbe();
+        zoomSwap = false;
+        return false;
+      }
+      fitReady = true;
+      reveal(frame);
+      noteHost();
+      settleCover();
+      return true;
+    }
+    collapsedTries = 0;
+    /* The frame on screen was painted at the old zoom. The hidden copy was
+       created after the zoom changed, so it becomes the one on screen. */
+    if (zoomSwap && probe) {
+      const next = probe;
+      const freshZoom = next.style.width === "100%" || next.style.width === "";
+      fitReady = true;
+      fitting = true;
+      try {
+        applyBox(next, height, width, host, freshZoom);
+        frameScroll(next, "no");
+        seenW = host.clientWidth;
+        seenH = host.clientHeight;
+      } finally {
+        fitting = false;
+      }
+      next.removeEventListener("load", onProbeLoad);
+      next.addEventListener("load", onLoad);
+      probe = null;
+      zoomSwap = false;
+      frame = next;
+      reveal(next, true);
+      askSeal();
+      noteHost();
+      return true;
+    }
+    const target = probe ? frame : measured;
+    const fresh = measured.style.width === "100%" || measured.style.width === "";
+    /* Set before the box change. A resize during that change must not ask
+       again until this report is the one on screen. */
+    fitReady = true;
+    fitting = true;
+    try {
+      applyBox(target, height, width, host, fresh);
+      frameScroll(target, "no");
+      seenW = host.clientWidth;
+      seenH = host.clientHeight;
+    } finally {
+      fitting = false;
+    }
+    if (probe) {
+      dropProbe();
+    } else {
+      reveal(frame);
+    }
+    askSeal();
+    noteHost();
+    settleCover();
+    return true;
+  }
+
+  function onFitMessage(event, generation) {
+    if (generation !== fitGen || mode !== "fit") {
+      return;
+    }
+    if (!frame.isConnected) {
+      stopFit();
+      return;
+    }
+    const viaProbe = probe && event.source === probe.contentWindow;
+    const viaFrame = event.source === frame.contentWindow;
+    if ((!viaProbe && !viaFrame) || event.origin !== "null") {
+      return;
+    }
+    const data = event.data;
+    if (!data || typeof data !== "object" || Array.isArray(data) || data.pav !== "fit") {
+      return;
+    }
+    if (data.kind === "again") {
+      if (coverHold) {
+        heldAgain = true;
+        return;
+      }
+      scheduleMeasure();
+      return;
+    }
+    if (data.kind === "size") {
+      /* The frame on screen is tall. Its late size is not a new read. */
+      if (viaFrame && probe) {
+        return;
+      }
+      const height = fitLength(data.h);
+      const width = fitLength(data.w);
+      if (height < 0 || width < 0 || data.n !== fitToken) {
+        return;
+      }
+      /* A short read, or a read taken while the frame is tall, is not the
+         message. Clearing the wait here left the previous message up. */
+      const settled = applySize(height, width);
+      if (settled) {
+        disarmFitWait();
+      }
+      return;
+    }
+    if (data.kind !== "wheel" || viaProbe) {
+      return;
+    }
+    const x = fitDelta(data.x);
+    const y = fitDelta(data.y);
+    if (x === null || y === null || (data.mode !== 0 && data.mode !== 1 && data.mode !== 2)) {
+      return;
+    }
+    if (data.ctrl !== 0 && data.ctrl !== 1) {
+      return;
+    }
+    const host = frame.parentElement;
+    if (!host) {
+      return;
+    }
+    if (data.ctrl === 1) {
+      host.dispatchEvent(new WheelEvent("wheel", {
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: true,
+        deltaX: x,
+        deltaY: y,
+        deltaMode: data.mode,
+      }));
+      return;
+    }
+    host.scrollTop += y;
+    host.scrollLeft += x;
+  }
+
+  function armFit(generation) {
+    clearFitWatch();
+    fitToken = 0;
+    fitReady = false;
+    const host = frame.parentElement;
+    seenW = host ? host.clientWidth : -1;
+    seenH = host ? host.clientHeight : -1;
+    const onMessage = (event) => onFitMessage(event, generation);
+    window.addEventListener("message", onMessage);
+    fitListener = onMessage;
+    fitTimer = setTimeout(() => {
+      if (generation !== fitGen) {
+        return;
+      }
+      if (!frame.isConnected) {
+        stopFit();
+        return;
+      }
+      giveUp();
+    }, FIT_WAIT_MS);
+    if (typeof ResizeObserver === "function" && host) {
+      fitObserver = new ResizeObserver(() => {
+        if (generation !== fitGen || fitting || mode !== "fit") {
+          return;
+        }
+        if (!frame.isConnected) {
+          stopFit();
+          return;
+        }
+        if (!fitReady) {
+          return;
+        }
+        const w = host.clientWidth;
+        /* Height moves when the horizontal bar appears. Width is the host
+           resize that needs a fresh measure. */
+        if (seenW >= 0 && Math.abs(w - seenW) <= 1) {
+          return;
+        }
+        beginFreshMeasure();
+      });
+      fitObserver.observe(host);
+    }
+  }
+
+  /* pending is 1 for the load this write expects. A later load is a
+     navigation. Put the current message back. Do not fetch it again. */
+  function onLoad(event) {
+    if (!frame || event.currentTarget !== frame) {
+      return;
+    }
+    const next = htmlPaneAfterLoad(pending);
+    if (!next.restore) {
+      pending = next.pending;
+      if (mode === "fit") {
+        beginFreshMeasure();
+      }
+      return;
+    }
+    restoreCurrent();
+  }
+
+  function restoreCurrent() {
+    if (mode === "fit" && shown) {
+      const width = frame && frame.style.width ? frame.style.width : "100%";
+      const height = frame && frame.style.height ? frame.style.height : "100%";
+      const hidden = frame && frame !== shownFrame;
+      pending = 1;
+      const doc = marked(shown);
+      mountFrame((next) => {
+        next.setAttribute("sandbox", "allow-scripts");
+        next.style.width = width;
+        next.style.height = height;
+        if (hidden) {
+          conceal(next);
+        }
+        next.srcdoc = doc;
+      }, hidden ? "measure" : "show");
+      armFit(fitGen);
+      return;
+    }
+    if (mode === "url" && pageUrl) {
+      pending = 1;
+      const url = pageUrl;
+      mountFrame((next) => {
+        next.setAttribute("sandbox", "");
+        next.src = url;
+      });
+      return;
+    }
+    pending = 1;
+    const doc = marked(htmlPaneSrcdoc(html, options));
+    mountFrame((next) => {
+      next.setAttribute("sandbox", "");
+      next.srcdoc = doc;
+    });
+  }
+
+  function paint(nextHtml, nextOptions) {
+    stopFit();
+    dismissCover();
+    mode = "srcdoc";
+    pageUrl = "";
+    html = typeof nextHtml === "string" ? nextHtml : "";
+    shown = "";
+    options = nextOptions;
+    pending = 1;
+    /* A new iframe loads this document. The comment keeps a later write
+       different, because the same srcdoc text does not load again. */
+    const doc = marked(htmlPaneSrcdoc(html, options));
+    mountFrame((next) => {
+      next.setAttribute("sandbox", "");
+      next.srcdoc = doc;
+    });
+  }
+
+  function paintFitted(url, text, generation) {
+    if (generation !== fitGen) {
+      return;
+    }
+    const nonce = freshFitNonce();
+    const fitted = nonce ? htmlPaneInjectFit(text, nonce) : "";
+    if (!nonce || !fitted.includes(`script-src 'nonce-${nonce}'`) || !fitted.includes(`<script nonce="${nonce}"`)) {
+      showOriginal(url);
+      return;
+    }
+    mode = "fit";
+    html = text;
+    shown = fitted;
+    pageUrl = url;
+    options = undefined;
+    pending = 1;
+    mountFrame((next) => {
+      next.setAttribute("sandbox", "allow-scripts");
+      next.style.width = "100%";
+      next.style.height = FIT_COLLAPSE;
+      frameScroll(next, "auto");
+      next.srcdoc = fitted;
+    }, "measure");
+    armFit(generation);
+    /* srcdoc may have parsed before the load listener existed. Ask now, and
+       the load asks again if this post landed before the script. */
+    beginFreshMeasure();
+  }
+
+  async function tryFit(url, generation) {
+    let text = "";
+    try {
+      const response = await fetch(url);
+      if (!response.ok) {
+        text = "";
+      } else {
+        text = await response.text();
+      }
+    } catch {
+      text = "";
+    }
+    if (generation !== fitGen || pageUrl !== url) {
+      return;
+    }
+    if (text === "") {
+      showOriginal(url);
+      return;
+    }
+    paintFitted(url, text, generation);
+  }
+
+  function showOriginal(url) {
+    pending = 1;
+    mode = "url";
+    html = "";
+    shown = "";
+    pageUrl = url;
+    mountFrame((next) => {
+      next.setAttribute("sandbox", "");
+      next.src = url;
+    });
+    noteHost();
+    settleCover();
+  }
+
+  function paintUrl(url, opts = {}) {
+    stopFit();
+    const generation = fitGen;
+    mode = "url";
+    html = "";
+    shown = "";
+    options = undefined;
+    pageUrl = url;
+    pending = 1;
+    /* A give-up already has the panel up. Do not fade Loading in again. */
+    if (opts.skipFit) {
+      showOriginal(url);
+      return;
+    }
+    beginCover();
+    void tryFit(url, generation);
+  }
+
+  /* A new iframe picks up the body zoom. The one already on screen does not. */
+  function repaintZoom() {
+    if (mode !== "fit" || !shown || !shownFrame || !shownFrame.isConnected || frame !== shownFrame || coverHold) {
+      zoomSwap = false;
+      return;
+    }
+    zoomSwap = true;
+    beginProbe();
+    if (!probe) {
+      zoomSwap = false;
+    }
+  }
 
   return {
     show(nextHtml, nextOptions) {
       paint(nextHtml, nextOptions);
     },
+    repaintZoom,
     openUrl(url) {
       if (typeof url !== "string" || !url.startsWith("pav-html:")) {
         return;

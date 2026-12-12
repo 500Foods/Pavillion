@@ -98,10 +98,16 @@ test("ctrl wheel steps the pane under the pointer and the switch flips direction
 
     const mailList = document.querySelector("#panel-mail .pane-list");
     const mailDetail = document.querySelector("#panel-mail .pane-detail");
+    const mailBody = document.querySelector("#panel-mail .mail-reader-body");
+    expect(mailBody.style.zoom).toBe("1");
+    expect(mailDetail.style.zoom).toBe("");
+    expect(document.querySelector("#panel-mail .mail-reader-head").style.zoom).toBe("");
     wheel(mailList);
     expect(scale("mailList").value).toBe("1.05");
     expect(wheel(mailDetail, { deltaY: 3, deltaMode: 1 }).defaultPrevented).toBe(true);
     expect(scale("mailDetail").value).toBe("0.95");
+    expect(mailBody.style.zoom).toBe("0.95");
+    expect(mailDetail.style.zoom).toBe("");
     wheel(mailDetail, { deltaY: 4, deltaMode: 2 });
     expect(scale("mailDetail").value).toBe("0.9");
 
@@ -266,6 +272,31 @@ test("reduced motion hides the status line as soon as the hold ends", async () =
     } else {
       delete window.matchMedia;
     }
+    unmount();
+    el.remove();
+  }
+});
+
+test("ctrl wheel on a scrollbar changes Scrollbars and leaves the page", async () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const api = createApi(mockTransport());
+  try {
+    await mount(el, api, { hostServices: {} });
+    const body = document.querySelector("[data-settings='features'] .settings-body");
+    const bar = document.createElement("div");
+    bar.className = "pav-scroll pav-scroll-y";
+    const thumb = document.createElement("div");
+    thumb.className = "pav-scroll-thumb";
+    bar.append(thumb);
+    body.append(bar);
+    wheel(thumb, { deltaY: -120 });
+    expect(scale("scrollbars")).toEqual({ value: "1.05", text: "105%" });
+    expect(scale("settings").value).toBe("1");
+    wheel(body, { deltaY: -120 });
+    expect(scale("settings").value).toBe("1.05");
+    expect(scale("scrollbars").value).toBe("1.05");
+  } finally {
     unmount();
     el.remove();
   }

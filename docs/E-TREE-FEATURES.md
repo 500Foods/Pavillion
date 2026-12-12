@@ -9,7 +9,7 @@ E-1 through E-4 and E-7 are complete:
 - **E-1**: tokens (`--pav-tree-*`), skeleton, `renderRow(node, regions)` with configurable regions, `createTree` lifecycle, ARIA treeitem, `textContent` for all outside data. 16 Vitest tests.
 - **E-2**: model (`model.js` with nodes-by-id, children-by-parent, ordering, `patch`/`remove`/`descendants`/`ancestors`/`depth`, `toArray`), view state (`state.js` with expanded set, selected/focused, hidden roots, star/heart/infrequent sets, three collapse behaviors, persistence to `preferences.ui.trees`), controller (`tree.js` with `createTreeController`), keyboard shortcuts via J-3. 54 Vitest tests.
 - **E-3**: badges (primary unread, secondary total/size on hover), state classes (unread, selected, error, syncing, favorite), account swatch, context menus via `setRowMenu`, filter buttons (star/heart/ghost), incremental `patchRow`. 21 Vitest tests.
-- **E-4**: `max-height` transitions on `.tree-group`, rotating disclosure chevron, interruptible transitions via incremental class toggling, `prefers-reduced-motion` disable. 13 Vitest tests.
+- **E-4**: `max-height` transitions on `.tree-group`, interruptible transitions via incremental class toggling, `prefers-reduced-motion` disable. The arrow is `ui.disclosure` and turns 90 degrees over 250 ms. 13 Vitest tests.
 - **E-7**: `ui/src/mail/nav.js` wires real `mailbox.list` data, `mail.mailboxes_changed` patches, `sync.state` painting, `accounts.changed` reload, hide-account writes `hiddenRoots`.
 
 ## Where to look for what exists now
@@ -47,7 +47,7 @@ The following is a consolidated list of every capability mentioned in the brains
 | Feature | Status | Notes |
 |---|---|---|
 | Custom icons per node | Partially present | `node.icon` is checked in `buildLeadingIcon` and used if present; otherwise `ICON_MAP[node.kind]` is the fallback. The D-9 Lock covers custom icon HTML through the registry, and F-8's icon settings tree uses the E tree. Needs integration with the icon registry (`ui/src/icons/registry.js`) and the icon sanitizer (F-Lock). |
-| Zoom-safe chevron and icons | Partially present | Icons use `--pav-tree-icon-size` in `rem`, so shell zoom scales them. The chevron rotates via CSS transform (E-4). May need `--pav-tree-icon-size-zoom` overrides if the icon slot needs independent scaling. |
+| Zoom-safe chevron and icons | Partially present | Icons use `--pav-tree-icon-size` in `rem`, so shell zoom scales them. Disclosure turns 90 degrees over 250 ms. May need `--pav-tree-icon-size-zoom` overrides if the icon slot needs independent scaling. |
 | Account swatch on leading edge | Present | `buildSwatch` with `--pav-tree-swatch` classes or inline `backgroundColor`. Supports `swatch: 1`, `swatch: 2`, or a hex string. CSS has `.tree-row-swatch-1` / `.tree-row-swatch-2` / `.tree-row-swatch-color`. |
 | Density variants | Partially present | Lock says "compact and comfortable, a third spacious recorded but not promised." The CSS tokens (`--pav-tree-row-height`, padding) are the lever. Needs a `preferences.ui.density` field wired in. |
 | Duotone icon slot contract | Present in CSS | `tree.css` sizing rules account for primary/secondary layers via `--pav-tree-icon-size`. Font Awesome kit is Duotone Sharp. No separate handling needed beyond what the kit provides. |
@@ -56,7 +56,7 @@ The following is a consolidated list of every capability mentioned in the brains
 
 | Feature | Status | Notes |
 |---|---|---|
-| Chevron rotation | Present | `tree-row-expanded .tree-row-disclosure { transform: rotate(90deg) }`, transition on `transform`. |
+| Disclosure turn | Present | `ui.disclosure` turns 90 degrees on `.tree-row-expanded`, over `--pav-tree-transition-duration` (250 ms). Older chevron keys follow that icon. |
 | Container-level expand/collapse | Present | `.tree-group` `max-height` transition, `tree-group-expanded`/`tree-group-collapsed` classes. |
 | Interruptible transitions | Present | E-4's controller toggles classes on existing DOM instead of full `renderTree` for single-node operations. |
 | Reduced motion | Present | `@media (prefers-reduced-motion: reduce)` disables transitions, uses `display: none/block`. |

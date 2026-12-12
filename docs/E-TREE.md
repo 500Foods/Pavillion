@@ -3,7 +3,7 @@
 **Status:** E-1, E-2, E-3, E-4, and E-7 complete. Andrew accepted E-1 through E-4 on 2026-10-19 and E-7 on 2026-10-21. E-5 and E-6 are not started. The index names the next phase.
 **Resume:** The index ([PAVILLION_PLAN.md](../PAVILLION_PLAN.md)) names the one phase that may be worked. If that id is not in this file, do not start here.
 
-The one tree engine behind the section navs. Mail's mailbox tree comes first; files, calendars, contacts, and the Settings → Accounts tree reuse the row renderer and the view state. E-1 delivered the tokens, the static skeleton, and the row renderer. E-7 feeds the Mail nav from `mailbox.list`. The Help index uses this engine once it exists. Until then Help keeps the plain list in `ui/src/help/view.js`. Andrew set that on 2026-10-17. Do not switch Help in J-8.
+TreeController is the one tree behind the section navs (`createTreeController` in `ui/src/tree/tree.js`). Mail's mailbox tree comes first; files, calendars, contacts, and the Settings → Accounts tree reuse the row renderer and the view state. E-1 delivered the tokens, the static skeleton, and the row renderer. E-7 feeds the Mail nav from `mailbox.list`. The Help index uses TreeController. Nodes come from `ui/src/help/pages.js`. Each node is one page. Collapse, selection, and scroll are `preferences.ui.trees.help`. The disclosure column and the icon beside it share one width, and each nested level steps by that width. The arrow is Disclosure (`ui.disclosure`). It turns 90 degrees as the group opens or closes, over the same 250 ms. Opening a branch grows the group to its content, then leaves the height uncapped. Closing shrinks it.
 
 The tree is a configurable navigation system, not a list widget. It describes what the user sees and how it behaves, and it does not own the underlying mail, contact, or file data. Nodes arrive from `mailbox_list` and the other list commands through `api.js`; the tree renders them.
 
@@ -15,7 +15,7 @@ The tree is a configurable navigation system, not a list widget. It describes wh
 | Files | Folder tree | Nested; empty for an IMAP account (old plan §10) |
 | Calendars | Calendars grouped by account | Flat groups; row renderer only |
 | Contacts | Accounts and recents | Flat lists; row renderer only |
-| Help | Topic index | Pages and sections from `ui/src/help/pages.js`, not a list command. Plain list until this engine exists. |
+| Help | Topic index | Pages from `ui/src/help/pages.js`, one page per node, drawn by TreeController. Collapse, selection, and scroll are `preferences.ui.trees.help`. |
 
 A flat list is a tree with one level. It uses the same row renderer, view state, and CSS tokens, so density, colors, and icons stay the same across sections.
 
@@ -74,7 +74,7 @@ Concept only. A production version animates the transitions and supports arbitra
 
 ## Expansion and animation
 
-- Rotate the disclosure arrow through 90 degrees with a CSS transform. Do not swap between two icons; one SVG, one transform.
+- Disclosure is one icon, `ui.disclosure` (`fa-chevron-right`), in Settings → Icons under UI. Turn it 90 degrees while the row is open. The turn and the height change share 250 ms.
 - Animate the children container, not every descendant. Deep trees feel sluggish when each row animates on its own.
 - Make transitions interruptible: rapid preset switches move the tree toward the newest state instead of finishing each previous animation.
 - Respect `prefers-reduced-motion`: disable or shorten the transitions, as the shell already does for the nav glow and the update spin.
@@ -252,7 +252,7 @@ One icon family everywhere — Font Awesome Duotone Sharp for the nav and tree, 
 
 ### Animation (important)
 
-Container-level, interruptible transitions for collapse/expand and preset switching; rotating disclosure arrow through 90 degrees; `prefers-reduced-motion` disables or shortens motion. All of this is CSS over the row renderer — unrelated to the underlying data.
+Container-level, interruptible transitions for collapse/expand and preset switching; Disclosure turns 90 degrees over the same 250 ms as the height change; `prefers-reduced-motion` disables or shortens motion. The height motion is CSS over the row renderer — unrelated to the underlying data.
 
 ## Lock
 
@@ -616,3 +616,8 @@ Settings → Accounts stays the Tabulator table. The mail tree uses the `mailbox
 - 2026-10-17 Andrew: the Help index stays the plain list in `ui/src/help/view.js` until this engine exists, then Help uses it. Nodes come from `ui/src/help/pages.js`. Do not build that switch in J-8. Do not start E from this note.
 - 2026-10-19 Andrew accepted the E-1, E-2, E-3, and E-4 windows. The phase stamp is `0.53.0`. `make test` is 120 Unity tests and 253 Vitest tests.
 - 2026-10-22 Not a phase. The shell defers the mail tree until the Mail nav is showing. A Contacts-only restore does not call `mailbox.list`. `createMailNav(..., { defer: true })` ignores mailbox and account events until `start()`. `sync.state` is stored and applied when the nodes are built. Andrew accepted the startup window the same day. M-4 was not started.
+- 2026-12-10 Help's index uses this engine. Each node is one page. Collapse, selection, and scroll are `preferences.ui.trees.help`. Not a phase.
+- 2026-12-10 The name to use is TreeController. Icon columns share one width and that width is the indent. Expand grows the group, then drops the cap. A zoom step updates one pane. Not a phase.
+- 2026-12-10 Expand and Collapse are the tree glyphs in Settings → Icons. Disclosure and Group disclosure follow them. Not a phase.
+- 2026-12-10 Disclosure is one icon in UI. It turns 90 degrees over 250 ms, with the group. Not a phase.
+- 2026-12-10 The 2026-10-17 plain-list deferral is closed. Help's index is TreeController. E-5 and E-6 do not own that switch. Lessons are under Help shaping in [J-TABS.md](J-TABS.md). Not a phase. D-9 and N-4 stay in progress.

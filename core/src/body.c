@@ -84,6 +84,11 @@ static struct {
     int64_t activity;
     PavReq *req;
 } g_flights[FLIGHT_MAX];
+/* The interactive message.get the worker is inside. Prefetch is not recorded. */
+static PavReq *g_open_req;
+static int g_open_stop;
+
+#define PAV_BODY_GET_TIMEOUT_MS 10000
 
 static char *dup_text(const char *text) {
     size_t n;
@@ -351,6 +356,55 @@ void pav_body_cancel(int64_t activity_id) {
     pthread_mutex_unlock(&g_flight_mu);
     if (req != NULL) {
         pav_net_wakeup();
+    }
+}
+
+void pav_body_cancel_all(void) {
+    int i;
+
+    pthread_mutex_lock(&g_flight_mu);
+    g_open_stop = 1;
+    if (g_open_req != NULL) {
+        g_open_req->cancelled = 1;
+    }
+    for (i = 0; i < FLIGHT_MAX; i++) {
+        if (g_flights[i].req != NULL) {
+            g_flights[i].req->cancelled = 1;
+        }
+    }
+    pthread_mutex_unlock(&g_flight_mu);
+    pav_net_wakeup();
+}
+
+static void open_begin(BodyJob *job) {
+    pthread_mutex_lock(&g_flight_mu);
+    g_open_stop = 0;
+    g_open_req = &job->req;
+    pthread_mutex_unlock(&g_flight_mu);
+}
+
+static void open_end(BodyJob *job) {
+    pthread_mutex_lock(&g_flight_mu);
+    if (g_open_req == &job->req) {
+        g_open_req = NULL;
+        g_open_stop = 0;
+    }
+    pthread_mutex_unlock(&g_flight_mu);
+}
+
+/* A click that arrived between the two stages of this open. */
+static void open_apply_stop(BodyJob *job) {
+    int stop;
+
+    if (job->wait != 1) {
+        return;
+    }
+    pthread_mutex_lock(&g_flight_mu);
+    stop = g_open_stop;
+    pthread_mutex_unlock(&g_flight_mu);
+    if (stop) {
+        job->req.cancelled = 1;
+        job->cancelled = 1;
     }
 }
 
@@ -2097,6 +2151,12 @@ static int submit_json(BodyJob *job) {
     if (job->req.headers == NULL) {
         return -1;
     }
+    /* Email/get is small. One short attempt, then the pane can say so. */
+    if (job->wait == 1) {
+        job->req.retry_count = PAV_NET_RETRY_MAX - 1;
+        job->req.timeout_ms = PAV_BODY_GET_TIMEOUT_MS;
+    }
+    open_apply_stop(job);
     flight_add(job->activity, &job->req);
     return pav_net_request(&job->req);
 }
@@ -2145,15 +2205,31 @@ static int submit_download(BodyJob *job) {
     job->req.download_path = job->tmp_path;
     job->stage = 1;
     job_clear_net(job);
+    /* One attempt. The 60 s cap stays so a large raw message can finish. */
+    if (job->wait == 1) {
+        job->req.retry_count = PAV_NET_RETRY_MAX - 1;
+        job->req.timeout_ms = 0;
+    }
+    open_apply_stop(job);
     return pav_net_request(&job->req);
 }
 
 static int wait_net(BodyJob *job) {
     struct timespec ts;
-    int spins = 0;
 
+    /* Return only after the net thread has finished this request. Freeing
+       the job at a spin cap raced the retry and used the request after free. */
     pthread_mutex_lock(&job->mu);
-    while (!job->done && spins < 600) {
+    while (!job->done) {
+        if (job->req.cancelled || pav_activity_cancelled(job->activity)) {
+            job->req.cancelled = 1;
+            pthread_mutex_unlock(&job->mu);
+            pav_net_wakeup();
+            pthread_mutex_lock(&job->mu);
+            if (job->done) {
+                break;
+            }
+        }
         clock_gettime(CLOCK_REALTIME, &ts);
         ts.tv_nsec += 100000000L;
         if (ts.tv_nsec >= 1000000000L) {
@@ -2161,14 +2237,9 @@ static int wait_net(BodyJob *job) {
             ts.tv_nsec -= 1000000000L;
         }
         pthread_cond_timedwait(&job->cv, &job->mu, &ts);
-        spins++;
-        if (!job->done && (job->req.cancelled || pav_activity_cancelled(job->activity))) {
-            job->req.cancelled = 1;
-            pav_net_wakeup();
-        }
     }
     pthread_mutex_unlock(&job->mu);
-    return job->done ? 0 : -1;
+    return 0;
 }
 
 static int take_email_object(BodyJob *job, json_t **email, int *missing) {
@@ -2274,15 +2345,31 @@ static void map_status(BodyJob *job, int missing, PavError *err) {
     pav_error_set(err, "network", "request failed", 1);
 }
 
+int pav_body_after_email_get(int status, int have_email, int missing, int applied) {
+    if (status == 200 && have_email && !missing) {
+        if (applied == 0) {
+            return 0;
+        }
+        if (applied < 0) {
+            return -1;
+        }
+        return 1;
+    }
+    if (missing || status != 200) {
+        return -1;
+    }
+    return 1;
+}
+
 static int run_fetch(BodyJob *job, PavError *err) {
     json_t *email = NULL;
     char *email_text = NULL;
     int missing = 0;
-    int applied;
     int rc = -1;
 
     pav_sync_set_body_hold(job->account_id, 1);
     slot_user(job->account_id, 1);
+    open_begin(job);
     job->activity = pav_activity_begin("body.fetch", job->account_id, job->email_id, 1, 0);
     if (submit_json(job) != 0 || wait_net(job) != 0) {
         map_status(job, 0, err);
@@ -2292,23 +2379,31 @@ static int run_fetch(BodyJob *job, PavError *err) {
         map_status(job, 0, err);
         goto done;
     }
-    if (job->status == 200 && take_email_object(job, &email, &missing) == 0 && email != NULL && !missing) {
-        email_text = json_dumps(email, JSON_COMPACT);
-        applied = email_text != NULL ? pav_body_apply_jmap(job->rowid, job->ra, email_text) : -1;
-        if (applied == 0) {
+    /* A transport failure is status 0. That used to fall through into the
+       raw download and sit on the low-speed cap. Any non-200 stops here. */
+    {
+        int have = 0;
+        int applied = 0;
+        int next;
+
+        if (job->status == 200 && take_email_object(job, &email, &missing) == 0 && email != NULL && !missing) {
+            email_text = json_dumps(email, JSON_COMPACT);
+            applied = email_text != NULL ? pav_body_apply_jmap(job->rowid, job->ra, email_text) : -1;
+            have = 1;
+        }
+        next = pav_body_after_email_get(job->status, have, missing, applied);
+        if (next == 0) {
             rc = 0;
             goto done;
         }
-        if (applied < 0) {
-            pav_error_set(err, "internal", "cannot store body", 0);
+        if (next != 1) {
+            if (have && applied < 0) {
+                pav_error_set(err, "internal", "cannot store body", 0);
+            } else {
+                map_status(job, missing, err);
+            }
             goto done;
         }
-    } else if (missing) {
-        map_status(job, 1, err);
-        goto done;
-    } else if (job->status != 200 && job->status != 0) {
-        map_status(job, 0, err);
-        goto done;
     }
     if (submit_download(job) != 0 || wait_net(job) != 0) {
         map_status(job, 0, err);
@@ -2329,6 +2424,7 @@ static int run_fetch(BodyJob *job, PavError *err) {
     rc = 0;
 
 done:
+    open_end(job);
     json_decref(email);
     free(email_text);
     if (rc == 0) {

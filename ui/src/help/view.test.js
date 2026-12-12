@@ -3,27 +3,41 @@
  */
 import { expect, test } from "vitest";
 import { createApi } from "../api.js";
-import { filterHelp } from "./view.js";
+import { createHelpView, filterHelp } from "./view.js";
 import { helpPages } from "./pages.js";
 import { APP_VERSION } from "../version.js";
+import { registryEntry } from "../common/icons/registry.js";
 import { mount, unmount } from "../index.js";
 import { mockTransport } from "../transport/mock.js";
 
-test("help search keeps a title hit whole and a text hit narrow", () => {
+test("help search matches one page, and every row is a page", () => {
   expect(helpPages[0].id).toBe("app");
   expect(helpPages[0].title).toBe(`Pavillion ${APP_VERSION}`);
   expect(helpPages[1].id).toBe("introduction");
-  expect(filterHelp(helpPages, "").map((hit) => hit.page.id)).toContain("developer");
-  const titled = filterHelp(helpPages, "Mail");
-  const mail = titled.find((hit) => hit.page.id === "mail");
-  expect(mail.sectionIds).toEqual(helpPages.find((page) => page.id === "mail").sections.map((section) => section.id));
-  const zoom = filterHelp(helpPages, "toward");
-  expect(zoom.map((hit) => hit.page.id)).toEqual(["settings"]);
-  expect(zoom[0].sectionIds).toEqual(["zoom", "icons", "accounts"]);
+  expect(filterHelp(helpPages, "").map((page) => page.id)).toContain("developer");
+  expect(filterHelp(helpPages, "").length).toBe(helpPages.length);
+  expect(filterHelp(helpPages, "Mail").some((page) => page.id === "mail")).toBe(true);
+  expect(filterHelp(helpPages, "toward").map((page) => page.id)).toEqual(["settings.zoom", "settings.icons", "settings.accounts"]);
   expect(filterHelp(helpPages, "no-such-token")).toEqual([]);
-  const schema = filterHelp(helpPages, "pavillion-index");
-  expect(schema.map((hit) => hit.page.id)).toEqual(["developer"]);
-  expect(schema[0].sectionIds).toEqual(["index"]);
+  expect(filterHelp(helpPages, "pavillion-index").map((page) => page.id)).toEqual(["developer.index"]);
+  expect(filterHelp(helpPages, "EEE").map((page) => page.id)).toContain("settings.formats.tokens");
+  const tokens = helpPages.find((page) => page.id === "settings.formats.tokens");
+  expect(tokens.parentId).toBe("settings.formats");
+  expect(tokens.tokens).toBe(true);
+  expect(helpPages.find((page) => page.id === "app").iconKey).toBe("nav.mail");
+  expect(helpPages.find((page) => page.id === "introduction").iconKey).toBe("ui.folder");
+  expect(helpPages.find((page) => page.id === "settings.formats.tokens").iconKey).toBe("ui.page");
+  expect(helpPages.find((page) => page.id === "settings.features").iconKey).toBe("settings.nav.features");
+  for (const page of helpPages) {
+    expect(page.iconKey, page.id).not.toMatch(/^help\.topic\./);
+    const entry = registryEntry(page.iconKey);
+    expect(entry, page.id).not.toBeNull();
+    expect(entry.alias, page.id).toBeUndefined();
+    expect(Array.isArray(page.paragraphs), page.id).toBe(true);
+    if (page.parentId) {
+      expect(helpPages.some((other) => other.id === page.parentId), page.id).toBe(true);
+    }
+  }
 });
 
 test("the help button opens the index and search opens a page", async () => {
@@ -47,9 +61,10 @@ test("the help button opens the index and search opens a page", async () => {
     expect(document.querySelector("#help-index").textContent).not.toContain("Introduction");
 
     document.querySelector('#help-index button[data-help-section="zoom"]').click();
-    expect(document.querySelector("#help-article h2").textContent).toBe("Settings");
+    expect(document.querySelector("#help-article h2").textContent).toBe("Zooms");
     expect(document.querySelector("#help-article").textContent).toContain("Away zooms in");
-    expect(document.querySelector("#help-sec-settings-zoom").textContent).toContain("toward");
+    expect(document.querySelector("#help-article").textContent).toContain("toward");
+    expect(document.querySelector("#help-article").textContent).not.toContain("Dragging an icon");
 
     search.value = "no-such-token";
     search.dispatchEvent(new Event("input", { bubbles: true }));
@@ -57,7 +72,7 @@ test("the help button opens the index and search opens a page", async () => {
 
     search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(search.value).toBe("");
-    expect(document.querySelector("#help-article h2").textContent).toBe("Settings");
+    expect(document.querySelector("#help-article h2").textContent).toBe("Zooms");
     expect(document.querySelector("#help-index").textContent).toContain("Introduction");
   } finally {
     unmount();
@@ -129,7 +144,12 @@ test("D-10: the Help toolbar has the title, search, then Back to the opener", as
   try {
     await mount(el, createApi(mockTransport()));
     const bar = document.querySelector("#help-toolbar");
-    expect(bar.querySelector(".pav-module-title").textContent).toBe("Help");
+    const title = bar.querySelector(".pav-module-title");
+    expect(title.textContent).toBe("Help");
+    expect(title.querySelector("[data-icon-key='nav.help']")).not.toBeNull();
+    const appIcon = document.querySelector("#help-index [data-node-id='app'] [data-icon-key='nav.mail']");
+    expect(appIcon.tagName).toBe("IMG");
+    expect(appIcon.getAttribute("src")).toBe("pav-system://mark");
     expect(document.querySelector("#help-search").placeholder).toBe("🔍 Search help");
     expect(document.querySelector("#help-back").classList.contains("pav-labeled-action")).toBe(true);
     for (const id of ["help-copy", "help-save", "help-print"]) {
@@ -141,6 +161,9 @@ test("D-10: the Help toolbar has the title, search, then Back to the opener", as
     document.querySelector('[data-heading="accounts"]').click();
     document.querySelector('.help-jump[data-help-section="accounts"]').click();
     expect(document.querySelector("#panel-help").hidden).toBe(false);
+    expect(document.querySelector("#help-article h2").textContent).toBe("Accounts");
+    expect(document.querySelector('#help-index [data-node-id="settings"] [role="treeitem"]').getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector('#help-index [data-node-id="settings.accounts"] [role="treeitem"]').getAttribute("aria-current")).toBe("true");
     const back = document.querySelector("#help-back");
     expect(back.disabled).toBe(false);
     back.click();
@@ -161,6 +184,9 @@ test("the Help chevron toggles the filter panel and rotates", async () => {
     const title = bar.querySelector(".pav-module-title");
     const chevron = document.querySelector("#help-filter-toggle");
     expect(chevron).not.toBeNull();
+    const chevronIcon = chevron.querySelector("[data-icon-key]");
+    expect(chevronIcon.getAttribute("data-icon-key")).toBe("ui.disclosure");
+    expect(chevronIcon.className).toContain("fa-chevron-right");
     /* chevron is the first child, followed by the separator and the title */
     expect(bar.firstElementChild).toBe(chevron);
     expect(chevron.previousElementSibling).toBeNull();
@@ -220,5 +246,99 @@ test("the filter panel chips narrow the help index by category", async () => {
   } finally {
     unmount();
     el.remove();
+  }
+});
+
+test("open reveals that settings page under Settings", () => {
+  const root = document.createElement("div");
+  // html-ok: static test fixture, not outside data.
+  root.innerHTML = '<div id="help-toolbar"></div><div class="help-content"><div id="help-index"></div><div id="help-article"></div></div><div id="help-toolbar-bottom"></div>';
+  document.body.append(root);
+  const view = createHelpView(root, helpPages, { state: { expanded: [], selected: "app" } });
+  try {
+    expect(root.querySelector('[data-node-id="settings"] [role="treeitem"]').getAttribute("aria-expanded")).toBe("false");
+    expect(view.open("settings", "fonts")).toBe(true);
+    expect(root.querySelector("#help-article h2").textContent).toBe("Fonts");
+    expect(root.querySelector('[data-node-id="settings"] [role="treeitem"]').getAttribute("aria-expanded")).toBe("true");
+    expect(root.querySelector('[data-node-id="settings.fonts"] [role="treeitem"]').getAttribute("aria-current")).toBe("true");
+    expect(view.open("tabs", "restore")).toBe(true);
+    expect(root.querySelector("#help-article h2").textContent).toBe("After a restart");
+    expect(root.querySelector('[data-node-id="tabs"] [role="treeitem"]').getAttribute("aria-expanded")).toBe("true");
+  } finally {
+    view.destroy();
+    root.remove();
+  }
+});
+
+test("the Formats page links to Tokens", () => {
+  const root = document.createElement("div");
+  // html-ok: static test fixture, not outside data.
+  root.innerHTML = '<div id="help-toolbar"></div><div class="help-content"><div id="help-index"></div><div id="help-article"></div></div><div id="help-toolbar-bottom"></div>';
+  document.body.append(root);
+  const view = createHelpView(root, helpPages, { state: { expanded: [], selected: "app" } });
+  try {
+    expect(view.open("settings", "formats")).toBe(true);
+    const link = root.querySelector("#help-article .help-page-link");
+    expect(link).not.toBeNull();
+    expect(link.textContent).toBe("Tokens");
+    expect(link.closest("p").textContent).toBe("Every token these rows accept is on Tokens.");
+    expect(root.querySelector('[data-node-id="settings.formats"] [role="treeitem"]').getAttribute("aria-expanded")).toBe("false");
+    link.click();
+    expect(root.querySelector("#help-article h2").textContent).toBe("Tokens");
+    expect(root.querySelector("#help-article table")).not.toBeNull();
+    expect(root.querySelector('[data-node-id="settings"] [role="treeitem"]').getAttribute("aria-expanded")).toBe("true");
+    expect(root.querySelector('[data-node-id="settings.formats"] [role="treeitem"]').getAttribute("aria-expanded")).toBe("true");
+    expect(root.querySelector('[data-node-id="settings.formats.tokens"] [role="treeitem"]').getAttribute("aria-current")).toBe("true");
+  } finally {
+    view.destroy();
+    root.remove();
+  }
+});
+
+test("the tokens page is a table, and the tree keeps collapse, selection, and scroll", async () => {
+  const root = document.createElement("div");
+  // html-ok: static test fixture, not outside data.
+  root.innerHTML = '<div id="help-toolbar"></div><div class="help-content"><div id="help-index"></div><div id="help-article"></div></div><div id="help-toolbar-bottom"></div>';
+  document.body.append(root);
+  const saved = [];
+  const view = createHelpView(root, helpPages, {
+    state: {
+      expanded: ["settings", "settings.formats"],
+      selected: "settings.formats.tokens",
+      scroll: 12,
+    },
+    onPersist(id, patch) {
+      saved.push({ id, patch });
+    },
+  });
+  try {
+    expect(root.querySelector("#help-article h2").textContent).toBe("Tokens");
+    const table = root.querySelector("#help-article table");
+    expect(table).not.toBeNull();
+    expect(table.querySelector("caption").textContent).toBe("Date and time");
+    expect(root.querySelector("#help-article").textContent).toContain("Wed");
+    expect(root.querySelector("#help-article").textContent).toContain("184");
+    expect(root.querySelector("#help-article").textContent).not.toContain("24-hour defaults");
+    const row = root.querySelector('[data-node-id="settings.formats.tokens"] [role="treeitem"]');
+    expect(row.getAttribute("aria-current")).toBe("true");
+    expect(row.querySelector("[data-icon-key]").getAttribute("data-icon-key")).toBe("ui.page");
+    expect(root.querySelector('[data-node-id="settings"] [role="treeitem"]').getAttribute("aria-expanded")).toBe("true");
+    expect(root.querySelector('[data-node-id="tabs"] [role="treeitem"]').getAttribute("aria-expanded")).toBe("false");
+    expect(root.querySelector("#help-index").scrollTop).toBe(12);
+
+    root.querySelector('#help-index button[data-help-section="zoom"]').click();
+    expect(saved.some((entry) => entry.id === "help" && entry.patch.selected === "settings.zoom")).toBe(true);
+    expect(root.querySelector("#help-article h2").textContent).toBe("Zooms");
+
+    const index = root.querySelector("#help-index");
+    index.scrollTop = 40;
+    index.dispatchEvent(new Event("scroll"));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 250);
+    });
+    expect(saved.some((entry) => entry.patch.scroll === 40)).toBe(true);
+  } finally {
+    view.destroy();
+    root.remove();
   }
 });

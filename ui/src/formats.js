@@ -25,31 +25,83 @@ export const SAMPLE_DURATION_MS = (3 * 3600 + 4 * 60 + 5) * 1000 + 6;
 
 const MAX_PATTERN = 64;
 
-const DATE_TOKENS = new Set([
-  "y", "yy", "yyyy",
-  "M", "MM", "MMM", "MMMM", "MMMMM",
-  "d", "dd",
-  "E", "EEE", "EEEE", "EEEEE",
-  "H", "HH",
-  "h", "hh",
-  "m", "mm",
-  "s", "ss",
-  "S", "SSS",
-  "a",
-  "Z", "ZZ", "ZZZ", "ZZZZ", "ZZZZZ",
-  "z",
-]);
+/* The Help Tokens page renders these rows. patternError uses the same list. */
+export const DATE_TOKEN_ROWS = [
+  { token: "y", meaning: "Year" },
+  { token: "yy", meaning: "Year, two digits" },
+  { token: "yyyy", meaning: "Year, four digits" },
+  { token: "M", meaning: "Month number (January is 1)" },
+  { token: "MM", meaning: "Month, padded" },
+  { token: "MMM", meaning: "Month, short name" },
+  { token: "MMMM", meaning: "Month name" },
+  { token: "MMMMM", meaning: "Month, one letter" },
+  { token: "d", meaning: "Day of month" },
+  { token: "dd", meaning: "Day, padded" },
+  { token: "E", meaning: "Weekday number (Monday is 1)" },
+  { token: "EEE", meaning: "Weekday, short" },
+  { token: "EEEE", meaning: "Weekday name" },
+  { token: "EEEEE", meaning: "Weekday, one letter" },
+  { token: "H", meaning: "Hour, 24-hour" },
+  { token: "HH", meaning: "Hour, 24-hour, padded" },
+  { token: "h", meaning: "Hour, 12-hour" },
+  { token: "hh", meaning: "Hour, 12-hour, padded" },
+  { token: "m", meaning: "Minute" },
+  { token: "mm", meaning: "Minute, padded" },
+  { token: "s", meaning: "Second" },
+  { token: "ss", meaning: "Second, padded" },
+  { token: "S", meaning: "Fractional second (one digit)" },
+  { token: "SSS", meaning: "Fractional second, milliseconds" },
+  { token: "a", meaning: "AM or PM" },
+  { token: "Z", meaning: "Offset, short" },
+  { token: "ZZ", meaning: "Offset, with colon" },
+  { token: "ZZZ", meaning: "Offset, without colon" },
+  { token: "ZZZZ", meaning: "Short zone name" },
+  { token: "ZZZZZ", meaning: "Long zone name" },
+  { token: "z", meaning: "Time zone id" },
+];
 
-const DURATION_TOKENS = new Set([
-  "y", "yy", "yyyy",
-  "M", "MM",
-  "w", "ww",
-  "d", "dd",
-  "h", "hh",
-  "m", "mm",
-  "s", "ss",
-  "S", "SS", "SSS",
-]);
+export const DURATION_TOKEN_ROWS = [
+  { token: "y", meaning: "Years" },
+  { token: "yy", meaning: "Years, two digits" },
+  { token: "yyyy", meaning: "Years, four digits" },
+  { token: "M", meaning: "Months" },
+  { token: "MM", meaning: "Months, two digits" },
+  { token: "w", meaning: "Weeks" },
+  { token: "ww", meaning: "Weeks, two digits" },
+  { token: "d", meaning: "Days" },
+  { token: "dd", meaning: "Days, two digits" },
+  { token: "h", meaning: "Hours" },
+  { token: "hh", meaning: "Hours, two digits" },
+  { token: "m", meaning: "Minutes" },
+  { token: "mm", meaning: "Minutes, two digits" },
+  { token: "s", meaning: "Seconds" },
+  { token: "ss", meaning: "Seconds, two digits" },
+  { token: "S", meaning: "Fractional seconds (one digit)" },
+  { token: "SS", meaning: "Fractional seconds (two digits)" },
+  { token: "SSS", meaning: "Fractional seconds, milliseconds" },
+];
+
+const DATE_TOKENS = new Set(DATE_TOKEN_ROWS.map((row) => row.token));
+const DURATION_TOKENS = new Set(DURATION_TOKEN_ROWS.map((row) => row.token));
+
+/* Samples for the Tokens page. The zone and locale stay on the October
+   sample, so a profile locale does not rewrite the reference. */
+export function formatTokenTables() {
+  const when = DateTime.fromMillis(SAMPLE_INSTANT, { zone: "America/Vancouver", locale: "en" });
+  const length = Duration.fromMillis(SAMPLE_DURATION_MS);
+  return [
+    {
+      caption: "Date and time",
+      columns: ["Token", "Meaning", "Sample"],
+      rows: DATE_TOKEN_ROWS.map((row) => [row.token, row.meaning, when.toFormat(row.token)]),
+    },
+    {
+      caption: "Duration",
+      columns: ["Token", "Meaning", "Alone"],
+      rows: DURATION_TOKEN_ROWS.map((row) => [row.token, row.meaning, length.toFormat(row.token)]),
+    },
+  ];
+}
 
 const DEFAULTS = {
   date: "yyyy-MM-dd",

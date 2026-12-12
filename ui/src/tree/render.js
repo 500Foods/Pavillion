@@ -2,7 +2,7 @@
    row regions. Outside data (labels, counts) is set via textContent, never
    innerHTML. The renderer owns DOM only; it does not fetch nodes. */
 
-import { iconClass as registryIcon } from "../common/icons/registry.js";
+import { appliedIcons, iconClass as registryIcon, iconNode } from "../common/icons/registry.js";
 
 export const DEFAULT_REGIONS = ["leading", "label", "status", "count", "trailing"];
 
@@ -27,8 +27,6 @@ const STATE_ICONS = {
   error: registryIcon("tree.error"),
 };
 
-const DISCLOSURE_ICON = registryIcon("tree.disclosure");
-
 const SWATCH_MAP = {
   1: "tree-row-swatch tree-row-swatch-1",
   2: "tree-row-swatch tree-row-swatch-2",
@@ -42,6 +40,7 @@ function text(node, key) {
 function createIcon(className, label) {
   const icon = document.createElement("i");
   icon.className = className || "icon";
+  icon.classList.add("icon", "fa-fw");
   icon.setAttribute("aria-hidden", "true");
   if (label) {
     icon.setAttribute("data-pav-tip", label);
@@ -61,16 +60,38 @@ function regionEl(kind, node, content) {
 
 function buildLeadingIcon(node) {
   const iconClass = node.icon || ICON_MAP[node.kind] || "fa-solid fa-circle";
-  return createIcon(iconClass);
+  const icon = createIcon(iconClass);
+  if (typeof node.iconKey === "string" && node.iconKey !== "") {
+    icon.setAttribute("data-icon-key", node.iconKey);
+  }
+  return icon;
 }
 
+/* One Disclosure glyph. CSS turns it 90 degrees while the row is open. */
 function buildDisclosure(node) {
   if (!node.hasChildren) {
     return null;
   }
-  const icon = createIcon(DISCLOSURE_ICON, "Expand");
+  const icon = iconNode("ui.disclosure", { icons: appliedIcons(), documentRef: document });
+  if (!icon) {
+    return null;
+  }
   icon.classList.add("tree-row-disclosure");
+  icon.setAttribute("data-pav-tip", "Disclosure");
   return icon;
+}
+
+/* Every row reserves one column for the arrow, empty on a leaf, so the
+   icons beside it share one vertical line. The column width is the indent. */
+function buildDisclosureSlot(node) {
+  const slot = document.createElement("span");
+  slot.className = "tree-row-disclosure-slot";
+  slot.setAttribute("aria-hidden", "true");
+  const disclosure = buildDisclosure(node);
+  if (disclosure) {
+    slot.append(disclosure);
+  }
+  return slot;
 }
 
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
@@ -253,9 +274,6 @@ function buildRegion(kind, node) {
     if (swatch) {
       content.append(swatch);
     }
-    if (node.hasChildren) {
-      content.append(buildDisclosure(node));
-    }
     content.append(icon);
     return regionEl("leading", node, content);
   }
@@ -345,6 +363,9 @@ export function patchRow(node, row) {
         continue;
       }
       icon.className = node.icon;
+      if (typeof node.iconKey === "string" && node.iconKey !== "") {
+        icon.setAttribute("data-icon-key", node.iconKey);
+      }
       break;
     }
   }
@@ -447,13 +468,8 @@ export function patchRow(node, row) {
     }
   }
 
-  if (node.hasChildren) {
-    const wasExpanded = row.classList.contains("tree-row-expanded");
-    if (node.expanded === true && !wasExpanded) {
-      row.classList.add("tree-row-expanded");
-    } else if (node.expanded === false && wasExpanded) {
-      row.classList.remove("tree-row-expanded");
-    }
+  if (node.hasChildren && (node.expanded === true || node.expanded === false)) {
+    row.classList.toggle("tree-row-expanded", node.expanded === true);
   }
 
   return true;
@@ -501,6 +517,7 @@ export function renderRow(node, regions = DEFAULT_REGIONS) {
     row.setAttribute("aria-disabled", "true");
   }
 
+  row.append(buildDisclosureSlot(node));
   for (const kind of regions) {
     const region = buildRegion(kind, node);
     if (region) {

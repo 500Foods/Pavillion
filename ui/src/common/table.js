@@ -1063,6 +1063,20 @@ export function createTable(el, options) {
     }
   }
 
+  let gutterArmed = false;
+
+  function armGutter() {
+    if (gutterArmed) {
+      return;
+    }
+    const holder = el.querySelector(".tabulator-tableholder");
+    if (!holder) {
+      return;
+    }
+    gutterArmed = true;
+    holder.addEventListener("pav-scroll-gutter", () => relayout());
+  }
+
   function relayout() {
     if (!built || balancing) {
       return;
@@ -1099,6 +1113,7 @@ export function createTable(el, options) {
     table = new lib.Tabulator(el, tabulatorOptions(options, initial, gate, documentRef));
     table.on("tableBuilt", () => {
       built = true;
+      armGutter();
       if (widthScale !== 1 || fontScale !== 1) {
         applyScale();
       }

@@ -74,19 +74,19 @@ export const shellMarkup = `<div class="shell">
           </div>
           <div data-nav="settings" hidden>
             <div class="heading-list" role="list">
-              <button type="button" data-heading="accounts">Accounts</button>
-              <button type="button" data-heading="features" aria-current="true">Features</button>
-              <button type="button" data-heading="theme">Themes</button>
-              <button type="button" data-heading="icons">Icons</button>
-              <button type="button" data-heading="libraries">Libraries</button>
-              <button type="button" data-heading="assets">Assets</button>
-              <button type="button" data-heading="fonts">Fonts</button>
-              <button type="button" data-heading="formats">Formats</button>
-              <button type="button" data-heading="tabs">Tabs</button>
-              <button type="button" data-heading="zoom">Zooms</button>
-              <button type="button" data-heading="log">Logs</button>
-              <button type="button" data-heading="limits">Limits</button>
-              <button type="button" data-heading="mail">Mail</button>
+              <button type="button" data-heading="accounts"><i class="icon fa-solid fa-users fa-fw" data-icon-key="settings.nav.accounts" aria-hidden="true"></i>Accounts</button>
+              <button type="button" data-heading="assets"><i class="icon fa-solid fa-image fa-fw" data-icon-key="settings.nav.assets" aria-hidden="true"></i>Assets</button>
+              <button type="button" data-heading="features" aria-current="true"><i class="icon fa-solid fa-sliders fa-fw" data-icon-key="settings.nav.features" aria-hidden="true"></i>Features</button>
+              <button type="button" data-heading="fonts"><i class="icon fa-solid fa-font fa-fw" data-icon-key="settings.nav.fonts" aria-hidden="true"></i>Fonts</button>
+              <button type="button" data-heading="formats"><i class="icon fa-solid fa-calendar-day fa-fw" data-icon-key="settings.nav.formats" aria-hidden="true"></i>Formats</button>
+              <button type="button" data-heading="icons"><i class="icon fa-solid fa-icons fa-fw" data-icon-key="settings.nav.icons" aria-hidden="true"></i>Icons</button>
+              <button type="button" data-heading="libraries"><i class="icon fa-solid fa-book fa-fw" data-icon-key="settings.nav.libraries" aria-hidden="true"></i>Libraries</button>
+              <button type="button" data-heading="limits"><i class="icon fa-solid fa-gauge-high fa-fw" data-icon-key="settings.nav.limits" aria-hidden="true"></i>Limits</button>
+              <button type="button" data-heading="log"><i class="icon fa-solid fa-scroll fa-fw" data-icon-key="settings.nav.log" aria-hidden="true"></i>Logs</button>
+              <button type="button" data-heading="mail"><i class="icon fa-solid fa-envelope fa-fw" data-icon-key="settings.nav.mail" aria-hidden="true"></i>Mail</button>
+              <button type="button" data-heading="tabs"><i class="icon fa-solid fa-window-restore fa-fw" data-icon-key="settings.nav.tabs" aria-hidden="true"></i>Tabs</button>
+              <button type="button" data-heading="theme"><i class="icon fa-solid fa-palette fa-fw" data-icon-key="settings.nav.theme" aria-hidden="true"></i>Themes</button>
+              <button type="button" data-heading="zoom"><i class="icon fa-solid fa-magnifying-glass fa-fw" data-icon-key="settings.nav.zoom" aria-hidden="true"></i>Zooms</button>
             </div>
           </div>
         </div>
@@ -168,7 +168,7 @@ export const shellMarkup = `<div class="shell">
         <div class="panel settings" id="panel-settings" role="tabpanel" hidden>
           <div data-settings="features">
             <div class="button-bar settings-bar" role="toolbar" aria-label="Features">
-              <span class="settings-bar-title">Features</span>
+              <span class="settings-bar-title"><i class="icon fa-solid fa-sliders fa-fw" data-icon-key="settings.nav.features" aria-hidden="true"></i>Features</span>
               <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="features" aria-label="Help for Features">
                 <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
@@ -181,7 +181,7 @@ export const shellMarkup = `<div class="shell">
           </div>
           <div data-settings="zoom" hidden>
             <div class="button-bar settings-bar" role="toolbar" aria-label="Zooms">
-              <span class="settings-bar-title">Zooms</span>
+              <span class="settings-bar-title"><i class="icon fa-solid fa-magnifying-glass fa-fw" data-icon-key="settings.nav.zoom" aria-hidden="true"></i>Zooms</span>
               <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="zoom" aria-label="Help for Zooms">
                 <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
@@ -237,6 +237,10 @@ export const shellMarkup = `<div class="shell">
                 <input type="range" min="0.05" max="5" step="0.05" value="1" />
                 <span class="zoom-value">100%</span>
               </label>
+              <label class="zoom" data-zoom="scrollbars"><span class="zoom-label">Scrollbars</span>
+                <input type="range" min="0.2" max="2" step="0.05" value="1" />
+                <span class="zoom-value">100%</span>
+              </label>
               <label class="zoom" data-zoom="colorPickerZoom"><span class="zoom-label">Color picker</span>
                 <input type="range" min="1" max="3" step="0.05" value="2" />
                 <span class="zoom-value">200%</span>
@@ -255,13 +259,13 @@ export const shellMarkup = `<div class="shell">
                 <span class="zoom-value" aria-hidden="true"></span>
               </div>
             </div>
-            <p class="muted">Shell multiplies every row below except Color picker, Icon Wizard, and Icon results. Those three run from 100% to 300% and follow that control wherever it opens. Tables is the list on the left of Accounts, Icons, Libraries, and Assets. Details is the form on the right of Accounts, Libraries, and Assets. The Icons editor uses Icon Wizard. Icon results is the search grid inside that editor. Settings is the body of the other settings pages, including this one. Button bars covers the navigation, the main tabs, the log bars, the Help search bar, and the bars on settings pages. Hold Ctrl and roll the wheel over a button bar, the nav, the calendar, a mail pane, a table, a form, a settings page, the log, the Help index, or the Help page to change that row by 5%. The wheel leaves Shell alone. The row name and the percent show at the right of the tab bar, for example Filters: 90%. The line fades in, stays a few seconds, and fades out. Away zooms in unless the switch says toward.</p>
+            <p class="muted">Shell multiplies every row below except Color picker, Icon Wizard, and Icon results. Those three run from 100% to 300% and follow that control wherever it opens. Tables is the list on the left of Accounts, Icons, Libraries, and Assets. Details is the form on the right of Accounts, Libraries, and Assets. The Icons editor uses Icon Wizard. Icon results is the search grid inside that editor. Settings is the body of the other settings pages, including this one. Scrollbars is the thickness of every bar, from 20% to 200%. Button bars covers the navigation, the main tabs, the log bars, the Help search bar, and the bars on settings pages. Hold Ctrl and roll the wheel over a button bar, the nav, the calendar, a mail pane, a table, a form, a settings page, the log, the Help index, or the Help page to change that row by 5%. The same wheel on a scrollbar changes Scrollbars. A wheel on the page under the bar still changes that page. The wheel leaves Shell alone. The row name and the percent show at the right of the tab bar, for example Filters: 90%. The line fades in, stays a few seconds, and fades out. Away zooms in unless the switch says toward.</p>
             <p class="muted" id="profile-name"></p>
             </div>
           </div>
           <div data-settings="log" hidden>
             <div class="button-bar settings-bar" role="toolbar" aria-label="Logs">
-              <span class="settings-bar-title">Logs</span>
+              <span class="settings-bar-title"><i class="icon fa-solid fa-scroll fa-fw" data-icon-key="settings.nav.log" aria-hidden="true"></i>Logs</span>
               <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="log" aria-label="Help for Logs">
                 <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
@@ -362,7 +366,7 @@ export const shellMarkup = `<div class="shell">
           </div>
           <div data-settings="theme" hidden>
             <div class="button-bar settings-bar" role="toolbar" aria-label="Themes">
-              <span class="settings-bar-title">Themes</span>
+              <span class="settings-bar-title"><i class="icon fa-solid fa-palette fa-fw" data-icon-key="settings.nav.theme" aria-hidden="true"></i>Themes</span>
               <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="theme" aria-label="Help for Themes">
                 <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
@@ -389,7 +393,7 @@ export const shellMarkup = `<div class="shell">
           </div>
           <div data-settings="fonts" hidden>
             <div class="button-bar settings-bar" role="toolbar" aria-label="Fonts">
-              <span class="settings-bar-title">Fonts</span>
+              <span class="settings-bar-title"><i class="icon fa-solid fa-font fa-fw" data-icon-key="settings.nav.fonts" aria-hidden="true"></i>Fonts</span>
               <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="fonts" aria-label="Help for Fonts">
                 <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
@@ -481,7 +485,7 @@ export const shellMarkup = `<div class="shell">
           </div>
            <div data-settings="tabs" hidden>
              <div class="button-bar settings-bar" role="toolbar" aria-label="Tabs">
-               <span class="settings-bar-title">Tabs</span>
+               <span class="settings-bar-title"><i class="icon fa-solid fa-window-restore fa-fw" data-icon-key="settings.nav.tabs" aria-hidden="true"></i>Tabs</span>
                <span class="log-bar-spacer"></span>
                <button type="button" class="help-jump" data-help-page="tabs" data-help-section="restore" aria-label="Help for Tabs">
                  <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>

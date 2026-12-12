@@ -16,7 +16,7 @@ import {
   phosphorUrl,
   singleFontAwesome,
 } from "../src/common/iconhosts.js";
-import { registryEntry } from "../src/common/icons/registry.js";
+import { REGISTRY, iconClass, registryEntry, resolveIcon } from "../src/common/icons/registry.js";
 import { createIconSearch } from "../src/common/icons/search.js";
 import { PNG_RENDER, faCatalog, faChoiceFromHtml, faFamilyList, faIconKnown, faIconPlace, faKitNames, iconFormat, iconFormatLabel, iconOverrideDocument, iconOverridesFromText, iconPackFromText, paintRender } from "../src/common/icons/snippet.js";
 import { applyIconWizardZoom, openIconWizard } from "../src/common/icons/wizard.js";
@@ -201,6 +201,39 @@ test("every painted icon key is in the registry", () => {
     expect(registryEntry(key), key).not.toBeNull();
   }
   expect(registryEntry("no.such.key")).toBeNull();
+});
+
+test("UI lists one Disclosure icon, and the older chevron keys follow it", () => {
+  const ui = REGISTRY.filter((entry) => !entry.alias && entry.section === "UI").map((entry) => entry.label);
+  expect(ui).toContain("Disclosure");
+  expect(ui).toContain("Folder");
+  expect(ui).toContain("Page");
+  const tree = REGISTRY.filter((entry) => !entry.alias && entry.section === "Tree").map((entry) => entry.label);
+  expect(tree).not.toContain("Expand");
+  expect(tree).not.toContain("Collapse");
+  expect(tree).not.toContain("Disclosure");
+  expect(iconClass("ui.disclosure")).toContain("fa-chevron-right");
+  for (const key of ["tree.disclosure", "tree.group.chevron", "tree.expand", "tree.collapse", "help.chevron", "help.chevron.left"]) {
+    expect(iconClass(key), key).toBe(iconClass("ui.disclosure"));
+    expect(registryEntry(key).key, key).toBe("ui.disclosure");
+  }
+  const fromOld = resolveIcon("ui.disclosure", { icons: { "tree.expand": '<i class="fa-solid fa-plus"></i>' } });
+  expect(fromOld.source).toBe("override");
+  expect(fromOld.html).toContain("fa-plus");
+  const canonicalWins = resolveIcon("tree.disclosure", {
+    icons: {
+      "ui.disclosure": '<i class="fa-solid fa-minus"></i>',
+      "tree.expand": '<i class="fa-solid fa-plus"></i>',
+    },
+  });
+  expect(canonicalWins.html).toContain("fa-minus");
+  expect(registryEntry("nav.mail").default).toContain("pav-system:mark");
+  expect(registryEntry("help.topic.app")).toBeNull();
+  const settings = REGISTRY.filter((entry) => !entry.alias && entry.key.startsWith("settings.nav.")).map((entry) => entry.label);
+  expect(settings).toEqual([
+    "Accounts", "Assets", "Features", "Fonts", "Formats", "Icons", "Libraries",
+    "Limits", "Logs", "Mail", "Tabs", "Themes", "Zooms",
+  ]);
 });
 
 test("a Material library pick stores a ligature span", async () => {

@@ -12,6 +12,7 @@
 #include "pav_blob.h"
 #include "pav_cfg.h"
 #include "pav_config.h"
+#include "pav_body.h"
 #include "pav_net.h"
 #include "pav_sanitize.h"
 #include "pav_search.h"
@@ -532,6 +533,9 @@ static void *core_thread_main(void *arg) {
                     continue;
                 }
                 pthread_mutex_unlock(&g_core_mu);
+                if (strcmp(call->name, "message.get") == 0) {
+                    pav_body_cancel_all();
+                }
                 if (worker_submit(call) != 0) {
                     pthread_mutex_lock(&g_core_mu);
                     fail_call_unlocked(call, "internal", "cannot start worker");
@@ -602,6 +606,9 @@ static void *core_thread_main(void *arg) {
         }
     }
     pthread_mutex_unlock(&g_core_mu);
+    /* Before the join. A transfer still inside curl would hold the worker,
+       and pav_net_stop does not run until this thread has returned. */
+    pav_net_cancel_all();
     worker_drain();
     pthread_mutex_lock(&g_core_mu);
     g_core_alive = 0;

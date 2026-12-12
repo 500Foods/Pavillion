@@ -106,6 +106,10 @@ test("a selected message is text plus the sandboxed html url", async () => {
     },
   });
   await reader.open("msg:foods/a1:e1");
+  /* This environment cannot read pav-html, so the original frame is what shows. */
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
   expect(api.calls).toEqual([{ id: "msg:foods/a1:e1", allowRemote: false }]);
   const subject = pane.querySelector(".mail-reader-subject");
   expect(subject.textContent).toBe("<img src=x onerror=alert(1)>");
@@ -163,6 +167,20 @@ test("a slow reply does not replace a newer message", async () => {
   await first;
   expect(pane.querySelector(".mail-reader-subject").textContent).toBe("New");
   expect(pane.querySelector(".mail-reader-text").textContent).toBe("new");
+  reader.stop();
+  pane.remove();
+});
+
+test("a network failure says the server is not reachable", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const err = new Error("request failed");
+  err.code = "network";
+  const api = fakeApi({ "msg:foods/a1:down": err });
+  const reader = createMailReader(pane, { api, confirm: () => Promise.resolve(false) });
+  await reader.open("msg:foods/a1:down");
+  expect(pane.querySelector(".mail-reader-status").textContent).toBe(
+    "The mail server is not reachable. This message is not stored on this computer.");
   reader.stop();
   pane.remove();
 });

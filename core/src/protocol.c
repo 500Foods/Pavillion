@@ -42,6 +42,7 @@ static int fill_bytes(PavBytes *out, int status, const char *content_type, const
 static int fill_html(PavBytes *out, const void *body, size_t n) {
     static const char headers[] =
         "{\"Content-Type\":\"text/html; charset=utf-8\",\"Cache-Control\":\"no-store\","
+        "\"Access-Control-Allow-Origin\":\"*\","
         "\"Content-Security-Policy\":\"default-src 'none'; img-src pav-cid: data:; "
         "style-src 'unsafe-inline'; font-src data:; frame-src pav-link:\"}";
 

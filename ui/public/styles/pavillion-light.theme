@@ -38,6 +38,10 @@
 
   /* Hairlines, theme-row borders, and the preview frame. */
   --pav-border: #d9cfcf;
+  --pav-scroll-track: #efe4e4;
+  --pav-scroll-thumb: #4a3030;
+  --pav-scroll-arrow: #1c1212;
+  --pav-scroll-radius: 4px;
 
   /* Body face. Used when Settings → Fonts → Source is Theme. Packaging the font files is still open, so keep a generic fallback. */
   --pav-font: "Vanadium Sans", system-ui, sans-serif;

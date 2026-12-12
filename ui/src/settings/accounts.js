@@ -717,6 +717,7 @@ export function createAccountsView(api, root, options = {}) {
   function bindBars() {
     toolbarEl = mountBar(root.querySelector("#accounts-toolbar"), moduleToolbar({
       title: "Accounts",
+      iconKey: "settings.nav.accounts",
       actions: [
         { id: "account-new", action: "add", icon: iconClass("accounts.add"), text: "Add", label: "Add an account", onClick: newAccount },
         { id: "account-clone", action: "clone", icon: iconClass("accounts.clone"), text: "Clone", label: "Clone the selected account", onClick: cloneSelected },

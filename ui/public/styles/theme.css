@@ -533,18 +533,67 @@
 }
 
 .pav-root .mail-reader-frame-host {
+  position: relative;
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  overflow: auto;
+}
+
+/* Parent text over the reading frame while a message is swapped. The message
+   HTML stays in the iframe. 0.125s matches the page's fade. */
+.pav-root .mail-reader-load {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  overflow: hidden;
+  background: var(--pav-surface-canvas);
+  color: var(--pav-text);
+  opacity: 0;
+  transition: opacity 0.125s linear;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pav-root .mail-reader-load.is-on {
+  opacity: 1;
+}
+.pav-root .mail-reader-load.is-on.is-out {
+  opacity: 0;
+}
+.pav-root .mail-reader-load p {
+  margin: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pav-root .mail-reader-load {
+    transition: none;
+  }
 }
 
 .pav-root .mail-reader-text {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   margin: 0;
-  padding: 0.8rem;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pav-root .mail-reader-text .cm-editor {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  background: transparent;
+  color: var(--pav-text);
+}
+
+.pav-root .mail-reader-text .cm-scroller {
+  font-family: var(--pav-font-mono);
 }
 
 .pav-root .split-resize {
@@ -567,7 +616,6 @@
   padding: 0;
 }
 
-.pav-root .tree button,
 .pav-root .heading-list button,
 .pav-root .plain button {
   display: block;
@@ -576,6 +624,21 @@
   border: 0;
   background: transparent;
   padding: 0.35rem 0.5rem;
+}
+
+.pav-root .heading-list button {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.pav-root .heading-list button > :is(.icon, svg, i, img) {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  font-size: 1rem;
+  line-height: 1;
+  --fa-width: 1rem;
 }
 
 .pav-root .tree button[aria-current="true"],
@@ -794,7 +857,6 @@
 
 .pav-root .formats-block {
   margin: 0 0 1.05rem;
-  max-width: 62rem;
 }
 
 .pav-root .formats-title {
@@ -814,7 +876,7 @@
 
 .pav-root .formats-row {
   display: grid;
-  grid-template-columns: minmax(14rem, 1.6fr) minmax(9rem, 1fr) minmax(7rem, 0.8fr) minmax(7rem, 0.8fr) auto;
+  grid-template-columns: minmax(12rem, 1.4fr) minmax(9rem, 1fr) max-content max-content auto;
   grid-template-areas: "preset pattern now sample reset";
   gap: 0.45rem 0.75rem;
   align-items: center;
@@ -978,9 +1040,21 @@
 .pav-root .settings-bar-title {
   display: flex;
   align-items: center;
+  gap: 0.45rem;
   padding: 0 0.9rem;
   font-size: var(--pav-bar-font-size);
   font-weight: 600;
+}
+
+.pav-root .settings-bar-title > :is(.icon, svg, i, img),
+.pav-root .settings .pav-module-toolbar > .pav-module-title > :is(.icon, svg, i, img) {
+  flex: none;
+  width: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+  height: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+  font-size: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+  --fa-width: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+  line-height: 1;
+  object-fit: contain;
 }
 
 .pav-root .help-jump {
@@ -1399,11 +1473,11 @@
 
 .pav-root .help-filter-chevron :is(.icon, svg) {
   color: var(--pav-text);
-  transition: transform var(--pav-help-transition) ease;
+  transition: transform 250ms ease-out;
 }
 
 .pav-root .help-filter-chevron[aria-pressed="true"] :is(.icon, svg) {
-  transform: rotate(180deg);
+  transform: rotate(90deg);
 }
 
 /* 1px vertical separator between the chevron and the Help title, matching
@@ -1498,24 +1572,15 @@
 
 .pav-root .help-index .tree ul {
   margin: 0;
-  padding: 0;
   list-style: none;
 }
 
-/* Index rows use the bar's horizontal pad (~14px), not the tree indent. */
-.pav-root .help-index .tree,
-.pav-root .help-index .tree ul {
-  margin: 0;
-  padding: 0;
-}
 .pav-root .help-index .tree button {
   padding: 0.2rem 0 0.2rem var(--pav-bar-pad-x);
-}
-
-.pav-root .help-index .tree button {
   color: var(--pav-help-index-text);
 }
 
+.pav-root .help-index .tree button[aria-selected="true"],
 .pav-root .help-index .tree button[aria-current="true"] {
   background: var(--pav-help-index-current);
   color: var(--pav-help-index-text);
@@ -1554,6 +1619,23 @@
   max-width: 40rem;
 }
 
+.pav-root .help-article .help-page-link {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--pav-accent);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  cursor: pointer;
+}
+
+.pav-root .help-article .help-page-link:focus-visible {
+  outline-offset: 2px;
+}
+
 .pav-root .help-code {
   margin: 0.6rem 0 0;
   padding: 0.7rem 0.8rem;
@@ -1565,6 +1647,40 @@
   font-family: var(--pav-font-mono);
   font-size: 0.85rem;
   white-space: pre;
+}
+
+.pav-root .help-article table {
+  border-collapse: collapse;
+  margin: 0.8rem 0 1rem;
+  max-width: 40rem;
+  font-size: 0.85rem;
+}
+
+.pav-root .help-article caption {
+  caption-side: top;
+  text-align: left;
+  font-weight: 600;
+  margin: 0 0 0.35rem;
+  color: var(--pav-help-content-heading);
+}
+
+.pav-root .help-article th,
+.pav-root .help-article td {
+  text-align: left;
+  padding: 0.2rem 0.8rem 0.2rem 0;
+  border-bottom: 1px solid var(--pav-help-code-border);
+  color: var(--pav-help-content-text);
+  vertical-align: top;
+}
+
+.pav-root .help-article th {
+  color: var(--pav-help-content-heading);
+  font-weight: 600;
+}
+
+.pav-root .help-article td:first-child,
+.pav-root .help-article th:first-child {
+  font-family: var(--pav-font-mono);
 }
 
 .pav-root .pav-module-toolbar .pav-module-search {
@@ -2023,11 +2139,23 @@
 }
 
 .pav-root .html-pane {
+  position: relative;
+  z-index: 0;
   display: block;
   width: 100%;
   height: 100%;
   border: 0;
   background: transparent;
+}
+
+/* The 1px read stays out of view. Inline styles set the same, so a missing
+   sheet cannot paint the collapsed frame. */
+.pav-root .html-pane.is-measuring {
+  position: absolute;
+  width: 100%;
+  height: 1px;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .pav-root #isolation-test {
@@ -2712,10 +2840,10 @@
   display: inline-flex;
   flex: none;
   color: var(--pav-table-group-toggle);
-  transition: transform 0.12s ease;
+  transition: transform 250ms ease-out;
 }
-.pav-root .pav-table .tabulator-group:not(.tabulator-group-visible) .pav-group-toggle {
-  transform: rotate(-90deg);
+.pav-root .pav-table .tabulator-group.tabulator-group-visible .pav-group-toggle {
+  transform: rotate(90deg);
 }
 /* Row indicator column (TABULATOR.md): frozen, centred icon, no padding.
    The header button fills the 40 px cell so the chooser is easy to click. */
@@ -3145,9 +3273,19 @@
 .pav-root .pav-module-title {
   display: flex;
   align-items: center;
+  gap: 0.4rem;
   padding: 0 0.9rem;
   font-size: var(--pav-bar-font-size);
   font-weight: 600;
+}
+.pav-root #help-toolbar .pav-module-title > :is(.icon, svg, i, img) {
+  flex: none;
+  width: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+  height: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+  font-size: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+  --fa-width: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+  line-height: 1;
+  object-fit: contain;
 }
 .pav-root .pav-module-spacer {
   flex: 1;
@@ -3323,4 +3461,151 @@
   .pav-root .pav-column-chooser {
     transition: none;
   }
+}
+
+/* Custom scrollbars (D-UI.md). Native bars stay hidden. Thickness is inline. */
+.pav-root :is(
+  .nav-body,
+  .pane,
+  .mail-reader-text,
+  .mail-reader-frame-host,
+  .settings-body,
+  .theme-list,
+  #bots-transcript,
+  .help-code,
+  .activity-scroll,
+  .accounts-form-pane,
+  .settings-form-pane,
+  .log-menu-panel,
+  .pav-icon-bar,
+  .pav-icon-preview-col,
+  .pav-icon-work,
+  .pav-icon-grid,
+  .pav-icon-pop,
+  .tabulator-tableholder,
+  .cm-scroller
+) {
+  scrollbar-width: none;
+}
+.pav-root :is(
+  .nav-body,
+  .pane,
+  .mail-reader-text,
+  .mail-reader-frame-host,
+  .settings-body,
+  .theme-list,
+  #bots-transcript,
+  .help-code,
+  .activity-scroll,
+  .accounts-form-pane,
+  .settings-form-pane,
+  .log-menu-panel,
+  .pav-icon-bar,
+  .pav-icon-preview-col,
+  .pav-icon-work,
+  .pav-icon-grid,
+  .pav-icon-pop,
+  .tabulator-tableholder,
+  .cm-scroller
+)::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+.pav-root .tabulator,
+.pav-root .cm-editor {
+  position: relative;
+}
+.pav-scroll-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.pav-root .pav-scroll {
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  z-index: 6;
+  overflow-anchor: none;
+  background: var(--pav-scroll-track);
+  color: var(--pav-scroll-arrow);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pav-root .pav-scroll[hidden] {
+  display: none;
+}
+.pav-root .pav-scroll-y,
+.pav-root .pav-scroll-x {
+  position: absolute;
+  margin: 0;
+  float: none;
+}
+.pav-root .pav-scroll-y {
+  flex-direction: column;
+}
+.pav-root .pav-scroll-x {
+  flex-direction: row;
+}
+.pav-root .pav-scroll-overlay {
+  position: absolute;
+  float: none;
+  margin: 0;
+  z-index: 7;
+}
+.pav-root .pav-scroll-arrow {
+  box-sizing: border-box;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--pav-scroll-arrow);
+  cursor: pointer;
+}
+.pav-root .pav-scroll-y .pav-scroll-arrow {
+  width: 100%;
+  height: var(--pav-scroll-thick, 14px);
+}
+.pav-root .pav-scroll-x .pav-scroll-arrow {
+  width: var(--pav-scroll-thick, 14px);
+  height: 100%;
+}
+.pav-root .pav-scroll-arrow :is(.icon, svg, i) {
+  position: static;
+  left: auto;
+  top: auto;
+  width: 70%;
+  height: 70%;
+  translate: none;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+.pav-root .pav-scroll-track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.pav-root .pav-scroll-thumb {
+  position: absolute;
+  box-sizing: border-box;
+  background: var(--pav-scroll-thumb);
+  border-radius: var(--pav-scroll-radius);
+}
+.pav-root .pav-scroll-arrow:hover,
+.pav-root .pav-scroll-thumb:hover {
+  background: color-mix(in srgb, var(--pav-scroll-thumb) 78%, var(--pav-text));
+}
+.pav-root .pav-scroll-arrow:active,
+.pav-root .pav-scroll-thumb:active,
+.pav-root .pav-scroll.is-dragging .pav-scroll-thumb {
+  background: color-mix(in srgb, var(--pav-scroll-thumb) 62%, var(--pav-text));
 }

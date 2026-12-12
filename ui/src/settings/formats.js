@@ -483,7 +483,7 @@ export function createFormatsSettings(api, root, options = {}) {
     });
   }
 
-  mountBar(toolbar, moduleToolbar({ title: "Formats" }));
+  mountBar(toolbar, moduleToolbar({ title: "Formats", iconKey: "settings.nav.formats" }));
   mountBar(footer, moduleFooter({
     label: "Formats actions",
     onRefresh: () => {

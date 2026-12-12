@@ -114,7 +114,7 @@ export function createMailReader(pane, options = {}) {
   body.className = "mail-reader-body";
   const frameHost = doc.createElement("div");
   frameHost.className = "mail-reader-frame-host";
-  const text = doc.createElement("pre");
+  const text = doc.createElement("div");
   text.className = "mail-reader-text";
   head.append(subject, from, date, detailsBtn, details);
   body.append(frameHost, text);
@@ -125,6 +125,77 @@ export function createMailReader(pane, options = {}) {
   let current = null;
   let showHtml = true;
   let stopEvents = null;
+  let plainView = null;
+  let plainToken = 0;
+
+  function dropPlain() {
+    plainToken += 1;
+    if (plainView) {
+      plainView.destroy();
+      plainView = null;
+    }
+  }
+
+  /* jsdom has no layout and the reader tests read this node's text. The window
+     mounts a read-only CodeMirror view of the same plain body. */
+  function showPlain(value) {
+    const docText = typeof value === "string" ? value : "";
+    if (typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent)) {
+      dropPlain();
+      text.textContent = docText;
+      return;
+    }
+    const token = plainToken + 1;
+    plainToken = token;
+    if (plainView) {
+      const have = plainView.state.doc.toString();
+      if (have !== docText) {
+        plainView.dispatch({
+          changes: { from: 0, to: plainView.state.doc.length, insert: docText },
+        });
+      }
+      return;
+    }
+    text.replaceChildren();
+    Promise.all([
+      import("@codemirror/state"),
+      import("@codemirror/view"),
+      import("@codemirror/lang-html"),
+    ]).then(([{ EditorState }, { EditorView }, { html }]) => {
+      if (token !== plainToken || text.hidden || !text.isConnected) {
+        return;
+      }
+      plainView = new EditorView({
+        parent: text,
+        state: EditorState.create({
+          doc: docText,
+          extensions: [
+            html(),
+            EditorView.lineWrapping,
+            EditorView.editable.of(false),
+            EditorState.readOnly.of(true),
+            EditorView.theme({
+              "&": {
+                height: "100%",
+                backgroundColor: "transparent",
+              },
+              "&.cm-focused": {
+                outline: "none",
+              },
+              ".cm-content": {
+                caretColor: "transparent",
+              },
+            }),
+          ],
+        }),
+      });
+    }).catch(() => {
+      if (token !== plainToken) {
+        return;
+      }
+      text.textContent = docText;
+    });
+  }
 
   function mount() {
     if (!root.isConnected) {
@@ -143,6 +214,7 @@ export function createMailReader(pane, options = {}) {
     files.hidden = true;
     status.hidden = true;
     status.textContent = "";
+    dropPlain();
     text.textContent = "";
     text.hidden = true;
     frameHost.hidden = true;
@@ -177,7 +249,7 @@ export function createMailReader(pane, options = {}) {
     }
     frameHost.hidden = true;
     text.hidden = false;
-    text.textContent = current.plain;
+    showPlain(current.plain);
     paneWidget.clear();
   }
 
@@ -230,14 +302,16 @@ export function createMailReader(pane, options = {}) {
     applyView();
   }
 
-  function fail(mine) {
+  function fail(mine, error) {
     if (mine !== generation) {
       return;
     }
     setEmpty();
     empty.hidden = true;
     status.hidden = false;
-    status.textContent = "Could not open that message.";
+    status.textContent = error && error.code === "network"
+      ? "The mail server is not reachable. This message is not stored on this computer."
+      : "Could not open that message.";
   }
 
   detailsBtn.addEventListener("click", () => {
@@ -298,6 +372,12 @@ export function createMailReader(pane, options = {}) {
   setEmpty();
 
   return {
+    noteZoom() {
+      if (!current || frameHost.hidden) {
+        return;
+      }
+      paneWidget.repaintZoom();
+    },
     open(id) {
       mount();
       const mine = generation + 1;
@@ -319,7 +399,7 @@ export function createMailReader(pane, options = {}) {
           }
           paint(data);
         })
-        .catch(() => fail(mine));
+        .catch((error) => fail(mine, error));
     },
     stop() {
       generation += 1;

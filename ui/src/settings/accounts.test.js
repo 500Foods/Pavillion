@@ -15,6 +15,7 @@ vi.mock("../common/table.js", async (importOriginal) => {
   return {
   ...actual,
   createTable(el, options) {
+    el.pavTableOptions = options;
     globalThis.__lastTableOptions = options;
     let current = null;
     let rowsNow = options.data;
@@ -363,7 +364,7 @@ test("selecting an account in the tree populates the form", async () => {
     document.querySelector("#account-add").click();
 
     await vi.waitFor(() => {
-      const buttons = document.querySelectorAll('[data-account-id]');
+      const buttons = document.querySelectorAll("#accounts-tree [data-account-id]");
       expect(buttons.length).toBe(2);
     });
 
@@ -1541,14 +1542,16 @@ test("accountsCsv quotes, guards formulas, and carries only export fields", asyn
 
 /* The table is mocked, so stand in for the row indicator header button. */
 function clickIndicatorHeader() {
+  const tree = document.querySelector("#accounts-tree");
   const button = document.createElement("button");
   button.className = "pav-table-indicator-button";
-  document.querySelector("#accounts-tree").append(button);
-  globalThis.__lastTableOptions.onIndicatorHeader(button);
+  tree.append(button);
+  tree.pavTableOptions.onIndicatorHeader(button);
 }
 
 test("the column chooser hides a column and saves it under preferences.ui.tables", async () => {
   await withView(async (callSpy) => {
+    await addSavedAccount();
     clickIndicatorHeader();
     const box = document.querySelector(".pav-column-chooser");
     expect(box).not.toBeNull();

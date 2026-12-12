@@ -537,6 +537,56 @@ pub(crate) fn dbus_name_valid(name: &str) -> bool {
         })
 }
 
+/// WebKit blocks a page fetch of a custom scheme until the scheme is
+/// CORS-enabled. Frame navigation does not need this, so the message still
+/// shows and keeps its own scrollbar when the fetch never starts.
+#[cfg(target_os = "linux")]
+fn mark_pav_html_cors(view: &webkit2gtk::WebView) -> bool {
+    use webkit2gtk::{SecurityManagerExt, WebContextExt, WebViewExt};
+    let Some(context) = view.web_context() else { return false };
+    let Some(manager) = context.security_manager() else { return false };
+    manager.register_uri_scheme_as_cors_enabled("pav-html");
+    true
+}
+
+#[cfg(target_os = "linux")]
+fn mark_pav_html_in(widget: &gtk::Widget) -> bool {
+    use gtk::prelude::*;
+    if let Some(view) = widget.downcast_ref::<webkit2gtk::WebView>() {
+        return mark_pav_html_cors(view);
+    }
+    let Some(container) = widget.downcast_ref::<gtk::Container>() else { return false };
+    for child in container.children() {
+        if mark_pav_html_in(&child) {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "linux")]
+fn allow_pav_html_fetch(window: &tauri::WebviewWindow) {
+    use gtk::prelude::*;
+    let walked = match window.default_vbox() {
+        Ok(vbox) => mark_pav_html_in(vbox.upcast_ref::<gtk::Widget>()),
+        Err(_) => false,
+    };
+    if walked {
+        return;
+    }
+    /* The view can sit under the box wry packed, or the downcast can miss it.
+       with_webview hands back that same view once the loop is running. */
+    match window.with_webview(|webview| {
+        let view = webview.inner();
+        if !mark_pav_html_cors(&view) {
+            shell_warn!("pav-html fetch stays blocked: the page view has no security manager");
+        }
+    }) {
+        Ok(()) => {}
+        Err(_) => shell_warn!("pav-html fetch stays blocked: the page view was not found"),
+    }
+}
+
 fn build_app(workdir: &str, single_instance: bool) -> Result<tauri::App, tauri::Error> {
     let mut context = tauri::generate_context!();
     let identifier = instance_identifier(&context.config().identifier, workdir);
@@ -576,6 +626,8 @@ fn build_app(workdir: &str, single_instance: bool) -> Result<tauri::App, tauri::
         app.listen("pav-app-ready", move |_| note_app_ready(&painted));
         arm_reveal_timeout(window.clone());
         apply_initial(&window);
+        #[cfg(target_os = "linux")]
+        allow_pav_html_fetch(&window);
         splash::show(&window);
         app.listen("pav-quit-began", |_| note_page(PAGE_BEGAN));
         app.listen("pav-quit-stuck", |_| {

@@ -431,6 +431,7 @@ export function mountLibrariesPanel(root, ctx) {
     },
     tableId: "libraries",
     title: "Libraries",
+    iconKey: "settings.nav.libraries",
     noun: "library",
     searchId: "libraries-search",
     searchLabel: "Search libraries",

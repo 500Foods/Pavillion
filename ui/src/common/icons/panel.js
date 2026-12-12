@@ -55,7 +55,7 @@ export function mountIconsPanel(root, ctx) {
   }
 
   function rows() {
-    return REGISTRY.map((entry) => {
+    return REGISTRY.filter((entry) => !entry.alias).map((entry) => {
       const resolved = resolveIcon(entry.key, { icons: ui().icons, themeHtml: themeHtml(entry) });
       return {
         id: entry.key,
@@ -458,6 +458,7 @@ export function mountIconsPanel(root, ctx) {
     },
     tableId: "icons",
     title: "Icons",
+    iconKey: "settings.nav.icons",
     noun: "icon",
     searchId: "icons-search",
     searchLabel: "Search icons",
