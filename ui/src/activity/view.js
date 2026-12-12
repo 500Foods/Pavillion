@@ -80,6 +80,7 @@ export function createActivityView(pane, api, options) {
   let generation = 0;
   let loading = false;
   let ready = Promise.resolve();
+  let loaded = false;
   let stopped = false;
   let kindPick = null;
   let accountPick = null;
@@ -774,6 +775,7 @@ export function createActivityView(pane, api, options) {
     const ticket = ++generation;
     const includeHistory = history;
     loading = true;
+    loaded = true;
     ready = api.activity.list({ includeHistory }).then((result) => {
       if (stopped || ticket !== generation) {
         return;
@@ -810,9 +812,17 @@ export function createActivityView(pane, api, options) {
     accept(activity);
   });
 
-  reload();
+  if (opts.defer !== true) {
+    reload();
+  }
 
   return {
+    start() {
+      if (!loaded) {
+        return reload();
+      }
+      return ready;
+    },
     ready() {
       return ready;
     },

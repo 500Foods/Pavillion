@@ -381,6 +381,19 @@
   z-index: 1;
 }
 
+.pav-root .pav-icon-square > canvas.pav-icon-live,
+.pav-root .pav-icon-chip > canvas.pav-icon-live {
+  width: 100%;
+  height: 100%;
+}
+
+.pav-root .pav-icon-square > img,
+.pav-root .pav-icon-chip > img {
+  width: 1em;
+  height: 1em;
+  object-fit: contain;
+}
+
 .pav-root .pav-icon-theme-label {
   align-self: stretch;
   box-sizing: border-box;
@@ -490,6 +503,13 @@
   -webkit-user-drag: none;
 }
 
+/* The class is repeated so this beats width: auto on the rule above. */
+.pav-root .pav-icon-bar.pav-icon-bar button:not(.pav-scroll-arrow):not(.help-jump):not(.pav-dialog-ok):not(.pav-dialog-cancel):not(.pav-icon-close):not(.pav-icon-flag-clear) img {
+  width: 1em;
+  height: 1em;
+  object-fit: contain;
+}
+
 .pav-root .pav-icon-work {
   display: flex;
   flex-direction: column;
@@ -522,7 +542,51 @@
   gap: 0.65rem;
   width: 100%;
   min-height: 0;
+  overflow: auto;
+}
+
+.pav-root .pav-icon-canvas {
+  position: relative;
+  flex: none;
+  align-self: center;
+  width: 16rem;
+  height: 16rem;
   overflow: hidden;
+  border: 1px solid var(--pav-border);
+  background: var(--pav-surface-canvas);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pav-root .pav-icon-canvas.is-erase {
+  cursor: crosshair;
+}
+
+.pav-root .pav-icon-canvas.is-round {
+  border-radius: 50%;
+}
+
+.pav-root .pav-icon-canvas.is-rounded {
+  border-radius: 22%;
+}
+
+.pav-root .pav-icon-canvas .pav-icon-bitmap,
+.pav-root .pav-icon-canvas .pav-icon-vector,
+.pav-root .pav-icon-canvas .pav-icon-vector svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+.pav-root .pav-icon-canvas-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.75rem;
 }
 
 .pav-root .pav-icon-row,

@@ -62,7 +62,7 @@ test("a library script resolves when it loads and remembers that", async () => {
   expect(script.src).toBe(url);
   expect(script.dataset.pavLibrary).toBe("fontawesome");
   expect(script.attrs["data-auto-replace-svg"]).toBe("svg");
-  expect(script.attrs["data-mutate-approach"]).toBe("sync");
+  expect(script.attrs["data-mutate-approach"]).toBeUndefined();
   handlers.load();
   await expect(pending).resolves.toEqual(["load"]);
   const again = loadIconLibraries([

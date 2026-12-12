@@ -74,6 +74,7 @@ pub fn default_workdir_path() -> Option<String> {
 }
 macro_rules! shell_warn { ($($arg:tt)*) => { core_log(1, &format!($($arg)*)) }; }
 macro_rules! shell_error { ($($arg:tt)*) => { core_log(0, &format!($($arg)*)) }; }
+macro_rules! shell_debug { ($($arg:tt)*) => { core_log(3, &format!($($arg)*)) }; }
 pub fn unknown_subcommand() -> i32 {
     unsafe { pav_cli_main(0, std::ptr::null_mut()) }
 }
@@ -160,19 +161,20 @@ fn try_reveal(window: &tauri::WebviewWindow) {
     }
 }
 fn note_app_ready(window: &tauri::WebviewWindow) {
+    shell_debug!("wait stop: page ready");
     APP_READY.store(true, Ordering::SeqCst);
     try_reveal(window);
 }
-/// Longer than the page's 12 s kit wait (ui/src/main.js KIT_WAIT_MS), so a
-/// slow kit still finishes behind the splash. A page that never says ready
-/// is shown anyway.
+/// Safety net for a page that never sends pav-app-ready. A start that
+/// reaches the shell does not take this path.
 const REVEAL_FALLBACK: std::time::Duration = std::time::Duration::from_secs(20);
 
 fn arm_reveal_timeout(window: tauri::WebviewWindow) {
+    shell_debug!("wait start: page ready");
     let built = std::thread::Builder::new().name("app-ready-wait".into()).stack_size(512 * 1024).spawn(move || {
         std::thread::sleep(REVEAL_FALLBACK);
         if WINDOW_SHOWN.load(Ordering::SeqCst) { return; }
-        shell_warn!("page did not say ready; showing the window");
+        shell_warn!("wait stop: page ready (gave up)");
         APP_READY.store(true, Ordering::SeqCst);
         try_reveal(&window);
     });

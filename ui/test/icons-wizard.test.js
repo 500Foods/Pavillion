@@ -18,7 +18,8 @@ import {
 } from "../src/common/iconhosts.js";
 import { REGISTRY, iconClass, registryEntry, resolveIcon } from "../src/common/icons/registry.js";
 import { createIconSearch } from "../src/common/icons/search.js";
-import { PNG_RENDER, faCatalog, faChoiceFromHtml, faFamilyList, faIconKnown, faIconPlace, faKitNames, iconFormat, iconFormatLabel, iconOverrideDocument, iconOverridesFromText, iconPackFromText, paintRender } from "../src/common/icons/snippet.js";
+import { sanitizeIconHtml } from "../src/common/iconsan.js";
+import { PNG_RENDER, assetId, bakeSvg, dragOffset, faCatalog, faChoiceFromHtml, faFamilyList, faIconKnown, faIconPlace, faKitNames, floodClear, iconFormat, iconFormatLabel, iconOverrideDocument, iconOverridesFromText, iconPackFromText, paintRender, scaleFromNotches, sourcePixel } from "../src/common/icons/snippet.js";
 import { applyIconWizardZoom, openIconWizard } from "../src/common/icons/wizard.js";
 
 const src = join(dirname(fileURLToPath(import.meta.url)), "../src");
@@ -181,6 +182,68 @@ test("a PNG render is 128 by 128", () => {
   paintRender(ctx, { width: 8, height: 8 }, { scale: 1 });
   expect(canvas.width).toBe(128);
   expect(canvas.height).toBe(PNG_RENDER);
+});
+
+test("a PNG render fits the square and a round mask clips", () => {
+  const calls = [];
+  const canvas = { width: 0, height: 0 };
+  const ctx = {
+    canvas,
+    clearRect() {},
+    save() {},
+    restore() {},
+    translate() {},
+    rotate() {},
+    scale(x, y) {
+      calls.push(["scale", x, y]);
+    },
+    drawImage() {},
+    beginPath() {},
+    arc() {},
+    clip() {
+      calls.push(["clip"]);
+    },
+    fillRect() {},
+  };
+  paintRender(ctx, { width: 8, height: 8 }, { scale: 1, mask: "round", background: "#abc" });
+  expect(calls).toContainEqual(["scale", 16, 16]);
+  expect(calls).toContainEqual(["clip"]);
+  expect(ctx.fillStyle).toBe("#aabbcc");
+});
+
+test("an SVG view bakes the move, the mask, and the color", () => {
+  const baked = bakeSvg(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>',
+    { scale: 1, tx: 10, ty: 0, rotate: 0, mask: "round", background: "#112233", color: "#abcdef", crop: true },
+  );
+  expect(baked.ok).toBe(true);
+  expect(baked.svg).toContain('viewBox="0 0 128 128"');
+  expect(baked.svg).toContain('clip-path="url(#pav-icon-mask)"');
+  expect(baked.svg).toContain("#112233");
+  expect(baked.svg).toContain("#abcdef");
+  expect(baked.svg).toContain("currentColor");
+  expect(sanitizeIconHtml(baked.svg).ok).toBe(true);
+  expect(bakeSvg("<svg><script>bad</script></svg>", {}).ok).toBe(false);
+  expect(dragOffset({ tx: 0, ty: 0 }, 64, 0, 128, 128)).toEqual({ tx: 64, ty: 0 });
+  expect(scaleFromNotches(1, 1)).toBe(0.9);
+  expect(scaleFromNotches(0.2, 1)).toBe(0.2);
+  expect(scaleFromNotches(4, -1)).toBe(4);
+  const id = "ab".repeat(32);
+  const stored = `<img src="pav-asset:${id}" alt="">`;
+  expect(assetId(stored)).toBe(id);
+  expect(iconFormat(stored)).toBe("svg");
+  expect(iconFormat(stored, "png-render")).toBe("png");
+  expect(iconFormat(stored, "png-original")).toBe("png");
+  expect(sourcePixel({ scale: 1 }, 128, 128, 64, 64)).toEqual({ x: 64, y: 64 });
+  const pixels = new Uint8ClampedArray([
+    255, 0, 0, 255, 255, 0, 0, 255,
+    255, 0, 0, 255, 0, 0, 255, 255,
+  ]);
+  expect(floodClear(pixels, 2, 2, 0, 0, 0)).toBe(3);
+  expect(pixels[3]).toBe(0);
+  expect(pixels[7]).toBe(0);
+  expect(pixels[11]).toBe(0);
+  expect(pixels[15]).toBe(255);
 });
 
 test("every painted icon key is in the registry", () => {
@@ -363,6 +426,23 @@ test("the preview stack is the theme, then dark and light", async () => {
   expect(dialog.querySelector(".help-jump").hidden).toBe(true);
   expect([...dialog.querySelectorAll("button")].some((node) => node.textContent === "Load" && !node.closest("[hidden]"))).toBe(true);
   expect([...dialog.querySelectorAll("button")].some((node) => node.textContent === "Save" && !node.closest("[hidden]"))).toBe(true);
+  const canvas = [...dialog.querySelectorAll(".pav-icon-canvas")].find((node) => !node.closest("[hidden]"));
+  expect(canvas).not.toBeNull();
+  expect(canvas.querySelector("canvas")).not.toBeNull();
+  const mask = [...dialog.querySelectorAll('[aria-label="Mask"]')].find((node) => !node.closest("[hidden]"));
+  mask.value = "round";
+  mask.dispatchEvent(new Event("change"));
+  expect(canvas.classList.contains("is-round")).toBe(true);
+  buttonNamed(dialog, "SVG").click();
+  const svgCanvas = [...dialog.querySelectorAll(".pav-icon-canvas")].find((node) => !node.closest("[hidden]"));
+  expect(svgCanvas.querySelector(".pav-icon-vector")).not.toBeNull();
+  expect([...dialog.querySelectorAll('[aria-label="Icon color"]')].some((node) => !node.closest("[hidden]"))).toBe(true);
+  buttonNamed(dialog, "PNG").click();
+  const erase = buttonNamed(dialog, "Erase");
+  expect(erase.closest("[hidden]")).toBeNull();
+  erase.click();
+  expect(erase.getAttribute("aria-pressed")).toBe("true");
+  expect([...dialog.querySelectorAll(".pav-icon-canvas")].find((node) => !node.closest("[hidden]")).classList.contains("is-erase")).toBe(true);
   buttonNamed(dialog, "Font Awesome").click();
   expect(dialog.querySelector(".pav-module-search").closest("[hidden]")).toBeNull();
   expect(dialog.querySelector(".help-jump").hidden).toBe(false);
@@ -371,6 +451,77 @@ test("the preview stack is the theme, then dark and light", async () => {
   expect(asked).toBe(0);
   await expect(pending).resolves.toBeNull();
   parent.remove();
+});
+
+test("a recent PNG loads onto the canvas", async () => {
+  const id = "ab".repeat(32);
+  const html = `<img src="pav-asset:${id}" alt="">`;
+  const parent = document.createElement("div");
+  document.body.append(parent);
+  const calls = [];
+  const scaled = [];
+  const drawn = [];
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const origBitmap = globalThis.createImageBitmap;
+  const origGetContext = HTMLCanvasElement.prototype.getContext;
+  globalThis.createImageBitmap = async () => ({ width: 128, height: 64, close() {} });
+  HTMLCanvasElement.prototype.getContext = function getContext() {
+    return {
+      canvas: this,
+      clearRect() {},
+      save() {},
+      restore() {},
+      translate() {},
+      rotate() {},
+      scale(...args) {
+        scaled.push(args);
+      },
+      drawImage(...args) {
+        drawn.push(args);
+      },
+      beginPath() {},
+      clip() {},
+      fillRect() {},
+      set fillStyle(_value) {},
+    };
+  };
+  const pending = openIconWizard(parent, {
+    title: "Mail",
+    current: '<i class="fa-solid fa-star"></i>',
+    recent: [html],
+    kindFor: () => "",
+    readAsset: async (got) => {
+      calls.push(got);
+      return png;
+    },
+    confirm: async () => true,
+  });
+  try {
+    const dialog = parent.querySelector("dialog");
+    dialog.querySelector(".pav-icon-recent").click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls).toEqual([id]);
+    expect(dialog.querySelector(".pav-icon-crumb-format").textContent).toBe("PNG");
+    expect(dialog.querySelector(".pav-icon-square canvas.pav-icon-live")).not.toBeNull();
+    expect(scaled.some((args) => args[0] === args[1] && args[0] !== 0)).toBe(true);
+    expect(drawn.some((args) => args[3] === 128 && args[4] === 64)).toBe(true);
+    dialog.querySelector(".pav-icon-close").click();
+    await expect(pending).resolves.toBeNull();
+  } finally {
+    globalThis.createImageBitmap = origBitmap;
+    HTMLCanvasElement.prototype.getContext = origGetContext;
+    parent.remove();
+  }
+});
+
+test("a PNG in a bar stays in a square", () => {
+  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../public/styles/theme.css"), "utf8");
+  const rule = css.match(/\.nav-buttons img\.icon\.fa-fw:not\(\.nav-mark\)[\s\S]*?\n\}/);
+  expect(rule).not.toBeNull();
+  expect(rule[0]).toContain("width: 1em");
+  expect(rule[0]).toContain("height: 1em");
+  expect(rule[0]).toContain("object-fit: contain");
+  expect(rule[0]).not.toContain("1.25em");
 });
 
 test("icon format follows the snippet, and the roof mark stays on PNG", async () => {

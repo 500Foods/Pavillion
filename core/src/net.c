@@ -614,6 +614,9 @@ static int settle_transfer(PavNetServer *s, NetReqItem *item, CURLcode res) {
 
     log_transfer(req->method, req->url, req->status_code,
                  (int64_t)req->body_out_len, duration_ms);
+    if (req->body_capped) {
+        pav_log("http", PAV_INFO, 1, "response capped at %lld bytes", (long long)req->body_out_len);
+    }
 
     if (req->cancelled) {
         req->status_code = 0;

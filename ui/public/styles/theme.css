@@ -156,6 +156,26 @@
   width: 1.25em;
 }
 
+/* fa-fw is 1.25em wide for a glyph. A PNG is a picture, and that width
+   stretches a circle into an ellipse. A square slot with contain keeps
+   the picture's own shape. */
+.pav-root .nav-buttons img.icon.fa-fw:not(.nav-mark),
+.pav-root .help-jump img.icon.fa-fw,
+.pav-root .tab-icon img.icon.fa-fw,
+.pav-root .pav-module-toolbar > button:not(.help-jump) img.icon.fa-fw,
+.pav-root .pav-module-footer img.icon.fa-fw,
+.pav-root .log-gear img.icon.fa-fw,
+.pav-root .help-filter-chevron img.icon.fa-fw,
+.pav-root .help-filter-chip img.icon.fa-fw,
+.pav-root .feature-icon img.icon.fa-fw,
+.pav-root .feature-grip img.icon.fa-fw,
+.pav-root .feature-check img.icon.fa-fw,
+.pav-root .pav-table .pav-icon-cell img.icon.fa-fw {
+  width: 1em;
+  height: 1em;
+  object-fit: contain;
+}
+
 .pav-root .nav-buttons button:hover .icon,
 .pav-root .nav-buttons button:hover svg,
 .pav-root .nav-buttons button:hover svg.icon {

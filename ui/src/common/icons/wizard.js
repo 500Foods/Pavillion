@@ -7,9 +7,12 @@ import {
   FA_FLAG_GROUPS,
   PNG_RENDER,
   addClassAt,
+  assetId,
   assetSnippet,
   bakeSvg,
+  dragOffset,
   faCatalog,
+  floodClear,
   faChoiceFromHtml,
   faFamilyList,
   faIconPlace,
@@ -17,9 +20,13 @@ import {
   foundryFromLibrary,
   iconFormat,
   iconFormatLabel,
+  iconHex,
+  iconMask,
   librarySnippet,
   needsFoundry,
   paintRender,
+  scaleFromNotches,
+  sourcePixel,
   wrapRange,
 } from "./snippet.js";
 
@@ -255,10 +262,16 @@ export function openIconWizard(parent, options = {}) {
     }
   }
   const image = {
-    svg: { tx: 0, ty: 0, scale: 1, rotate: 0, flipH: false, flipV: false, crop: true, background: "none", source: "" },
-    png: { tx: 0, ty: 0, scale: 1, rotate: 0, flipH: false, flipV: false, crop: true, background: "none", source: "" },
+    svg: { tx: 0, ty: 0, scale: 1, rotate: 0, flipH: false, flipV: false, crop: true, background: "none", mask: "square", color: "", source: "" },
+    png: { tx: 0, ty: 0, scale: 1, rotate: 0, flipH: false, flipV: false, crop: true, background: "none", mask: "square", color: "", source: "" },
   };
   let pngBytes = null;
+  let pngBitmap = null;
+  let pngSurface = null;
+  let pngGeneration = 0;
+  let assetLoad = 0;
+  const pngFields = { scale: null, rotate: null, mask: null, background: null };
+  const previews = {};
   let svgHtml = mode === "svg" ? current : "";
   let pngHtml = mode === "png" ? current : "";
   let foundryText = current;
@@ -584,6 +597,10 @@ export function openIconWizard(parent, options = {}) {
       return pngHtml;
     }
 
+    function isDirty() {
+      return edited && (Boolean(image.svg.source) || Boolean(pngBytes) || activeHtml() !== current);
+    }
+
     function paintSquare(html, live) {
       if (mode === "foundry" && !live) {
         return;
@@ -654,15 +671,89 @@ export function openIconWizard(parent, options = {}) {
       if (mode !== "foundry") {
         paintSquare(activeHtml(), true);
       }
+      if (previews[shelf]) {
+        previews[shelf]();
+      }
     }
 
-    function loadSnippet(html) {
+    function resetPngView() {
+      const png = image.png;
+      png.tx = 0;
+      png.ty = 0;
+      png.scale = 1;
+      png.rotate = 0;
+      png.flipH = false;
+      png.flipV = false;
+      png.background = "none";
+      png.mask = "square";
+      png.originalId = "";
+      if (pngFields.scale) {
+        pngFields.scale.value = "1";
+      }
+      if (pngFields.rotate) {
+        pngFields.rotate.value = "0";
+      }
+      if (pngFields.mask) {
+        pngFields.mask.value = "square";
+      }
+      if (pngFields.background) {
+        pngFields.background.value = "none";
+      }
+    }
+
+    function isPng(bytes) {
+      return Boolean(bytes && bytes.length >= 8
+        && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47);
+    }
+
+    /* A recent chip is only the asset id. The bytes say whether it is a PNG,
+       and the canvas has nothing to draw until those bytes are here. */
+    async function revealPng(html, id) {
+      const ticket = assetLoad + 1;
+      assetLoad = ticket;
+      if (typeof options.readAsset !== "function") {
+        note.textContent = "Could not load that icon.";
+        acceptBtn.disabled = true;
+        return;
+      }
+      let bytes;
+      try {
+        bytes = await options.readAsset(id);
+      } catch (err) {
+        if (ticket !== assetLoad) {
+          return;
+        }
+        note.textContent = err instanceof Error ? err.message : "Could not load that icon.";
+        acceptBtn.disabled = true;
+        return;
+      }
+      if (ticket !== assetLoad) {
+        return;
+      }
+      if (!isPng(bytes)) {
+        applySnippet(html);
+        return;
+      }
+      pngBytes = bytes;
+      pngBitmap = null;
+      pngSurface = null;
+      pngHtml = html;
+      resetPngView();
+      if (shelves.some((item) => item.id === "png")) {
+        showShelf("png");
+      } else if (previews.png) {
+        previews.png();
+      }
+    }
+
+    function applySnippet(html) {
       edited = true;
       foundryText = html;
       if (foundry) {
         foundry.set(html);
       }
-      const next = shelfFor(html, options.assetKind);
+      const kind = assetId(html) && typeof options.kindFor === "function" ? options.kindFor(html) : options.assetKind;
+      const next = shelfFor(html, kind);
       if (next === "svg") {
         svgHtml = html;
         pinned = "";
@@ -677,6 +768,28 @@ export function openIconWizard(parent, options = {}) {
         showShelf(next);
       }
       paintSquare(html, true);
+    }
+
+    function loadSnippet(html) {
+      edited = true;
+      const id = assetId(html);
+      const kind = id && typeof options.kindFor === "function" ? String(options.kindFor(html) || "") : "";
+      if (id && kind !== "svg") {
+        pngHtml = html;
+        pinned = "";
+        foundryText = html;
+        if (foundry) {
+          foundry.set(html);
+        }
+        if (kind === "png-render" || kind === "png-original" || kind === "image/png") {
+          if (shelves.some((item) => item.id === "png")) {
+            showShelf("png");
+          }
+        }
+        void revealPng(html, id);
+        return;
+      }
+      applySnippet(html);
     }
 
     function libraryPage() {
@@ -1251,6 +1364,46 @@ export function openIconWizard(parent, options = {}) {
     function imagePage(kind) {
       const page = doc.createElement("div");
       page.className = "pav-icon-page";
+      const stage = doc.createElement("div");
+      stage.className = "pav-icon-canvas";
+      stage.setAttribute("aria-label", kind === "svg" ? "SVG canvas" : "PNG canvas");
+      const vector = doc.createElement("div");
+      vector.className = "pav-icon-vector";
+      const bitmap = doc.createElement("canvas");
+      bitmap.className = "pav-icon-bitmap";
+      bitmap.width = PNG_RENDER;
+      bitmap.height = PNG_RENDER;
+      stage.append(kind === "svg" ? vector : bitmap);
+      const row = doc.createElement("div");
+      row.className = "pav-icon-canvas-row";
+      const mask = selectOf(doc, [
+        { id: "square", label: "Square" },
+        { id: "round", label: "Round" },
+        { id: "rounded", label: "Rounded" },
+      ], "square");
+      mask.setAttribute("aria-label", "Mask");
+      const background = doc.createElement("input");
+      background.type = "text";
+      background.placeholder = "None";
+      background.setAttribute("aria-label", "Background");
+      const color = doc.createElement("input");
+      color.type = "text";
+      color.placeholder = "currentColor";
+      color.setAttribute("aria-label", "Icon color");
+      row.append(fieldLabel(doc, "Mask", mask), fieldLabel(doc, "Background", background));
+      const tolerance = doc.createElement("input");
+      tolerance.type = "number";
+      tolerance.min = "0";
+      tolerance.max = "128";
+      tolerance.step = "1";
+      tolerance.value = "0";
+      tolerance.setAttribute("aria-label", "Tolerance");
+      if (kind === "svg") {
+        row.append(fieldLabel(doc, "Color", color));
+      } else {
+        row.append(fieldLabel(doc, "Tolerance", tolerance));
+      }
+      page.append(stage, row);
       const tools = doc.createElement("div");
       tools.className = "pav-icon-toolset";
       tools.dataset.toolset = kind;
@@ -1262,6 +1415,7 @@ export function openIconWizard(parent, options = {}) {
       scale.max = "4";
       scale.step = "0.1";
       scale.value = "1";
+      scale.setAttribute("aria-label", "Scale");
       const rotate = doc.createElement("input");
       rotate.type = "number";
       rotate.value = "0";
@@ -1269,42 +1423,299 @@ export function openIconWizard(parent, options = {}) {
       const flipH = button(doc, "Flip H", "pav-icon-tool");
       const flipV = button(doc, "Flip V", "pav-icon-tool");
       const turn = button(doc, "Rotate 90", "pav-icon-tool");
+      const erase = button(doc, "Erase", "pav-icon-tool");
+      let eraseOn = false;
+      if (kind === "png") {
+        erase.setAttribute("aria-pressed", "false");
+        erase.addEventListener("click", () => {
+          eraseOn = !eraseOn;
+          erase.setAttribute("aria-pressed", eraseOn ? "true" : "false");
+          stage.classList.toggle("is-erase", eraseOn);
+        });
+      }
       const transform = image[kind];
+      let scaleRemainder = 0;
+      let drag = null;
+      function paintMask() {
+        const next = iconMask(transform.mask);
+        stage.classList.toggle("is-round", next === "round");
+        stage.classList.toggle("is-rounded", next === "rounded");
+      }
       function read() {
         edited = true;
         transform.scale = Number(scale.value) || 1;
         transform.rotate = Number(rotate.value) || 0;
+        preview();
+      }
+      function preview() {
+        paintMask();
+        if (kind === "svg") {
+          previewSvg();
+          return;
+        }
+        void previewPng();
+      }
+      function previewSvg() {
+        if (!image.svg.source) {
+          vector.replaceChildren();
+          return;
+        }
+        const baked = bakeSvg(image.svg.source, { ...image.svg, crop: true }, doc);
+        if (!baked.ok) {
+          note.textContent = removedText(baked.removed);
+          acceptBtn.disabled = true;
+          vector.replaceChildren();
+          return;
+        }
+        const painted = paintIcon(baked.svg, doc);
+        vector.replaceChildren();
+        if (!painted.ok) {
+          note.textContent = removedText(painted.removed);
+          acceptBtn.disabled = true;
+          return;
+        }
+        const node = painted.fragment.firstElementChild;
+        if (node) {
+          vector.append(node);
+        }
+        paintSquare(baked.svg, true);
+      }
+      async function ensureSurface() {
+        if (pngSurface || !pngBytes || typeof createImageBitmap !== "function") {
+          return pngSurface;
+        }
+        const bitmap = await createImageBitmap(new Blob([pngBytes], { type: "image/png" }));
+        const surface = doc.createElement("canvas");
+        surface.width = bitmap.width;
+        surface.height = bitmap.height;
+        const ctx = surface.getContext("2d");
+        if (!ctx) {
+          return null;
+        }
+        ctx.drawImage(bitmap, 0, 0);
+        pngBitmap = bitmap;
+        pngSurface = surface;
+        return surface;
+      }
+      async function previewPng() {
+        if (!pngBytes) {
+          return;
+        }
+        const generation = pngGeneration + 1;
+        pngGeneration = generation;
+        if (!pngSurface) {
+          try {
+            await ensureSurface();
+          } catch (err) {
+            if (generation !== pngGeneration) {
+              return;
+            }
+            note.textContent = err instanceof Error ? err.message : "Could not read the PNG.";
+            acceptBtn.disabled = true;
+            return;
+          }
+        }
+        if (generation !== pngGeneration || !pngSurface) {
+          return;
+        }
+        drawPng(bitmap);
+        drawPngHost(square);
+        drawPngHost(chipDark);
+        drawPngHost(chipLight);
+        note.textContent = "";
+        acceptBtn.disabled = false;
+      }
+      async function eraseAt(event) {
+        const surface = pngSurface;
+        if (!surface) {
+          return;
+        }
+        const rect = stage.getBoundingClientRect();
+        const width = rect.width || PNG_RENDER;
+        const height = rect.height || PNG_RENDER;
+        const px = ((event.clientX - rect.left) / width) * PNG_RENDER;
+        const py = ((event.clientY - rect.top) / height) * PNG_RENDER;
+        const hit = sourcePixel(image.png, surface.width, surface.height, px, py);
+        const ctx = surface.getContext("2d");
+        if (!hit || !ctx || typeof ctx.getImageData !== "function") {
+          return;
+        }
+        const frame = ctx.getImageData(0, 0, surface.width, surface.height);
+        const tol = Math.max(0, Math.min(128, Number(tolerance.value) || 0));
+        const cleared = floodClear(frame.data, frame.width, frame.height, hit.x, hit.y, tol);
+        if (!cleared) {
+          return;
+        }
+        ctx.putImageData(frame, 0, 0);
+        edited = true;
+        if (typeof surface.toBlob === "function") {
+          const blob = await new Promise((resolve) => {
+            surface.toBlob((out) => resolve(out), "image/png");
+          });
+          if (blob) {
+            pngBytes = new Uint8Array(await blob.arrayBuffer());
+          }
+        }
+        preview();
+      }
+      function drawPng(canvas) {
+        const ctx = canvas.getContext("2d");
+        if (ctx && pngSurface) {
+          paintRender(ctx, pngSurface, image.png);
+        }
+      }
+      function drawPngHost(host) {
+        let canvas = host.querySelector(":scope > canvas.pav-icon-live");
+        if (!canvas) {
+          host.replaceChildren();
+          canvas = doc.createElement("canvas");
+          canvas.className = "pav-icon-live";
+          host.append(canvas);
+        }
+        drawPng(canvas);
+      }
+      function applyBackground(raw) {
+        const text = String(raw || "").trim();
+        if (text === "" || text.toLowerCase() === "none") {
+          return "none";
+        }
+        return iconHex(text);
       }
       flipH.addEventListener("click", () => {
         edited = true;
         transform.flipH = !transform.flipH;
+        preview();
       });
       flipV.addEventListener("click", () => {
         edited = true;
         transform.flipV = !transform.flipV;
+        preview();
       });
       turn.addEventListener("click", () => {
         edited = true;
         transform.rotate = ((Number(rotate.value) || 0) + 90) % 360;
         rotate.value = String(transform.rotate);
+        preview();
       });
       scale.addEventListener("input", read);
       rotate.addEventListener("input", read);
-      load.addEventListener("click", () => importImage(kind));
-      save.addEventListener("click", () => {
-        read();
-        if (kind === "svg") {
-          rebake("svg");
+      mask.addEventListener("change", () => {
+        edited = true;
+        transform.mask = iconMask(mask.value);
+        preview();
+      });
+      background.addEventListener("input", () => {
+        const next = applyBackground(background.value);
+        if (!next || next === transform.background) {
           return;
         }
-        if (!pngBytes && typeof options.renderPng !== "function") {
+        edited = true;
+        transform.background = next;
+        preview();
+      });
+      color.addEventListener("input", () => {
+        const text = color.value.trim();
+        const next = text === "" ? "" : iconHex(text);
+        if (text !== "" && !next) {
+          return;
+        }
+        if (next === transform.color) {
+          return;
+        }
+        edited = true;
+        transform.color = next;
+        preview();
+      });
+      stage.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0) {
+          return;
+        }
+        if (kind === "svg" && !image.svg.source) {
+          return;
+        }
+        if (kind === "png" && !pngBytes) {
+          return;
+        }
+        if (kind === "png" && eraseOn) {
+          void eraseAt(event);
+          return;
+        }
+        stage.setPointerCapture(event.pointerId);
+        drag = { id: event.pointerId, x: event.clientX, y: event.clientY, tx: transform.tx, ty: transform.ty };
+      });
+      stage.addEventListener("pointermove", (event) => {
+        if (!drag || event.pointerId !== drag.id) {
+          return;
+        }
+        const rect = stage.getBoundingClientRect();
+        const next = dragOffset(drag, event.clientX - drag.x, event.clientY - drag.y, rect.width, rect.height);
+        transform.tx = next.tx;
+        transform.ty = next.ty;
+        edited = true;
+        preview();
+      });
+      function endDrag(event) {
+        if (!drag || event.pointerId !== drag.id) {
+          return;
+        }
+        drag = null;
+      }
+      stage.addEventListener("pointerup", endDrag);
+      stage.addEventListener("pointercancel", endDrag);
+      stage.addEventListener("wheel", (event) => {
+        if (event.ctrlKey) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        if (kind === "svg" && !image.svg.source) {
+          return;
+        }
+        if (kind === "png" && !pngBytes) {
+          return;
+        }
+        const steps = notchesFrom(event, () => scaleRemainder, (value) => {
+          scaleRemainder = value;
+        });
+        if (!steps) {
+          return;
+        }
+        transform.scale = scaleFromNotches(transform.scale, steps);
+        scale.value = String(transform.scale);
+        edited = true;
+        preview();
+      }, { passive: false });
+      load.addEventListener("click", () => importImage(kind));
+      save.addEventListener("click", () => {
+        transform.scale = Number(scale.value) || 1;
+        transform.rotate = Number(rotate.value) || 0;
+        edited = true;
+        if (kind === "svg") {
+          void commitSvg();
+          return;
+        }
+        if (!pngBytes) {
           note.textContent = "Load a PNG.";
           return;
         }
-        void storePng(pngBytes);
+        void commitPng();
       });
+      void mountColoris(background, options.swatches);
+      if (kind === "svg") {
+        void mountColoris(color, options.swatches);
+      }
       tools.append(load, save, fieldLabel(doc, "Scale", scale), fieldLabel(doc, "Rotate", rotate), flipH, flipV, turn);
+      if (kind === "png") {
+        tools.append(erase);
+      }
       barTools.append(tools);
+      previews[kind] = preview;
+      if (kind === "png") {
+        pngFields.scale = scale;
+        pngFields.rotate = rotate;
+        pngFields.mask = mask;
+        pngFields.background = background;
+      }
       return page;
     }
 
@@ -1330,59 +1741,102 @@ export function openIconWizard(parent, options = {}) {
           image.png.originalId = picked.id || "";
         }
       }
+      edited = true;
       if (kind === "svg") {
         image.svg.source = text;
-        rebake("svg");
+        if (!text) {
+          note.textContent = "Load an SVG.";
+          acceptBtn.disabled = true;
+          return;
+        }
+        if (previews.svg) {
+          previews.svg();
+        }
         return;
       }
-      if (bytes) {
-        pngBytes = bytes;
-      }
-      if (!bytes && typeof options.renderPng !== "function") {
+      if (!bytes) {
         note.textContent = "Load a PNG.";
+        acceptBtn.disabled = true;
         return;
       }
-      await storePng(bytes);
+      assetLoad += 1;
+      pngBytes = bytes;
+      pngBitmap = null;
+      pngSurface = null;
+      if (previews.png) {
+        previews.png();
+      }
     }
 
-    function rebake(kind) {
-      if (kind !== "svg") {
-        return;
+    async function commitSvg() {
+      if (!image.svg.source) {
+        note.textContent = "Load an SVG.";
+        acceptBtn.disabled = true;
+        return false;
       }
       const baked = bakeSvg(image.svg.source, { ...image.svg, crop: true }, doc);
       if (!baked.ok) {
         note.textContent = removedText(baked.removed);
         acceptBtn.disabled = true;
-        return;
+        return false;
       }
       if (typeof options.storeSvg !== "function") {
         note.textContent = "Cannot store the SVG.";
-        return;
+        return false;
       }
-      options.storeSvg(baked.svg).then((stored) => {
+      try {
+        const stored = await options.storeSvg(baked.svg);
         if (!stored || !stored.id) {
-          return;
+          return false;
         }
         svgHtml = assetSnippet(stored.id);
         paintSquare(svgHtml, true);
-      }).catch((err) => {
+        return true;
+      } catch (err) {
         note.textContent = err instanceof Error ? err.message : "Could not store the SVG.";
-      });
+        acceptBtn.disabled = true;
+        return false;
+      }
     }
 
-    async function storePng(bytes) {
+    async function commitPng() {
+      pngGeneration += 1;
+      if (!pngBytes) {
+        note.textContent = "Load a PNG.";
+        acceptBtn.disabled = true;
+        return false;
+      }
       if (typeof options.storePng !== "function") {
         note.textContent = "Cannot store the PNG.";
-        return;
+        return false;
       }
-      const stored = await options.storePng(bytes, image.png);
-      if (stored && stored.id) {
+      try {
+        const stored = await options.storePng(pngBytes, image.png);
+        if (!stored || !stored.id) {
+          return false;
+        }
         pngHtml = assetSnippet(stored.id);
         paintSquare(pngHtml, true);
+        return true;
+      } catch (err) {
+        note.textContent = err instanceof Error ? err.message : "Could not store the PNG.";
+        acceptBtn.disabled = true;
+        return false;
       }
     }
 
-    function accept() {
+    async function accept() {
+      if (mode === "svg" && image.svg.source) {
+        const stored = await commitSvg();
+        if (!stored) {
+          return;
+        }
+      } else if (mode === "png" && pngBytes) {
+        const stored = await commitPng();
+        if (!stored) {
+          return;
+        }
+      }
       const html = activeHtml();
       const checked = sanitizeIconHtml(html, doc);
       if (!html || !checked.ok || bytesOf(html) > maxBytes) {
@@ -1421,7 +1875,7 @@ export function openIconWizard(parent, options = {}) {
     }
 
     async function requestClose() {
-      if (edited && activeHtml() !== current && typeof options.confirm === "function") {
+      if (isDirty() && typeof options.confirm === "function") {
         const ok = await options.confirm({
           title: "Discard icon changes?",
           text: "Closing leaves the saved icon unchanged.",
@@ -1451,7 +1905,7 @@ export function openIconWizard(parent, options = {}) {
       resolve(value);
     }
 
-    control.isDirty = () => edited && activeHtml() !== current;
+    control.isDirty = () => isDirty();
     control.abandon = () => finish(null);
 
     if (modes.includes("library")) {
@@ -1625,6 +2079,12 @@ export function openIconWizard(parent, options = {}) {
     }, { capture: true, passive: false });
     showShelf(shelf);
     paintSquare(current || activeHtml(), true);
+    if (shelf === "png") {
+      const openId = assetId(pngHtml);
+      if (openId) {
+        void revealPng(pngHtml, openId);
+      }
+    }
     if (!embed) {
       show(dialog);
     }

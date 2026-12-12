@@ -265,8 +265,30 @@ export function createMailList(api, pane, options = {}) {
     folderSwatch = typeof meta.swatch === "string" ? meta.swatch : "";
   }
 
+  function markList(message) {
+    const write = api.log && api.log.client;
+    if (typeof write !== "function") {
+      return;
+    }
+    try {
+      void Promise.resolve(write.call(api.log, { subsystem: "mail", level: "debug", message })).catch(() => {});
+    } catch {
+      /* A mark must not change the list. */
+    }
+  }
+
   function show(rows) {
     shown = Array.isArray(rows) ? rows : [];
+    const rowCount = shown.length;
+    let noted = false;
+    const noteBuilt = () => {
+      if (noted) {
+        return;
+      }
+      noted = true;
+      markList(`wait stop: mail list ${rowCount} (ready)`);
+    };
+    markList(`wait start: mail list ${rowCount}`);
     const switching = scrollMailbox !== mailboxId;
     const place = readPlace();
     const placeMatches = Boolean(place && place.mailbox === mailboxId);
@@ -340,25 +362,26 @@ export function createMailList(api, pane, options = {}) {
           }
           options.saveTableOrder("mail", order.map((field) => (field === addressField ? "from" : field)));
         },
+        onRender: noteBuilt,
       });
       if (typeof table.setScale === "function") {
         table.setScale(listScale.width, listScale.font);
       }
       scrollMailbox = mailboxId;
-      selectShown(rows, switching, scroll);
-      return Promise.resolve();
+      return Promise.resolve(selectShown(rows, switching, scroll));
     }
     const stamp = mailboxId;
     scrollMailbox = mailboxId;
     const loading = table.setData(rows);
     return Promise.resolve(loading).then(() => {
+      noteBuilt();
       if (!table || mailboxId !== stamp) {
         return;
       }
       if (switching && typeof table.setScroll === "function") {
         table.setScroll(placeMatches && scroll ? scroll : { top: 0, left: 0 });
       }
-      selectShown(rows, switching, scroll);
+      return selectShown(rows, switching, scroll);
     });
   }
 
@@ -377,10 +400,10 @@ export function createMailList(api, pane, options = {}) {
 
   function publish(id) {
     if (typeof options.onSelect !== "function") {
-      return;
+      return undefined;
     }
     const stored = typeof id === "string" ? id : "";
-    options.onSelect(stored === "" ? "" : wireId(stored));
+    return options.onSelect(stored === "" ? "" : wireId(stored));
   }
 
   function selectShown(rows, switching, scroll) {
@@ -397,7 +420,7 @@ export function createMailList(api, pane, options = {}) {
         savePlace({ selected: "" });
       }
     }
-    publish(selected);
+    return publish(selected);
   }
 
   function ids() {

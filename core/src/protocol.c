@@ -40,14 +40,21 @@ static int fill_bytes(PavBytes *out, int status, const char *content_type, const
 }
 
 static int fill_html(PavBytes *out, const void *body, size_t n) {
-    static const char headers[] =
-        "{\"Content-Type\":\"text/html; charset=utf-8\",\"Cache-Control\":\"no-store\","
-        "\"Access-Control-Allow-Origin\":\"*\","
-        "\"Content-Security-Policy\":\"default-src 'none'; img-src pav-cid: data:; "
-        "style-src 'unsafe-inline'; font-src data:; frame-src pav-link:\"}";
+    char headers[768];
+    int wrote;
 
+    wrote = snprintf(headers, sizeof(headers),
+                     "{\"Content-Type\":\"text/html; charset=utf-8\",\"Cache-Control\":\"no-store\","
+                     "\"Content-Length\":\"%zu\","
+                     "\"Access-Control-Allow-Origin\":\"*\","
+                     "\"Content-Security-Policy\":\"default-src 'none'; img-src pav-cid: data:; "
+                     "style-src 'unsafe-inline'; font-src data:; frame-src pav-link:\"}",
+                     n);
+    if (wrote < 0 || (size_t)wrote >= sizeof(headers)) {
+        return -1;
+    }
     out->status = 200;
-    out->headers_json = malloc(sizeof(headers));
+    out->headers_json = malloc((size_t)wrote + 1);
     out->body = malloc(n + 1);
     if (out->headers_json == NULL || out->body == NULL) {
         free(out->headers_json);
@@ -57,7 +64,7 @@ static int fill_html(PavBytes *out, const void *body, size_t n) {
         out->body_len = 0;
         return -1;
     }
-    memcpy(out->headers_json, headers, sizeof(headers));
+    memcpy(out->headers_json, headers, (size_t)wrote + 1);
     if (n > 0 && body != NULL) {
         memcpy(out->body, body, n);
     }

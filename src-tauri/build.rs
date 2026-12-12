@@ -135,6 +135,7 @@ fn main() {
 
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=../.git/HEAD");
+    println!("cargo:rustc-check-cfg=cfg(pav_mini)");
 
     let repo = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
         .join("..")
@@ -144,6 +145,13 @@ fn main() {
     let size = std::env::var("PAVILLION_SIZE").ok().as_deref() == Some("1");
     if size && dir_name == "build" {
         panic!("PAVILLION_SIZE refuses to reconfigure build/; set PAVILLION_CMAKE_DIR");
+    }
+    // Linux UPX 5.2. The script is bins-only so the staticlib link skips it.
+    if size && std::env::var("CARGO_CFG_TARGET_OS").ok().as_deref() == Some("linux") {
+        println!("cargo:rustc-cfg=pav_mini");
+        let script = repo.join("scripts/upx-hatch.ld");
+        println!("cargo:rerun-if-changed={}", script.display());
+        println!("cargo:rustc-link-arg-bins=-T{}", script.display());
     }
     println!("cargo:rerun-if-env-changed=PAVILLION_CMAKE_DIR");
     println!("cargo:rerun-if-env-changed=PAVILLION_SIZE");

@@ -1177,6 +1177,7 @@ typedef struct MailRow {
     char *text_path;
     char *html_path;
     char *san_path;
+    int64_t size;
     int has_remote;
     int san_version;
 } MailRow;
@@ -1216,7 +1217,8 @@ static int load_row(const char *wire_id, MailRow *row) {
         "SELECT e.rowid, e.ra_id, e.id, e.blob_id, e.message_id, e.subject, e.from_json, e.to_json, "
         "e.cc_json, e.bcc_json, e.reply_to_json, e.sent_at, e.received_at, e.draft, e.body_state, "
         "e.list_id, e.auth_summary, r.account_id, r.jmap_account_id, s.session_json, "
-        "b.text_plain_path, b.html_raw_path, b.html_sanitized_path, b.has_remote, b.sanitizer_version "
+        "b.text_plain_path, b.html_raw_path, b.html_sanitized_path, b.has_remote, b.sanitizer_version, "
+        "e.size "
         "FROM email e JOIN remote_account r ON r.id = e.ra_id "
         "LEFT JOIN account_state s ON s.account_id = r.account_id "
         "LEFT JOIN body_cache b ON b.email_rowid = e.rowid "
@@ -1263,6 +1265,7 @@ static int load_row(const char *wire_id, MailRow *row) {
     row->san_path = col_dup(stmt, 22);
     row->has_remote = sqlite3_column_int(stmt, 23);
     row->san_version = sqlite3_column_type(stmt, 24) == SQLITE_NULL ? 0 : sqlite3_column_int(stmt, 24);
+    row->size = sqlite3_column_type(stmt, 25) == SQLITE_NULL ? 0 : sqlite3_column_int64(stmt, 25);
     pav_db_read_end(read);
     if (strcmp(row->body_state, "fetched") == 0) {
         int text_ok = row->text_path == NULL || pav_exists(row->text_path);
@@ -2210,6 +2213,15 @@ static int submit_download(BodyJob *job) {
         job->req.retry_count = PAV_NET_RETRY_MAX - 1;
         job->req.timeout_ms = 0;
     }
+    /* The file path never calls submit_json. That is what used to set the
+       callback job and the keyring fields. on_net locks job->mu, and a null
+       user is a null mutex. Without the keyring fields the GET is anonymous. */
+    job->req.account_id = job->account_id;
+    job->req.keyring_user = job->keyring_user;
+    job->req.username = job->username;
+    job->req.auth_method = job->auth;
+    job->req.ca_file = job->ca_file[0] != '\0' ? job->ca_file : NULL;
+    job->req.user = job;
     open_apply_stop(job);
     return pav_net_request(&job->req);
 }
@@ -2292,16 +2304,20 @@ static int take_email_object(BodyJob *job, json_t **email, int *missing) {
 static int finish_download_file(BodyJob *job) {
     if (job->status != 200) {
         remove(job->tmp_path);
+        pav_log("mail", PAV_INFO, 2, "body file %s failed %d", job->email_id, job->status);
         return -1;
     }
     remove(job->final_path);
     if (rename(job->tmp_path, job->final_path) != 0) {
         remove(job->tmp_path);
+        pav_log("mail", PAV_INFO, 1, "body file %s rename failed", job->email_id);
         return -1;
     }
     if (pav_file_private(job->final_path) != 0) {
+        pav_log("mail", PAV_INFO, 1, "body file %s mode failed", job->email_id);
         return -1;
     }
+    pav_log("mail", PAV_INFO, 2, "body written %s %lld", job->email_id, (long long)job->req.body_out_len);
     return 0;
 }
 
@@ -2310,6 +2326,7 @@ static int store_path(BodyJob *job) {
     int rc;
 
     if (pav_mime_parse_path(job->final_path, &doc) != 0) {
+        pav_log("mail", PAV_INFO, 1, "body file %s parse failed", job->email_id);
         return -1;
     }
     rc = store_doc(job->rowid, job->ra, &doc, 0);
@@ -2771,6 +2788,7 @@ static void prefetch_after_json(BodyJob *job) {
         return;
     }
     if (job->body_capped) {
+        pav_log("mail", PAV_INFO, 2, "body capped %s %lld", job->email_id, (long long)job->copied_len);
         missing = 0;
         applied = 1;
     }
@@ -2868,10 +2886,26 @@ static int prefetch_one(const char *account_id, int64_t rowid) {
         slot_end_prefetch(account_id);
         return -1;
     }
-    mail_row_free(&row);
-    job->wait = 0;
-    job->activity = 0;
-    job->req.on_done = prefetch_on_net;
+    {
+        int64_t msg_size = row.size;
+        int have_blob = row.blob_id[0] != '\0';
+
+        mail_row_free(&row);
+        job->wait = 0;
+        job->activity = 0;
+        job->req.on_done = prefetch_on_net;
+        /* A message larger than the JSON body cap is the file. The request
+           buffer stops at 2 MB and would abort the transfer. */
+        if (msg_size > (int64_t)PAV_MIME_BODY_MAX && have_blob) {
+            pav_log("mail", PAV_INFO, 2, "body file %s %lld", job->email_id, (long long)msg_size);
+            if (submit_download(job) != 0) {
+                job_free(job);
+                slot_end_prefetch(account_id);
+                return -1;
+            }
+            return 0;
+        }
+    }
     if (submit_json(job) != 0) {
         job_free(job);
         slot_end_prefetch(account_id);

@@ -63,6 +63,14 @@ function log(subsystem, level, message) {
   return api.log.client({ subsystem, level, message });
 }
 
+function waitLog(what, how) {
+  try {
+    void Promise.resolve(log("ui", "debug", `wait ${how}: ${what}`)).catch(() => {});
+  } catch {
+    /* A mark must not stop the shell. */
+  }
+}
+
 let ui = clampUi({});
 let scrollbars = null;
 
@@ -1059,6 +1067,7 @@ let sessionSnapshot = "";
 let quitNoted = false;
 let restoring = false;
 let launching = false;
+let pendingHome = Promise.resolve();
 let dirty = false;
 let saveChain = Promise.resolve();
 
@@ -1661,6 +1670,7 @@ function setActivityView(name) {
   paintActivity();
   persistLayout();
   syncLog();
+  void kickActivity();
 }
 
 function bindNavAffordances() {
@@ -1823,6 +1833,22 @@ function showNav(section) {
   if (navSection === "mail" && mailNav) {
     void mailNav.start();
   }
+  if (navSection === "activity") {
+    void kickActivity();
+  }
+}
+
+/* The activity table is not built until that section is showing. A mail
+   restore does not paint the history rows or call activity.list. */
+function kickActivity() {
+  if (!activityView || !mountRoot || ui.activity.view === "log") {
+    return Promise.resolve();
+  }
+  const pane = mountRoot.querySelector('[data-nav="activity"]');
+  if (!pane || pane.hidden) {
+    return Promise.resolve();
+  }
+  return activityView.start();
 }
 
 function paintSessionRestore() {
@@ -1867,6 +1893,27 @@ function applyHomeContext(entry) {
       if (ctx.heading === "formats" && formatsSettings) {
         formatsSettings.refresh();
       }
+      if (ctx.heading === "icons") {
+        ensureIconsPanel();
+        if (iconsPanel) {
+          iconsPanel.paintRows();
+        }
+      }
+      if (ctx.heading === "libraries") {
+        ensureLibrariesPanel();
+        if (librariesPanel) {
+          librariesPanel.paint();
+        }
+      }
+      if (ctx.heading === "assets") {
+        ensureAssetsPanel();
+        if (assetsPanel) {
+          assetsPanel.refresh();
+        }
+      }
+      if (ctx.heading === "accounts" && accountsView) {
+        void accountsView.refresh();
+      }
     }
   }
   if (entry.section === "mail") {
@@ -1881,7 +1928,7 @@ function applyHomeContext(entry) {
       }
     }
     if (mailList) {
-      void mailList.open(mailboxId);
+      pendingHome = Promise.resolve(mailList.open(mailboxId));
     }
   }
   if (entry.section === "contacts" && ctx && typeof ctx.letter === "string") {
@@ -1896,13 +1943,16 @@ async function openInitialTabs() {
     return;
   }
   const saved = sessionForLaunch(ui.session);
+  pendingHome = Promise.resolve();
   launching = true;
   restoring = true;
   tabCtl.restore([]);
   restoring = false;
   let marked = true;
   try {
+    waitLog("session open", "start");
     marked = await markSessionOpen();
+    waitLog("session open", marked ? "stop (saved)" : "stop (failed)");
     if (!tabCtl || !mountRoot) {
       return;
     }
@@ -1917,6 +1967,7 @@ async function openInitialTabs() {
     restoring = true;
     launching = false;
     let dropped = [];
+    waitLog("restore tabs", "start");
     try {
       if (use.mode === "first") {
         if (featureVisible("mail")) {
@@ -1943,8 +1994,10 @@ async function openInitialTabs() {
         }
         applyHomeContext(active);
       }
+      await pendingHome;
     } finally {
       restoring = false;
+      waitLog("restore tabs", "stop (ready)");
     }
     if (use.unexpected && widgets) {
       widgets.toaster.toast("Unexpected shutdown, performing quick start.");
@@ -2263,9 +2316,6 @@ function bindSettings() {
       persistLayout();
     });
   }
-  ensureIconsPanel();
-  ensureLibrariesPanel();
-  ensureAssetsPanel();
   const themeList = mountRoot.querySelector("#theme-list");
   if (themeList) {
     themeList.addEventListener("change", (event) => {
@@ -2349,6 +2399,9 @@ function bindSettings() {
       }
       if (button.dataset.heading === "formats" && formatsSettings) {
         formatsSettings.refresh();
+      }
+      if (button.dataset.heading === "accounts" && accountsView) {
+        void accountsView.refresh();
       }
       if (button.dataset.heading === "icons") {
         ensureIconsPanel();
@@ -2653,6 +2706,7 @@ function wizardForCaller(parent, opts) {
     search: caller.search,
     confirm: caller.confirm || ((dialogOpts) => (widgets ? widgets.dialogs.confirm(dialogOpts) : Promise.resolve(false))),
     pickFile: caller.pickFile || pickIconFile,
+    readAsset: caller.readAsset || ((id) => readAssetBytes(api, id)),
     storePng: caller.storePng || ((bytes, transform) => storeRenderedPng(api, bytes, transform)),
     storeSvg: caller.storeSvg || ((svg) => storeSvgText(api, svg)),
   });
@@ -3066,8 +3120,11 @@ export async function startShell(surface, nextApi, nextHost, result) {
   } else {
     mountRoot.querySelector("#profile-name").textContent = result.profileName || "";
     try {
+      waitLog("preferences", "start");
       await loadPrefs();
+      waitLog("preferences", "stop (ready)");
     } catch (err) {
+      waitLog("preferences", "stop (failed)");
       if (!alive(mine)) {
         return;
       }
@@ -3086,8 +3143,10 @@ export async function startShell(surface, nextApi, nextHost, result) {
   let logLevel = "info";
   if (banner.hidden) {
     try {
+      waitLog("profile prefs", "start");
       const prefs = await api.prefs.get();
       if (!alive(mine)) {
+        waitLog("profile prefs", "stop (stopped)");
         return;
       }
       timeZone = applyFormatPrefs(prefs);
@@ -3096,7 +3155,9 @@ export async function startShell(surface, nextApi, nextHost, result) {
       }
       themeChoice = ui.themeChoice || normalizeTheme(prefs.theme);
       await refreshThemes(mine);
+      waitLog("profile prefs", "stop (ready)");
     } catch (err) {
+      waitLog("profile prefs", "stop (failed)");
       if (!alive(mine)) {
         return;
       }
@@ -3107,6 +3168,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
     return;
   }
   activityView = createActivityView(mountRoot.querySelector("[data-activity-pane='activity']"), api, {
+    defer: true,
     timeZone,
     history: ui.activity.history === true,
     onHistory(value) {
@@ -3595,13 +3657,11 @@ export async function startShell(surface, nextApi, nextHost, result) {
       return flushUiSave();
     },
   });
-  limitsSettings.refresh();
   mailSettings = createMailSettings(api, mountRoot, {
     onError(text) {
       showBanner(text);
     },
   });
-  mailSettings.refresh();
   formatsSettings = createFormatsSettings(api, mountRoot, {
     timeFormat: () => profileTimeFormat,
     getUi: () => ui,
@@ -3628,14 +3688,10 @@ export async function startShell(surface, nextApi, nextHost, result) {
       showBanner(text);
     },
   });
-  formatsSettings.refresh();
   if (unlistenFormats) {
     unlistenFormats();
   }
   unlistenFormats = subscribeFormats(repaintFormatSurfaces);
-  if (mountRoot.querySelector("[data-settings='accounts']")) {
-    accountsView.refresh();
-  }
   const mailDetail = mountRoot.querySelector("#panel-mail .pane-detail");
   if (mailDetail) {
     mailReader = createMailReader(mailDetail, {
@@ -3656,8 +3712,9 @@ export async function startShell(surface, nextApi, nextHost, result) {
       keys,
       onSelect(id) {
         if (mailReader) {
-          void mailReader.open(id);
+          return mailReader.open(id);
         }
+        return undefined;
       },
       ...tableStore(),
       mailboxOf(id) {
@@ -3680,19 +3737,22 @@ export async function startShell(surface, nextApi, nextHost, result) {
     });
     scaleMailList();
   }
+  waitLog("initial tabs", "start");
   await openInitialTabs();
+  waitLog("initial tabs", "stop (ready)");
+  if (accountsView) {
+    void accountsView.refresh();
+  }
   const mailPane = mountRoot && mountRoot.querySelector('[data-nav="mail"]');
   if (mailNav && mailPane && !mailPane.hidden) {
+    waitLog("mail nav", "start");
     await mailNav.start();
-    if (alive(mine)) {
-      try {
-        void Promise.resolve(log("ui", "debug", "mail nav ready")).catch(() => {});
-      } catch {
-        /* The mark must not stop the shell. */
-      }
-    }
+    waitLog("mail nav", "stop (ready)");
   }
-  if (activityView) {
-    await activityView.ready();
+  const activityPane = mountRoot && mountRoot.querySelector('[data-nav="activity"]');
+  if (activityPane && !activityPane.hidden && ui.activity.view !== "log") {
+    waitLog("activity", "start");
+    await kickActivity();
+    waitLog("activity", "stop (ready)");
   }
 }

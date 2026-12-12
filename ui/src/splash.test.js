@@ -28,7 +28,9 @@ test("the page tells the shell when it is ready, and the shell waits for it", ()
   expect(main).toContain("const SPLASH_GONE_CAP_MS = 4000");
   expect(main).toContain("api.sync.now");
   expect(main).toContain("hostServices.splashClosed()");
-  expect(main).toContain("await settleIcons();\n} finally {\n  appReady();\n  scheduleLaunchSync();\n}");
+  expect(main).toContain("await settleIcons();\n  appReady();\n  scheduleLaunchSync();");
+  expect(main).not.toContain("void settleIcons();");
+  expect(main).not.toContain("data-mutate-approach");
   expect(read("transport/tauri.js")).toContain('emit("pav-app-ready")');
   expect(read("transport/tauri.js")).toContain('listen("pav-splash-closed"');
   expect(read("../../src-tauri/src/splash.rs")).toContain("pav-splash-closed");

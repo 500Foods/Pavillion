@@ -1,5 +1,25 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// One executable byte so scripts/upx-hatch.ld can extend the RX load.
+// make mini sets pav_mini. Without that section the pad is not progbits.
+#[cfg(pav_mini)]
+core::arch::global_asm!(
+    ".section .upx_hatch_pad,\"ax\",@progbits",
+    ".globl pav_upx_hatch_pad",
+    "pav_upx_hatch_pad:",
+    ".byte 0x90",
+    ".section .text,\"ax\",@progbits"
+);
+
+#[cfg(pav_mini)]
+unsafe extern "C" {
+    fn pav_upx_hatch_pad();
+}
+
+#[cfg(pav_mini)]
+#[used]
+static PAV_UPX_HATCH_KEEP: unsafe extern "C" fn() = pav_upx_hatch_pad;
+
 fn version_line() -> String {
     format!(
         "pavillion {} ({})",

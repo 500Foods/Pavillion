@@ -61,14 +61,11 @@ export function loadIconLibraries(list, documentRef = globalThis.document) {
       script.src = entry.url;
       script.dataset.pavLibrary = entry.id;
       script.crossOrigin = "anonymous";
-      /* The bundle's default replacement waits on requestAnimationFrame.
-         The splash covers the webview, and a covered view may not be given
-         a frame, so the completion class would never be set. sync runs the
-         swap in the turn that finds the icons. The attribute is on this
-         loader tag: the injected bundle reads script[data-mutate-approach]. */
+      /* auto-replace tells the kit to swap <i> for SVG. The swap stays on
+         the bundle's own turn. data-mutate-approach=sync walks the document
+         on the main thread and blocks the page from saying ready. */
       if (entry.url.includes("kit.fontawesome.com")) {
         script.setAttribute("data-auto-replace-svg", "svg");
-        script.setAttribute("data-mutate-approach", "sync");
       }
       waits.push(trackLibrary(script));
       head.appendChild(script);

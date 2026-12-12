@@ -4,7 +4,8 @@ import { dropIconPaint } from "../iconsan.js";
 import { REGISTRY, iconClass, iconNode, registryEntry, resolveIcon } from "./registry.js";
 import { libraryLoadSignature } from "../iconhosts.js";
 import { postStatus } from "../status.js";
-import { dropOverride, iconFormat, iconFormatLabel, iconOverrideDocument, iconPackFromText, pushRecent, putOverride } from "./snippet.js";
+import { readAssetBytes } from "./bytes.js";
+import { assetId, dropOverride, iconFormat, iconFormatLabel, iconOverrideDocument, iconPackFromText, pushRecent, putOverride } from "./snippet.js";
 import { openIconWizard, utf8Base64 } from "./wizard.js";
 import { growWeights } from "../column-widths.js";
 import { ensureSplit, mountModuleTable } from "../../settings/split-table.js";
@@ -49,6 +50,19 @@ export function mountIconsPanel(root, ctx) {
   let editor = null;
   let generation = 0;
   let view = null;
+  const assetKinds = new Map();
+
+  function kindFor(html) {
+    const id = assetId(html);
+    return id ? assetKinds.get(id) || "" : "";
+  }
+
+  function remember(stored, kind) {
+    if (stored && stored.id && kind) {
+      assetKinds.set(stored.id, kind);
+    }
+    return stored;
+  }
 
   function themeHtml(entry) {
     return typeof ctx.themeHtml === "function" ? ctx.themeHtml(entry) : "";
@@ -63,7 +77,7 @@ export function mountIconsPanel(root, ctx) {
         name: entry.label,
         set: entry.section,
         fallback: resolved.source !== "override",
-        format: iconFormatLabel(iconFormat(resolved.html)),
+        format: iconFormatLabel(iconFormat(resolved.html, kindFor(resolved.html))),
       };
     });
   }
@@ -80,6 +94,7 @@ export function mountIconsPanel(root, ctx) {
     dropIconPaint(previous);
     dropIconPaint(html);
     await ctx.saveNow();
+    paintRows();
     if (typeof ctx.repaint === "function") {
       ctx.repaint();
     }
@@ -124,6 +139,9 @@ export function mountIconsPanel(root, ctx) {
       section: entry.section,
       key: entry.key,
       current: resolved.html,
+      assetKind: kindFor(resolved.html),
+      kindFor: (html) => kindFor(html),
+      readAsset: ctx.api ? (id) => readAssetBytes(ctx.api, id) : undefined,
       defaultHtml: entry.default,
       smallChrome: entry.smallChrome,
       recent: ui().iconRecent || [],
@@ -143,8 +161,10 @@ export function mountIconsPanel(root, ctx) {
       search: ctx.search,
       confirm: ctx.confirm,
       swatches: typeof ctx.swatches === "function" ? ctx.swatches() : ctx.swatches,
-      storeSvg: (svg) => storeSvgText(ctx.api, svg),
-      storePng: ctx.storePng,
+      storeSvg: async (svg) => remember(await storeSvgText(ctx.api, svg), "svg"),
+      storePng: typeof ctx.storePng === "function"
+        ? async (bytes, transform) => remember(await ctx.storePng(bytes, transform), "png-render")
+        : ctx.storePng,
       pickFile: ctx.pickFile,
     });
     editor = pending;
@@ -539,6 +559,26 @@ export function mountIconsPanel(root, ctx) {
       view.paint();
     }
   }
+
+  void (async () => {
+    try {
+      if (!ctx.api || !ctx.api.asset || typeof ctx.api.asset.list !== "function") {
+        return;
+      }
+      const listed = await ctx.api.asset.list();
+      for (const asset of (listed && listed.assets) || []) {
+        if (asset && asset.id && asset.kind) {
+          assetKinds.set(asset.id, asset.kind);
+        }
+      }
+      paintRows();
+      if (editor && selectedId && !(typeof editor.isDirty === "function" && editor.isDirty())) {
+        mountEditor(entryOf(selectedId));
+      }
+    } catch {
+      /* The format stays SVG until the asset list can be read. */
+    }
+  })();
 
   return {
     paintRows,

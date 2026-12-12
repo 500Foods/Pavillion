@@ -13,8 +13,8 @@ hostServices.onTheme = (resolved) => {
   document.documentElement.dataset.pavTheme = resolved === "light" ? "light" : "dark";
 };
 /* Enabled libraries start as soon as the saved list is known, so the download
-   overlaps painting the local store. The splash stays up until every one of
-   them has settled. The free set is already in the page. */
+   overlaps painting the local store. The splash stays up until they settle.
+   The free set is already in the page. */
 let librariesQueued = null;
 let librariesHeld = null;
 let librariesLive = false;
@@ -41,6 +41,17 @@ function requestLibraries(list) {
   librariesQueued = list;
 }
 
+let libraryNoted = false;
+
+function noteLibrary(how) {
+  if (libraryNoted) {
+    return;
+  }
+  libraryNoted = true;
+  const which = kitScriptOn ? "icon library" : "bundled icons";
+  markKit(`wait stop: ${which} (${how})`);
+}
+
 function releaseLibraries() {
   librariesLive = true;
   if (librariesQueued === null) {
@@ -48,8 +59,15 @@ function releaseLibraries() {
   }
   const list = librariesQueued;
   librariesQueued = null;
-  librariesReady = loadIconLibraries(list);
-  markKit(kitScriptOn ? "icon libraries: kit loading" : "icon libraries: bundled");
+  markKit(kitScriptOn ? "wait start: icon library" : "wait start: bundled icons");
+  librariesReady = loadIconLibraries(list).then(
+    () => {
+      noteLibrary(kitFailed() ? "failed" : "loaded");
+    },
+    () => {
+      noteLibrary("failed");
+    },
+  );
 }
 
 /* A file theme may name a kit. That does not replace a saved library list,
@@ -103,17 +121,15 @@ function afterFirstPaint() {
 
 hostServices.reload = () => reloadIcons();
 
-/* The shell keeps the window hidden behind its native splash until this
-   event, then shows the window and fades the splash out (D-UI.md Native
-   splash). Sent after the mounted shell has laid out and every enabled
-   icon library has settled, so the first frame is the set the profile
-   asked for. The shell gives up after 20 s. Or on failure. A hidden WebKit
-   view may not run animation frames, so a short timer stands in for the
-   first paint. Rust ignores a second send. The shell emits
-   pav-splash-closed when that fade finishes. */
-/* Longest the splash waits for the enabled libraries, from the moment the
-   local store has painted. The shell fallback is 20 s, so a slow library
-   still finishes behind the splash. */
+/* The shell keeps the native splash up until this event, then fades it out
+   (D-UI.md Native splash). Sent after the shell has mounted and the icon
+   swap has finished, so the cover is what waits for the kit. The swap stays
+   off the synchronous path: that walk blocks the main thread and the page
+   never says ready. The 12 s cap is the give-up. The shell gives up after
+   20 s only when this event never arrives. Rust ignores a second send. The
+   shell emits pav-splash-closed when the fade finishes. The first sync
+   waits for that, then five seconds, so it does not run while the swap
+   still owns the main thread. */
 const KIT_WAIT_MS = 12000;
 /* Five seconds after the cover is gone, then the first sync. */
 const LAUNCH_SYNC_DELAY_MS = 5000;
@@ -137,14 +153,12 @@ function kitFailed() {
 }
 
 /* The kit script only loads a loader: it then fetches the bundle and runs
-   it. data-mutate-approach="sync" on that tag makes the swap happen in the
-   turn that finds the icons, not on a later animation frame. The loader's
-   own load event still comes before any icon is drawn. While the bundle
-   converts, Font Awesome puts fontawesome-i2svg-pending on <html> and then
-   swaps it for fontawesome-i2svg-complete. The class can arrive on an empty
-   document and go pending again once mount adds icons, so the wait is after
-   the local DOM exists, and it is quiet only when complete is set and
-   pending is not. */
+   it. The loader's own load event still comes before any icon is drawn.
+   While the bundle converts, Font Awesome puts fontawesome-i2svg-pending
+   on <html> and then swaps it for fontawesome-i2svg-complete. The class
+   can arrive on an empty document and go pending again once mount adds
+   icons. The window is already shown under the splash, so a frame can
+   run. It is quiet only when complete is set and pending is not. */
 function iconsQuiet() {
   const html = document.documentElement;
   return html.classList.contains("fontawesome-i2svg-complete")
@@ -212,32 +226,39 @@ function libraryFonts() {
   return Promise.all(pending).then(() => {}, () => {});
 }
 
-/* Local rows are already in the DOM. Hold the splash until every enabled
-   library, its font faces, and a kit's icon swap have finished, then one
-   paint. */
+/* The splash is still up. The library wait stops when the script settles,
+   which may already have happened while the shell was painting. A swap that
+   never settles is logged as given up, and the page still says ready. */
 async function settleIcons() {
   const deadline = Date.now() + KIT_WAIT_MS;
   const remaining = () => Math.max(0, deadline - Date.now());
-  await paintFrame();
-  await Promise.race([librariesReady.catch(() => {}), sleep(remaining())]);
-  await Promise.race([libraryFonts(), sleep(remaining())]);
-  if (kitScriptOn && !kitFailed()) {
-    await iconsSwapped(remaining);
+  const loaded = await Promise.race([
+    librariesReady.then(() => "loaded", () => "failed"),
+    sleep(remaining()).then(() => "gave up"),
+  ]);
+  if (loaded === "gave up") {
+    noteLibrary(kitFailed() ? "failed" : "gave up");
   }
-  await paintFrame();
-  if (kitScriptOn && !iconsQuiet()) {
-    markKit(kitFailed() ? "icon libraries: kit failed" : "icon libraries: splash wait elapsed");
+  markKit("wait start: icon fonts");
+  const fonts = await Promise.race([
+    libraryFonts().then(() => "ready"),
+    sleep(remaining()).then(() => "gave up"),
+  ]);
+  markKit(`wait stop: icon fonts (${fonts})`);
+  if (!kitScriptOn || kitFailed()) {
     return;
   }
-  markKit("icon libraries: ready");
+  markKit("wait start: icon swap");
+  await iconsSwapped(remaining);
+  markKit(`wait stop: icon swap (${iconsQuiet() ? "ready" : kitFailed() ? "failed" : "gave up"})`);
 }
 
 function appReady() {
   hostServices.appReady();
 }
 
-/* One call, five seconds after the cover is gone. appReady is sent first,
-   from the finally below, so a throw still reveals the window. */
+/* One call, five seconds after the cover is gone. The cover does not start
+   fading until the icon swap above has finished or given up. */
 function scheduleLaunchSync() {
   if (launchSyncSent) {
     return;
@@ -255,11 +276,18 @@ function scheduleLaunchSync() {
 }
 
 try {
+  markKit("wait start: icon list");
   await initIcons();
+  markKit("wait stop: icon list (ready)");
   releaseLibraries();
+  markKit("wait start: shell");
   await mount(document.querySelector("#app"), api, { hostServices });
-  await settleIcons();
+  markKit("wait stop: shell (ready)");
+} catch (err) {
+  markKit(`wait stop: shell (failed)`);
+  log("ui", "error", `startup failed: ${err instanceof Error ? err.message : String(err)}`);
 } finally {
+  await settleIcons();
   appReady();
   scheduleLaunchSync();
 }

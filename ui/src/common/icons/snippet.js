@@ -488,8 +488,15 @@ export function faChoiceFromHtml(html) {
   return choice;
 }
 
+const ASSET_ID = /pav-asset:([0-9a-f]{64})/i;
+
 export function assetSnippet(id) {
   return `<img src="pav-asset:${id}" alt="">`;
+}
+
+export function assetId(html) {
+  const match = String(html || "").match(ASSET_ID);
+  return match ? match[1].toLowerCase() : "";
 }
 
 export function needsFoundry(choice) {
@@ -643,22 +650,134 @@ export function iconFormatLabel(id) {
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+const MASK_RADIUS = 28;
+const DRAG_LIMIT = 256;
 
-function transformOf(transform) {
-  const item = transform || {};
-  const parts = [];
-  if (item.tx || item.ty) {
-    parts.push(`translate(${item.tx || 0} ${item.ty || 0})`);
+function svgNum(value) {
+  const n = Math.round(Number(value) * 1000) / 1000;
+  return String(Object.is(n, -0) ? 0 : n);
+}
+
+function finiteOr(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/* #rgb or #rrggbb. Anything else is no color. */
+export function iconHex(value) {
+  const text = String(value || "").trim();
+  if (/^#[0-9a-f]{6}$/i.test(text)) {
+    return text.toLowerCase();
   }
-  if (item.rotate) {
-    parts.push(`rotate(${item.rotate})`);
+  if (/^#[0-9a-f]{3}$/i.test(text)) {
+    const h = text.slice(1).toLowerCase();
+    return `#${h[0]}${h[0]}${h[1]}${h[1]}${h[2]}${h[2]}`;
   }
-  const sx = (item.flipH ? -1 : 1) * (item.scale || 1);
-  const sy = (item.flipV ? -1 : 1) * (item.scale || 1);
+  return "";
+}
+
+export function iconMask(value) {
+  return value === "round" || value === "rounded" ? value : "square";
+}
+
+/* Scale 1 fits the picture in the 128 square. The slider multiplies that fit. */
+export function fittedScale(item, width, height) {
+  const w = width > 0 ? width : PNG_RENDER;
+  const h = height > 0 ? height : PNG_RENDER;
+  const fit = Math.min(PNG_RENDER / w, PNG_RENDER / h);
+  const user = finiteOr(item && item.scale, 1);
+  return (user > 0 ? user : 1) * fit;
+}
+
+function sourceBox(svg) {
+  const raw = svg.getAttribute("viewBox");
+  if (raw) {
+    const parts = raw.trim().split(/[\s,]+/).map(Number);
+    if (parts.length === 4 && parts.every((n) => Number.isFinite(n)) && parts[2] > 0 && parts[3] > 0) {
+      return { x: parts[0], y: parts[1], w: parts[2], h: parts[3] };
+    }
+  }
+  const w = Number(svg.getAttribute("width"));
+  const h = Number(svg.getAttribute("height"));
+  return {
+    x: 0,
+    y: 0,
+    w: Number.isFinite(w) && w > 0 ? w : PNG_RENDER,
+    h: Number.isFinite(h) && h > 0 ? h : PNG_RENDER,
+  };
+}
+
+/* Map the source center onto the 128 square the same way paintRender draws a bitmap. */
+function imageTransform(item, box) {
+  const view = item || {};
+  const w = box.w > 0 ? box.w : PNG_RENDER;
+  const h = box.h > 0 ? box.h : PNG_RENDER;
+  const s = fittedScale(view, w, h);
+  const sx = (view.flipH ? -1 : 1) * s;
+  const sy = (view.flipV ? -1 : 1) * s;
+  const tx = PNG_RENDER / 2 + finiteOr(view.tx, 0);
+  const ty = PNG_RENDER / 2 + finiteOr(view.ty, 0);
+  const rot = finiteOr(view.rotate, 0);
+  const parts = [`translate(${svgNum(tx)} ${svgNum(ty)})`];
+  if (rot) {
+    parts.push(`rotate(${svgNum(rot)})`);
+  }
   if (sx !== 1 || sy !== 1) {
-    parts.push(`scale(${sx} ${sy})`);
+    parts.push(`scale(${svgNum(sx)} ${svgNum(sy)})`);
   }
+  parts.push(`translate(${svgNum(-(box.x + w / 2))} ${svgNum(-(box.y + h / 2))})`);
   return parts.join(" ");
+}
+
+function traceRoundRect(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+function clipRender(ctx, mask) {
+  const kind = iconMask(mask);
+  if (kind === "square") {
+    return;
+  }
+  if (kind === "round") {
+    ctx.beginPath();
+    ctx.arc(PNG_RENDER / 2, PNG_RENDER / 2, PNG_RENDER / 2, 0, Math.PI * 2);
+    ctx.clip();
+    return;
+  }
+  if (typeof ctx.roundRect === "function") {
+    ctx.beginPath();
+    ctx.roundRect(0, 0, PNG_RENDER, PNG_RENDER, MASK_RADIUS);
+    ctx.clip();
+    return;
+  }
+  traceRoundRect(ctx, 0, 0, PNG_RENDER, PNG_RENDER, MASK_RADIUS);
+  ctx.clip();
+}
+
+/* Pointer delta on the stage, in the 128-square's pixels. */
+export function dragOffset(start, dx, dy, stageWidth, stageHeight) {
+  const w = stageWidth > 0 ? stageWidth : PNG_RENDER;
+  const h = stageHeight > 0 ? stageHeight : PNG_RENDER;
+  const tx = finiteOr(start && start.tx, 0) + dx * PNG_RENDER / w;
+  const ty = finiteOr(start && start.ty, 0) + dy * PNG_RENDER / h;
+  return {
+    tx: Math.min(DRAG_LIMIT, Math.max(-DRAG_LIMIT, tx)),
+    ty: Math.min(DRAG_LIMIT, Math.max(-DRAG_LIMIT, ty)),
+  };
+}
+
+/* One notch is 0.1. A positive step shrinks. The slider is 0.2 to 4. */
+export function scaleFromNotches(scale, steps) {
+  const base = finiteOr(scale, 1);
+  const next = (base > 0 ? base : 1) - finiteOr(steps, 0) * 0.1;
+  return Math.round(Math.min(4, Math.max(0.2, next)) * 10) / 10;
 }
 
 /* Bake the view into a wrapping <g>. The stored snippet is always an img. */
@@ -671,16 +790,55 @@ export function bakeSvg(svgText, transform, documentRef = globalThis.document) {
   if (!svg) {
     return { ok: false, fragment: null, removed: ["svg"] };
   }
+  const view = transform || {};
+  const box = sourceBox(svg);
   const g = documentRef.createElementNS(SVG_NS, "g");
-  const value = transformOf(transform);
-  if (value) {
-    g.setAttribute("transform", value);
-  }
+  g.setAttribute("transform", imageTransform(view, box));
   while (svg.firstChild) {
     g.append(svg.firstChild);
   }
   svg.append(g);
-  if (transform && transform.crop) {
+  const color = iconHex(view.color);
+  if (color) {
+    svg.setAttribute("color", color);
+    svg.setAttribute("fill", "currentColor");
+  }
+  const background = iconHex(view.background);
+  if (background) {
+    const rect = documentRef.createElementNS(SVG_NS, "rect");
+    rect.setAttribute("x", "0");
+    rect.setAttribute("y", "0");
+    rect.setAttribute("width", String(PNG_RENDER));
+    rect.setAttribute("height", String(PNG_RENDER));
+    rect.setAttribute("fill", background);
+    svg.insertBefore(rect, g);
+  }
+  const mask = iconMask(view.mask);
+  if (mask !== "square") {
+    const defs = documentRef.createElementNS(SVG_NS, "defs");
+    const clip = documentRef.createElementNS(SVG_NS, "clipPath");
+    clip.setAttribute("id", "pav-icon-mask");
+    if (mask === "round") {
+      const circle = documentRef.createElementNS(SVG_NS, "circle");
+      circle.setAttribute("cx", "64");
+      circle.setAttribute("cy", "64");
+      circle.setAttribute("r", "64");
+      clip.append(circle);
+    } else {
+      const rect = documentRef.createElementNS(SVG_NS, "rect");
+      rect.setAttribute("x", "0");
+      rect.setAttribute("y", "0");
+      rect.setAttribute("width", String(PNG_RENDER));
+      rect.setAttribute("height", String(PNG_RENDER));
+      rect.setAttribute("rx", String(MASK_RADIUS));
+      rect.setAttribute("ry", String(MASK_RADIUS));
+      clip.append(rect);
+    }
+    defs.append(clip);
+    svg.insertBefore(defs, svg.firstChild);
+    svg.setAttribute("clip-path", "url(#pav-icon-mask)");
+  }
+  if (view.crop) {
     svg.setAttribute("viewBox", `0 0 ${PNG_RENDER} ${PNG_RENDER}`);
   }
   const xml = new XMLSerializer().serializeToString(svg);
@@ -692,20 +850,86 @@ export function paintRender(ctx, image, transform) {
   canvas.width = PNG_RENDER;
   canvas.height = PNG_RENDER;
   const item = transform || {};
-  ctx.clearRect(0, 0, PNG_RENDER, PNG_RENDER);
-  if (item.background && item.background !== "none") {
-    ctx.fillStyle = item.background;
-    ctx.fillRect(0, 0, PNG_RENDER, PNG_RENDER);
-  }
-  ctx.save();
-  ctx.translate(PNG_RENDER / 2 + (item.tx || 0), PNG_RENDER / 2 + (item.ty || 0));
-  ctx.rotate(((item.rotate || 0) * Math.PI) / 180);
-  const scale = item.scale || 1;
-  ctx.scale((item.flipH ? -1 : 1) * scale, (item.flipV ? -1 : 1) * scale);
   const w = image && image.width ? image.width : PNG_RENDER;
   const h = image && image.height ? image.height : PNG_RENDER;
+  ctx.clearRect(0, 0, PNG_RENDER, PNG_RENDER);
+  ctx.save();
+  clipRender(ctx, item.mask);
+  const background = iconHex(item.background);
+  if (background) {
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, PNG_RENDER, PNG_RENDER);
+  }
+  ctx.translate(PNG_RENDER / 2 + finiteOr(item.tx, 0), PNG_RENDER / 2 + finiteOr(item.ty, 0));
+  ctx.rotate((finiteOr(item.rotate, 0) * Math.PI) / 180);
+  const scale = fittedScale(item, w, h);
+  ctx.scale((item.flipH ? -1 : 1) * scale, (item.flipV ? -1 : 1) * scale);
   ctx.drawImage(image, -w / 2, -h / 2, w, h);
   ctx.restore();
+}
+
+/* The preview point, in the 128 square, back to a pixel of the source image. */
+export function sourcePixel(view, imageWidth, imageHeight, px, py) {
+  const w = imageWidth > 0 ? imageWidth : PNG_RENDER;
+  const h = imageHeight > 0 ? imageHeight : PNG_RENDER;
+  const item = view || {};
+  const fitted = fittedScale(item, w, h);
+  const sx = (item.flipH ? -1 : 1) * fitted;
+  const sy = (item.flipV ? -1 : 1) * fitted;
+  if (!sx || !sy) {
+    return null;
+  }
+  const rad = finiteOr(item.rotate, 0) * Math.PI / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = px - (PNG_RENDER / 2 + finiteOr(item.tx, 0));
+  const dy = py - (PNG_RENDER / 2 + finiteOr(item.ty, 0));
+  const x = Math.round((dx * cos + dy * sin) / sx + w / 2);
+  const y = Math.round((-dx * sin + dy * cos) / sy + h / 2);
+  if (x < 0 || y < 0 || x >= w || y >= h) {
+    return null;
+  }
+  return { x, y };
+}
+
+/* Clear the clicked color and the same color on pixels that touch it, four ways. */
+export function floodClear(data, width, height, x, y, tolerance) {
+  if (!data || width < 1 || height < 1 || x < 0 || y < 0 || x >= width || y >= height) {
+    return 0;
+  }
+  const start = (y * width + x) * 4;
+  const red = data[start];
+  const green = data[start + 1];
+  const blue = data[start + 2];
+  const alpha = data[start + 3];
+  if (alpha === 0) {
+    return 0;
+  }
+  const tol = Math.max(0, finiteOr(tolerance, 0));
+  const seen = new Uint8Array(width * height);
+  const stack = [x, y];
+  let cleared = 0;
+  while (stack.length) {
+    const cy = stack.pop();
+    const cx = stack.pop();
+    if (cx < 0 || cy < 0 || cx >= width || cy >= height) {
+      continue;
+    }
+    const index = cy * width + cx;
+    if (seen[index]) {
+      continue;
+    }
+    seen[index] = 1;
+    const at = index * 4;
+    if (Math.abs(data[at] - red) > tol || Math.abs(data[at + 1] - green) > tol
+      || Math.abs(data[at + 2] - blue) > tol || Math.abs(data[at + 3] - alpha) > tol) {
+      continue;
+    }
+    data[at + 3] = 0;
+    cleared += 1;
+    stack.push(cx - 1, cy, cx + 1, cy, cx, cy - 1, cx, cy + 1);
+  }
+  return cleared;
 }
 
 export function pushRecent(list, html, max) {

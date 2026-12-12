@@ -242,6 +242,10 @@ const FIT_SCRIPT =
 
 const FIT_WAIT_MS = 4000;
 const FIT_COLLAPSE = "1px";
+/* Larger than this, the document stays in the frame. Pulling it into a
+   script string and a second measuring document is what blew the web
+   process during a sync of multi-megabyte messages. */
+const HTML_FIT_MAX = 1024 * 1024;
 const FIT_AGAIN_MS = 80;
 const FIT_COLLAPSE_LIMIT = 2;
 const FIT_AGAIN_LIMIT = 8;
@@ -1182,21 +1186,39 @@ export function createHtmlPane(el) {
   }
 
   async function tryFit(url, generation) {
+    let response = null;
+    try {
+      response = await fetch(url);
+    } catch {
+      response = null;
+    }
+    if (generation !== fitGen || pageUrl !== url) {
+      return;
+    }
+    if (!response || !response.ok) {
+      showOriginal(url);
+      return;
+    }
+    const lengthHeader = response.headers && typeof response.headers.get === "function"
+      ? Number(response.headers.get("content-length"))
+      : NaN;
+    if (Number.isFinite(lengthHeader) && lengthHeader > HTML_FIT_MAX) {
+      if (response.body && typeof response.body.cancel === "function") {
+        void response.body.cancel();
+      }
+      showOriginal(url);
+      return;
+    }
     let text = "";
     try {
-      const response = await fetch(url);
-      if (!response.ok) {
-        text = "";
-      } else {
-        text = await response.text();
-      }
+      text = await response.text();
     } catch {
       text = "";
     }
     if (generation !== fitGen || pageUrl !== url) {
       return;
     }
-    if (text === "") {
+    if (text === "" || text.length > HTML_FIT_MAX) {
       showOriginal(url);
       return;
     }
