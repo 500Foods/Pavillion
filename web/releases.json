@@ -4,6 +4,41 @@
   "repo": "https://github.com/500Foods/Pavillion",
   "releases": [
     {
+      "version": "0.71",
+      "build": "0.71.451",
+      "date": "2026-12-13",
+      "commit": "c8cde713e4cafc87f8dc507cff8215f210c15b5a",
+      "commitUrl": "https://github.com/500Foods/Pavillion/commit/c8cde713e4cafc87f8dc507cff8215f210c15b5a",
+      "releaseUrl": "https://github.com/500Foods/Pavillion/releases/tag/v0.71",
+      "notes": "Message viewer and scrollbars",
+      "assets": [
+        {
+          "platform": "linux-appimage",
+          "arch": "x86_64",
+          "filename": "Pavillion-0.71-x86_64.AppImage",
+          "url": "https://github.com/500Foods/Pavillion/releases/download/v0.71/Pavillion-0.71-x86_64.AppImage",
+          "size": 85567992,
+          "sha256": "55514f50bcc6d24dc3039bc73c5a49aa910d45f824c47ca9bf7a44a85e879282"
+        },
+        {
+          "platform": "windows-msi",
+          "arch": "x86_64",
+          "filename": "Pavillion-0.71-x86_64.msi",
+          "url": "https://github.com/500Foods/Pavillion/releases/download/v0.71/Pavillion-0.71-x86_64.msi",
+          "size": 13172736,
+          "sha256": "5403838eedbdb0179d2ab1ba6ae1da8501992734ca888177c5a5be52d304b357"
+        },
+        {
+          "platform": "linux-rpm",
+          "arch": "x86_64",
+          "filename": "pavillion-0.71-1.fc45.x86_64.rpm",
+          "url": "https://github.com/500Foods/Pavillion/releases/download/v0.71/pavillion-0.71-1.fc45.x86_64.rpm",
+          "size": 3070118,
+          "sha256": "bf7263bd244f22c049327b32838848ab68a2c14e5c6dd20e4e2335cb01c3fa2b"
+        }
+      ]
+    },
+    {
       "version": "0.69",
       "build": "0.69.379",
       "date": "2026-10-31",
