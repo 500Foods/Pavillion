@@ -123,16 +123,16 @@ The license is [MIT](LICENSE.md). Third-party notices (including LGPL runtimes i
 
 <!--CLOC-START -->
 ```cloc
-Last updated at 2026-12-12 19:53:01 UTC
+Last updated at 2026-12-20 02:44:49 UTC
 -------------------------------------------------------------------------------
 Language                     files          blank        comment           code
 -------------------------------------------------------------------------------
-C                              267          22309           4619         426980
-C/C++ Header                   285           6315           6895         241283
-JavaScript                     146           2808           1217          45387
-Markdown                        42           3264              2           7462
-CSS                              7            697             87           4992
-JSON                            15              0              0           2684
+C                              267          22315           4621         427089
+C/C++ Header                   285           6316           6896         241284
+JavaScript                     146           2841           1234          47091
+Markdown                        42           3278              2           7511
+CSS                              7            716             93           5115
+JSON                            15              0              0           2731
 Rust                             6            133            134           1818
 Bourne Shell                    14            113            217           1680
 CMake                           23            386            184           1431
@@ -144,7 +144,7 @@ TOML                             2             11              9             64
 Text                             2              9              0             61
 Linker Script                    1              0              6              9
 -------------------------------------------------------------------------------
-SUM:                           849          36118          13458         735061
+SUM:                           849          36191          13484         737094
 -------------------------------------------------------------------------------
 52 Files were skipped (duplicate, binary, or without source code):
   png: 21
