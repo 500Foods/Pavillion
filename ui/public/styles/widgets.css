@@ -192,6 +192,26 @@
   zoom: var(--pav-wizard-zoom, 1);
 }
 
+/* The icon window follows the app theme. Confirm dialogs stay on the inverted sheet. */
+.pav-root dialog.pav-icon-wizard {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(52rem, calc(100vw - 2rem));
+  height: min(40rem, calc(100vh - 2rem));
+  min-width: min(36rem, calc(100vw - 2rem));
+  min-height: min(22rem, calc(100vh - 2rem));
+  max-width: calc(100vw - 1rem);
+  max-height: calc(100vh - 1rem);
+  padding: 0;
+  overflow: hidden;
+  resize: both;
+  color: var(--pav-text);
+  background: var(--pav-surface-workspace);
+  color-scheme: inherit;
+  border-color: var(--pav-border);
+}
+
 /* The editor zooms around these bars. Cancel that, then use Button bars zoom,
    so the search field and the help icon line up with the module toolbar. */
 .pav-root .pav-icon-wizard .button-bar {
@@ -277,10 +297,10 @@
   height: 1.75rem;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--pav-dialog-border);
+  border: 1px solid var(--pav-border);
   border-radius: var(--pav-dialog-button-radius);
   background: transparent;
-  color: var(--pav-dialog-text);
+  color: var(--pav-text);
   cursor: pointer;
 }
 
@@ -314,7 +334,8 @@
   flex-direction: column;
 }
 
-.pav-root .pav-icon-wizard.is-embedded .pav-icon-layout {
+.pav-root .pav-icon-wizard.is-embedded .pav-icon-layout,
+.pav-root dialog.pav-icon-wizard .pav-icon-layout {
   flex: 1;
   min-height: 0;
 }
@@ -519,11 +540,8 @@
   overflow: auto;
 }
 
-.pav-root .pav-dialog.pav-icon-wizard .pav-icon-work {
-  max-height: 22rem;
-}
-
-.pav-root .pav-icon-wizard.is-embedded .pav-icon-work {
+.pav-root .pav-icon-wizard.is-embedded .pav-icon-work,
+.pav-root dialog.pav-icon-wizard .pav-icon-work {
   flex: 1;
   max-height: none;
   overflow: hidden;
@@ -531,7 +549,10 @@
 
 .pav-root .pav-icon-wizard.is-embedded .pav-icon-grid,
 .pav-root .pav-icon-wizard.is-embedded .pav-icon-editor,
-.pav-root .pav-icon-wizard.is-embedded .pav-icon-foundry {
+.pav-root .pav-icon-wizard.is-embedded .pav-icon-foundry,
+.pav-root dialog.pav-icon-wizard .pav-icon-grid,
+.pav-root dialog.pav-icon-wizard .pav-icon-editor,
+.pav-root dialog.pav-icon-wizard .pav-icon-foundry {
   min-height: 0;
 }
 
@@ -548,20 +569,147 @@
 .pav-root .pav-icon-canvas {
   position: relative;
   flex: none;
-  align-self: center;
+  align-self: flex-start;
+  /* The canvas zoom scales this margin. Divide it back so the gap matches the
+     space on the left, which is the bench gap. */
+  margin-top: calc(0.75rem * var(--pav-wizard-zoom, 1) / var(--pav-icon-editor-zoom, 1));
   width: 16rem;
   height: 16rem;
   overflow: hidden;
-  border: 1px solid var(--pav-border);
+  border: calc(1px / var(--pav-icon-editor-zoom, 1)) solid var(--pav-border);
   background: var(--pav-surface-canvas);
   cursor: grab;
+  zoom: calc(var(--pav-icon-editor-zoom, 1) / var(--pav-wizard-zoom, 1));
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
 }
 
-.pav-root .pav-icon-canvas.is-erase {
+.pav-root .pav-icon-canvas.is-erase,
+.pav-root .pav-icon-canvas.is-fill,
+.pav-root .pav-icon-canvas.is-line {
   cursor: crosshair;
+}
+
+.pav-root .pav-icon-canvas.is-pen {
+  cursor: none;
+}
+
+/* The circle sits on the wizard, not in the canvas, so the canvas zoom does not
+   scale it a second time. Cancelling the wizard zoom leaves the size in
+   viewport pixels. The script sizes it from the point and the canvas rect. */
+.pav-root .pav-icon-wizard > .pav-icon-pen-cursor {
+  position: fixed;
+  z-index: 2;
+  box-sizing: border-box;
+  margin: 0;
+  border: 1px solid var(--pav-border);
+  border-radius: 50%;
+  background: transparent;
+  pointer-events: none;
+  zoom: calc(1 / var(--pav-wizard-zoom, 1));
+}
+
+.pav-root .pav-icon-page.pav-icon-bench {
+  flex-direction: row;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0.75rem;
+  overflow: hidden;
+}
+
+.pav-root .pav-icon-wizard.is-embedded .pav-icon-bench {
+  flex: 1;
+  min-height: 0;
+}
+
+.pav-root .pav-icon-bench-tools {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  width: 16rem;
+  min-height: 0;
+  overflow: auto;
+  box-sizing: border-box;
+  border-right: calc(1px / var(--pav-icon-bench-zoom, 1)) solid var(--pav-border);
+  zoom: calc(var(--pav-icon-bench-zoom, 1) / var(--pav-wizard-zoom, 1));
+}
+
+.pav-root .pav-icon-bench-section {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.45rem;
+}
+
+.pav-root .pav-icon-bench-section + .pav-icon-bench-section {
+  border-top: calc(1px / var(--pav-icon-bench-zoom, 1)) solid var(--pav-border);
+}
+
+.pav-root .pav-icon-bench-tools button[aria-pressed="true"] {
+  background: var(--pav-surface-button-active);
+  box-shadow: inset 0 0 0 calc(1px / var(--pav-icon-bench-zoom, 1)) var(--pav-accent);
+}
+
+.pav-root .pav-icon-bench-tools button:disabled {
+  opacity: 0.45;
+}
+
+.pav-root .pav-icon-percent {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.pav-root .pav-icon-bench-tools .pav-icon-field {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.pav-root .pav-icon-bench-tools .pav-icon-field:has(.pav-icon-pair) {
+  align-items: stretch;
+  width: 100%;
+}
+
+.pav-root .pav-icon-bench-tools .pav-icon-field .clr-field {
+  align-self: flex-start;
+  width: auto;
+}
+
+.pav-root .pav-icon-bench-tools .pav-icon-pair {
+  width: 100%;
+}
+
+.pav-root .pav-icon-pair {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.pav-root .pav-icon-pair input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+
+.pav-root .pav-icon-pair input[type="number"] {
+  width: 4.75rem;
+  box-sizing: border-box;
+}
+
+.pav-root .pav-icon-bench-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 0.35rem;
+  width: 100%;
+}
+
+.pav-root .pav-icon-bench-actions > button {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .pav-root .pav-icon-canvas.is-round {

@@ -13,6 +13,7 @@ import {
   dragOffset,
   faCatalog,
   floodClear,
+  floodFill,
   faChoiceFromHtml,
   faFamilyList,
   faIconPlace,
@@ -26,9 +27,22 @@ import {
   needsFoundry,
   paintRender,
   scaleFromNotches,
+  fittedScale,
   sourcePixel,
+  sourcePoint,
+  stampDisc,
+  stampSegment,
+  toleranceFromPercent,
   wrapRange,
 } from "./snippet.js";
+import { renderPngBytes } from "./bytes.js";
+
+/* "alarm-clock" is shown as "Alarm Clock" until a catalog label replaces it. */
+function faWords(name) {
+  return String(name || "").split("-").filter(Boolean).map((part) => {
+    return part.charAt(0).toUpperCase() + part.slice(1);
+  }).join(" ");
+}
 
 function searchPlaceholder(text) {
   return `🔍 ${text}`;
@@ -204,6 +218,31 @@ export function applyIconResultZoom(scale) {
   }
 }
 
+/* The tool column and the picture each have a zoom. Shell does not multiply either. */
+export function applyIconBenchZoom(scale) {
+  const next = resultZoomOf(scale);
+  for (const slot of liveWizards) {
+    slot.benchZoom = next;
+    for (const node of slot.toolColumns || []) {
+      node.style.setProperty("--pav-icon-bench-zoom", String(next));
+    }
+  }
+}
+
+export function applyIconEditorZoom(scale) {
+  const next = resultZoomOf(scale);
+  for (const slot of liveWizards) {
+    slot.editorZoom = next;
+    for (const node of slot.canvases || []) {
+      node.style.setProperty("--pav-icon-editor-zoom", String(next));
+    }
+    const percent = String(Math.round(next * 100));
+    for (const input of slot.editorZoomInputs || []) {
+      input.value = percent;
+    }
+  }
+}
+
 export function openIconWizard(parent, options = {}) {
   if (!(parent instanceof Element)) {
     return Promise.resolve(null);
@@ -247,9 +286,11 @@ export function openIconWizard(parent, options = {}) {
     query: "",
     flags: [],
   };
+  let faOpened = false;
   if (shelf === "fa") {
     const opened = faChoiceFromHtml(current);
     if (opened) {
+      faOpened = true;
       library.name = opened.name;
       library.family = opened.family;
       if (opened.style) {
@@ -270,7 +311,11 @@ export function openIconWizard(parent, options = {}) {
   let pngSurface = null;
   let pngGeneration = 0;
   let assetLoad = 0;
-  const pngFields = { scale: null, rotate: null, mask: null, background: null };
+  const pngUndo = [];
+  const pngRedo = [];
+  let pngPainting = false;
+  let pngHistoryPaint = null;
+  const pngFields = { scale: null, scaleValue: null, rotate: null, rotateValue: null, mask: null, background: null };
   const previews = {};
   let svgHtml = mode === "svg" ? current : "";
   let pngHtml = mode === "png" ? current : "";
@@ -283,8 +328,13 @@ export function openIconWizard(parent, options = {}) {
       ? 1
       : colorZoomOf(options.zoom),
     resultZoom: resultZoomOf(options.resultZoom),
+    benchZoom: resultZoomOf(options.benchZoom),
+    editorZoom: resultZoomOf(options.editorZoom),
     dialog: null,
     grid: null,
+    toolColumns: [],
+    canvases: [],
+    editorZoomInputs: [],
   };
   liveWizards.add(slot);
   let wheelRemainder = 0;
@@ -467,6 +517,7 @@ export function openIconWizard(parent, options = {}) {
     const menuObservers = [];
     let escapeClearsSearch = false;
     let cancelSearch = () => {};
+    let dropChosen = () => {};
 
     function closePops() {
       for (const menu of dialog.querySelectorAll(".pav-icon-pop")) {
@@ -643,6 +694,9 @@ export function openIconWizard(parent, options = {}) {
       }
       const previous = shelf;
       shelf = item.id;
+      if (shelf !== "fa") {
+        dropChosen();
+      }
       closePops();
       mode = item.mode;
       formatCrumb.textContent = item.label;
@@ -652,6 +706,7 @@ export function openIconWizard(parent, options = {}) {
       for (const group of barTools.querySelectorAll(".pav-icon-toolset")) {
         group.hidden = !toolsetOn(group.dataset.toolset);
       }
+      barTools.hidden = shelf === "png" || shelf === "svg";
       for (const [key, page] of Object.entries(pages)) {
         const on = key === "library"
           ? shelf === "fa" || shelf === "other"
@@ -659,6 +714,10 @@ export function openIconWizard(parent, options = {}) {
             ? shelf === "custom"
             : key === shelf;
         page.hidden = !on;
+      }
+      const penMark = dialog.querySelector(".pav-icon-pen-cursor");
+      if (penMark && shelf !== "png") {
+        penMark.hidden = true;
       }
       if ((previous === "fa" || previous === "other") && previous !== shelf && grid) {
         grid.replaceChildren();
@@ -690,8 +749,14 @@ export function openIconWizard(parent, options = {}) {
       if (pngFields.scale) {
         pngFields.scale.value = "1";
       }
+      if (pngFields.scaleValue) {
+        pngFields.scaleValue.value = "1";
+      }
       if (pngFields.rotate) {
         pngFields.rotate.value = "0";
+      }
+      if (pngFields.rotateValue) {
+        pngFields.rotateValue.value = "0";
       }
       if (pngFields.mask) {
         pngFields.mask.value = "square";
@@ -699,6 +764,64 @@ export function openIconWizard(parent, options = {}) {
       if (pngFields.background) {
         pngFields.background.value = "none";
       }
+    }
+
+    function paintPngHistory() {
+      if (pngHistoryPaint) {
+        pngHistoryPaint();
+      }
+    }
+
+    function clearPngHistory() {
+      pngUndo.length = 0;
+      pngRedo.length = 0;
+      paintPngHistory();
+    }
+
+    function pushPngUndo(before) {
+      if (!before) {
+        return;
+      }
+      pngUndo.push(before);
+      if (pngUndo.length > 30) {
+        pngUndo.shift();
+      }
+      pngRedo.length = 0;
+      paintPngHistory();
+    }
+
+    function swapPng(next) {
+      const current = pngBytes ? pngBytes.slice() : null;
+      pngBytes = next;
+      pngBitmap = null;
+      pngSurface = null;
+      edited = true;
+      if (previews.png) {
+        previews.png();
+      }
+      return current;
+    }
+
+    function undoPng() {
+      if (pngPainting || pngUndo.length === 0) {
+        return;
+      }
+      const current = swapPng(pngUndo.pop());
+      if (current) {
+        pngRedo.push(current);
+      }
+      paintPngHistory();
+    }
+
+    function redoPng() {
+      if (pngPainting || pngRedo.length === 0) {
+        return;
+      }
+      const current = swapPng(pngRedo.pop());
+      if (current) {
+        pngUndo.push(current);
+      }
+      paintPngHistory();
     }
 
     function isPng(bytes) {
@@ -738,6 +861,7 @@ export function openIconWizard(parent, options = {}) {
       pngBitmap = null;
       pngSurface = null;
       pngHtml = html;
+      clearPngHistory();
       resetPngView();
       if (shelves.some((item) => item.id === "png")) {
         showShelf("png");
@@ -771,6 +895,7 @@ export function openIconWizard(parent, options = {}) {
     }
 
     function loadSnippet(html) {
+      dropChosen();
       edited = true;
       const id = assetId(html);
       const kind = id && typeof options.kindFor === "function" ? String(options.kindFor(html) || "") : "";
@@ -1058,11 +1183,15 @@ export function openIconWizard(parent, options = {}) {
               drawStyle = "";
             } else {
               const place = faIconPlace(library.family, library.style, row.name);
-              if (!place) {
+              if (place) {
+                drawFamily = place.family;
+                drawStyle = place.style;
+              } else if (row.keep) {
+                drawFamily = library.family;
+                drawStyle = library.style;
+              } else {
                 continue;
               }
-              drawFamily = place.family;
-              drawStyle = place.style;
             }
           }
           const label = row.label || row.name;
@@ -1156,8 +1285,18 @@ export function openIconWizard(parent, options = {}) {
       let searchBusy = false;
       let searchWait = false;
       let searchClosed = false;
+      let chosenTimer = 0;
+      let chosenGen = 0;
+      dropChosen = () => {
+        chosenGen += 1;
+        if (chosenTimer) {
+          clearTimeout(chosenTimer);
+          chosenTimer = 0;
+        }
+      };
       cancelSearch = () => {
         searchClosed = true;
+        dropChosen();
         if (searchTimer) {
           clearTimeout(searchTimer);
           searchTimer = 0;
@@ -1165,6 +1304,7 @@ export function openIconWizard(parent, options = {}) {
         searchGen += 1;
       };
       function scheduleSearch(delay) {
+        dropChosen();
         if (searchClosed) {
           return;
         }
@@ -1248,6 +1388,77 @@ export function openIconWizard(parent, options = {}) {
           }
         }
       }
+      /* The icon already set is one result, so its name is visible before a
+         query. The field stays empty, and painting it is not an edit. A search
+         for that name then keeps only that row, so the catalog label replaces
+         the one built from the class. */
+      function chosenSeed() {
+        return {
+          name: library.name,
+          label: faWords(library.name),
+          family: library.family === "brands" ? "brands" : "",
+          keep: true,
+        };
+      }
+      if (faOpened && shelf === "fa" && library.name) {
+        resultsShelf = "fa";
+        resultRows = [chosenSeed()];
+      }
+      function queueChosen() {
+        if (!faOpened || shelf !== "fa" || typeof options.search !== "function" || !library.name) {
+          return;
+        }
+        chosenTimer = setTimeout(() => {
+          chosenTimer = 0;
+          void lookupChosen();
+        }, 0);
+      }
+      async function lookupChosen() {
+        if (searchClosed || searchBusy || !faOpened || shelf !== "fa" || search.value.trim() !== "") {
+          return;
+        }
+        const wanted = library.name;
+        const ticket = chosenGen;
+        const gen = ++searchGen;
+        searchBusy = true;
+        try {
+          let rows = [];
+          try {
+            const payload = await options.search({ id: "fontawesome", query: wanted, limit: 200 });
+            if (searchClosed || ticket !== chosenGen || gen !== searchGen || shelf !== "fa" || search.value.trim() !== "" || library.name !== wanted) {
+              return;
+            }
+            rows = Array.isArray(payload) ? payload : (payload && payload.icons) || [];
+          } catch {
+            return;
+          }
+          const exact = rows.filter((row) => row && row.name === wanted);
+          const pick = exact.find((row) => row.family === library.family) || exact[0];
+          if (!pick) {
+            return;
+          }
+          resultsShelf = "fa";
+          resultRows = [{
+            name: pick.name,
+            label: pick.label || faWords(pick.name),
+            family: pick.family || (library.family === "brands" ? "brands" : ""),
+            keep: true,
+          }];
+          if (shelf === "fa" && search.value.trim() === "") {
+            const shown = paintHits(resultRows);
+            if (shown) {
+              note.textContent = "";
+            }
+          }
+        } finally {
+          searchBusy = false;
+          if (!searchClosed && searchWait) {
+            searchWait = false;
+            scheduleSearch(500);
+          }
+        }
+      }
+      queueChosen();
       let resultRemainder = 0;
       grid.addEventListener("wheel", (event) => {
         if (!event.ctrlKey) {
@@ -1363,7 +1574,7 @@ export function openIconWizard(parent, options = {}) {
 
     function imagePage(kind) {
       const page = doc.createElement("div");
-      page.className = "pav-icon-page";
+      page.className = "pav-icon-page pav-icon-bench";
       const stage = doc.createElement("div");
       stage.className = "pav-icon-canvas";
       stage.setAttribute("aria-label", kind === "svg" ? "SVG canvas" : "PNG canvas");
@@ -1374,8 +1585,8 @@ export function openIconWizard(parent, options = {}) {
       bitmap.width = PNG_RENDER;
       bitmap.height = PNG_RENDER;
       stage.append(kind === "svg" ? vector : bitmap);
-      const row = doc.createElement("div");
-      row.className = "pav-icon-canvas-row";
+      const tools = doc.createElement("div");
+      tools.className = "pav-icon-bench-tools";
       const mask = selectOf(doc, [
         { id: "square", label: "Square" },
         { id: "round", label: "Round" },
@@ -1390,49 +1601,135 @@ export function openIconWizard(parent, options = {}) {
       color.type = "text";
       color.placeholder = "currentColor";
       color.setAttribute("aria-label", "Icon color");
-      row.append(fieldLabel(doc, "Mask", mask), fieldLabel(doc, "Background", background));
       const tolerance = doc.createElement("input");
       tolerance.type = "number";
       tolerance.min = "0";
-      tolerance.max = "128";
+      tolerance.max = "100";
       tolerance.step = "1";
       tolerance.value = "0";
       tolerance.setAttribute("aria-label", "Tolerance");
-      if (kind === "svg") {
-        row.append(fieldLabel(doc, "Color", color));
-      } else {
-        row.append(fieldLabel(doc, "Tolerance", tolerance));
-      }
-      page.append(stage, row);
-      const tools = doc.createElement("div");
-      tools.className = "pav-icon-toolset";
-      tools.dataset.toolset = kind;
       const load = button(doc, "Load", "pav-icon-tool");
       const save = button(doc, "Save", "pav-icon-tool");
+      const undo = button(doc, "Undo", "pav-icon-tool");
+      const redo = button(doc, "Redo", "pav-icon-tool");
+      undo.disabled = true;
+      redo.disabled = true;
+      const editorZoom = doc.createElement("input");
+      editorZoom.type = "range";
+      editorZoom.min = "100";
+      editorZoom.max = "300";
+      editorZoom.step = "5";
+      editorZoom.value = String(Math.round(slot.editorZoom * 100));
+      editorZoom.setAttribute("aria-label", "Zoom");
+      editorZoom.dataset.editorZoom = "";
+      const editorZoomBox = doc.createElement("input");
+      editorZoomBox.type = "number";
+      editorZoomBox.min = "100";
+      editorZoomBox.max = "300";
+      editorZoomBox.step = "5";
+      editorZoomBox.value = editorZoom.value;
+      editorZoomBox.setAttribute("aria-label", "Zoom percent");
+      editorZoomBox.dataset.editorZoom = "";
       const scale = doc.createElement("input");
       scale.type = "range";
       scale.min = "0.2";
       scale.max = "4";
-      scale.step = "0.1";
+      scale.step = "0.01";
       scale.value = "1";
       scale.setAttribute("aria-label", "Scale");
+      const scaleBox = doc.createElement("input");
+      scaleBox.type = "number";
+      scaleBox.min = "0.2";
+      scaleBox.max = "4";
+      scaleBox.step = "0.01";
+      scaleBox.value = "1";
+      scaleBox.setAttribute("aria-label", "Scale value");
       const rotate = doc.createElement("input");
-      rotate.type = "number";
+      rotate.type = "range";
+      rotate.min = "0";
+      rotate.max = "360";
+      rotate.step = "0.1";
       rotate.value = "0";
-      rotate.setAttribute("aria-label", "Rotate degrees");
+      rotate.setAttribute("aria-label", "Rotate");
+      const rotateBox = doc.createElement("input");
+      rotateBox.type = "number";
+      rotateBox.min = "0";
+      rotateBox.max = "360";
+      rotateBox.step = "0.1";
+      rotateBox.value = "0";
+      rotateBox.setAttribute("aria-label", "Rotate degrees");
       const flipH = button(doc, "Flip H", "pav-icon-tool");
       const flipV = button(doc, "Flip V", "pav-icon-tool");
       const turn = button(doc, "Rotate 90", "pav-icon-tool");
+      const pen = button(doc, "Pen", "pav-icon-tool");
+      const lineTool = button(doc, "Line", "pav-icon-tool");
       const erase = button(doc, "Erase", "pav-icon-tool");
-      let eraseOn = false;
-      if (kind === "png") {
-        erase.setAttribute("aria-pressed", "false");
-        erase.addEventListener("click", () => {
-          eraseOn = !eraseOn;
-          erase.setAttribute("aria-pressed", eraseOn ? "true" : "false");
-          stage.classList.toggle("is-erase", eraseOn);
-        });
+      const fill = button(doc, "Fill", "pav-icon-tool");
+      const penColor = doc.createElement("input");
+      penColor.type = "text";
+      penColor.value = "#000000";
+      penColor.setAttribute("aria-label", "Pen color");
+      const size = doc.createElement("input");
+      size.type = "range";
+      size.min = "1";
+      size.max = "64";
+      size.step = "1";
+      size.value = "8";
+      size.setAttribute("aria-label", "Point size");
+      const sizeBox = doc.createElement("input");
+      sizeBox.type = "number";
+      sizeBox.min = "1";
+      sizeBox.max = "64";
+      sizeBox.step = "1";
+      sizeBox.value = "8";
+      sizeBox.setAttribute("aria-label", "Point size");
+      const fillColor = doc.createElement("input");
+      fillColor.type = "text";
+      fillColor.value = "#000000";
+      fillColor.setAttribute("aria-label", "Fill color");
+      let paintTool = "";
+      const paintButtons = [
+        ["pen", pen],
+        ["line", lineTool],
+        ["fill", fill],
+        ["erase", erase],
+      ];
+      function showPaintFields() {
+        if (kind !== "png") {
+          return;
+        }
+        const drawing = paintTool === "pen" || paintTool === "line";
+        penSection.hidden = !drawing;
+        sizeSection.hidden = !drawing;
+        fillSection.hidden = paintTool !== "fill";
+        toleranceSection.hidden = paintTool !== "fill" && paintTool !== "erase";
+        const sizeName = paintTool === "line" ? "Line width" : "Point size";
+        size.setAttribute("aria-label", sizeName);
+        sizeBox.setAttribute("aria-label", sizeName);
       }
+      let penPointer = null;
+      let penCursor = null;
+      if (kind === "png") {
+        penCursor = doc.createElement("div");
+        penCursor.className = "pav-icon-pen-cursor";
+        penCursor.setAttribute("aria-hidden", "true");
+        penCursor.hidden = true;
+        dialog.append(penCursor);
+      }
+      function setPaintTool(next) {
+        paintTool = paintTool === next ? "" : next;
+        for (const [name, node] of paintButtons) {
+          const on = paintTool === name;
+          node.setAttribute("aria-pressed", on ? "true" : "false");
+          stage.classList.toggle(`is-${name}`, on);
+        }
+        showPaintFields();
+        syncPenCursor();
+      }
+      let penSection = null;
+      let sizeSection = null;
+      let fillSection = null;
+      let toleranceSection = null;
       const transform = image[kind];
       let scaleRemainder = 0;
       let drag = null;
@@ -1441,10 +1738,70 @@ export function openIconWizard(parent, options = {}) {
         stage.classList.toggle("is-round", next === "round");
         stage.classList.toggle("is-rounded", next === "rounded");
       }
-      function read() {
+      function finiteScale(raw) {
+        const text = String(raw).trim();
+        if (!/^\d+(?:\.\d+)?$/.test(text)) {
+          return null;
+        }
+        const n = Number(text);
+        if (!Number.isFinite(n)) {
+          return null;
+        }
+        return Math.round(Math.min(4, Math.max(0.2, n)) * 100) / 100;
+      }
+      function finiteRotate(raw) {
+        const text = String(raw).trim();
+        if (!/^\d+(?:\.\d+)?$/.test(text)) {
+          return null;
+        }
+        const n = Number(text);
+        if (!Number.isFinite(n)) {
+          return null;
+        }
+        const rounded = Math.round(n * 10) / 10;
+        if (rounded <= 360) {
+          return rounded;
+        }
+        return Math.round((rounded % 360) * 10) / 10;
+      }
+      function showScale(value) {
+        const text = String(value);
+        scale.value = text;
+        scaleBox.value = text;
+        transform.scale = value;
+        syncPenCursor();
+      }
+      function showRotate(value) {
+        const text = String(value);
+        rotate.value = text;
+        rotateBox.value = text;
+        transform.rotate = value;
+      }
+      function readScale(raw, fromBox) {
+        const next = finiteScale(raw);
+        if (next === null) {
+          return;
+        }
         edited = true;
-        transform.scale = Number(scale.value) || 1;
-        transform.rotate = Number(rotate.value) || 0;
+        transform.scale = next;
+        scale.value = String(next);
+        if (!fromBox) {
+          scaleBox.value = String(next);
+        }
+        syncPenCursor();
+        preview();
+      }
+      function readRotate(raw, fromBox) {
+        const next = finiteRotate(raw);
+        if (next === null) {
+          return;
+        }
+        edited = true;
+        transform.rotate = next;
+        rotate.value = String(next);
+        if (!fromBox) {
+          rotateBox.value = String(next);
+        }
         preview();
       }
       function preview() {
@@ -1522,33 +1879,123 @@ export function openIconWizard(parent, options = {}) {
         drawPngHost(square);
         drawPngHost(chipDark);
         drawPngHost(chipLight);
+        if (generation !== pngGeneration) {
+          return;
+        }
         note.textContent = "";
         acceptBtn.disabled = false;
       }
-      async function eraseAt(event) {
-        const surface = pngSurface;
-        if (!surface) {
-          return;
+      function fillChannels() {
+        const hex = iconHex(fillColor.value);
+        if (!hex) {
+          return null;
         }
+        return [
+          Number.parseInt(hex.slice(1, 3), 16),
+          Number.parseInt(hex.slice(3, 5), 16),
+          Number.parseInt(hex.slice(5, 7), 16),
+        ];
+      }
+      function brushChannels() {
+        const hex = iconHex(penColor.value);
+        if (!hex) {
+          return null;
+        }
+        return [
+          Number.parseInt(hex.slice(1, 3), 16),
+          Number.parseInt(hex.slice(3, 5), 16),
+          Number.parseInt(hex.slice(5, 7), 16),
+        ];
+      }
+      function brushSize() {
+        const n = Math.round(Number(size.value));
+        if (!Number.isFinite(n)) {
+          return 8;
+        }
+        return Math.min(64, Math.max(1, n));
+      }
+      function stagePoint(event) {
         const rect = stage.getBoundingClientRect();
         const width = rect.width || PNG_RENDER;
         const height = rect.height || PNG_RENDER;
-        const px = ((event.clientX - rect.left) / width) * PNG_RENDER;
-        const py = ((event.clientY - rect.top) / height) * PNG_RENDER;
-        const hit = sourcePixel(image.png, surface.width, surface.height, px, py);
-        const ctx = surface.getContext("2d");
-        if (!hit || !ctx || typeof ctx.getImageData !== "function") {
+        return {
+          px: ((event.clientX - rect.left) / width) * PNG_RENDER,
+          py: ((event.clientY - rect.top) / height) * PNG_RENDER,
+        };
+      }
+      /* Viewport diameter of the point. The canvas rect already includes Icon editor zoom. */
+      function syncPenCursor() {
+        if (!penCursor) {
           return;
         }
-        const frame = ctx.getImageData(0, 0, surface.width, surface.height);
-        const tol = Math.max(0, Math.min(128, Number(tolerance.value) || 0));
-        const cleared = floodClear(frame.data, frame.width, frame.height, hit.x, hit.y, tol);
-        if (!cleared) {
+        if (page.hidden || kind !== "png" || paintTool !== "pen" || !penPointer) {
+          penCursor.hidden = true;
           return;
         }
+        const rect = stage.getBoundingClientRect();
+        const span = rect.width;
+        if (!(span > 0)) {
+          penCursor.hidden = true;
+          return;
+        }
+        const imageW = pngSurface && pngSurface.width > 0 ? pngSurface.width : PNG_RENDER;
+        const imageH = pngSurface && pngSurface.height > 0 ? pngSurface.height : PNG_RENDER;
+        const diameter = brushSize() * fittedScale(transform, imageW, imageH) * (span / PNG_RENDER);
+        if (!(diameter > 0)) {
+          penCursor.hidden = true;
+          return;
+        }
+        penCursor.hidden = false;
+        penCursor.style.width = "100px";
+        penCursor.style.height = "100px";
+        penCursor.style.left = "0px";
+        penCursor.style.top = "0px";
+        const box = penCursor.getBoundingClientRect();
+        const ratio = box.width > 0 ? box.width / 100 : 1;
+        const size = diameter / ratio;
+        penCursor.style.width = `${size}px`;
+        penCursor.style.height = `${size}px`;
+        penCursor.style.left = `${(penPointer.x - diameter / 2 - box.left) / ratio}px`;
+        penCursor.style.top = `${(penPointer.y - diameter / 2 - box.top) / ratio}px`;
+      }
+      function rememberPen(event) {
+        if (kind !== "png") {
+          return;
+        }
+        penPointer = { x: event.clientX, y: event.clientY };
+        syncPenCursor();
+      }
+      function hitPoint(event) {
+        if (!pngSurface) {
+          return null;
+        }
+        const point = stagePoint(event);
+        return sourcePoint(image.png, pngSurface.width, pngSurface.height, point.px, point.py);
+      }
+      function liveFrame() {
+        if (!pngSurface) {
+          return null;
+        }
+        const ctx = pngSurface.getContext("2d");
+        if (!ctx || typeof ctx.getImageData !== "function" || typeof ctx.putImageData !== "function") {
+          return null;
+        }
+        const frame = ctx.getImageData(0, 0, pngSurface.width, pngSurface.height);
+        if (!frame || !frame.data) {
+          return null;
+        }
+        return { ctx, frame };
+      }
+      function paintFrame(ctx, frame) {
         ctx.putImageData(frame, 0, 0);
-        edited = true;
-        if (typeof surface.toBlob === "function") {
+        drawPng(bitmap);
+        drawPngHost(square);
+        drawPngHost(chipDark);
+        drawPngHost(chipLight);
+      }
+      async function commitSurface(before) {
+        const surface = pngSurface;
+        if (surface && typeof surface.toBlob === "function") {
           const blob = await new Promise((resolve) => {
             surface.toBlob((out) => resolve(out), "image/png");
           });
@@ -1556,7 +2003,181 @@ export function openIconWizard(parent, options = {}) {
             pngBytes = new Uint8Array(await blob.arrayBuffer());
           }
         }
+        pushPngUndo(before);
+        edited = true;
         preview();
+      }
+      async function paintAt(event, modeName) {
+        const surface = pngSurface;
+        if (!surface || pngPainting) {
+          return;
+        }
+        const point = stagePoint(event);
+        const hit = sourcePixel(image.png, surface.width, surface.height, point.px, point.py);
+        const ctx = surface.getContext("2d");
+        if (!hit || !ctx || typeof ctx.getImageData !== "function") {
+          return;
+        }
+        const frame = ctx.getImageData(0, 0, surface.width, surface.height);
+        const tol = toleranceFromPercent(tolerance.value);
+        let changed = 0;
+        if (modeName === "fill") {
+          const channels = fillChannels();
+          if (!channels) {
+            note.textContent = "Pick a fill color.";
+            return;
+          }
+          changed = floodFill(frame.data, frame.width, frame.height, hit.x, hit.y, tol, channels[0], channels[1], channels[2]);
+        } else {
+          changed = floodClear(frame.data, frame.width, frame.height, hit.x, hit.y, tol);
+        }
+        if (!changed || !pngBytes) {
+          return;
+        }
+        const before = pngBytes.slice();
+        pngPainting = true;
+        try {
+          ctx.putImageData(frame, 0, 0);
+          await commitSurface(before);
+        } finally {
+          pngPainting = false;
+          paintPngHistory();
+        }
+      }
+      let stroke = null;
+      function beginStroke(event, kindName) {
+        const channels = brushChannels();
+        if (!channels) {
+          note.textContent = "Pick a color.";
+          return;
+        }
+        const hit = hitPoint(event);
+        const live = liveFrame();
+        if (!hit || !live || !pngBytes || pngPainting) {
+          return;
+        }
+        const before = pngBytes.slice();
+        pngPainting = true;
+        try {
+          stage.setPointerCapture(event.pointerId);
+        } catch {
+          /* The stroke still follows later moves on this canvas. */
+        }
+        if (kindName === "line") {
+          stroke = {
+            kind: "line",
+            id: event.pointerId,
+            before,
+            base: new Uint8ClampedArray(live.frame.data),
+            x: hit.x,
+            y: hit.y,
+            channels,
+            moved: false,
+            changed: 0,
+          };
+          return;
+        }
+        const changed = stampDisc(
+          live.frame.data,
+          live.frame.width,
+          live.frame.height,
+          hit.x,
+          hit.y,
+          brushSize(),
+          channels[0],
+          channels[1],
+          channels[2],
+        );
+        paintFrame(live.ctx, live.frame);
+        stroke = {
+          kind: "pen",
+          id: event.pointerId,
+          before,
+          x: hit.x,
+          y: hit.y,
+          channels,
+          changed,
+        };
+      }
+      function moveStroke(event) {
+        if (!stroke || event.pointerId !== stroke.id) {
+          return;
+        }
+        const hit = hitPoint(event);
+        const live = liveFrame();
+        if (!hit || !live) {
+          return;
+        }
+        const channels = stroke.channels;
+        const diameter = brushSize();
+        if (stroke.kind === "line") {
+          live.frame.data.set(stroke.base);
+          stroke.changed = stampSegment(
+            live.frame.data,
+            live.frame.width,
+            live.frame.height,
+            stroke.x,
+            stroke.y,
+            hit.x,
+            hit.y,
+            diameter,
+            channels[0],
+            channels[1],
+            channels[2],
+          );
+          stroke.moved = true;
+          paintFrame(live.ctx, live.frame);
+          return;
+        }
+        const changed = stampSegment(
+          live.frame.data,
+          live.frame.width,
+          live.frame.height,
+          stroke.x,
+          stroke.y,
+          hit.x,
+          hit.y,
+          diameter,
+          channels[0],
+          channels[1],
+          channels[2],
+        );
+        stroke.x = hit.x;
+        stroke.y = hit.y;
+        stroke.changed += changed;
+        paintFrame(live.ctx, live.frame);
+      }
+      async function endStroke(event) {
+        if (!stroke || event.pointerId !== stroke.id) {
+          return;
+        }
+        const done = stroke;
+        stroke = null;
+        try {
+          if (done.kind === "line" && !done.moved) {
+            const live = liveFrame();
+            if (live) {
+              done.changed = stampDisc(
+                live.frame.data,
+                live.frame.width,
+                live.frame.height,
+                done.x,
+                done.y,
+                brushSize(),
+                done.channels[0],
+                done.channels[1],
+                done.channels[2],
+              );
+              paintFrame(live.ctx, live.frame);
+            }
+          }
+          if (done.changed) {
+            await commitSurface(done.before);
+          }
+        } finally {
+          pngPainting = false;
+          paintPngHistory();
+        }
       }
       function drawPng(canvas) {
         const ctx = canvas.getContext("2d");
@@ -1592,13 +2213,23 @@ export function openIconWizard(parent, options = {}) {
         preview();
       });
       turn.addEventListener("click", () => {
+        const next = finiteRotate((Number(rotateBox.value) || 0) + 90);
         edited = true;
-        transform.rotate = ((Number(rotate.value) || 0) + 90) % 360;
-        rotate.value = String(transform.rotate);
+        showRotate(next);
         preview();
       });
-      scale.addEventListener("input", read);
-      rotate.addEventListener("input", read);
+      scale.addEventListener("input", () => readScale(scale.value, false));
+      scaleBox.addEventListener("input", () => readScale(scaleBox.value, true));
+      scaleBox.addEventListener("change", () => {
+        const next = finiteScale(scaleBox.value);
+        showScale(next === null ? transform.scale : next);
+      });
+      rotate.addEventListener("input", () => readRotate(rotate.value, false));
+      rotateBox.addEventListener("input", () => readRotate(rotateBox.value, true));
+      rotateBox.addEventListener("change", () => {
+        const next = finiteRotate(rotateBox.value);
+        showRotate(next === null ? transform.rotate : next);
+      });
       mask.addEventListener("change", () => {
         edited = true;
         transform.mask = iconMask(mask.value);
@@ -1626,7 +2257,57 @@ export function openIconWizard(parent, options = {}) {
         transform.color = next;
         preview();
       });
+      function showSize(value) {
+        const text = String(value);
+        size.value = text;
+        sizeBox.value = text;
+      }
+      function readSize(raw, fromBox) {
+        const text = String(raw).trim();
+        if (!/^\d+$/.test(text)) {
+          return;
+        }
+        const next = Math.min(64, Math.max(1, Number(text)));
+        size.value = String(next);
+        if (!fromBox) {
+          sizeBox.value = String(next);
+        }
+      }
+      size.addEventListener("input", () => {
+        readSize(size.value, false);
+        syncPenCursor();
+      });
+      sizeBox.addEventListener("input", () => {
+        readSize(sizeBox.value, true);
+        syncPenCursor();
+      });
+      sizeBox.addEventListener("change", () => {
+        const text = String(sizeBox.value).trim();
+        if (!/^\d+$/.test(text)) {
+          showSize(size.value);
+        } else {
+          showSize(Math.min(64, Math.max(1, Number(text))));
+        }
+        syncPenCursor();
+      });
+      let benchRemainder = 0;
+      let editorRemainder = 0;
+      function publishEditorZoom(rawPercent, status) {
+        const next = resultZoomOf(Number(rawPercent) / 100);
+        applyIconEditorZoom(next);
+        if (typeof options.onEditorZoom === "function") {
+          options.onEditorZoom(next);
+        }
+        if (status) {
+          zoomStatus("Icon editor", next);
+        }
+        syncPenCursor();
+      }
+      editorZoom.addEventListener("input", () => publishEditorZoom(editorZoom.value, false));
+      editorZoom.addEventListener("change", () => publishEditorZoom(editorZoom.value, true));
+      editorZoomBox.addEventListener("change", () => publishEditorZoom(editorZoomBox.value, true));
       stage.addEventListener("pointerdown", (event) => {
+        rememberPen(event);
         if (event.button !== 0) {
           return;
         }
@@ -1636,14 +2317,23 @@ export function openIconWizard(parent, options = {}) {
         if (kind === "png" && !pngBytes) {
           return;
         }
-        if (kind === "png" && eraseOn) {
-          void eraseAt(event);
+        if (kind === "png" && (paintTool === "fill" || paintTool === "erase")) {
+          void paintAt(event, paintTool);
+          return;
+        }
+        if (kind === "png" && (paintTool === "pen" || paintTool === "line")) {
+          beginStroke(event, paintTool);
           return;
         }
         stage.setPointerCapture(event.pointerId);
         drag = { id: event.pointerId, x: event.clientX, y: event.clientY, tx: transform.tx, ty: transform.ty };
       });
       stage.addEventListener("pointermove", (event) => {
+        rememberPen(event);
+        if (stroke && event.pointerId === stroke.id) {
+          moveStroke(event);
+          return;
+        }
         if (!drag || event.pointerId !== drag.id) {
           return;
         }
@@ -1660,10 +2350,37 @@ export function openIconWizard(parent, options = {}) {
         }
         drag = null;
       }
-      stage.addEventListener("pointerup", endDrag);
-      stage.addEventListener("pointercancel", endDrag);
+      function endPointer(event) {
+        endDrag(event);
+        void endStroke(event);
+      }
+      stage.addEventListener("pointerup", endPointer);
+      stage.addEventListener("pointercancel", endPointer);
+      stage.addEventListener("pointerleave", () => {
+        if (stroke && stroke.kind === "pen") {
+          return;
+        }
+        penPointer = null;
+        syncPenCursor();
+      });
       stage.addEventListener("wheel", (event) => {
         if (event.ctrlKey) {
+          event.preventDefault();
+          event.stopPropagation();
+          const steps = notchesFrom(event, () => editorRemainder, (value) => {
+            editorRemainder = value;
+          });
+          if (!steps) {
+            return;
+          }
+          const toward = typeof options.toward === "function" && options.toward();
+          const next = pickerZoomAfter(slot.editorZoom, steps, toward);
+          applyIconEditorZoom(next);
+          if (typeof options.onEditorZoom === "function") {
+            options.onEditorZoom(next);
+          }
+          zoomStatus("Icon editor", next);
+          syncPenCursor();
           return;
         }
         event.preventDefault();
@@ -1680,39 +2397,155 @@ export function openIconWizard(parent, options = {}) {
         if (!steps) {
           return;
         }
-        transform.scale = scaleFromNotches(transform.scale, steps);
-        scale.value = String(transform.scale);
+        showScale(scaleFromNotches(transform.scale, steps));
         edited = true;
         preview();
       }, { passive: false });
+      tools.addEventListener("wheel", (event) => {
+        if (!event.ctrlKey) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        const steps = notchesFrom(event, () => benchRemainder, (value) => {
+          benchRemainder = value;
+        });
+        if (!steps) {
+          return;
+        }
+        const toward = typeof options.toward === "function" && options.toward();
+        const next = pickerZoomAfter(slot.benchZoom, steps, toward);
+        applyIconBenchZoom(next);
+        if (typeof options.onBenchZoom === "function") {
+          options.onBenchZoom(next);
+        }
+        zoomStatus("Icon tools", next);
+      }, { passive: false });
       load.addEventListener("click", () => importImage(kind));
       save.addEventListener("click", () => {
-        transform.scale = Number(scale.value) || 1;
-        transform.rotate = Number(rotate.value) || 0;
-        edited = true;
-        if (kind === "svg") {
-          void commitSvg();
-          return;
+        const nextScale = finiteScale(scaleBox.value);
+        const nextRotate = finiteRotate(rotateBox.value);
+        if (nextScale !== null) {
+          showScale(nextScale);
         }
-        if (!pngBytes) {
-          note.textContent = "Load a PNG.";
-          return;
+        if (nextRotate !== null) {
+          showRotate(nextRotate);
         }
-        void commitPng();
+        void saveImage();
       });
+      async function saveImage() {
+        if (typeof options.saveFile !== "function") {
+          note.textContent = "Save is not available.";
+          return;
+        }
+        try {
+          let path = null;
+          if (kind === "svg") {
+            if (!image.svg.source) {
+              note.textContent = "Load an SVG.";
+              return;
+            }
+            const baked = bakeSvg(image.svg.source, { ...image.svg, crop: true }, doc);
+            if (!baked.ok) {
+              note.textContent = removedText(baked.removed);
+              return;
+            }
+            path = await options.saveFile({ kind: "svg", text: baked.svg, name: options.key });
+          } else {
+            if (!pngBytes) {
+              note.textContent = "Load a PNG.";
+              return;
+            }
+            pngGeneration += 1;
+            const raw = await renderPngBytes(pngBytes, image.png, doc);
+            path = await options.saveFile({ kind: "png", bytes: raw, name: options.key });
+          }
+          if (typeof path === "string" && path !== "") {
+            note.textContent = "Saved.";
+          }
+        } catch (err) {
+          const fallback = kind === "svg" ? "Could not save the SVG." : "Could not save the PNG.";
+          note.textContent = err instanceof Error && err.message ? err.message : fallback;
+        }
+      }
       void mountColoris(background, options.swatches);
       if (kind === "svg") {
         void mountColoris(color, options.swatches);
       }
-      tools.append(load, save, fieldLabel(doc, "Scale", scale), fieldLabel(doc, "Rotate", rotate), flipH, flipV, turn);
-      if (kind === "png") {
-        tools.append(erase);
+      function pair(left, right) {
+        const wrap = doc.createElement("div");
+        wrap.className = "pav-icon-pair";
+        wrap.append(left, right);
+        return wrap;
       }
-      barTools.append(tools);
+      function actions(...nodes) {
+        const wrap = doc.createElement("div");
+        wrap.className = "pav-icon-bench-actions";
+        wrap.append(...nodes);
+        return wrap;
+      }
+      function section(...nodes) {
+        const wrap = doc.createElement("div");
+        wrap.className = "pav-icon-bench-section";
+        wrap.append(...nodes);
+        return wrap;
+      }
+      function percentField(input) {
+        const wrap = doc.createElement("span");
+        wrap.className = "pav-icon-percent";
+        const mark = doc.createElement("span");
+        mark.setAttribute("aria-hidden", "true");
+        mark.textContent = "%";
+        wrap.append(input, mark);
+        return wrap;
+      }
+      const fileButtons = kind === "png" ? [load, save, undo, redo] : [load, save];
+      const sections = [
+        section(actions(...fileButtons)),
+        section(fieldLabel(doc, "Zoom", pair(editorZoom, editorZoomBox))),
+        section(fieldLabel(doc, "Scale", pair(scale, scaleBox))),
+        section(fieldLabel(doc, "Rotate", pair(rotate, rotateBox))),
+        section(actions(flipH, flipV, turn)),
+        section(fieldLabel(doc, "Mask", mask)),
+        section(fieldLabel(doc, "Background", background)),
+      ];
+      tools.append(...sections);
+      if (kind === "svg") {
+        tools.append(section(fieldLabel(doc, "Color", color)));
+      } else {
+        const drawSection = section(actions(pen, lineTool, fill, erase));
+        penSection = section(fieldLabel(doc, "Color", penColor));
+        sizeSection = section(fieldLabel(doc, "Size", pair(size, sizeBox)));
+        fillSection = section(fieldLabel(doc, "Fill", fillColor));
+        toleranceSection = section(fieldLabel(doc, "Tolerance", percentField(tolerance)));
+        tools.append(drawSection, penSection, sizeSection, fillSection, toleranceSection);
+        showPaintFields();
+        for (const [name, node] of paintButtons) {
+          node.setAttribute("aria-pressed", "false");
+          node.addEventListener("click", () => setPaintTool(name));
+        }
+        undo.addEventListener("click", () => undoPng());
+        redo.addEventListener("click", () => redoPng());
+        pngHistoryPaint = () => {
+          undo.disabled = pngUndo.length === 0;
+          redo.disabled = pngRedo.length === 0;
+        };
+        pngHistoryPaint();
+        void mountColoris(penColor, options.swatches);
+        void mountColoris(fillColor, options.swatches);
+      }
+      tools.style.setProperty("--pav-icon-bench-zoom", String(slot.benchZoom));
+      stage.style.setProperty("--pav-icon-editor-zoom", String(slot.editorZoom));
+      slot.toolColumns.push(tools);
+      slot.canvases.push(stage);
+      slot.editorZoomInputs.push(editorZoom, editorZoomBox);
+      page.append(tools, stage);
       previews[kind] = preview;
       if (kind === "png") {
         pngFields.scale = scale;
+        pngFields.scaleValue = scaleBox;
         pngFields.rotate = rotate;
+        pngFields.rotateValue = rotateBox;
         pngFields.mask = mask;
         pngFields.background = background;
       }
@@ -1763,6 +2596,7 @@ export function openIconWizard(parent, options = {}) {
       pngBytes = bytes;
       pngBitmap = null;
       pngSurface = null;
+      clearPngHistory();
       if (previews.png) {
         previews.png();
       }
@@ -2056,6 +2890,9 @@ export function openIconWizard(parent, options = {}) {
         return;
       }
       if (event.target instanceof Element && event.target.closest(".pav-icon-bar")) {
+        return;
+      }
+      if (event.target instanceof Element && (event.target.closest(".pav-icon-bench-tools") || event.target.closest(".pav-icon-canvas"))) {
         return;
       }
       if (event.target instanceof Element && (event.target.closest("#clr-picker") || event.target.closest(".pav-icon-grid") || event.target.closest(".pav-icon-pop"))) {

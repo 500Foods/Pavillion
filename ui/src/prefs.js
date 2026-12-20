@@ -132,6 +132,8 @@ const KNOWN = new Set([
   "colorPickerZoom",
   "iconWizardZoom",
   "iconResultZoom",
+  "iconBenchZoom",
+  "iconEditorZoom",
   "iconFlagBox",
   "accountStamp",
 ]);
@@ -495,6 +497,12 @@ export function clampUi(raw) {
     iconResultZoom: src.iconResultZoom === undefined || src.iconResultZoom === null || src.iconResultZoom === "" || !Number.isFinite(Number(src.iconResultZoom))
       ? 1
       : colorZoomOf(src.iconResultZoom),
+    iconBenchZoom: src.iconBenchZoom === undefined || src.iconBenchZoom === null || src.iconBenchZoom === "" || !Number.isFinite(Number(src.iconBenchZoom))
+      ? 1
+      : colorZoomOf(src.iconBenchZoom),
+    iconEditorZoom: src.iconEditorZoom === undefined || src.iconEditorZoom === null || src.iconEditorZoom === "" || !Number.isFinite(Number(src.iconEditorZoom))
+      ? 1
+      : colorZoomOf(src.iconEditorZoom),
     fontawesome_kit: typeof src.fontawesome_kit === "string" ? src.fontawesome_kit : DEFAULT_UI.fontawesome_kit,
     fonts: fontsOf(src.fonts),
     activity: activityOf(src.activity),

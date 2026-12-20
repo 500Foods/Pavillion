@@ -285,6 +285,10 @@ static unsigned char *b64_decode(const char *text, size_t *out_n) {
     return buf;
 }
 
+unsigned char *pav_b64_decode(const char *text, size_t *out_n) {
+    return b64_decode(text, out_n);
+}
+
 static char *b64_encode(const void *data, size_t n) {
     static const char tab[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     const unsigned char *p = data;

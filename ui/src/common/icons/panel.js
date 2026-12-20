@@ -150,6 +150,10 @@ export function mountIconsPanel(root, ctx) {
       onZoom: ctx.onWizardZoom,
       resultZoom: typeof ctx.resultZoom === "function" ? ctx.resultZoom() : undefined,
       onResultZoom: ctx.onResultZoom,
+      benchZoom: typeof ctx.benchZoom === "function" ? ctx.benchZoom() : undefined,
+      onBenchZoom: ctx.onBenchZoom,
+      editorZoom: typeof ctx.editorZoom === "function" ? ctx.editorZoom() : undefined,
+      onEditorZoom: ctx.onEditorZoom,
       flagBox: typeof ctx.flagBox === "function" ? ctx.flagBox() : ctx.flagBox,
       onFlagBox: ctx.onFlagBox,
       showHelp: ctx.showHelp,
@@ -166,6 +170,7 @@ export function mountIconsPanel(root, ctx) {
         ? async (bytes, transform) => remember(await ctx.storePng(bytes, transform), "png-render")
         : ctx.storePng,
       pickFile: ctx.pickFile,
+      saveFile: ctx.saveFile,
     });
     editor = pending;
     pending.then(async (result) => {

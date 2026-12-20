@@ -1,6 +1,6 @@
 # N — MAIL
 
-**Status:** N-3 complete (step 61, 2026-10-24). N-4 is in progress and is not the next sitting. The next session resumes D-9. Scoped 2026-10-16 from plan §6, §7, §10, §13.
+**Status:** N-3 complete (step 61, 2026-10-24). N-4 is in progress and is the next sitting. D-9 was closed for now on 2026-12-19. Scoped 2026-10-16 from plan §6, §7, §10, §13.
 **Resume:** The index ([PAVILLION_PLAN.md](../PAVILLION_PLAN.md)) names the one phase that may be worked. If that id is not in this file, do not start here.
 
 Reading and organizing mail: MIME, the sanitizer, the message list, the reading pane, threads, unified views, flags and moves, attachments, notifications, shortcuts, and folder retention. Sync is [M-SYNC.md](M-SYNC.md). Compose is [O-COMPOSE.md](O-COMPOSE.md). Search is [Q-SEARCH.md](Q-SEARCH.md). The mailbox tree is [E-TREE.md](E-TREE.md). The isolation rules are the [F-HARDEN.md](F-HARDEN.md) Lock and are not restated here.
@@ -313,11 +313,11 @@ CI for the N-3 push (`28ec6a9`, run [40064822844](https://github.com/500Foods/Pa
 ## N-4: Reading pane
 
 **Kind:** Medium
-**Status:** In progress (pulled forward 2026-12-09, sitting recorded 2026-12-10). The window is not accepted. Do not mark this phase done. Last finished work items: the home pane shows the selected message, and `message.get` returns `htmlUrl` and `links`. Remote Load, the SHA-256 leaf store, `pav-cid`, anchor text, and mark-read stay open. The next session resumes D-9 (step 133). This phase is not the next sitting.
+**Status:** In progress (pulled forward 2026-12-09, sitting recorded 2026-12-10). The window is not accepted. Do not mark this phase done. Last finished work items: the home pane shows the selected message, and `message.get` returns `htmlUrl` and `links`. Remote Load, the SHA-256 leaf store, `pav-cid`, anchor text, and mark-read stay open. D-9 was closed for now on 2026-12-19. The next session resumes this phase.
 
 **Goal:** Selecting a message shows it in the sandboxed pane with headers, remote-content control, inline images, and safe links.
 
-**Entry gate:** N-3 complete. D-9 is still the phase in progress. This phase starts when that window is accepted.
+**Entry gate:** N-3 complete. D-9 was closed for now on 2026-12-19. This phase is the next sitting. Its window is not accepted.
 
 **Decided (Andrew, 2026-12-03), before any N-4 code:**
 
@@ -366,7 +366,7 @@ The links had been dropped by a folder refresh. The first page ran `DELETE FROM 
 - Font Awesome replaces an `<i>` with an `<svg>` and drops data attributes. A nav icon is painted from the button, not from a `data-icon-key` on the old `<i>`.
 - The host bar, the fit, and Mail detail zoom on the message body are the scrollbar sidequest. Andrew paused it on 2026-12-11 as workable. The lessons are under Scrollbars in [D-UI.md](D-UI.md) and under the fitted reading frame in [F-HARDEN.md](F-HARDEN.md). Do not reopen that work from N-4. The header stays at the shell size. The open HTML message takes a zoom by measuring a hidden copy. The page does not post a scale into the frame.
 
-**Handoff:** N-4 stays in progress. Do not mark it done. Do not write a second close-out. Do not move the stamp. The scrollbar sidequest is paused. The next session resumes D-9, step 133, in [D-UI.md](D-UI.md). Its last finished work item is still: The filter-strip zoom is called Filters. The key is filters. Later strips use the same row. The SVG and PNG canvas editor is still open. The D-9 window is not accepted. Q-2 (step 62) stays after N-4. Remote Load, the SHA-256 leaf store, `pav-cid`, anchor text, mark-read, and the N-4 exit gate stay open. The membership re-read stays. A folder refresh upserts, and only a folder the server left out is deleted. Rebuild before the running app has that refresh. Andrew commits. Do not touch the quit path.
+**Handoff:** N-4 stays in progress. Do not mark it done. Do not write a second close-out. Do not move the stamp. The scrollbar sidequest is paused. D-9 was closed for now on 2026-12-19. The next session resumes this phase. Do not resume D-9 unless Andrew asks. Q-2 (step 62) stays after N-4. Do not start Q-2, O-2, or V-7. Remote Load, the SHA-256 leaf store, `pav-cid`, anchor text, mark-read, and the N-4 exit gate stay open. The membership re-read stays. A folder refresh upserts, and only a folder the server left out is deleted. Rebuild before the running app has that refresh. Andrew commits. Do not touch the quit path.
 
 ## N-5: Flags, move, delete, archive
 
@@ -518,3 +518,4 @@ The links had been dropped by a folder refresh. The first page ran `DELETE FROM 
 - 2026-12-10 Not a phase. The mail server was down. Most messages have no stored body, so an open waited on that server and the pane said it could not open the message. Quit joined the worker while that transfer was still inside curl, so the log reached stopping and never stopped. A stored body opens with no network call. Email/get on an open is one attempt and 10 s. The raw download is one attempt at 60 s. Another click cancels the open that is running. Quit cancels every transfer before that join, and the request is not freed until the net thread finishes it. The pane names an unreachable server. N-4 stays in progress. D-9 stays in progress. Stamp stays `0.71.0`. `make test`: 269 Unity, 2 Rust, 538 Vitest, exit 0. CI has not run. The window was not opened. The agent does not commit.
 - 2026-12-10 Not a phase. An open whose Email/get failed was still starting the raw download, so a silent server held the pane for about 40 s. A failed Email/get now stops. The download runs only when that get returned a message that still needs the file. The same rule covers prefetch. N-4 stays in progress. D-9 stays in progress. Stamp stays `0.71.0`. `make test`: 270 Unity, 2 Rust, 539 Vitest, exit 0. CI has not run. The window was not opened. The agent does not commit.
 - 2026-12-11 Not a phase. Andrew paused the scrollbar and reading-frame sidequest as workable. N-4 stays in progress. The lesson is under N-4. The next session resumes D-9. Stamp stays `0.71.0`. `make test` was not re-run. The agent does not commit.
+- 2026-12-19 Not this phase. Andrew closed D-9 for now. The next session resumes N-4. D-9 is not the sitting. N-4 stays in progress. Do not mark it done. Stamp stays `0.71.0`. The agent does not commit.

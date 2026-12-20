@@ -137,6 +137,10 @@ export function createApi(transport) {
       writeText({ path, text }) {
         return call("export.write_text", { path, text });
       },
+      /* D-9: write a dialog-picked binary file, such as the edited PNG (API.md). */
+      writeBytes({ path, base64 }) {
+        return call("export.write_bytes", { path, base64 });
+      },
     },
     log: {
       client({ subsystem, level, message }) {

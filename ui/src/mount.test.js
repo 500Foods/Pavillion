@@ -150,6 +150,16 @@ test("mount renders inside the element and unmount leaves the page", async () =>
     expect(resultZoom.max).toBe("3");
     expect(resultZoom.value).toBe("1");
     expect(resultZoom.closest("[data-zoom]").querySelector(".zoom-label").textContent).toBe("Icon results");
+    const benchZoom = root.querySelector('[data-zoom="iconBenchZoom"] input');
+    const editorZoom = root.querySelector('[data-zoom="iconEditorZoom"] input');
+    expect(benchZoom.min).toBe("1");
+    expect(benchZoom.max).toBe("3");
+    expect(benchZoom.value).toBe("1");
+    expect(benchZoom.closest("[data-zoom]").querySelector(".zoom-label").textContent).toBe("Icon tools");
+    expect(editorZoom.min).toBe("1");
+    expect(editorZoom.max).toBe("3");
+    expect(editorZoom.value).toBe("1");
+    expect(editorZoom.closest("[data-zoom]").querySelector(".zoom-label").textContent).toBe("Icon editor");
     expect(root.querySelector('[data-zoom="filters"] .zoom-label').textContent).toBe("Filters");
     const topNav = root.querySelector(".nav > .nav-buttons");
     const bottomNav = root.querySelectorAll(".nav > .nav-buttons")[1];

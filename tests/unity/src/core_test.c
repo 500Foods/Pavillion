@@ -3766,6 +3766,44 @@ void test_export_write_text(void) {
     json_decref(root);
 }
 
+/* D-9: export.write_bytes writes the decoded PNG, 0600, and checks the path. */
+void test_export_write_bytes(void) {
+    char args[700];
+    char path[160];
+    char *written;
+    json_t *root;
+    struct stat st;
+    static const unsigned char sig[8] = {0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a};
+
+    open_log();
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    TEST_ASSERT_TRUE(snprintf(path, sizeof(path), "%s/icon.png", g_cfg_dir) < (int)sizeof(path));
+    TEST_ASSERT_TRUE(snprintf(args, sizeof(args), "{\"path\":\"%s\",\"base64\":\"iVBORw0KGgo=\"}", path) <
+                     (int)sizeof(args));
+    root = call_reply("export.write_bytes", args);
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(root, "ok")));
+    TEST_ASSERT_EQUAL_INT(8, (int)json_integer_value(json_object_get(json_object_get(root, "data"), "bytes")));
+    json_decref(root);
+    written = slurp(path);
+    TEST_ASSERT_EQUAL_MEMORY(sig, written, sizeof(sig));
+    free(written);
+    TEST_ASSERT_EQUAL_INT(0, stat(path, &st));
+    TEST_ASSERT_EQUAL_INT(8, (int)st.st_size);
+    ASSERT_MODE(0600, st);
+
+    root = call_reply("export.write_bytes", "{\"path\":\"rel.png\",\"base64\":\"iVBORw0KGgo=\"}");
+    assert_call_error(root, "bad_args", "absolute");
+    json_decref(root);
+    root = call_reply("export.write_bytes", "{\"path\":\"/tmp/icon.png\"}");
+    assert_call_error(root, "bad_args", "requires");
+    json_decref(root);
+    TEST_ASSERT_TRUE(snprintf(args, sizeof(args), "{\"path\":\"%s\",\"base64\":\"@@@@\"}", path) < (int)sizeof(args));
+    root = call_reply("export.write_bytes", args);
+    assert_call_error(root, "bad_args", "valid");
+    json_decref(root);
+}
+
 void test_prefs_set_log_level(void) {
     char profile_path[160];
     char index_path[160];
@@ -12814,6 +12852,7 @@ int main(void) {
     RUN_TEST(test_jmap_post_url_outlives_call);
     RUN_TEST(test_log_export_filter);
     RUN_TEST(test_export_write_text);
+    RUN_TEST(test_export_write_bytes);
     RUN_TEST(test_path_is_absolute_per_platform);
     RUN_TEST(test_prefs_set_log_level);
     RUN_TEST(test_activity_begin_progress_end);

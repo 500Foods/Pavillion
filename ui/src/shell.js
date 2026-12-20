@@ -28,12 +28,12 @@ import { defaultLibraries, mergeShippedLibraries } from "./common/iconhosts.js";
 import { iconNode, navEntries, registryEntry, setAppliedIcons } from "./common/icons/registry.js";
 import { refreshTableMenuIcons } from "./common/table.js";
 import { librariesFromKit } from "./common/icons/libraries.js";
-import { readAssetBytes, storeRenderedPng } from "./common/icons/bytes.js";
+import { readAssetBytes, saveIconFile, storeRenderedPng } from "./common/icons/bytes.js";
 import { mountIconsPanel, storeSvgText } from "./common/icons/panel.js";
 import { mountLibrariesPanel } from "./settings/libraries.js";
 import { mountAssetsPanel } from "./settings/assets.js";
 import { createIconSearch } from "./common/icons/search.js";
-import { applyIconResultZoom, applyIconWizardZoom, openIconWizard } from "./common/icons/wizard.js";
+import { applyIconBenchZoom, applyIconEditorZoom, applyIconResultZoom, applyIconWizardZoom, openIconWizard } from "./common/icons/wizard.js";
 import { bindColorPicker, colorZoomOf } from "./common/coloris.js";
 import { setStatusPoster, shortDuration, STATUS_FADE_MS, STATUS_HOLD_MS, zoomStatus } from "./common/status.js";
 import { DEFAULT_UI, FEATURE_KEYS, RAIL_KEYS, chordsOf, clampUi, railOf, snapZoom } from "./prefs.js";
@@ -75,7 +75,8 @@ let ui = clampUi({});
 let scrollbars = null;
 
 /* shell is the master scale on the root; each pane multiplies on top of it.
-   Tables and the mail list use setScale. Color picker, Icon Wizard, and Icon results do not. */
+   Tables and the mail list use setScale. Color picker, Icon Wizard, Icon results,
+   Icon tools, and Icon editor do not. */
 const SPLIT_SETTINGS = new Set(["accounts", "icons", "libraries", "assets"]);
 const zoomPanes = {
   navButtons: ".button-bar",
@@ -103,6 +104,12 @@ function zoomReading(key) {
   }
   if (key === "iconResultZoom") {
     return ui.iconResultZoom;
+  }
+  if (key === "iconBenchZoom") {
+    return ui.iconBenchZoom;
+  }
+  if (key === "iconEditorZoom") {
+    return ui.iconEditorZoom;
   }
   if (key in ui.zoom) {
     return ui.zoom[key];
@@ -1270,6 +1277,8 @@ async function loadPrefs() {
   ui.colorPickerZoom = stored.colorPickerZoom;
   ui.iconWizardZoom = stored.iconWizardZoom;
   ui.iconResultZoom = stored.iconResultZoom;
+  ui.iconBenchZoom = stored.iconBenchZoom;
+  ui.iconEditorZoom = stored.iconEditorZoom;
   if (stored.iconFlagBox) {
     ui.iconFlagBox = stored.iconFlagBox;
   }
@@ -2181,7 +2190,7 @@ function bindSettings() {
     if (!input) {
       continue;
     }
-    if (key === "colorPickerZoom" || key === "iconWizardZoom" || key === "iconResultZoom") {
+    if (key === "colorPickerZoom" || key === "iconWizardZoom" || key === "iconResultZoom" || key === "iconBenchZoom" || key === "iconEditorZoom") {
       const showOwn = () => {
         const next = colorZoomOf(input.value);
         if (key === "colorPickerZoom") {
@@ -2190,9 +2199,15 @@ function bindSettings() {
         } else if (key === "iconWizardZoom") {
           ui.iconWizardZoom = next;
           applyIconWizardZoom(next);
-        } else {
+        } else if (key === "iconResultZoom") {
           ui.iconResultZoom = next;
           applyIconResultZoom(next);
+        } else if (key === "iconBenchZoom") {
+          ui.iconBenchZoom = next;
+          applyIconBenchZoom(next);
+        } else {
+          ui.iconEditorZoom = next;
+          applyIconEditorZoom(next);
         }
         paintZoomSliders();
       };
@@ -2558,6 +2573,7 @@ function iconPageCtx() {
       }
     },
     pickFile: pickIconFile,
+    saveFile: (spec) => saveIconFile(host, api, spec),
     storePng: (bytes, transform) => storeRenderedPng(api, bytes, transform),
     swatches: () => ui.colorSwatches,
     wizardZoom: () => ui.iconWizardZoom,
@@ -2573,6 +2589,22 @@ function iconPageCtx() {
       dirty = true;
       scheduleUiSave();
       paintZoomSliders();
+    },
+    benchZoom: () => ui.iconBenchZoom,
+    onBenchZoom(next) {
+      ui.iconBenchZoom = next;
+      dirty = true;
+      scheduleUiSave();
+      paintZoomSliders();
+      applyIconBenchZoom(next);
+    },
+    editorZoom: () => ui.iconEditorZoom,
+    onEditorZoom(next) {
+      ui.iconEditorZoom = next;
+      dirty = true;
+      scheduleUiSave();
+      paintZoomSliders();
+      applyIconEditorZoom(next);
     },
     flagBox: () => ui.iconFlagBox,
     onFlagBox(next) {
@@ -2650,6 +2682,30 @@ function wizardForCaller(parent, opts) {
       paintZoomSliders();
     };
   }
+  if (caller.benchZoom === undefined) {
+    caller.benchZoom = ui.iconBenchZoom;
+  }
+  if (typeof caller.onBenchZoom !== "function") {
+    caller.onBenchZoom = (next) => {
+      ui.iconBenchZoom = next;
+      dirty = true;
+      scheduleUiSave();
+      paintZoomSliders();
+      applyIconBenchZoom(next);
+    };
+  }
+  if (caller.editorZoom === undefined) {
+    caller.editorZoom = ui.iconEditorZoom;
+  }
+  if (typeof caller.onEditorZoom !== "function") {
+    caller.onEditorZoom = (next) => {
+      ui.iconEditorZoom = next;
+      dirty = true;
+      scheduleUiSave();
+      paintZoomSliders();
+      applyIconEditorZoom(next);
+    };
+  }
   if (caller.flagBox === undefined) {
     caller.flagBox = ui.iconFlagBox;
   }
@@ -2692,6 +2748,22 @@ function wizardForCaller(parent, opts) {
       scheduleUiSave();
       paintZoomSliders();
     },
+    benchZoom: ui.iconBenchZoom,
+    onBenchZoom(next) {
+      ui.iconBenchZoom = next;
+      dirty = true;
+      scheduleUiSave();
+      paintZoomSliders();
+      applyIconBenchZoom(next);
+    },
+    editorZoom: ui.iconEditorZoom,
+    onEditorZoom(next) {
+      ui.iconEditorZoom = next;
+      dirty = true;
+      scheduleUiSave();
+      paintZoomSliders();
+      applyIconEditorZoom(next);
+    },
     flagBox: ui.iconFlagBox,
     onFlagBox(next) {
       ui.iconFlagBox = next;
@@ -2706,6 +2778,7 @@ function wizardForCaller(parent, opts) {
     search: caller.search,
     confirm: caller.confirm || ((dialogOpts) => (widgets ? widgets.dialogs.confirm(dialogOpts) : Promise.resolve(false))),
     pickFile: caller.pickFile || pickIconFile,
+    saveFile: caller.saveFile || ((spec) => saveIconFile(host, api, spec)),
     readAsset: caller.readAsset || ((id) => readAssetBytes(api, id)),
     storePng: caller.storePng || ((bytes, transform) => storeRenderedPng(api, bytes, transform)),
     storeSvg: caller.storeSvg || ((svg) => storeSvgText(api, svg)),

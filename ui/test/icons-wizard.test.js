@@ -19,7 +19,8 @@ import {
 import { REGISTRY, iconClass, registryEntry, resolveIcon } from "../src/common/icons/registry.js";
 import { createIconSearch } from "../src/common/icons/search.js";
 import { sanitizeIconHtml } from "../src/common/iconsan.js";
-import { PNG_RENDER, assetId, bakeSvg, dragOffset, faCatalog, faChoiceFromHtml, faFamilyList, faIconKnown, faIconPlace, faKitNames, floodClear, iconFormat, iconFormatLabel, iconOverrideDocument, iconOverridesFromText, iconPackFromText, paintRender, scaleFromNotches, sourcePixel } from "../src/common/icons/snippet.js";
+import { PNG_RENDER, assetId, bakeSvg, dragOffset, faCatalog, faChoiceFromHtml, faFamilyList, faIconKnown, faIconPlace, faKitNames, floodClear, floodFill, iconFormat, iconFormatLabel, iconOverrideDocument, iconOverridesFromText, iconPackFromText, paintRender, scaleFromNotches, sourcePixel, stampDisc, stampSegment, toleranceFromPercent } from "../src/common/icons/snippet.js";
+import { bytesToBase64, saveIconFile } from "../src/common/icons/bytes.js";
 import { applyIconWizardZoom, openIconWizard } from "../src/common/icons/wizard.js";
 
 const src = join(dirname(fileURLToPath(import.meta.url)), "../src");
@@ -39,6 +40,17 @@ function walk(dir) {
 
 function buttonNamed(root, text) {
   return [...root.querySelectorAll("button")].find((node) => node.textContent === text || node.getAttribute("aria-label") === text);
+}
+
+function visibleButton(root, text) {
+  return [...root.querySelectorAll("button")].find((node) =>
+    (node.textContent === text || node.getAttribute("aria-label") === text) && !node.closest("[hidden]"));
+}
+
+async function flush() {
+  for (let i = 0; i < 6; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
 }
 
 function waitSearch() {
@@ -244,6 +256,45 @@ test("an SVG view bakes the move, the mask, and the color", () => {
   expect(pixels[7]).toBe(0);
   expect(pixels[11]).toBe(0);
   expect(pixels[15]).toBe(255);
+  const fillPixels = new Uint8ClampedArray([
+    255, 0, 0, 255, 255, 0, 0, 255,
+    255, 0, 0, 255, 0, 0, 255, 255,
+  ]);
+  expect(floodFill(fillPixels, 2, 2, 0, 0, 0, 0, 0, 255)).toBe(3);
+  expect(fillPixels[0]).toBe(0);
+  expect(fillPixels[2]).toBe(255);
+  expect(fillPixels[3]).toBe(255);
+  expect(fillPixels[12]).toBe(0);
+  expect(floodFill(fillPixels, 2, 2, 0, 0, 0, 0, 0, 255)).toBe(0);
+  const exact = new Uint8ClampedArray([
+    255, 0, 0, 255, 250, 0, 0, 255,
+    0, 0, 255, 255, 0, 0, 0, 0,
+  ]);
+  expect(floodFill(exact, 2, 2, 0, 0, 0, 0, 128, 0)).toBe(1);
+  expect(exact[4]).toBe(250);
+  const loose = new Uint8ClampedArray([
+    255, 0, 0, 255, 250, 0, 0, 255,
+    0, 0, 255, 255, 0, 0, 0, 0,
+  ]);
+  expect(floodFill(loose, 2, 2, 0, 0, 10, 0, 128, 0)).toBe(2);
+  expect(loose[0]).toBe(0);
+  expect(loose[4]).toBe(0);
+  expect(loose[5]).toBe(128);
+  expect(loose[8]).toBe(0);
+  expect(toleranceFromPercent(0)).toBe(0);
+  expect(toleranceFromPercent(100)).toBe(255);
+  expect(toleranceFromPercent(50)).toBe(128);
+  expect(toleranceFromPercent("nope")).toBe(0);
+  expect(toleranceFromPercent(150)).toBe(255);
+  const dot = new Uint8ClampedArray(4);
+  expect(stampDisc(dot, 1, 1, 0, 0, 1, 0, 128, 255)).toBe(1);
+  expect([...dot]).toEqual([0, 128, 255, 255]);
+  expect(stampDisc(dot, 1, 1, 0, 0, 1, 0, 128, 255)).toBe(0);
+  const row = new Uint8ClampedArray(3 * 4);
+  expect(stampSegment(row, 3, 1, 0, 0, 2, 0, 1, 255, 0, 0)).toBe(3);
+  expect(row[0]).toBe(255);
+  expect(row[4]).toBe(255);
+  expect(row[8]).toBe(255);
 });
 
 test("every painted icon key is in the registry", () => {
@@ -407,7 +458,7 @@ test("the preview stack is the theme, then dark and light", async () => {
   expect(iconSearch.nextElementSibling.classList.contains("help-jump")).toBe(true);
   expect(iconSearch.nextElementSibling.getAttribute("data-help-section")).toBe("fontawesome");
   expect(buttonNamed(dialog, "Search")).toBeUndefined();
-  expect([...dialog.querySelectorAll("label")].some((node) => node.childNodes[0].textContent === "Size")).toBe(false);
+  expect([...dialog.querySelectorAll("label")].some((node) => !node.closest("[hidden]") && node.childNodes[0].textContent === "Size")).toBe(false);
   expect(dialog.querySelector('[aria-label="Result size"]')).toBeNull();
   const flags = buttonNamed(dialog, "Flags");
   expect(flags.getAttribute("aria-expanded")).toBe("false");
@@ -440,9 +491,66 @@ test("the preview stack is the theme, then dark and light", async () => {
   buttonNamed(dialog, "PNG").click();
   const erase = buttonNamed(dialog, "Erase");
   expect(erase.closest("[hidden]")).toBeNull();
+  expect(visibleButton(dialog, "Undo").disabled).toBe(true);
+  expect(visibleButton(dialog, "Redo").disabled).toBe(true);
   erase.click();
   expect(erase.getAttribute("aria-pressed")).toBe("true");
-  expect([...dialog.querySelectorAll(".pav-icon-canvas")].find((node) => !node.closest("[hidden]")).classList.contains("is-erase")).toBe(true);
+  const pngCanvas = [...dialog.querySelectorAll(".pav-icon-canvas")].find((node) => !node.closest("[hidden]"));
+  expect(pngCanvas.classList.contains("is-erase")).toBe(true);
+  const fill = buttonNamed(dialog, "Fill");
+  expect(fill.closest("[hidden]")).toBeNull();
+  expect([...dialog.querySelectorAll('[aria-label="Fill color"]')].some((node) => !node.closest("[hidden]"))).toBe(false);
+  const tolerance = [...dialog.querySelectorAll('[aria-label="Tolerance"]')].find((node) => !node.closest("[hidden]"));
+  expect(tolerance).toBeTruthy();
+  expect(tolerance.max).toBe("100");
+  expect(tolerance.closest(".pav-icon-bench-section").textContent).toContain("%");
+  fill.click();
+  expect(fill.getAttribute("aria-pressed")).toBe("true");
+  expect(erase.getAttribute("aria-pressed")).toBe("false");
+  expect(pngCanvas.classList.contains("is-fill")).toBe(true);
+  expect(pngCanvas.classList.contains("is-erase")).toBe(false);
+  expect([...dialog.querySelectorAll('[aria-label="Fill color"]')].some((node) => !node.closest("[hidden]") && node.value === "#000000")).toBe(true);
+  fill.click();
+  expect(fill.getAttribute("aria-pressed")).toBe("false");
+  expect(pngCanvas.classList.contains("is-fill")).toBe(false);
+  expect([...dialog.querySelectorAll('[aria-label="Tolerance"]')].some((node) => !node.closest("[hidden]"))).toBe(false);
+  const pen = buttonNamed(dialog, "Pen");
+  pen.click();
+  expect(pen.getAttribute("aria-pressed")).toBe("true");
+  expect(pngCanvas.classList.contains("is-pen")).toBe(true);
+  expect([...dialog.querySelectorAll('[aria-label="Pen color"]')].some((node) => !node.closest("[hidden]") && node.value === "#000000")).toBe(true);
+  expect([...dialog.querySelectorAll('[aria-label="Point size"]')].some((node) => !node.closest("[hidden]") && node.value === "8")).toBe(true);
+  const line = buttonNamed(dialog, "Line");
+  line.click();
+  expect(line.getAttribute("aria-pressed")).toBe("true");
+  expect(pen.getAttribute("aria-pressed")).toBe("false");
+  expect(pngCanvas.classList.contains("is-line")).toBe(true);
+  expect(pngCanvas.classList.contains("is-pen")).toBe(false);
+  expect([...dialog.querySelectorAll('[aria-label="Line width"]')].some((node) => !node.closest("[hidden]") && node.value === "8")).toBe(true);
+  line.click();
+  expect(line.getAttribute("aria-pressed")).toBe("false");
+  expect(pngCanvas.classList.contains("is-line")).toBe(false);
+  const bench = [...dialog.querySelectorAll(".pav-icon-bench")].find((node) => !node.closest("[hidden]"));
+  expect(bench.firstElementChild.classList.contains("pav-icon-bench-tools")).toBe(true);
+  expect(bench.lastElementChild).toBe(pngCanvas);
+  const fileRow = visibleButton(dialog, "Load").closest(".pav-icon-bench-actions");
+  expect(fileRow.contains(visibleButton(dialog, "Save"))).toBe(true);
+  expect(fileRow.contains(visibleButton(dialog, "Undo"))).toBe(true);
+  expect(fileRow.contains(visibleButton(dialog, "Redo"))).toBe(true);
+  expect(fileRow.parentElement.classList.contains("pav-icon-bench-section")).toBe(true);
+  expect(dialog.querySelector(".pav-icon-toolsbar").hidden).toBe(true);
+  const scale = [...dialog.querySelectorAll('[aria-label="Scale"]')].find((node) => !node.closest("[hidden]"));
+  const scaleValue = [...dialog.querySelectorAll('[aria-label="Scale value"]')].find((node) => !node.closest("[hidden]"));
+  expect(scale.type).toBe("range");
+  expect(scale.step).toBe("0.01");
+  expect(scaleValue.type).toBe("number");
+  expect(scaleValue.step).toBe("0.01");
+  const rotate = [...dialog.querySelectorAll('[aria-label="Rotate"]')].find((node) => !node.closest("[hidden]"));
+  const rotateValue = [...dialog.querySelectorAll('[aria-label="Rotate degrees"]')].find((node) => !node.closest("[hidden]"));
+  expect(rotate.type).toBe("range");
+  expect(rotate.step).toBe("0.1");
+  expect(rotateValue.type).toBe("number");
+  expect(rotateValue.step).toBe("0.1");
   buttonNamed(dialog, "Font Awesome").click();
   expect(dialog.querySelector(".pav-module-search").closest("[hidden]")).toBeNull();
   expect(dialog.querySelector(".help-jump").hidden).toBe(false);
@@ -512,6 +620,179 @@ test("a recent PNG loads onto the canvas", async () => {
     HTMLCanvasElement.prototype.getContext = origGetContext;
     parent.remove();
   }
+});
+
+test("Save writes the edited SVG and leaves the profile asset alone", async () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>';
+  const parent = document.createElement("div");
+  document.body.append(parent);
+  const saved = [];
+  const stored = [];
+  let cancel = true;
+  const pending = openIconWizard(parent, {
+    title: "Mail",
+    key: "nav.mail",
+    current: '<i class="fa-solid fa-star"></i>',
+    pickFile: async () => ({ text: svg }),
+    saveFile: async (spec) => {
+      saved.push(spec);
+      if (cancel) {
+        return null;
+      }
+      return "/tmp/nav.mail.svg";
+    },
+    storeSvg: async (text) => {
+      stored.push(text);
+      return { id: "ab".repeat(32) };
+    },
+    confirm: async () => true,
+  });
+  const dialog = parent.querySelector("dialog");
+  buttonNamed(dialog, "SVG").click();
+  visibleButton(dialog, "Load").click();
+  await flush();
+  visibleButton(dialog, "Save").click();
+  await flush();
+  expect(saved).toHaveLength(1);
+  expect(saved[0].kind).toBe("svg");
+  expect(saved[0].name).toBe("nav.mail");
+  expect(saved[0].text).toContain("<svg");
+  expect(saved[0].text).toContain('viewBox="0 0 128 128"');
+  expect(dialog.querySelector(".pav-icon-note").textContent).not.toBe("Saved.");
+  expect(stored).toEqual([]);
+  cancel = false;
+  visibleButton(dialog, "Save").click();
+  await flush();
+  expect(dialog.querySelector(".pav-icon-note").textContent).toBe("Saved.");
+  expect(stored).toEqual([]);
+  dialog.querySelector(".pav-icon-close").click();
+  await expect(pending).resolves.toBeNull();
+  parent.remove();
+});
+
+test("Save writes the edited PNG and an empty canvas writes nothing", async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const parent = document.createElement("div");
+  document.body.append(parent);
+  const saved = [];
+  const stored = [];
+  let asked = 0;
+  const origBitmap = globalThis.createImageBitmap;
+  const origGetContext = HTMLCanvasElement.prototype.getContext;
+  const origToBlob = HTMLCanvasElement.prototype.toBlob;
+  globalThis.createImageBitmap = async () => ({ width: 8, height: 8, close() {} });
+  HTMLCanvasElement.prototype.getContext = function getContext() {
+    return {
+      canvas: this,
+      clearRect() {},
+      save() {},
+      restore() {},
+      translate() {},
+      rotate() {},
+      scale() {},
+      drawImage() {},
+      beginPath() {},
+      arc() {},
+      clip() {},
+      fillRect() {},
+      set fillStyle(_value) {},
+    };
+  };
+  HTMLCanvasElement.prototype.toBlob = function toBlob(callback) {
+    callback(new Blob([png], { type: "image/png" }));
+  };
+  const pending = openIconWizard(parent, {
+    title: "Mail",
+    key: "nav/mail",
+    current: '<i class="fa-solid fa-star"></i>',
+    pickFile: async () => ({ bytes: png, id: "cd".repeat(32) }),
+    saveFile: async (spec) => {
+      saved.push(spec);
+      return "/tmp/nav-mail.png";
+    },
+    storePng: async (bytes) => {
+      stored.push(bytes);
+      return { id: "cd".repeat(32) };
+    },
+    confirm: async () => {
+      asked += 1;
+      return true;
+    },
+  });
+  try {
+    const dialog = parent.querySelector("dialog");
+    buttonNamed(dialog, "PNG").click();
+    visibleButton(dialog, "Save").click();
+    await flush();
+    expect(dialog.querySelector(".pav-icon-note").textContent).toBe("Load a PNG.");
+    expect(saved).toEqual([]);
+    visibleButton(dialog, "Load").click();
+    await flush();
+    visibleButton(dialog, "Save").click();
+    await flush();
+    await flush();
+    expect(saved).toHaveLength(1);
+    expect(saved[0].kind).toBe("png");
+    expect(saved[0].name).toBe("nav/mail");
+    expect(saved[0].bytes).toEqual(png);
+    expect(dialog.querySelector(".pav-icon-note").textContent).toBe("Saved.");
+    expect(stored).toEqual([]);
+    dialog.querySelector(".pav-icon-close").click();
+    await expect(pending).resolves.toBeNull();
+    expect(asked).toBe(1);
+  } finally {
+    globalThis.createImageBitmap = origBitmap;
+    HTMLCanvasElement.prototype.getContext = origGetContext;
+    HTMLCanvasElement.prototype.toBlob = origToBlob;
+    parent.remove();
+  }
+});
+
+test("saveIconFile asks for a path and writes through the export commands", async () => {
+  const calls = [];
+  const png = new Uint8Array([1, 2, 3, 0]);
+  const host = {
+    dialog: {
+      save: async (opts) => {
+        calls.push(opts);
+        return "/home/me/nav.mail.png";
+      },
+    },
+  };
+  const api = {
+    exports: {
+      writeBytes: async (body) => {
+        calls.push(body);
+        return { bytes: body.base64.length };
+      },
+      writeText: async (body) => {
+        calls.push(body);
+        return { bytes: body.text.length };
+      },
+    },
+  };
+  const path = await saveIconFile(host, api, { kind: "png", bytes: png, name: "nav.mail" });
+  expect(path).toBe("/home/me/nav.mail.png");
+  expect(calls[0]).toMatchObject({
+    title: "Save PNG",
+    defaultPath: "nav.mail.png",
+    filters: [{ name: "PNG", extensions: ["png"] }],
+  });
+  expect(calls[1]).toEqual({ path: "/home/me/nav.mail.png", base64: bytesToBase64(png) });
+  calls.length = 0;
+  host.dialog.save = async () => null;
+  expect(await saveIconFile(host, api, { kind: "svg", text: "<svg></svg>", name: "x" })).toBeNull();
+  expect(calls).toEqual([]);
+  host.dialog.save = async () => ["/tmp/a.svg"];
+  expect(await saveIconFile(host, api, { kind: "svg", text: "<svg></svg>", name: "!!!" })).toBeNull();
+  host.dialog.save = async (opts) => {
+    calls.push(opts);
+    return "/tmp/icon.svg";
+  };
+  expect(await saveIconFile(host, api, { kind: "svg", text: "<svg></svg>", name: "!!!" })).toBe("/tmp/icon.svg");
+  expect(calls[0].defaultPath).toBe("icon.svg");
+  expect(calls[1]).toEqual({ path: "/tmp/icon.svg", text: "<svg></svg>" });
+  await expect(saveIconFile({}, api, { kind: "png", bytes: png, name: "a" })).rejects.toThrow("Save is not available.");
 });
 
 test("a PNG in a bar stays in a square", () => {
@@ -1269,5 +1550,275 @@ test("the wizard zooms on ctrl wheel and asks only after an edit", async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(asked).toBe(3);
   await expect(again).resolves.toBeNull();
+  parent.remove();
+});
+
+test("the tool column and the picture zoom apart from the Wizard", async () => {
+  const parent = document.createElement("div");
+  document.body.append(parent);
+  const wizardZooms = [];
+  const benchZooms = [];
+  const editorZooms = [];
+  let asked = 0;
+  const pending = openIconWizard(parent, {
+    title: "Mail",
+    current: '<i class="fa-solid fa-star"></i>',
+    defaultHtml: '<i class="fa-solid fa-star"></i>',
+    zoom: 1,
+    benchZoom: 1,
+    editorZoom: 1,
+    onZoom(next) {
+      wizardZooms.push(next);
+    },
+    onBenchZoom(next) {
+      benchZooms.push(next);
+    },
+    onEditorZoom(next) {
+      editorZooms.push(next);
+    },
+    confirm: async () => {
+      asked += 1;
+      return true;
+    },
+  });
+  const dialog = parent.querySelector("dialog");
+  buttonNamed(dialog, "PNG").click();
+  const tools = [...dialog.querySelectorAll(".pav-icon-bench-tools")].find((node) => !node.closest("[hidden]"));
+  const canvas = [...dialog.querySelectorAll(".pav-icon-canvas")].find((node) => !node.closest("[hidden]"));
+  const sections = [...tools.querySelectorAll(".pav-icon-bench-section")].filter((node) => !node.hidden);
+  expect(sections.length).toBeGreaterThan(5);
+  expect(tools.style.getPropertyValue("--pav-icon-bench-zoom")).toBe("1");
+  expect(canvas.style.getPropertyValue("--pav-icon-editor-zoom")).toBe("1");
+  tools.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, ctrlKey: true, bubbles: true, cancelable: true }));
+  expect(benchZooms).toEqual([1.05]);
+  expect(wizardZooms).toEqual([]);
+  expect(dialog.style.getPropertyValue("--pav-wizard-zoom")).toBe("1");
+  expect(tools.style.getPropertyValue("--pav-icon-bench-zoom")).toBe("1.05");
+  canvas.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, ctrlKey: true, bubbles: true, cancelable: true }));
+  expect(editorZooms).toEqual([1.05]);
+  expect(wizardZooms).toEqual([]);
+  expect(canvas.style.getPropertyValue("--pav-icon-editor-zoom")).toBe("1.05");
+  const zoom = [...dialog.querySelectorAll("[data-editor-zoom]")].find((node) => node.getAttribute("aria-label") === "Zoom" && !node.closest("[hidden]"));
+  expect(zoom.value).toBe("105");
+  zoom.value = "150";
+  zoom.dispatchEvent(new Event("input", { bubbles: true }));
+  zoom.dispatchEvent(new Event("change", { bubbles: true }));
+  expect(editorZooms).toEqual([1.05, 1.5, 1.5]);
+  expect(canvas.style.getPropertyValue("--pav-icon-editor-zoom")).toBe("1.5");
+  dialog.querySelector(".pav-icon-close").click();
+  await expect(pending).resolves.toBeNull();
+  expect(asked).toBe(0);
+  parent.remove();
+});
+
+test("pen, undo, and redo step through PNG pixels", async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const parent = document.createElement("div");
+  document.body.append(parent);
+  const origBitmap = globalThis.createImageBitmap;
+  const origGetContext = HTMLCanvasElement.prototype.getContext;
+  const origToBlob = HTMLCanvasElement.prototype.toBlob;
+  let pixels = new Uint8ClampedArray(128 * 128 * 4);
+  globalThis.createImageBitmap = async () => ({ width: 128, height: 128, close() {} });
+  HTMLCanvasElement.prototype.getContext = function getContext() {
+    return {
+      canvas: this,
+      clearRect() {},
+      save() {},
+      restore() {},
+      translate() {},
+      rotate() {},
+      scale() {},
+      drawImage() {},
+      beginPath() {},
+      arc() {},
+      clip() {},
+      fillRect() {},
+      set fillStyle(_value) {},
+      getImageData() {
+        return { data: pixels, width: 128, height: 128 };
+      },
+      putImageData(frame) {
+        pixels = frame.data;
+      },
+    };
+  };
+  HTMLCanvasElement.prototype.toBlob = function toBlob(callback) {
+    callback(new Blob([png], { type: "image/png" }));
+  };
+  const pending = openIconWizard(parent, {
+    title: "Mail",
+    current: '<i class="fa-solid fa-star"></i>',
+    pickFile: async () => ({ bytes: png, id: "cd".repeat(32) }),
+    confirm: async () => true,
+  });
+  try {
+    const dialog = parent.querySelector("dialog");
+    buttonNamed(dialog, "PNG").click();
+    visibleButton(dialog, "Load").click();
+    await flush();
+    const undo = visibleButton(dialog, "Undo");
+    const redo = visibleButton(dialog, "Redo");
+    expect(undo.disabled).toBe(true);
+    expect(redo.disabled).toBe(true);
+    visibleButton(dialog, "Pen").click();
+    const canvas = [...dialog.querySelectorAll(".pav-icon-canvas")].find((node) => !node.closest("[hidden]"));
+    canvas.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: 64, clientY: 64, pointerId: 1, bubbles: true }));
+    canvas.dispatchEvent(new PointerEvent("pointerup", { button: 0, clientX: 64, clientY: 64, pointerId: 1, bubbles: true }));
+    await flush();
+    expect(pixels[(64 * 128 + 64) * 4 + 3]).toBe(255);
+    expect(undo.disabled).toBe(false);
+    undo.click();
+    await flush();
+    expect(undo.disabled).toBe(true);
+    expect(redo.disabled).toBe(false);
+    redo.click();
+    await flush();
+    expect(undo.disabled).toBe(false);
+    expect(redo.disabled).toBe(true);
+    dialog.querySelector(".pav-icon-close").click();
+    await expect(pending).resolves.toBeNull();
+  } finally {
+    globalThis.createImageBitmap = origBitmap;
+    HTMLCanvasElement.prototype.getContext = origGetContext;
+    HTMLCanvasElement.prototype.toBlob = origToBlob;
+    parent.remove();
+  }
+});
+
+test("the pen cursor is a circle the size of the point", async () => {
+  const parent = document.createElement("div");
+  document.body.append(parent);
+  const pending = openIconWizard(parent, {
+    title: "Mail",
+    current: '<i class="fa-solid fa-star"></i>',
+    confirm: async () => true,
+  });
+  const dialog = parent.querySelector("dialog");
+  buttonNamed(dialog, "PNG").click();
+  const canvas = [...dialog.querySelectorAll(".pav-icon-canvas")].find((node) => !node.closest("[hidden]"));
+  function stubRect(width) {
+    canvas.getBoundingClientRect = () => ({
+      left: 10,
+      top: 20,
+      width,
+      height: width,
+      right: 10 + width,
+      bottom: 20 + width,
+      x: 10,
+      y: 20,
+      toJSON() {},
+    });
+  }
+  stubRect(256);
+  visibleButton(dialog, "Pen").click();
+  canvas.dispatchEvent(new PointerEvent("pointermove", { clientX: 40, clientY: 70, bubbles: true }));
+  const ring = dialog.querySelector(".pav-icon-pen-cursor");
+  expect(ring.hidden).toBe(false);
+  expect(ring.style.width).toBe("16px");
+  expect(ring.style.height).toBe("16px");
+  expect(ring.style.left).toBe("32px");
+  expect(ring.style.top).toBe("62px");
+  const point = [...dialog.querySelectorAll('[aria-label="Point size"]')].find((node) => node.type === "range" && !node.closest("[hidden]"));
+  point.value = "16";
+  point.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(ring.style.width).toBe("32px");
+  expect(ring.style.left).toBe("24px");
+  stubRect(512);
+  const zoom = [...dialog.querySelectorAll("[data-editor-zoom]")].find((node) => node.getAttribute("aria-label") === "Zoom" && !node.closest("[hidden]"));
+  zoom.value = "200";
+  zoom.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(ring.style.width).toBe("64px");
+  const scale = [...dialog.querySelectorAll('[aria-label="Scale"]')].find((node) => node.type === "range" && !node.closest("[hidden]"));
+  scale.value = "2";
+  scale.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(ring.style.width).toBe("128px");
+  canvas.dispatchEvent(new PointerEvent("pointerleave", { bubbles: true }));
+  expect(ring.hidden).toBe(true);
+  canvas.dispatchEvent(new PointerEvent("pointermove", { clientX: 40, clientY: 70, bubbles: true }));
+  expect(ring.hidden).toBe(false);
+  visibleButton(dialog, "Pen").click();
+  expect(ring.hidden).toBe(true);
+  expect(canvas.classList.contains("is-pen")).toBe(false);
+  dialog.querySelector(".pav-icon-close").click();
+  await expect(pending).resolves.toBeNull();
+  parent.remove();
+  expect(document.querySelector(".pav-icon-pen-cursor")).toBeNull();
+});
+
+test("an open Font Awesome icon is one search result", async () => {
+  const parent = document.createElement("div");
+  document.body.append(parent);
+  const seen = [];
+  let asked = 0;
+  const pending = openIconWizard(parent, {
+    title: "GitHub",
+    current: '<i class="fa-brands fa-github"></i>',
+    confirm: async () => {
+      asked += 1;
+      return true;
+    },
+    search: async (body) => {
+      seen.push(body.query);
+      return {
+        icons: [
+          { name: "github", label: "GitHub", family: "brands" },
+          { name: "github-alt", label: "GitHub Alt", family: "brands" },
+        ],
+      };
+    },
+  });
+  const dialog = parent.querySelector("dialog");
+  const search = dialog.querySelector(".pav-module-search");
+  expect(search.value).toBe("");
+  let hits = [...dialog.querySelectorAll(".pav-icon-hit")];
+  expect(hits).toHaveLength(1);
+  expect(hits[0].getAttribute("aria-pressed")).toBe("true");
+  expect(hits[0].querySelector(".pav-icon-hit-name").textContent).toBe("Github");
+  expect(hits[0].querySelector("i").className).toBe("fa-brands fa-github");
+  await flush();
+  expect(seen).toEqual(["github"]);
+  hits = [...dialog.querySelectorAll(".pav-icon-hit")];
+  expect(hits).toHaveLength(1);
+  expect(hits[0].querySelector(".pav-icon-hit-name").textContent).toBe("GitHub");
+  expect(hits[0].getAttribute("aria-pressed")).toBe("true");
+  search.value = "git";
+  search.dispatchEvent(new Event("input"));
+  await waitSearch();
+  expect(seen).toEqual(["github", "git"]);
+  expect([...dialog.querySelectorAll(".pav-icon-hit-name")].map((node) => node.textContent)).toEqual(["GitHub", "GitHub Alt"]);
+  buttonNamed(dialog, "Cancel").click();
+  await expect(pending).resolves.toBeNull();
+  expect(asked).toBe(0);
+  parent.remove();
+});
+
+test("the chosen icon name shows without a search catalog", async () => {
+  const parent = document.createElement("div");
+  document.body.append(parent);
+  const pending = openIconWizard(parent, {
+    title: "Contacts",
+    current: '<i class="fa-solid fa-address-book"></i>',
+  });
+  const dialog = parent.querySelector("dialog");
+  const hit = dialog.querySelector(".pav-icon-hit");
+  expect(hit.querySelector(".pav-icon-hit-name").textContent).toBe("Address Book");
+  expect(hit.querySelector("i").className).toContain("fa-address-book");
+  expect(dialog.querySelector(".pav-module-search").value).toBe("");
+  await flush();
+  expect(dialog.querySelectorAll(".pav-icon-hit")).toHaveLength(1);
+  buttonNamed(dialog, "Cancel").click();
+  await expect(pending).resolves.toBeNull();
+  parent.remove();
+});
+
+test("no Font Awesome icon leaves the results empty", async () => {
+  const parent = document.createElement("div");
+  document.body.append(parent);
+  const pending = openIconWizard(parent, { title: "Mail", current: "" });
+  const dialog = parent.querySelector("dialog");
+  expect(dialog.querySelectorAll(".pav-icon-hit")).toHaveLength(0);
+  buttonNamed(dialog, "Cancel").click();
+  await expect(pending).resolves.toBeNull();
   parent.remove();
 });

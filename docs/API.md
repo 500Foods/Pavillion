@@ -17,7 +17,7 @@ Commands are `noun.verb` in lowercase with dots (`mailbox.list`). Events are `no
 {"ok": false, "error": {"code": "bad_args", "message": "unknown command no.such", "retryable": false}}
 ```
 
-An "absolute path" argument (`caFile`, `log.export`, `export.read_text` and `export.write_text` `path`, the themes folder) is one that starts with `/`; on Windows (2026-10-20, G-6 CI) it may also be a drive path (`C:\x` or `C:/x`) or a UNC path (`\\server\share`), and both `/` and `\` separate folders. Before this, Windows drive paths were refused as `bad_args`.
+An "absolute path" argument (`caFile`, `log.export`, `export.read_text`, `export.write_text`, and `export.write_bytes` `path`, the themes folder) is one that starts with `/`; on Windows (2026-10-20, G-6 CI) it may also be a drive path (`C:\x` or `C:/x`) or a UNC path (`\\server\share`), and both `/` and `\` separate folders. Before this, Windows drive paths were refused as `bad_args`.
 
 `retryable` is true only for `network` and for some `server` errors. A full command queue is `internal` and returns at once.
 
@@ -449,6 +449,20 @@ Result: `{text}`. The file is at most 1 MiB. An embedded NUL is refused. The cor
 Logs one `INFO` line (`export`): `read <bytes> bytes from <file name>` (the name only, not the directory).
 
 Errors: `bad_args`, `too_large`, `internal` (cannot read).
+
+### export.write_bytes
+
+State: real (D-9, 2026-12-19)
+
+Writes a page-built binary file to a path the user picked in the host save dialog (`host.dialog.save`). The Icon Wizard uses this for the edited PNG. The page never writes files itself. SVG text uses `export.write_text`, because a PNG contains NUL bytes and that command refuses them.
+
+Args: `{path, base64}`. `path` follows the `export.write_text` rules. `base64` is standard base64 of the file bytes. The decoded file is at most 8 MiB. An empty or invalid encoding is refused. The core does not log the bytes.
+
+Result: `{bytes}`, the number of bytes written. The file is written whole through the platform private writer (`0600`, replaced if present).
+
+Logs one `INFO` line (`export`): `wrote <bytes> bytes to <file name>` (the name only, not the directory). Failures log `WARN` with the file name.
+
+Errors: `bad_args`, `too_large`, `internal` (cannot write).
 
 ### export.write_text
 

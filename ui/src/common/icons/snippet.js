@@ -773,7 +773,7 @@ export function dragOffset(start, dx, dy, stageWidth, stageHeight) {
   };
 }
 
-/* One notch is 0.1. A positive step shrinks. The slider is 0.2 to 4. */
+/* One wheel notch is 0.1. A positive step shrinks. The slider and the number box step by 0.01, from 0.2 to 4. */
 export function scaleFromNotches(scale, steps) {
   const base = finiteOr(scale, 1);
   const next = (base > 0 ? base : 1) - finiteOr(steps, 0) * 0.1;
@@ -868,8 +868,7 @@ export function paintRender(ctx, image, transform) {
   ctx.restore();
 }
 
-/* The preview point, in the 128 square, back to a pixel of the source image. */
-export function sourcePixel(view, imageWidth, imageHeight, px, py) {
+function viewPixel(view, imageWidth, imageHeight, px, py) {
   const w = imageWidth > 0 ? imageWidth : PNG_RENDER;
   const h = imageHeight > 0 ? imageHeight : PNG_RENDER;
   const item = view || {};
@@ -884,16 +883,47 @@ export function sourcePixel(view, imageWidth, imageHeight, px, py) {
   const sin = Math.sin(rad);
   const dx = px - (PNG_RENDER / 2 + finiteOr(item.tx, 0));
   const dy = py - (PNG_RENDER / 2 + finiteOr(item.ty, 0));
-  const x = Math.round((dx * cos + dy * sin) / sx + w / 2);
-  const y = Math.round((-dx * sin + dy * cos) / sy + h / 2);
-  if (x < 0 || y < 0 || x >= w || y >= h) {
+  return {
+    x: (dx * cos + dy * sin) / sx + w / 2,
+    y: (-dx * sin + dy * cos) / sy + h / 2,
+    w,
+    h,
+  };
+}
+
+/* The preview point, in the 128 square, back to a pixel of the source image. */
+export function sourcePixel(view, imageWidth, imageHeight, px, py) {
+  const hit = viewPixel(view, imageWidth, imageHeight, px, py);
+  if (!hit) {
+    return null;
+  }
+  const x = Math.round(hit.x);
+  const y = Math.round(hit.y);
+  if (x < 0 || y < 0 || x >= hit.w || y >= hit.h) {
     return null;
   }
   return { x, y };
 }
 
-/* Clear the clicked color and the same color on pixels that touch it, four ways. */
-export function floodClear(data, width, height, x, y, tolerance) {
+/* The same mapping, without snapping to a pixel. A pen stroke uses this. */
+export function sourcePoint(view, imageWidth, imageHeight, px, py) {
+  const hit = viewPixel(view, imageWidth, imageHeight, px, py);
+  if (!hit || hit.x < 0 || hit.y < 0 || hit.x >= hit.w || hit.y >= hit.h) {
+    return null;
+  }
+  return { x: hit.x, y: hit.y };
+}
+
+function channelByte(value) {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0 || n > 255) {
+    return null;
+  }
+  return n;
+}
+
+/* Four-way walk of the clicked color. write returns true when the pixel changes. */
+function floodMatch(data, width, height, x, y, tolerance, write) {
   if (!data || width < 1 || height < 1 || x < 0 || y < 0 || x >= width || y >= height) {
     return 0;
   }
@@ -902,13 +932,10 @@ export function floodClear(data, width, height, x, y, tolerance) {
   const green = data[start + 1];
   const blue = data[start + 2];
   const alpha = data[start + 3];
-  if (alpha === 0) {
-    return 0;
-  }
   const tol = Math.max(0, finiteOr(tolerance, 0));
   const seen = new Uint8Array(width * height);
   const stack = [x, y];
-  let cleared = 0;
+  let changed = 0;
   while (stack.length) {
     const cy = stack.pop();
     const cx = stack.pop();
@@ -925,11 +952,136 @@ export function floodClear(data, width, height, x, y, tolerance) {
       || Math.abs(data[at + 2] - blue) > tol || Math.abs(data[at + 3] - alpha) > tol) {
       continue;
     }
-    data[at + 3] = 0;
-    cleared += 1;
+    if (write(data, at)) {
+      changed += 1;
+    }
     stack.push(cx - 1, cy, cx + 1, cy, cx, cy - 1, cx, cy + 1);
   }
-  return cleared;
+  return changed;
+}
+
+/* Clear the clicked color and the same color on pixels that touch it, four ways. */
+export function floodClear(data, width, height, x, y, tolerance) {
+  if (!data || width < 1 || height < 1 || x < 0 || y < 0 || x >= width || y >= height) {
+    return 0;
+  }
+  const start = (y * width + x) * 4;
+  if (data[start + 3] === 0) {
+    return 0;
+  }
+  return floodMatch(data, width, height, x, y, tolerance, (pixels, at) => {
+    if (pixels[at + 3] === 0) {
+      return false;
+    }
+    pixels[at + 3] = 0;
+    return true;
+  });
+}
+
+/* 0% is an exact channel match. 100% matches any channel, including alpha. */
+export function toleranceFromPercent(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) {
+    return 0;
+  }
+  const pct = Math.min(100, Math.max(0, n));
+  return Math.round((pct / 100) * 255);
+}
+
+function brushDiameter(raw) {
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n)) {
+    return 8;
+  }
+  return Math.min(64, Math.max(1, n));
+}
+
+function paintDot(data, width, px, py, red, green, blue) {
+  if (px < 0 || py < 0 || px >= width) {
+    return 0;
+  }
+  const at = (py * width + px) * 4;
+  if (at < 0 || at + 3 >= data.length) {
+    return 0;
+  }
+  if (data[at] === red && data[at + 1] === green && data[at + 2] === blue && data[at + 3] === 255) {
+    return 0;
+  }
+  data[at] = red;
+  data[at + 1] = green;
+  data[at + 2] = blue;
+  data[at + 3] = 255;
+  return 1;
+}
+
+/* Opaque disc. size is the diameter in source pixels. 1 paints the pixel under the point. */
+export function stampDisc(data, width, height, x, y, size, red, green, blue) {
+  const nextRed = channelByte(red);
+  const nextGreen = channelByte(green);
+  const nextBlue = channelByte(blue);
+  if (!data || width < 1 || height < 1 || nextRed === null || nextGreen === null || nextBlue === null) {
+    return 0;
+  }
+  const diameter = brushDiameter(size);
+  if (diameter <= 1) {
+    return paintDot(data, width, Math.round(x), Math.round(y), nextRed, nextGreen, nextBlue);
+  }
+  const radius = diameter / 2;
+  const minX = Math.max(0, Math.floor(x - radius));
+  const maxX = Math.min(width - 1, Math.ceil(x + radius));
+  const minY = Math.max(0, Math.floor(y - radius));
+  const maxY = Math.min(height - 1, Math.ceil(y + radius));
+  let changed = 0;
+  for (let py = minY; py <= maxY; py += 1) {
+    for (let px = minX; px <= maxX; px += 1) {
+      if (Math.hypot(px - x, py - y) <= radius) {
+        changed += paintDot(data, width, px, py, nextRed, nextGreen, nextBlue);
+      }
+    }
+  }
+  return changed;
+}
+
+/* Discs along the segment, close enough that a stroke does not leave gaps. */
+export function stampSegment(data, width, height, x0, y0, x1, y1, size, red, green, blue) {
+  const dist = Math.hypot(x1 - x0, y1 - y0);
+  const steps = Math.max(1, Math.ceil(dist));
+  let changed = 0;
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    changed += stampDisc(
+      data,
+      width,
+      height,
+      x0 + (x1 - x0) * t,
+      y0 + (y1 - y0) * t,
+      size,
+      red,
+      green,
+      blue,
+    );
+  }
+  return changed;
+}
+
+/* Paint the clicked color, and the same color on pixels that touch it, with an opaque fill. */
+export function floodFill(data, width, height, x, y, tolerance, red, green, blue) {
+  const nextRed = channelByte(red);
+  const nextGreen = channelByte(green);
+  const nextBlue = channelByte(blue);
+  if (nextRed === null || nextGreen === null || nextBlue === null) {
+    return 0;
+  }
+  return floodMatch(data, width, height, x, y, tolerance, (pixels, at) => {
+    if (pixels[at] === nextRed && pixels[at + 1] === nextGreen && pixels[at + 2] === nextBlue && pixels[at + 3] === 255) {
+      return false;
+    }
+    pixels[at] = nextRed;
+    pixels[at + 1] = nextGreen;
+    pixels[at + 2] = nextBlue;
+    pixels[at + 3] = 255;
+    return true;
+  });
 }
 
 export function pushRecent(list, html, max) {

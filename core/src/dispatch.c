@@ -48,6 +48,7 @@ typedef struct EventItem {
 
 static int cmd_log_client(json_t *args, json_t **data, PavError *err);
 static int cmd_export_read_text(json_t *args, json_t **data, PavError *err);
+static int cmd_export_write_bytes(json_t *args, json_t **data, PavError *err);
 static int cmd_export_write_text(json_t *args, json_t **data, PavError *err);
 static int cmd_log_export(json_t *args, json_t **data, PavError *err);
 static int cmd_log_tail(json_t *args, json_t **data, PavError *err);
@@ -92,6 +93,7 @@ static const PavCommand k_commands[] = {
     {"debug.seed_messages", pav_cmd_seed_messages, 0},
 #endif
     {"export.read_text", cmd_export_read_text, 0},
+    {"export.write_bytes", cmd_export_write_bytes, 0},
     {"export.write_text", cmd_export_write_text, 0},
     {"iconlib.refresh", pav_cmd_iconlib_refresh, PAV_CMD_WORKER | PAV_CMD_NET},
     {"iconlib.search", pav_cmd_iconlib_search, 0},
@@ -871,7 +873,7 @@ static int export_bytes(LogFilter *f, char **out, size_t *out_len, int *lines) {
 }
 
 /* An export target: absolute file path, parent directory exists (log.export,
-   export.write_text). */
+   export.write_text, export.write_bytes). */
 static int out_path_check(const char *path, PavError *err) {
     char parent[4096];
 
@@ -958,6 +960,78 @@ static int cmd_export_read_text(json_t *args, json_t **data, PavError *err) {
     pav_log("export", PAV_INFO, 2, "read %zu bytes from %s", n, name);
     *data = json_pack("{s:s}", "text", buf);
     free(buf);
+    if (*data == NULL) {
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    return 0;
+}
+
+/* D-9: write a dialog-picked binary file (the edited PNG). base64 is not logged. */
+static int cmd_export_write_bytes(json_t *args, json_t **data, PavError *err) {
+    const char *key;
+    json_t *value;
+    const char *path = NULL;
+    const char *b64 = NULL;
+    size_t b64_len = 0;
+    unsigned char *raw = NULL;
+    size_t n = 0;
+    const char *name;
+    const PavPlatform *platform;
+    char buf[512];
+
+    json_object_foreach(args, key, value) {
+        if (strcmp(key, "path") == 0) {
+            if (!json_is_string(value)) {
+                return bad(err, "path must be a string");
+            }
+            path = json_string_value(value);
+        } else if (strcmp(key, "base64") == 0) {
+            if (!json_is_string(value)) {
+                return bad(err, "base64 must be a string");
+            }
+            b64 = json_string_value(value);
+            b64_len = json_string_length(value);
+        } else {
+            snprintf(buf, sizeof(buf), "unknown argument %s", key);
+            return bad(err, buf);
+        }
+    }
+    if (path == NULL || b64 == NULL) {
+        return bad(err, "export.write_bytes requires path and base64");
+    }
+    if (out_path_check(path, err) != 0) {
+        return -1;
+    }
+    if (strlen(b64) != b64_len) {
+        return bad(err, "base64 must not contain NUL");
+    }
+    if (b64_len > (EXPORT_TEXT_MAX / 3) * 4 + 8) {
+        pav_error_set(err, "too_large", "export is too large", 0);
+        return -1;
+    }
+    raw = pav_b64_decode(b64, &n);
+    if (raw == NULL || n == 0 || n > EXPORT_TEXT_MAX) {
+        free(raw);
+        if (raw == NULL) {
+            return bad(err, "base64 is not valid");
+        }
+        pav_error_set(err, "too_large", "export is too large", 0);
+        return -1;
+    }
+    name = strrchr(path, '/');
+    name = name != NULL ? name + 1 : path;
+    platform = pav_platform();
+    if (platform == NULL || platform->write_private == NULL ||
+        platform->write_private(path, raw, n) != 0) {
+        free(raw);
+        pav_log("export", PAV_WARN, 2, "write failed: %s", name);
+        pav_error_set(err, "internal", "cannot write the file", 0);
+        return -1;
+    }
+    free(raw);
+    pav_log("export", PAV_INFO, 2, "wrote %zu bytes to %s", n, name);
+    *data = json_pack("{s:I}", "bytes", (json_int_t)n);
     if (*data == NULL) {
         pav_error_set(err, "internal", "out of memory", 0);
         return -1;

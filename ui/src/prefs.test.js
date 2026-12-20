@@ -271,6 +271,14 @@ test("the color picker zoom starts at 200% and steps by 5%", () => {
   expect(clampUi({ iconResultZoom: 1.33 }).iconResultZoom).toBe(1.35);
   expect(clampUi({ iconResultZoom: 9 }).iconResultZoom).toBe(3);
   expect(clampUi({ iconResultZoom: "nope" }).iconResultZoom).toBe(1);
+  expect(clampUi({}).iconBenchZoom).toBe(1);
+  expect(clampUi({ iconBenchZoom: 1.33 }).iconBenchZoom).toBe(1.35);
+  expect(clampUi({ iconBenchZoom: 9 }).iconBenchZoom).toBe(3);
+  expect(clampUi({ iconBenchZoom: "nope" }).iconBenchZoom).toBe(1);
+  expect(clampUi({}).iconEditorZoom).toBe(1);
+  expect(clampUi({ iconEditorZoom: 1.33 }).iconEditorZoom).toBe(1.35);
+  expect(clampUi({ iconEditorZoom: 9 }).iconEditorZoom).toBe(3);
+  expect(clampUi({ iconEditorZoom: "nope" }).iconEditorZoom).toBe(1);
   expect(clampUi({}).iconFlagBox).toBeUndefined();
   expect(clampUi({ iconFlagBox: { width: 10, height: 10 } }).iconFlagBox).toEqual({ width: 160, height: 120 });
   expect(clampUi({ iconFlagBox: { width: 900, height: 900 } }).iconFlagBox).toEqual({ width: 360, height: 880 });

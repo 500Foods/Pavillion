@@ -149,6 +149,8 @@ test("Tables, Details, Settings, Color picker, and Icon Wizard each scale their 
     release(document.querySelector('[data-zoom="colorPickerZoom"] input'), "2.5");
     release(document.querySelector('[data-zoom="iconWizardZoom"] input'), "1.5");
     release(document.querySelector('[data-zoom="iconResultZoom"] input'), "1.25");
+    release(document.querySelector('[data-zoom="iconBenchZoom"] input'), "1.4");
+    release(document.querySelector('[data-zoom="iconEditorZoom"] input'), "1.15");
     await new Promise((resolve) => {
       setTimeout(resolve, 400);
     });
@@ -162,7 +164,11 @@ test("Tables, Details, Settings, Color picker, and Icon Wizard each scale their 
     expect(stored.colorPickerZoom).toBe(2.5);
     expect(stored.iconWizardZoom).toBe(1.5);
     expect(stored.iconResultZoom).toBe(1.25);
+    expect(stored.iconBenchZoom).toBe(1.4);
+    expect(stored.iconEditorZoom).toBe(1.15);
     expect(stored.zoom.iconResultZoom).toBeUndefined();
+    expect(stored.zoom.iconBenchZoom).toBeUndefined();
+    expect(stored.zoom.iconEditorZoom).toBeUndefined();
   } finally {
     unmount();
     el.remove();

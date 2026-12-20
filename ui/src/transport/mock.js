@@ -697,6 +697,22 @@ export function mockTransport() {
         oldestTs: kept.length > 0 ? Date.parse(kept[0].ts) : null,
       };
     }
+    if (cmd === "export.write_bytes") {
+      if (typeof input.path !== "string" || typeof input.base64 !== "string" || input.base64 === "") {
+        throw fail("bad_args", "export.write_bytes requires path and base64");
+      }
+      let bin;
+      try {
+        bin = atob(input.base64);
+      } catch {
+        throw fail("bad_args", "base64 is not valid");
+      }
+      if (bin.length === 0) {
+        throw fail("bad_args", "base64 is not valid");
+      }
+      exportFiles.set(input.path, bin);
+      return { bytes: bin.length };
+    }
     if (cmd === "export.write_text") {
       if (typeof input.path !== "string" || typeof input.text !== "string") {
         throw fail("bad_args", "export.write_text requires path and text");
