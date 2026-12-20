@@ -87,6 +87,10 @@ int pav_remote_view_copy(int64_t email_rowid, char **out);
    *embedded is that count. 0, or -1. Does not log the URL or the body. */
 int pav_remote_view_load(int64_t email_rowid, const char *html, int gen, int *embedded);
 
+/* Install sanitized HTML for this viewing without fetching images. Used when
+   trusted viewing has nothing to embed. 0, or -1. */
+int pav_remote_view_store(int64_t email_rowid, const char *html, int gen);
+
 /* Replace remote image URLs from images. A URL with no accepted bytes becomes
    the pixel. *out is malloc'd. *embedded counts images that were embedded.
    0, or -1. No network. */

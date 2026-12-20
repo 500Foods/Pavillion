@@ -277,7 +277,7 @@ export function mockTransport() {
       return { nodes: structuredClone(SAMPLE_MAILBOXES) };
     }
     if (cmd === "message.get") {
-      const extra = Object.keys(input).filter((key) => key !== "id" && key !== "allowRemote");
+      const extra = Object.keys(input).filter((key) => key !== "id" && key !== "allowRemote" && key !== "trusted");
       if (extra.length > 0) {
         throw fail("bad_args", `unknown argument ${extra[0]}`);
       }
@@ -286,6 +286,9 @@ export function mockTransport() {
       }
       if (input.allowRemote !== undefined && typeof input.allowRemote !== "boolean") {
         throw fail("bad_args", "allowRemote must be a boolean");
+      }
+      if (input.trusted !== undefined && typeof input.trusted !== "boolean") {
+        throw fail("bad_args", "trusted must be a boolean");
       }
       return {
         id: input.id,

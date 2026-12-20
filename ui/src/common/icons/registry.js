@@ -73,6 +73,7 @@ export const REGISTRY = [
   row("mail.reveal", "Mail", "Cc and Bcc", `${SOLID} fa-chevron-right`, { smallChrome: true, sizeHint: 16 }),
   row("mail.ownTab", "Mail", "Open in a tab", `${SOLID} fa-arrow-up-right-from-square`, { smallChrome: true, sizeHint: 16 }),
   row("mail.palette", "Mail", "Palette", `${SOLID} fa-palette`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.trust", "Mail", "Trust this message", `${SOLID} fa-shield-halved`, { smallChrome: true, sizeHint: 16 }),
   row("mail.tab.message", "Mail", "Message", `${SOLID} fa-envelope`, { smallChrome: true, sizeHint: 16 }),
   row("mail.tab.plain", "Mail", "Plain", `${SOLID} fa-align-left`, { smallChrome: true, sizeHint: 16 }),
   row("mail.tab.translate", "Mail", "Translate", `${SOLID} fa-language`, { smallChrome: true, sizeHint: 16 }),

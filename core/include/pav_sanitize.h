@@ -21,6 +21,7 @@
 
 typedef struct PavSanitizeOpts {
     int allow_remote;
+    int trusted; /* 1 keeps a checkbox input and a label for. Scripts stay out. */
     int64_t email_rowid;
     const char *pane_id;
     const char *const *extra_properties; /* NULL, or NULL-terminated */

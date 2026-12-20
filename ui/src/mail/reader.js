@@ -148,6 +148,8 @@ export function createMailReader(pane, options = {}) {
     tabs.append(button);
     tabButtons[id] = button;
   }
+  const trustBtn = toolButton(doc, "mail-reader-trust", "Trust this message", "mail.trust");
+  trustBtn.setAttribute("aria-pressed", "false");
   const zoom = doc.createElement("label");
   zoom.className = "mail-reader-zoom";
   zoom.dataset.zoom = "mailDetail";
@@ -162,7 +164,7 @@ export function createMailReader(pane, options = {}) {
   zoomValue.className = "zoom-value";
   zoomValue.textContent = "100%";
   zoom.append(zoomInput, zoomValue);
-  tabs.append(zoom);
+  tabs.append(trustBtn, zoom);
 
   const remoteRow = doc.createElement("div");
   remoteRow.className = "mail-reader-remote-row";
@@ -215,6 +217,7 @@ export function createMailReader(pane, options = {}) {
   let view = "message";
   let messageId = "";
   let loadingRemote = false;
+  let trusted = false;
   let stopEvents = null;
   let plainView = null;
   let plainToken = 0;
@@ -302,11 +305,25 @@ export function createMailReader(pane, options = {}) {
     }
   }
 
+  function paintTrust() {
+    trustBtn.setAttribute("aria-pressed", trusted ? "true" : "false");
+  }
+
+  function getArgs(allowRemote) {
+    const args = { id: messageId, allowRemote: allowRemote === true };
+    if (trusted) {
+      args.trusted = true;
+    }
+    return args;
+  }
+
   function setEmpty() {
     current = null;
     view = "message";
     messageId = "";
     loadingRemote = false;
+    trusted = false;
+    paintTrust();
     empty.hidden = false;
     top.hidden = true;
     tabs.hidden = true;
@@ -455,6 +472,45 @@ export function createMailReader(pane, options = {}) {
     applyView();
   });
 
+  trustBtn.addEventListener("click", () => {
+    const mine = generation;
+    if (!current || messageId === "") {
+      return;
+    }
+    if (!api.message || typeof api.message.get !== "function") {
+      return;
+    }
+    trusted = !trusted;
+    paintTrust();
+    const keepRemote = current.remoteLoaded === true;
+    Promise.resolve()
+      .then(() => api.message.get(getArgs(keepRemote)))
+      .then((data) => {
+        if (mine !== generation || !current) {
+          return;
+        }
+        if (typeof data.htmlUrl === "string" && data.htmlUrl.startsWith("pav-html:")) {
+          current.htmlUrl = data.htmlUrl;
+          current.paneId = paneIdFromHtmlUrl(data.htmlUrl);
+        }
+        if (Array.isArray(data.links)) {
+          current.links = data.links.filter((item) => typeof item === "string");
+        }
+        current.hasRemote = data.hasRemote === true;
+        current.remoteLoaded = data.remoteLoaded === true;
+        applyView();
+      })
+      .catch(() => {
+        if (mine !== generation) {
+          return;
+        }
+        trusted = !trusted;
+        paintTrust();
+        status.hidden = false;
+        status.textContent = "Could not open that message.";
+      });
+  });
+
   loadBtn.addEventListener("click", () => {
     const mine = generation;
     const id = messageId;
@@ -467,7 +523,7 @@ export function createMailReader(pane, options = {}) {
     loadingRemote = true;
     loadBtn.disabled = true;
     Promise.resolve()
-      .then(() => api.message.get({ id, allowRemote: true }))
+      .then(() => api.message.get(getArgs(true)))
       .then((data) => {
         if (mine !== generation || !current) {
           return;
@@ -557,6 +613,8 @@ export function createMailReader(pane, options = {}) {
       generation = mine;
       const next = typeof id === "string" ? id : "";
       messageId = next;
+      trusted = false;
+      paintTrust();
       if (next === "") {
         setEmpty();
         return Promise.resolve();

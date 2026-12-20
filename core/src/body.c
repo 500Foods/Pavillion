@@ -1661,9 +1661,9 @@ static int html_url_for(int64_t rowid, char **out) {
     return *out != NULL ? 0 : -1;
 }
 
-/* Sanitized HTML with remote URLs still in place. Not written to the cache.
-   The caller frees *out. 0, and *out NULL when there is nothing to fetch. */
-static int open_remote_html(const MailRow *row, char **out) {
+/* Sanitized HTML for this viewing. Not written to the cache.
+   The caller frees *out. 0, and *out NULL when there is nothing to show. */
+static int open_view_html(const MailRow *row, int allow_remote, int trusted, char **out) {
     char extra_store[PAV_CSS_EXTRA_MAX][64];
     const char *extra[PAV_CSS_EXTRA_MAX + 1];
     char *raw;
@@ -1685,7 +1685,8 @@ static int open_remote_html(const MailRow *row, char **out) {
     }
     css_extra_fill(extra_store, extra, sizeof(extra) / sizeof(extra[0]));
     memset(&opts, 0, sizeof(opts));
-    opts.allow_remote = 1;
+    opts.allow_remote = allow_remote ? 1 : 0;
+    opts.trusted = trusted ? 1 : 0;
     opts.email_rowid = row->rowid;
     opts.pane_id = PAV_HTML_SENTINEL;
     opts.extra_properties = extra[0] != NULL ? extra : NULL;
@@ -1890,9 +1891,79 @@ static int nav_nonce_ok(const char *nonce) {
 /* One static script. The letter cannot know the nonce. The JavaScript has
    no "</", so the element cannot close early. It is the first thing in the
    wrapper body: the sanitized file is itself a document, and a script after
-   that document's </html> would not run. */
+   that document's </html> would not run. A letter that was not copied into
+   the page still measures, so the host can scroll it. */
 static const char k_nav_script_fmt[] =
     "<script nonce=\"%s\">(function(){"
+    "var token=0,lastH=-1,lastW=-1,pending=0,reading=0,dirty=0;"
+    "function extent(){"
+    "var root=document.documentElement,body=document.body;"
+    "if(!root)return{h:0,w:0};"
+    "var sy=window.scrollY||root.scrollTop||0,sx=window.scrollX||root.scrollLeft||0;"
+    "var h=0,w=0,edge=null;"
+    "function take(el,b,r){if(b>h){h=b;edge=el;}if(r>w)w=r;}"
+    "function consider(el){"
+    "if(!el||!el.getBoundingClientRect)return;"
+    "var rect=el.getBoundingClientRect();"
+    "take(el,rect.bottom+sy,rect.right+sx);"
+    "var sh=el.scrollHeight,sw=el.scrollWidth,ch=el.clientHeight,cw=el.clientWidth;"
+    "if(sh>ch)take(el,rect.top+sy+sh,0);"
+    "if(sw>cw)take(el,0,rect.left+sx+sw);"
+    "if(el===root||el===body){"
+    "if(el.offsetHeight)take(el,el.offsetHeight,0);"
+    "if(el.offsetWidth)take(el,0,el.offsetWidth);"
+    "if(sh)take(el,sh,0);if(sw)take(el,0,sw);}"
+    "}"
+    "consider(root);consider(body);"
+    "var list=body?body.getElementsByTagName(\"*\"):[];"
+    "for(var i=0;i<list.length;i++)consider(list[i]);"
+    "if(edge){var st=getComputedStyle(edge);var m=parseFloat(st.marginBottom);"
+    "if(m>0&&m<1e6)h+=m;}"
+    "if(!(h>=0))h=0;if(!(w>=0))w=0;if(h>1e7)h=1e7;if(w>1e7)w=1e7;"
+    "return{h:Math.ceil(h),w:Math.ceil(w)};"
+    "}"
+    "function openBox(){"
+    "var list=[document.documentElement,document.body],saved=[];"
+    "for(var i=0;i<list.length;i++){var el=list[i];if(!el||!el.style)continue;saved.push(el);"
+    "el.style.setProperty(\"height\",\"auto\",\"important\");"
+    "el.style.setProperty(\"min-height\",\"0\",\"important\");"
+    "el.style.setProperty(\"max-height\",\"none\",\"important\");"
+    "el.style.setProperty(\"overflow\",\"visible\",\"important\");}"
+    "return saved;}"
+    "function closeBox(saved){"
+    "for(var i=0;i<saved.length;i++){var el=saved[i];"
+    "el.style.removeProperty(\"height\");el.style.removeProperty(\"min-height\");"
+    "el.style.removeProperty(\"max-height\");el.style.removeProperty(\"overflow\");}}"
+    "function clearSeal(){"
+    "var old=document.getElementById(\"pav-fit-seal\");"
+    "if(old&&old.parentNode)old.parentNode.removeChild(old);"
+    "var list=[document.documentElement,document.body];"
+    "for(var i=0;i<list.length;i++){var el=list[i];if(!el||!el.style)continue;"
+    "el.style.removeProperty(\"scrollbar-width\");}}"
+    "function sealBox(){"
+    "var list=[document.documentElement,document.body];"
+    "for(var i=0;i<list.length;i++){var el=list[i];if(!el||!el.style)continue;"
+    "el.style.setProperty(\"height\",\"auto\",\"important\");"
+    "el.style.setProperty(\"min-height\",\"0\",\"important\");"
+    "el.style.setProperty(\"max-height\",\"none\",\"important\");"
+    "el.style.setProperty(\"overflow\",\"hidden\",\"important\");"
+    "el.style.setProperty(\"scrollbar-width\",\"none\",\"important\");}"
+    "if(document.getElementById(\"pav-fit-seal\"))return;"
+    "var style=document.createElement(\"style\");style.id=\"pav-fit-seal\";"
+    "style.textContent=\"html,body{scrollbar-width:none!important}html::-webkit-scrollbar,body::-webkit-scrollbar{width:0!important;height:0!important;display:none!important}\";"
+    "document.documentElement.appendChild(style);}"
+    "function measure(force){"
+    "if(pending)cancelAnimationFrame(pending);reading=1;"
+    "pending=requestAnimationFrame(function(){"
+    "pending=requestAnimationFrame(function(){"
+    "pending=0;clearSeal();var saved=openBox();var box=extent();closeBox(saved);reading=0;"
+    "if(!box)return;var h=box.h,w=box.w;if(!(h>0||w>0))return;"
+    "if(!force&&h===lastH&&w===lastW)return;lastH=h;lastW=w;"
+    "parent.postMessage({pav:\"fit\",kind:\"size\",h:h,w:w,n:token},\"*\");"
+    "if(dirty){dirty=0;parent.postMessage({pav:\"fit\",kind:\"again\"},\"*\");}"
+    "});});}"
+    "function note(){if(reading){dirty=1;return;}parent.postMessage({pav:\"fit\",kind:\"again\"},\"*\");}"
+    "function changed(){if(reading){dirty=1;return;}parent.postMessage({pav:\"fit\",kind:\"again\",live:1},\"*\");}"
     "document.addEventListener(\"click\",function(e){"
     "var n=e.target;"
     "while(n&&!(n.nodeType===1&&n.tagName&&n.tagName.toUpperCase()===\"A\"))n=n.parentNode;"
@@ -1902,13 +1973,24 @@ static const char k_nav_script_fmt[] =
     "e.preventDefault();"
     "var t=document.getElementById(h.slice(1));"
     "if(t&&t.scrollIntoView)t.scrollIntoView();"
-    "parent.postMessage({pav:\"fit\",kind:\"anchor\",top:0},\"*\");"
+    "var top=0;if(t&&t.getBoundingClientRect){var r=t.getBoundingClientRect();top=r.top+(window.scrollY||0);}"
+    "parent.postMessage({pav:\"fit\",kind:\"anchor\",top:top>=0?top:0},\"*\");"
     "},true);"
     "window.addEventListener(\"wheel\",function(e){"
-    "if(!e.ctrlKey)return;"
-    "parent.postMessage({pav:\"fit\",kind:\"wheel\",x:e.deltaX,y:e.deltaY,mode:e.deltaMode,ctrl:1},\"*\");"
+    "parent.postMessage({pav:\"fit\",kind:\"wheel\",x:e.deltaX,y:e.deltaY,mode:e.deltaMode,ctrl:e.ctrlKey?1:0},\"*\");"
     "e.preventDefault();"
     "},{capture:true,passive:false});"
+    "document.addEventListener(\"load\",note,true);"
+    "document.addEventListener(\"change\",changed,true);"
+    "window.addEventListener(\"message\",function(event){"
+    "var data=event.data;"
+    "if(!data||typeof data!==\"object\"||data.pav!==\"fit\")return;"
+    "if(event.source!==parent)return;"
+    "if(data.kind===\"seal\"){sealBox();return;}"
+    "if(data.kind!==\"measure\")return;"
+    "if(typeof data.n!==\"number\"||data.n<0||data.n>1e9)return;"
+    "token=data.n;measure(true);"
+    "});"
     "})();</script>";
 
 int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_nonce, char **out, size_t *out_n) {
@@ -1920,7 +2002,7 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
         "background:Canvas}img{max-width:100%;height:auto}</style></head><body>";
     static const char suffix[] = "</body></html>";
     char meta_script[80];
-    char script[1280];
+    char *script = NULL;
     PavDbRead *read = NULL;
     sqlite3_stmt *stmt = NULL;
     char *path = NULL;
@@ -1946,12 +2028,19 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
             return 1;
         }
         meta_n = snprintf(meta_script, sizeof(meta_script), "script-src 'nonce-%s'; ", script_nonce);
-        script_n = snprintf(script, sizeof(script), k_nav_script_fmt, script_nonce);
-        if (meta_n < 0 || (size_t)meta_n >= sizeof(meta_script) || script_n < 0 || (size_t)script_n >= sizeof(script)) {
+        script = malloc(strlen(k_nav_script_fmt) + 32);
+        if (script == NULL) {
+            return -1;
+        }
+        script_n = snprintf(script, strlen(k_nav_script_fmt) + 32, k_nav_script_fmt, script_nonce);
+        if (meta_n < 0 || (size_t)meta_n >= sizeof(meta_script) || script_n < 0 ||
+            (size_t)script_n >= strlen(k_nav_script_fmt) + 32) {
+            free(script);
             return -1;
         }
     }
     if (email_rowid <= 0 || !pane_token_ok(pane)) {
+        free(script);
         return 1;
     }
     /* A viewing slot is the fragment for this row. The blocked file is the
@@ -1960,11 +2049,13 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
         file_n = strlen(file);
     } else {
         if (pav_db_read_begin(&read) != 0) {
+            free(script);
             return -1;
         }
         if (pav_db_prepare(pav_db_read_handle(read), "body.san.path", sql, &stmt) != 0 ||
             pav_db_bind_int64(stmt, 1, email_rowid) != 0) {
             pav_db_read_end(read);
+            free(script);
             return -1;
         }
         if (pav_db_step(stmt) == SQLITE_ROW && sqlite3_column_type(stmt, 0) != SQLITE_NULL) {
@@ -1973,17 +2064,20 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
         pav_db_read_end(read);
         if (path == NULL || path[0] == '\0' || !pav_exists(path)) {
             free(path);
+            free(script);
             return 1;
         }
         file = read_file_all(path, &file_n);
         free(path);
         if (file == NULL) {
+            free(script);
             return -1;
         }
     }
     stamped = stamp_pane(file, file_n, pane, &stamped_n);
     free(file);
     if (stamped == NULL) {
+        free(script);
         return -1;
     }
     {
@@ -1997,6 +2091,7 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
         doc = malloc(doc_n + 1);
         if (doc == NULL) {
             free(stamped);
+            free(script);
             return -1;
         }
         at = doc;
@@ -2015,6 +2110,7 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
         memcpy(at, suffix, suffix_n + 1);
     }
     free(stamped);
+    free(script);
     *out = doc;
     *out_n = doc_n;
     return 0;
@@ -3088,6 +3184,7 @@ int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {
     const char *id = NULL;
     int saw_id = 0;
     int allow_remote = 0;
+    int trusted = 0;
     MailRow row;
     BodyJob *job = NULL;
     int fetched = 0;
@@ -3110,6 +3207,12 @@ int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {
                 return -1;
             }
             allow_remote = json_is_true(value);
+        } else if (strcmp(key, "trusted") == 0) {
+            if (!json_is_boolean(value)) {
+                pav_error_set(err, "bad_args", "trusted must be a boolean", 0);
+                return -1;
+            }
+            trusted = json_is_true(value);
         } else {
             char buf[128];
 
@@ -3166,18 +3269,31 @@ int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {
             pav_error_set(err, "internal", "out of memory", 0);
             return -1;
         }
-        if (!allow_remote) {
+        if (!allow_remote && !trusted) {
             pav_remote_view_clear();
-        } else if (ready.has_remote) {
+        } else {
             char *opened = NULL;
-            int embedded = 0;
+            int installed = 0;
             int gen = pav_remote_view_generation();
 
-            if (open_remote_html(&row, &opened) == 0 && opened != NULL) {
-                if (pav_remote_view_load(row.rowid, opened, gen, &embedded) == 0 && embedded > 0) {
-                    ready.remote_loaded = 1;
+            if (open_view_html(&row, allow_remote, trusted, &opened) == 0 && opened != NULL) {
+                if (allow_remote && ready.has_remote) {
+                    int embedded = 0;
+
+                    if (pav_remote_view_load(row.rowid, opened, gen, &embedded) == 0 && embedded > 0) {
+                        ready.remote_loaded = 1;
+                        installed = 1;
+                    }
+                }
+                /* Trusted HTML with no embedded image still has to be served.
+                   The cached file stays the untrusted copy. */
+                if (!installed && trusted && pav_remote_view_store(row.rowid, opened, gen) == 0) {
+                    installed = 1;
                 }
                 free(opened);
+            }
+            if (!installed) {
+                pav_remote_view_clear();
             }
         }
         if (build_reply(id, &row, &ready, data, err) != 0) {

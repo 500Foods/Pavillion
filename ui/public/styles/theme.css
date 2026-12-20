@@ -597,11 +597,29 @@
   border-bottom: 1px solid var(--pav-border);
 }
 
+.pav-root .mail-reader-trust {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 0 0 auto;
+  padding: 0.3rem 0.55rem;
+  border: 0;
+  border-left: 1px solid var(--pav-border);
+  background: transparent;
+  color: var(--pav-text);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pav-root .mail-reader-trust[aria-pressed="true"] {
+  background: var(--pav-surface-button-active);
+}
+
 .pav-root .mail-reader-zoom {
   display: flex;
   align-items: center;
   gap: 0.35rem;
-  margin-left: auto;
+  margin-left: 0;
   padding: 0 0.45rem;
   user-select: none;
   -webkit-user-select: none;

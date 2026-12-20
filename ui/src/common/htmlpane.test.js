@@ -159,6 +159,7 @@ test("the fit script rewrites every CSP meta and leaves sender script without th
   expect(fitted).toContain("extent(document)");
   expect(fitted).toContain("requestAnimationFrame");
   expect(fitted).toContain('kind:"again"');
+  expect(fitted).toContain('kind:"again",live:1');
   expect(fitted).toContain('setProperty("overflow","visible","important")');
   expect(fitted).toContain('kind==="seal"');
   expect(fitted).toContain('setProperty("overflow","hidden","important")');
@@ -408,8 +409,10 @@ test("a failed pav-html read leaves the original frame and says so", async () =>
   }
 });
 
-test("a letter past the fit limit scrolls inside the frame and does not reload", async () => {
+test("a letter past the fit limit is measured from src and does not copy the body", async () => {
   const el = document.createElement("div");
+  Object.defineProperty(el, "clientHeight", { configurable: true, get: () => 100 });
+  Object.defineProperty(el, "clientWidth", { configurable: true, get: () => 300 });
   document.body.append(el);
   const pane = createHtmlPane(el);
   const text = vi.fn(async () => "should-not-read");
@@ -428,11 +431,14 @@ test("a letter past the fit limit scrolls inside the frame and does not reload",
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
     expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
     expect(frame.getAttribute("src")).toMatch(/^pav-html:\/\/mail\/13\?s=[0-9a-f]{32}$/);
+    expect(frame.getAttribute("srcdoc")).toBeNull();
     expect(text).not.toHaveBeenCalled();
+    fitMessage(frame, { pav: "fit", kind: "size", h: 800, w: 300, n: 1 });
+    expect(frame.style.height).toBe("800px");
     const host = frame.parentElement;
     host.scrollTop = 80;
-    fitMessage(frame, { pav: "fit", kind: "anchor", top: 0 });
-    expect(host.scrollTop).toBe(80);
+    fitMessage(frame, { pav: "fit", kind: "anchor", top: 24 });
+    expect(host.scrollTop).toBe(24);
     frame.dispatchEvent(new Event("load"));
     expect(el.querySelector("iframe.html-pane")).toBe(frame);
     expect(frame.getAttribute("src")).toMatch(/^pav-html:\/\/mail\/13\?s=[0-9a-f]{32}$/);
@@ -442,7 +448,11 @@ test("a letter past the fit limit scrolls inside the frame and does not reload",
     });
     fitMessage(frame, { pav: "fit", kind: "wheel", x: 0, y: -40, mode: 0, ctrl: 1 });
     expect(zoomed).toBe(true);
-    expect(host.scrollTop).toBe(80);
+    pane.repaintZoom();
+    const hidden = [...el.querySelectorAll("iframe.html-pane")].find((node) => node !== frame);
+    expect(hidden).toBeTruthy();
+    expect(hidden.getAttribute("src")).toBe(frame.getAttribute("src"));
+    expect(hidden.getAttribute("srcdoc")).toBeNull();
   } finally {
     vi.unstubAllGlobals();
     pane.clear();
@@ -615,6 +625,35 @@ test("a picture measures a hidden copy and the frame on screen keeps its height"
     expect(el.querySelector(".mail-reader-fit-log")).toBeNull();
   } finally {
     el.append = origAppend;
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    pane.clear();
+    el.remove();
+  }
+});
+
+test("a checkbox change remasures the frame on screen", async () => {
+  vi.useFakeTimers();
+  const el = document.createElement("div");
+  Object.defineProperty(el, "clientHeight", { configurable: true, get: () => 100 });
+  Object.defineProperty(el, "clientWidth", { configurable: true, get: () => 300 });
+  document.body.append(el);
+  const pane = createHtmlPane(el);
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, text: async () => SERVED })));
+  try {
+    pane.openUrl("pav-html://mail/10");
+    await Promise.resolve();
+    await Promise.resolve();
+    const frame = el.querySelector("iframe.html-pane");
+    fitMessage(frame, { pav: "fit", kind: "size", h: 800, w: 300, n: 1 });
+    expect(frame.style.height).toBe("800px");
+    fitMessage(frame, { pav: "fit", kind: "again", live: 1 });
+    await vi.advanceTimersByTimeAsync(80);
+    expect(el.querySelectorAll("iframe.html-pane").length).toBe(1);
+    expect(frame.style.height).toBe("1px");
+    fitMessage(frame, { pav: "fit", kind: "size", h: 920, w: 300, n: 2 });
+    expect(frame.style.height).toBe("920px");
+  } finally {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     pane.clear();

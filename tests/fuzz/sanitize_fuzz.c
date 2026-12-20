@@ -5,6 +5,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     PavSanitizeOpts opts;
@@ -15,6 +16,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     int remote = 0;
     int ver = 0;
 
+    memset(&opts, 0, sizeof(opts));
     opts.allow_remote = 0;
     opts.email_rowid = 1;
     opts.pane_id = "fuzz";

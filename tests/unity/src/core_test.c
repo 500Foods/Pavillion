@@ -11673,6 +11673,9 @@ void test_message_get_html_pane(void) {
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "Visible hello"));
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "nonce=\"0123456789abcdef0123456789abcdef\""));
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "scrollIntoView"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "kind:\"size\""));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "pav-fit-seal"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "live:1"));
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "script-src 'nonce-0123456789abcdef0123456789abcdef'"));
     TEST_ASSERT_NOT_NULL(strstr(page.headers_json, "script-src 'nonce-0123456789abcdef0123456789abcdef'"));
     TEST_ASSERT_NULL(strstr((char *)page.body, "SCRIPTSECRET"));
@@ -11713,12 +11716,84 @@ void test_message_get_args(void) {
     root = call_reply("message.get", "{\"id\":\"msg:foods/a1:e1\",\"allowRemote\":1}");
     assert_call_error(root, "bad_args", "allowRemote");
     json_decref(root);
+    root = call_reply("message.get", "{\"id\":\"msg:foods/a1:e1\",\"trusted\":1}");
+    assert_call_error(root, "bad_args", "trusted");
+    json_decref(root);
     root = call_reply("message.get", "{\"id\":\"msg:foods/a1:e1\",\"extra\":true}");
     assert_call_error(root, "bad_args", "extra");
     json_decref(root);
     root = call_reply("message.get", "{\"id\":\"msg:foods/a1:missing\"}");
     assert_call_error(root, "not_found", NULL);
     json_decref(root);
+}
+
+void test_message_get_trusted(void) {
+    static const char mime[] =
+        "From: Ann <a@b>\r\n"
+        "Subject: Toggle\r\n"
+        "MIME-Version: 1.0\r\n"
+        "Content-Type: text/html; charset=utf-8\r\n"
+        "\r\n"
+        "<label for=\"ccc-toc-toggle\">?</label>"
+        "<input type=\"checkbox\" id=\"ccc-toc-toggle\" style=\"display:none\">"
+        "<div>TOCINFO</div><script>SCRIPTSECRET</script>\r\n";
+    json_t *root;
+    char *cached = NULL;
+    char path[4096];
+    PavBytes page;
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    seed_body_account();
+    TEST_ASSERT_EQUAL_INT(0, pav_body_store_bytes(1, "foods/a1", mime, strlen(mime)));
+    root = call_reply("message.get", "{\"id\":\"msg:foods/a1:e1\",\"allowRemote\":false}");
+    assert_ok(root);
+    json_decref(root);
+    TEST_ASSERT_EQUAL_INT(0, pav_blob_path("foods/a1", "body-san:1", path, sizeof(path)));
+    cached = slurp(path);
+    TEST_ASSERT_NOT_NULL(cached);
+    TEST_ASSERT_NULL(strstr(cached, "<input"));
+    TEST_ASSERT_NULL(strstr(cached, "for="));
+    free(cached);
+
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol("{\"scheme\":\"pav-html\",\"url\":\"pav-html://mail/1\",\"method\":\"GET\"}",
+                                          &page));
+    TEST_ASSERT_EQUAL_INT(200, page.status);
+    TEST_ASSERT_NULL(strstr((char *)page.body, "<input"));
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    root = call_reply("message.get", "{\"id\":\"msg:foods/a1:e1\",\"trusted\":true}");
+    assert_ok(root);
+    json_decref(root);
+    cached = slurp(path);
+    TEST_ASSERT_NOT_NULL(cached);
+    TEST_ASSERT_NULL(strstr(cached, "<input"));
+    free(cached);
+
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol("{\"scheme\":\"pav-html\",\"url\":\"pav-html://mail/1\",\"method\":\"GET\"}",
+                                          &page));
+    TEST_ASSERT_EQUAL_INT(200, page.status);
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "type=\"checkbox\""));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "id=\"m-ccc-toc-toggle\""));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "for=\"m-ccc-toc-toggle\""));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "SCRIPTSECRET"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "<script"));
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    root = call_reply("message.get", "{\"id\":\"msg:foods/a1:e1\",\"allowRemote\":false}");
+    assert_ok(root);
+    json_decref(root);
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol("{\"scheme\":\"pav-html\",\"url\":\"pav-html://mail/1\",\"method\":\"GET\"}",
+                                          &page));
+    TEST_ASSERT_EQUAL_INT(200, page.status);
+    TEST_ASSERT_NULL(strstr((char *)page.body, "<input"));
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
 }
 
 void test_body_apply_jmap(void) {
@@ -12915,6 +12990,7 @@ int main(void) {
     RUN_TEST(test_message_get_cached);
     RUN_TEST(test_message_get_html_pane);
     RUN_TEST(test_message_get_args);
+    RUN_TEST(test_message_get_trusted);
     RUN_TEST(test_body_apply_jmap);
     RUN_TEST(test_body_select_prefetch_window);
     RUN_TEST(test_prefetch_ends_body_fetch);
@@ -13036,6 +13112,7 @@ int main(void) {
     RUN_TEST(test_sanitize_extra_property);
     RUN_TEST(test_sanitize_dashboard);
     RUN_TEST(test_sanitize_bad_pane);
+    RUN_TEST(test_sanitize_trusted_checkbox);
     RUN_TEST(test_sanitize_selectors);
     RUN_TEST(test_remote_substitute_embeds_images);
     RUN_TEST(test_query_parse_all_keys);

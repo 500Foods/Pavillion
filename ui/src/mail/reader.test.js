@@ -142,6 +142,11 @@ test("a selected message is text plus the sandboxed html url", async () => {
   );
   expect(pane.querySelector(".mail-reader-own-tab").getAttribute("aria-label")).toBe("Open in a tab");
   expect(pane.querySelector(".mail-reader-palette").getAttribute("aria-label")).toBe("Palette");
+  const trust = pane.querySelector(".mail-reader-trust");
+  expect(trust.getAttribute("aria-label")).toBe("Trust this message");
+  expect(trust.getAttribute("aria-pressed")).toBe("false");
+  expect(trust.querySelector("[data-icon-key]").getAttribute("data-icon-key")).toBe("mail.trust");
+  expect(trust.nextElementSibling).toBe(zoom);
   const frame = pane.querySelector("iframe.html-pane");
   expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
   expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
@@ -169,6 +174,12 @@ test("a selected message is text plus the sandboxed html url", async () => {
   await vi.waitFor(() => {
     expect(api.calls.at(-1)).toEqual({ id: "msg:foods/a1:e1", allowRemote: true });
     expect(pane.querySelector(".mail-reader-remote").hidden).toBe(true);
+  });
+
+  pane.querySelector(".mail-reader-trust").click();
+  await vi.waitFor(() => {
+    expect(api.calls.at(-1)).toEqual({ id: "msg:foods/a1:e1", allowRemote: true, trusted: true });
+    expect(pane.querySelector(".mail-reader-trust").getAttribute("aria-pressed")).toBe("true");
   });
 
   pane.querySelector(".mail-reader-tab[data-view='translate']").click();

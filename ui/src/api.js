@@ -115,6 +115,9 @@ export function createApi(transport) {
         if (body && typeof body.allowRemote === "boolean") {
           args.allowRemote = body.allowRemote;
         }
+        if (body && typeof body.trusted === "boolean") {
+          args.trusted = body.trusted;
+        }
         return call("message.get", args);
       },
     },

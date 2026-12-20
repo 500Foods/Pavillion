@@ -814,6 +814,22 @@ int pav_remote_substitute(const char *html, const PavRemoteImage *images, size_t
     return rc;
 }
 
+int pav_remote_view_store(int64_t email_rowid, const char *html, int gen) {
+    char *copy;
+
+    if (html == NULL || html[0] == '\0' || email_rowid <= 0) {
+        return 0;
+    }
+    copy = dup_text(html);
+    if (copy == NULL) {
+        return -1;
+    }
+    if (!install_html(email_rowid, copy, gen)) {
+        return 0;
+    }
+    return 0;
+}
+
 int pav_remote_view_load(int64_t email_rowid, const char *html, int gen, int *embedded) {
     RemotePlan plan;
     RemoteBatch batch;

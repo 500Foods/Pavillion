@@ -21,6 +21,7 @@ typedef struct Job {
 
 typedef struct San {
     int allow_remote;
+    int trusted;
     int64_t email_rowid;
     const char *pane_id;
     const char *const *extra;
@@ -441,6 +442,46 @@ static int apply_image(lxb_dom_attr_t *attr, San *s) {
     return 0;
 }
 
+static int value_is_ci(lxb_dom_attr_t *attr, const char *word) {
+    size_t n = 0;
+    const lxb_char_t *val = lxb_dom_attr_value(attr, &n);
+    size_t m = strlen(word);
+    size_t i;
+
+    if (val == NULL || n != m) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)val[i];
+
+        if (c >= 'A' && c <= 'Z') {
+            c = (unsigned char)(c - 'A' + 'a');
+        }
+        if (c != (unsigned char)word[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int input_is_checkbox(lxb_dom_element_t *el) {
+    lxb_dom_attr_t *attr;
+
+    for (attr = el->first_attr; attr != NULL; attr = attr->next) {
+        size_t nlen = 0;
+        const lxb_char_t *qname = lxb_dom_attr_qualified_name(attr, &nlen);
+        char name[64];
+
+        if (fold_copy(qname, nlen, name, sizeof(name)) != 0) {
+            continue;
+        }
+        if (strcmp(name, "type") == 0) {
+            return value_is_ci(attr, "checkbox");
+        }
+    }
+    return 0;
+}
+
 static int rewrite_id(const char *s, size_t n, char **out, size_t *out_n) {
     *out = NULL;
     *out_n = 0;
@@ -850,7 +891,8 @@ static int filter_attrs(lxb_dom_element_t *el, const char *tag, San *s) {
             free(rewritten);
             attr = next;
             continue;
-        } else if (strcmp(name, "id") == 0) {
+        } else if (strcmp(name, "id") == 0 ||
+                   (s->trusted && strcmp(tag, "label") == 0 && strcmp(name, "for") == 0)) {
             char *url = NULL;
             size_t un = 0;
             char *rewritten = NULL;
@@ -873,6 +915,18 @@ static int filter_attrs(lxb_dom_element_t *el, const char *tag, San *s) {
             free(rewritten);
             attr = next;
             continue;
+        } else if (s->trusted && strcmp(tag, "input") == 0 && strcmp(name, "type") == 0) {
+            if (value_is_ci(attr, "checkbox")) {
+                if (set_val(attr, "checkbox", 8) != 0) {
+                    return -1;
+                }
+            } else {
+                drop_attr(attr);
+            }
+            attr = next;
+            continue;
+        } else if (s->trusted && strcmp(tag, "input") == 0 && strcmp(name, "checked") == 0) {
+            drop = 0;
         } else if (strcmp(name, "style") == 0) {
             if (apply_style_attr(attr, s) != 0) {
                 return -1;
@@ -1095,7 +1149,15 @@ static int finish_element(lxb_dom_node_t *node, San *s) {
         unwrap(node);
         return 0;
     }
-    return filter_attrs(el, tag, s);
+    if (filter_attrs(el, tag, s) != 0) {
+        return -1;
+    }
+    /* A trusted input that is not a checkbox is removed after its attributes
+       are filtered, so a missing or other type cannot stay. */
+    if (s->trusted && strcmp(tag, "input") == 0 && !input_is_checkbox(el)) {
+        lxb_dom_node_remove_wo_events(node);
+    }
+    return 0;
 }
 
 static int enter_node(lxb_dom_node_t *node, San *s) {
@@ -1122,8 +1184,12 @@ static int enter_node(lxb_dom_node_t *node, San *s) {
         act = classify_tag(tag);
     }
     if (act == ACT_DROP) {
-        lxb_dom_node_remove_wo_events(node);
-        return 0;
+        /* Untrusted mail still drops every input. Trusted viewing keeps a
+           checkbox so a label can open the panel beside it. */
+        if (!(s->trusted && strcmp(tag, "input") == 0)) {
+            lxb_dom_node_remove_wo_events(node);
+            return 0;
+        }
     }
     if (act == ACT_STYLE) {
         return handle_style(el, s);
@@ -1236,6 +1302,7 @@ int pav_sanitize(const char *html, size_t html_len, const PavSanitizeOpts *opts,
     }
     memset(&san, 0, sizeof(san));
     san.allow_remote = opts->allow_remote;
+    san.trusted = opts->trusted ? 1 : 0;
     san.email_rowid = opts->email_rowid;
     san.pane_id = opts->pane_id;
     san.extra = opts->extra_properties;
@@ -1297,7 +1364,7 @@ static int is_block_tag(const char *tag) {
 }
 
 static int skip_text_tag(const char *tag) {
-    if (strcmp(tag, "style") == 0 || strcmp(tag, "script") == 0) {
+    if (strcmp(tag, "style") == 0 || strcmp(tag, "script") == 0 || svg_tag(tag)) {
         return 1;
     }
     return listed(tag, k_drop, sizeof(k_drop) / sizeof(k_drop[0]));

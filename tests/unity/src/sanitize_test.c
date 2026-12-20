@@ -902,6 +902,53 @@ void test_sanitize_bad_pane(void) {
     pav_sanitize_result_free(out, links, n);
 }
 
+void test_sanitize_trusted_checkbox(void) {
+    PavSanitizeOpts opts = base_opts(0, NULL);
+    char *out = NULL;
+    char **links = NULL;
+    size_t n = 0;
+    int remote = 0;
+    int ver = 0;
+    const char *html =
+        "<style>input[type=\"checkbox\"]:checked + .ccc-info-panel{max-height:20px}</style>"
+        "<label for=\"ccc-toc-toggle\" title=\"Toggle info panel\">?</label>"
+        "<input type=\"checkbox\" id=\"ccc-toc-toggle\" style=\"display:none\" checked>"
+        "<div class=\"ccc-info-panel\">TOCINFO</div>"
+        "<input type=\"text\" id=\"name\" value=\"nope\">"
+        "<input id=\"notype\">"
+        "<script>SCRIPTSECRET</script>"
+        "<form><input type=\"checkbox\" id=\"inside\"><p>FORMBODY</p></form>";
+
+    TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
+    TEST_ASSERT_NULL(strstr(out, "<input"));
+    TEST_ASSERT_NULL(strstr(out, "for="));
+    TEST_ASSERT_NULL(strstr(out, "SCRIPTSECRET"));
+    TEST_ASSERT_NULL(strstr(out, "FORMBODY"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "TOCINFO"));
+    TEST_ASSERT_NOT_NULL(strstr(out, ":checked"));
+    TEST_ASSERT_EQUAL_INT(0, output_ok(out));
+    pav_sanitize_result_free(out, links, n);
+
+    opts.trusted = 1;
+    out = NULL;
+    links = NULL;
+    n = 0;
+    TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
+    TEST_ASSERT_NOT_NULL(strstr(out, "<input type=\"checkbox\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "id=\"m-ccc-toc-toggle\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "for=\"m-ccc-toc-toggle\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "checked"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "TOCINFO"));
+    TEST_ASSERT_NULL(strstr(out, "type=\"text\""));
+    TEST_ASSERT_NULL(strstr(out, "notype"));
+    TEST_ASSERT_NULL(strstr(out, "SCRIPTSECRET"));
+    TEST_ASSERT_NULL(strstr(out, "<script"));
+    TEST_ASSERT_NULL(strstr(out, "<form"));
+    TEST_ASSERT_NULL(strstr(out, "FORMBODY"));
+    TEST_ASSERT_NULL(strstr(out, "m-inside"));
+    pav_sanitize_result_free(out, links, n);
+}
+
 void test_sanitize_selectors(void) {
     PavSanitizeOpts opts = base_opts(0, NULL);
     char *out = NULL;
