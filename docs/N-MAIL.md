@@ -520,3 +520,4 @@ The links had been dropped by a folder refresh. The first page ran `DELETE FROM 
 - 2026-12-11 Not a phase. Andrew paused the scrollbar and reading-frame sidequest as workable. N-4 stays in progress. The lesson is under N-4. The next session resumes D-9. Stamp stays `0.71.0`. `make test` was not re-run. The agent does not commit.
 - 2026-12-19 Not this phase. Andrew closed D-9 for now. The next session resumes N-4. D-9 is not the sitting. N-4 stays in progress. Do not mark it done. Stamp stays `0.71.0`. The agent does not commit.
 - 2026-12-19 Not this phase. Andrew marked D-9 Done. The scrollbar sidequest is done. The stamp is `0.72.0`. The next session resumes N-4. N-4 stays in progress. Do not mark it done. The agent does not commit.
+- 2026-12-19 Not this phase. `make test`: 271 Unity, 2 Rust, 563 Vitest, exit 0. `test_account_numbers_never_reused` passed. The window was not opened. N-4 stays in progress. Do not mark it done. The agent does not commit.
