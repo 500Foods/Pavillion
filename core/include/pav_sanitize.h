@@ -4,8 +4,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* N-2. message.get calls this when it caches a body (N-4). */
-#define PAV_SANITIZER_VERSION 1
+/* 2 adds the SVG allowlist and the flex, grid, and custom-property rules.
+   3 keeps an in-document #ident href, prefixed the same way as the id.
+   4 keeps fill, stroke, and aspect-ratio in CSS.
+   5 keeps text-anchor in CSS. The SVG attribute was already kept.
+   A cached file from an older version is written again on the next open. */
+#define PAV_SANITIZER_VERSION 5
 /* Cached HTML is sanitized with this pane id. pav-html rewrites it on serve.
    The home reader asks for PAV_HTML_HOME_PANE. Neither id is an email rowid. */
 #define PAV_HTML_SENTINEL "pav-sentinel"

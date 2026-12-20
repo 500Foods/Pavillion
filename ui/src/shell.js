@@ -549,6 +549,31 @@ function showZoomStatus(key, scale) {
   zoomStatus(label ? label.textContent : "", scale);
 }
 
+/* The frame posts pav-zoom-wheel, and a real Ctrl+wheel on the same host
+   can arrive as well. The same delta a moment later is the duplicate. */
+let mailWheelKey = "";
+let mailWheelAt = 0;
+
+function stepMailFromWheel(deltaY, deltaMode) {
+  const key = `${deltaMode}:${deltaY}`;
+  const now = Date.now();
+  if (key === mailWheelKey && now - mailWheelAt < 40) {
+    return;
+  }
+  mailWheelKey = key;
+  mailWheelAt = now;
+  stepZoom("mailDetail", wheelSteps({ deltaY, deltaMode }));
+}
+
+function onMailZoomWheel(event) {
+  const detail = event && event.detail;
+  if (!detail || typeof detail.deltaY !== "number" || typeof detail.deltaMode !== "number") {
+    return;
+  }
+  event.preventDefault();
+  stepMailFromWheel(detail.deltaY, detail.deltaMode);
+}
+
 function stepZoom(key, steps) {
   if (!steps || key === "shell" || !(key in ui.zoom)) {
     return;
@@ -571,6 +596,10 @@ function onWheelZoom(event) {
   event.preventDefault();
   const key = zoomKeyAt(event.target);
   if (!key) {
+    return;
+  }
+  if (key === "mailDetail") {
+    stepMailFromWheel(event.deltaY, event.deltaMode);
     return;
   }
   stepZoom(key, wheelSteps(event));
@@ -656,6 +685,10 @@ function paintKeyedIcons() {
       continue;
     }
     keepIconClasses(el, node);
+    if (el.closest(".mail-reader")) {
+      node.draggable = false;
+      node.setAttribute("draggable", "false");
+    }
     el.replaceWith(node);
   }
 }
@@ -2165,6 +2198,78 @@ function chooseTheme(next, record, onFail) {
   });
 }
 
+function bindOneZoom(label) {
+  if (!label || label.dataset.zoomBound === "1") {
+    return;
+  }
+  const key = label.dataset.zoom;
+  const input = label.querySelector("input");
+  if (!input) {
+    return;
+  }
+  label.dataset.zoomBound = "1";
+  if (key === "colorPickerZoom" || key === "iconWizardZoom" || key === "iconResultZoom" || key === "iconBenchZoom" || key === "iconEditorZoom") {
+    const showOwn = () => {
+      const next = colorZoomOf(input.value);
+      if (key === "colorPickerZoom") {
+        ui.colorPickerZoom = next;
+        bindColorPicker({ zoom: next });
+      } else if (key === "iconWizardZoom") {
+        ui.iconWizardZoom = next;
+        applyIconWizardZoom(next);
+      } else if (key === "iconResultZoom") {
+        ui.iconResultZoom = next;
+        applyIconResultZoom(next);
+      } else if (key === "iconBenchZoom") {
+        ui.iconBenchZoom = next;
+        applyIconBenchZoom(next);
+      } else {
+        ui.iconEditorZoom = next;
+        applyIconEditorZoom(next);
+      }
+      paintZoomSliders();
+    };
+    input.addEventListener("input", showOwn);
+    input.addEventListener("change", () => {
+      showOwn();
+      persistLayout();
+    });
+    return;
+  }
+  if (!(key in ui.zoom)) {
+    return;
+  }
+  const value = label.querySelector(".zoom-value");
+  const show = () => {
+    ui.zoom[key] = zoomClamp(key, input.value);
+    for (const other of mountRoot.querySelectorAll(`[data-zoom="${key}"]`)) {
+      const field = other.querySelector("input");
+      const reading = other.querySelector(".zoom-value");
+      if (field && field !== input) {
+        field.value = String(ui.zoom[key]);
+      }
+      if (reading) {
+        reading.textContent = zoomLabel(ui.zoom[key]);
+      }
+    }
+    if (value) {
+      value.textContent = zoomLabel(ui.zoom[key]);
+    }
+    /* Shell multiplies every pane. Any other row changes only itself.
+       Button bars used to go through the full pass and measure every scroller. */
+    if (key === "shell") {
+      applyZoom();
+    } else {
+      applyZoomKey(key);
+    }
+  };
+  input.addEventListener("input", show);
+  input.addEventListener("change", () => {
+    show();
+    persistLayout();
+  });
+}
+
 function bindSettings() {
   const sessionRestore = mountRoot.querySelector("#session-restore");
   if (sessionRestore) {
@@ -2185,69 +2290,7 @@ function bindSettings() {
     });
   }
   for (const label of mountRoot.querySelectorAll("[data-zoom]")) {
-    const key = label.dataset.zoom;
-    const input = label.querySelector("input");
-    if (!input) {
-      continue;
-    }
-    if (key === "colorPickerZoom" || key === "iconWizardZoom" || key === "iconResultZoom" || key === "iconBenchZoom" || key === "iconEditorZoom") {
-      const showOwn = () => {
-        const next = colorZoomOf(input.value);
-        if (key === "colorPickerZoom") {
-          ui.colorPickerZoom = next;
-          bindColorPicker({ zoom: next });
-        } else if (key === "iconWizardZoom") {
-          ui.iconWizardZoom = next;
-          applyIconWizardZoom(next);
-        } else if (key === "iconResultZoom") {
-          ui.iconResultZoom = next;
-          applyIconResultZoom(next);
-        } else if (key === "iconBenchZoom") {
-          ui.iconBenchZoom = next;
-          applyIconBenchZoom(next);
-        } else {
-          ui.iconEditorZoom = next;
-          applyIconEditorZoom(next);
-        }
-        paintZoomSliders();
-      };
-      input.addEventListener("input", showOwn);
-      input.addEventListener("change", () => {
-        showOwn();
-        persistLayout();
-      });
-      continue;
-    }
-    if (!(key in ui.zoom)) {
-      continue;
-    }
-    const value = label.querySelector(".zoom-value");
-    const show = () => {
-      ui.zoom[key] = zoomClamp(key, input.value);
-      for (const other of mountRoot.querySelectorAll(`[data-zoom="${key}"]`)) {
-        const field = other.querySelector("input");
-        const reading = other.querySelector(".zoom-value");
-        if (field && field !== input) {
-          field.value = String(ui.zoom[key]);
-        }
-        if (reading) {
-          reading.textContent = zoomLabel(ui.zoom[key]);
-        }
-      }
-      value.textContent = zoomLabel(ui.zoom[key]);
-      /* Shell multiplies every pane. Any other row changes only itself.
-         Button bars used to go through the full pass and measure every scroller. */
-      if (key === "shell") {
-        applyZoom();
-      } else {
-        applyZoomKey(key);
-      }
-    };
-    input.addEventListener("input", show);
-    input.addEventListener("change", () => {
-      show();
-      persistLayout();
-    });
+    bindOneZoom(label);
   }
   const wheelSwitch = mountRoot.querySelector("#zoom-wheel");
   if (wheelSwitch) {
@@ -3113,6 +3156,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
   setStatusPoster(showStatus);
   onZoomWheel = onWheelZoom;
   mountRoot.addEventListener("wheel", onZoomWheel, { capture: true, passive: false });
+  mountRoot.addEventListener("pav-zoom-wheel", onMailZoomWheel);
   scrollbars = installScrollbars(mountRoot);
   api = nextApi;
   host = nextHost || {};
@@ -3778,6 +3822,13 @@ export async function startShell(surface, nextApi, nextHost, result) {
     });
     /* Prefs applied zoom before this body existed. Paint it now. */
     applyZoomKey("mailDetail");
+    bindOneZoom(mailDetail.querySelector(".mail-reader-zoom"));
+    paintZoomSliders();
+    applyIcons();
+    for (const icon of mailDetail.querySelectorAll(".mail-reader .icon")) {
+      icon.draggable = false;
+      icon.setAttribute("draggable", "false");
+    }
   }
   const mailListEl = mountRoot.querySelector("#mail-list");
   if (mailListEl) {

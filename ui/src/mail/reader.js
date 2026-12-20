@@ -1,8 +1,20 @@
-/* Reading pane. Headers are text. HTML loads from htmlUrl in the sandboxed
-   frame. The core stamps the pane id into that URL. */
+/* Reading pane. The basic header is the subject, the sender, and the date.
+   HTML loads from htmlUrl in the sandboxed frame. The core stamps the pane
+   id into that URL. Tabs switch the view. Their contents other than Message,
+   Plain, and Attachments are filled later. */
 
 import { createHtmlPane } from "../common/htmlpane.js";
+import { appliedIcons, iconNode } from "../common/icons/registry.js";
 import { formatInstant } from "../formats.js";
+
+const VIEWS = [
+  ["message", "Message", "mail.tab.message"],
+  ["plain", "Plain", "mail.tab.plain"],
+  ["translate", "Translate", "mail.tab.translate"],
+  ["attachments", "Attachments", "mail.tab.attachments"],
+  ["header", "Header", "mail.tab.header"],
+  ["source", "Source", "mail.tab.source"],
+];
 
 export function paneIdFromHtmlUrl(url) {
   if (typeof url !== "string" || !url.startsWith("pav-html://")) {
@@ -38,13 +50,6 @@ function addressText(list) {
   return parts.join(", ");
 }
 
-function idText(list) {
-  if (!Array.isArray(list)) {
-    return "";
-  }
-  return list.filter((item) => typeof item === "string" && item !== "").join(", ");
-}
-
 function showAttachment(part) {
   if (!part || typeof part !== "object") {
     return false;
@@ -71,6 +76,20 @@ function httpUrl(url) {
   return typeof url === "string" && (url.startsWith("https://") || url.startsWith("http://"));
 }
 
+function toolButton(doc, className, label, iconKey) {
+  const button = doc.createElement("button");
+  button.type = "button";
+  button.className = className;
+  button.setAttribute("aria-label", label);
+  const icon = iconNode(iconKey, { documentRef: doc, icons: appliedIcons() });
+  if (icon) {
+    icon.draggable = false;
+    icon.setAttribute("draggable", "false");
+    button.append(icon);
+  }
+  return button;
+}
+
 export function createMailReader(pane, options = {}) {
   const doc = pane.ownerDocument || globalThis.document;
   const api = options.api || {};
@@ -81,6 +100,17 @@ export function createMailReader(pane, options = {}) {
   const empty = doc.createElement("p");
   empty.className = "mail-reader-empty";
   empty.textContent = "Select a message.";
+
+  const top = doc.createElement("div");
+  top.className = "mail-reader-top";
+  const tools = doc.createElement("div");
+  tools.className = "mail-reader-tools";
+  const revealBtn = toolButton(doc, "mail-reader-reveal", "Cc and Bcc", "mail.reveal");
+  revealBtn.setAttribute("aria-expanded", "false");
+  const ownTab = toolButton(doc, "mail-reader-own-tab", "Open in a tab", "mail.ownTab");
+  const palette = toolButton(doc, "mail-reader-palette", "Palette", "mail.palette");
+  tools.append(revealBtn, ownTab, palette);
+
   const head = doc.createElement("header");
   head.className = "mail-reader-head";
   const subject = doc.createElement("h2");
@@ -89,41 +119,102 @@ export function createMailReader(pane, options = {}) {
   from.className = "mail-reader-from";
   const date = doc.createElement("p");
   date.className = "mail-reader-date";
-  const detailsBtn = doc.createElement("button");
-  detailsBtn.type = "button";
-  detailsBtn.className = "mail-reader-details";
-  detailsBtn.textContent = "Details";
-  detailsBtn.setAttribute("aria-expanded", "false");
-  const details = doc.createElement("dl");
-  details.className = "mail-reader-more";
-  details.hidden = true;
+  const more = doc.createElement("dl");
+  more.className = "mail-reader-more";
+  more.hidden = true;
+  head.append(subject, from, date, more);
+  top.append(tools, head);
+
+  const tabs = doc.createElement("div");
+  tabs.className = "mail-reader-tabs";
+  tabs.setAttribute("role", "tablist");
+  const tabButtons = {};
+  for (const [id, label, iconKey] of VIEWS) {
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.className = "mail-reader-tab";
+    button.dataset.view = id;
+    const icon = iconNode(iconKey, { documentRef: doc, icons: appliedIcons() });
+    if (icon) {
+      icon.draggable = false;
+      icon.setAttribute("draggable", "false");
+      button.append(icon);
+    }
+    const text = doc.createElement("span");
+    text.textContent = label;
+    button.append(text);
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-selected", "false");
+    tabs.append(button);
+    tabButtons[id] = button;
+  }
+  const zoom = doc.createElement("label");
+  zoom.className = "mail-reader-zoom";
+  zoom.dataset.zoom = "mailDetail";
+  const zoomInput = doc.createElement("input");
+  zoomInput.type = "range";
+  zoomInput.min = "0.05";
+  zoomInput.max = "5";
+  zoomInput.step = "0.05";
+  zoomInput.value = "1";
+  zoomInput.setAttribute("aria-label", "Mail detail zoom");
+  const zoomValue = doc.createElement("span");
+  zoomValue.className = "zoom-value";
+  zoomValue.textContent = "100%";
+  zoom.append(zoomInput, zoomValue);
+  tabs.append(zoom);
+
+  const remoteRow = doc.createElement("div");
+  remoteRow.className = "mail-reader-remote-row";
+  remoteRow.hidden = true;
   const banner = doc.createElement("p");
   banner.className = "mail-reader-remote";
   banner.hidden = true;
   banner.textContent = "Remote images are blocked.";
-  const toggle = doc.createElement("button");
-  toggle.type = "button";
-  toggle.className = "mail-reader-toggle";
-  toggle.hidden = true;
+  const loadBtn = doc.createElement("button");
+  loadBtn.type = "button";
+  loadBtn.className = "mail-reader-load-remote";
+  loadBtn.textContent = "Load";
+  remoteRow.append(banner, loadBtn);
+
+  const files = doc.createElement("ul");
+  files.className = "mail-reader-files";
+  files.setAttribute("role", "tabpanel");
+  const noHtml = doc.createElement("p");
+  noHtml.className = "mail-reader-nohtml";
+  noHtml.setAttribute("role", "tabpanel");
+  noHtml.hidden = true;
+  noHtml.textContent = "This message has no HTML.";
+  const shell = doc.createElement("p");
+  shell.className = "mail-reader-shell";
+  shell.setAttribute("role", "tabpanel");
+  shell.hidden = true;
+  shell.textContent = "This view is not built yet.";
+  const noFiles = doc.createElement("p");
+  noFiles.className = "mail-reader-nofiles";
+  noFiles.hidden = true;
+  noFiles.textContent = "No attachments.";
+
   const status = doc.createElement("p");
   status.className = "mail-reader-status";
   status.hidden = true;
-  const files = doc.createElement("ul");
-  files.className = "mail-reader-files";
   const body = doc.createElement("div");
   body.className = "mail-reader-body";
   const frameHost = doc.createElement("div");
   frameHost.className = "mail-reader-frame-host";
+  frameHost.setAttribute("role", "tabpanel");
   const text = doc.createElement("div");
   text.className = "mail-reader-text";
-  head.append(subject, from, date, detailsBtn, details);
+  text.setAttribute("role", "tabpanel");
   body.append(frameHost, text);
-  root.append(empty, head, banner, toggle, files, status, body);
+  root.append(empty, top, tabs, remoteRow, noHtml, files, noFiles, shell, status, body);
 
   const paneWidget = createHtmlPane(frameHost);
   let generation = 0;
   let current = null;
-  let showHtml = true;
+  let view = "message";
+  let messageId = "";
+  let loadingRemote = false;
   let stopEvents = null;
   let plainView = null;
   let plainToken = 0;
@@ -203,54 +294,79 @@ export function createMailReader(pane, options = {}) {
     }
   }
 
+  function selectTab(name) {
+    for (const [id, button] of Object.entries(tabButtons)) {
+      const on = id === name;
+      button.setAttribute("aria-selected", on ? "true" : "false");
+      button.tabIndex = on ? 0 : -1;
+    }
+  }
+
   function setEmpty() {
     current = null;
-    showHtml = true;
+    view = "message";
+    messageId = "";
+    loadingRemote = false;
     empty.hidden = false;
-    head.hidden = true;
+    top.hidden = true;
+    tabs.hidden = true;
+    remoteRow.hidden = true;
     banner.hidden = true;
-    toggle.hidden = true;
     files.replaceChildren();
     files.hidden = true;
+    noHtml.hidden = true;
+    noFiles.hidden = true;
+    shell.hidden = true;
     status.hidden = true;
     status.textContent = "";
     dropPlain();
     text.textContent = "";
     text.hidden = true;
     frameHost.hidden = true;
-    details.hidden = true;
-    detailsBtn.setAttribute("aria-expanded", "false");
+    body.hidden = true;
+    more.hidden = true;
+    revealBtn.setAttribute("aria-expanded", "false");
+    loadBtn.disabled = false;
+    selectTab("message");
     paneWidget.clear();
   }
 
   function addField(title, value) {
-    if (value === "") {
-      return;
-    }
     const term = doc.createElement("dt");
     term.textContent = title;
     const desc = doc.createElement("dd");
     desc.textContent = value;
-    details.append(term, desc);
+    more.append(term, desc);
   }
 
   function applyView() {
     if (!current) {
       return;
     }
-    const html = showHtml && current.htmlUrl !== "";
-    toggle.hidden = current.htmlUrl === "";
-    toggle.textContent = html ? "Plain text" : "HTML";
+    const html = view === "message" && current.htmlUrl !== "";
+    const plain = view === "plain";
+    const attachments = view === "attachments";
+    const later = view === "translate" || view === "header" || view === "source";
+    selectTab(view);
+    frameHost.hidden = !html;
+    text.hidden = !plain;
+    body.hidden = !(html || plain);
+    noHtml.hidden = !(view === "message" && current.htmlUrl === "");
+    const fileCount = files.childElementCount;
+    files.hidden = !attachments || fileCount === 0;
+    noFiles.hidden = !(attachments && fileCount === 0);
+    shell.hidden = !later;
+    const showRemote = view === "message" && current.hasRemote === true && current.remoteLoaded !== true;
+    remoteRow.hidden = !showRemote;
+    banner.hidden = !showRemote;
     if (html) {
-      text.hidden = true;
-      frameHost.hidden = false;
       paneWidget.openUrl(current.htmlUrl);
       return;
     }
-    frameHost.hidden = true;
-    text.hidden = false;
-    showPlain(current.plain);
     paneWidget.clear();
+    if (plain) {
+      showPlain(current.plain);
+    }
   }
 
   function paint(data) {
@@ -258,22 +374,17 @@ export function createMailReader(pane, options = {}) {
     const htmlUrl = typeof record.htmlUrl === "string" && record.htmlUrl.startsWith("pav-html:") ? record.htmlUrl : "";
     const links = Array.isArray(record.links) ? record.links.filter((item) => typeof item === "string") : [];
     empty.hidden = true;
+    top.hidden = false;
+    tabs.hidden = false;
     head.hidden = false;
     subject.textContent = typeof record.subject === "string" && record.subject !== "" ? record.subject : "(No subject)";
     from.textContent = addressText(record.from);
     date.textContent = formatInstant(record.date, "datetime");
-    details.replaceChildren();
-    addField("To", addressText(record.to));
+    more.replaceChildren();
     addField("Cc", addressText(record.cc));
     addField("Bcc", addressText(record.bcc));
-    addField("Reply-To", addressText(record.replyTo));
-    addField("Message-ID", idText(record.messageId));
-    addField("List-ID", typeof record.listId === "string" ? record.listId : "");
-    addField("Authentication", typeof record.authenticationResults === "string" ? record.authenticationResults : "");
-    details.hidden = true;
-    detailsBtn.hidden = details.childElementCount === 0;
-    detailsBtn.setAttribute("aria-expanded", "false");
-    banner.hidden = record.hasRemote !== true;
+    more.hidden = true;
+    revealBtn.setAttribute("aria-expanded", "false");
     files.replaceChildren();
     const parts = Array.isArray(record.attachments) ? record.attachments : [];
     for (const part of parts) {
@@ -287,18 +398,29 @@ export function createMailReader(pane, options = {}) {
       item.textContent = [name, mime, size].filter((bit) => bit !== "").join(" · ");
       files.append(item);
     }
-    files.hidden = files.childElementCount === 0;
     status.hidden = true;
     status.textContent = "";
+    loadingRemote = false;
+    loadBtn.disabled = false;
+    const plain = record.textOmitted === true
+      ? "This message is too large to show as plain text."
+      : (typeof record.text === "string" ? record.text : "");
+    dropPlain();
     current = {
       htmlUrl,
       paneId: paneIdFromHtmlUrl(htmlUrl),
       links,
-      plain: record.textOmitted === true
-        ? "This message is too large to show as plain text."
-        : (typeof record.text === "string" ? record.text : ""),
+      plain,
+      hasRemote: record.hasRemote === true,
+      remoteLoaded: record.remoteLoaded === true,
     };
-    showHtml = htmlUrl !== "";
+    if (typeof record.id === "string" && record.id !== "") {
+      messageId = record.id;
+    }
+    /* A new message starts on Message when HTML exists. No HTML opens on
+       Plain, and the plain body is already on the node for that view. */
+    view = htmlUrl !== "" ? "message" : "plain";
+    text.textContent = plain;
     applyView();
   }
 
@@ -314,17 +436,68 @@ export function createMailReader(pane, options = {}) {
       : "Could not open that message.";
   }
 
-  detailsBtn.addEventListener("click", () => {
-    const openDetails = details.hidden;
-    details.hidden = !openDetails;
-    detailsBtn.setAttribute("aria-expanded", openDetails ? "true" : "false");
+  revealBtn.addEventListener("click", () => {
+    const openMore = more.hidden;
+    more.hidden = !openMore;
+    revealBtn.setAttribute("aria-expanded", openMore ? "true" : "false");
   });
-  toggle.addEventListener("click", () => {
-    if (!current || current.htmlUrl === "") {
+
+  tabs.addEventListener("click", (event) => {
+    const button = event.target.closest("button.mail-reader-tab");
+    if (!button || !current) {
       return;
     }
-    showHtml = !showHtml;
+    const next = button.dataset.view;
+    if (!next || next === view || !tabButtons[next]) {
+      return;
+    }
+    view = next;
     applyView();
+  });
+
+  loadBtn.addEventListener("click", () => {
+    const mine = generation;
+    const id = messageId;
+    if (!current || id === "" || loadingRemote || current.remoteLoaded === true) {
+      return;
+    }
+    if (!api.message || typeof api.message.get !== "function") {
+      return;
+    }
+    loadingRemote = true;
+    loadBtn.disabled = true;
+    Promise.resolve()
+      .then(() => api.message.get({ id, allowRemote: true }))
+      .then((data) => {
+        if (mine !== generation || !current) {
+          return;
+        }
+        loadingRemote = false;
+        loadBtn.disabled = false;
+        if (!data || data.remoteLoaded !== true) {
+          status.hidden = false;
+          status.textContent = "Could not load remote images.";
+          return;
+        }
+        current.remoteLoaded = true;
+        if (typeof data.htmlUrl === "string" && data.htmlUrl.startsWith("pav-html:")) {
+          current.htmlUrl = data.htmlUrl;
+          current.paneId = paneIdFromHtmlUrl(data.htmlUrl);
+        }
+        if (Array.isArray(data.links)) {
+          current.links = data.links.filter((item) => typeof item === "string");
+        }
+        applyView();
+      })
+      .catch(() => {
+        if (mine !== generation) {
+          return;
+        }
+        loadingRemote = false;
+        loadBtn.disabled = false;
+        status.hidden = false;
+        status.textContent = "Could not load remote images.";
+      });
   });
 
   function onLink(payload) {
@@ -383,6 +556,7 @@ export function createMailReader(pane, options = {}) {
       const mine = generation + 1;
       generation = mine;
       const next = typeof id === "string" ? id : "";
+      messageId = next;
       if (next === "") {
         setEmpty();
         return Promise.resolve();

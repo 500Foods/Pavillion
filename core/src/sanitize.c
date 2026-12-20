@@ -4,6 +4,7 @@
 #include <lexbor/dom/interfaces/document.h>
 #include <lexbor/dom/interfaces/element.h>
 #include <lexbor/html/interfaces/document.h>
+#include <lexbor/ns/const.h>
 #include <lexbor/html/serialize.h>
 
 #include <stdio.h>
@@ -33,17 +34,38 @@ typedef struct San {
 } San;
 
 static const char *const k_keep[] = {
-    "a",       "abbr",     "b",       "blockquote", "br",     "caption", "center", "code",   "col",    "colgroup",
-    "dd",      "del",      "div",     "dl",         "dt",     "em",      "font",   "h1",     "h2",     "h3",
-    "h4",      "h5",       "h6",      "hr",         "i",      "img",     "ins",    "li",     "ol",     "p",
-    "pre",     "q",        "s",       "small",      "span",   "strike",  "strong", "sub",    "sup",    "table",
-    "tbody",   "td",       "tfoot",   "th",         "thead",  "tr",      "tt",     "u",      "ul",
+    "a",        "abbr",     "b",         "blockquote", "br",       "caption",    "center",    "circle",
+    "clippath", "code",     "col",       "colgroup",   "dd",       "defs",       "del",       "div",
+    "dl",       "dt",       "ellipse",   "em",         "font",     "footer",     "foreignobject", "g",
+    "h1",       "h2",       "h3",        "h4",         "h5",       "h6",         "header",    "hr",
+    "i",        "image",    "img",       "ins",        "label",    "li",         "line",      "lineargradient",
+    "main",     "mask",     "nav",       "ol",         "p",        "path",       "pattern",   "polygon",
+    "polyline", "pre",      "q",         "rect",       "s",        "section",    "small",     "span",
+    "stop",     "strike",   "strong",    "sub",        "sup",      "svg",        "switch",    "table",
+    "tbody",    "td",       "text",      "textpath",   "tfoot",    "th",         "thead",     "tr",
+    "tspan",    "tt",       "u",         "ul",         "use",
 };
 
 static const char *const k_drop[] = {
-    "applet", "base",   "button", "embed", "form",     "frame",   "iframe", "input",
-    "link",   "math",   "meta",   "object", "script",  "select",  "svg",    "template",
-    "textarea",
+    "animate", "animatemotion", "animatetransform", "applet", "base",     "button", "embed",
+    "form",    "frame",         "iframe",           "input",  "link",     "math",   "meta",
+    "object",  "script",        "select",           "set",    "template", "textarea",
+};
+
+static const char *const k_svg[] = {
+    "circle", "clippath", "defs", "ellipse", "foreignobject", "g", "image", "line", "lineargradient", "mask",
+    "path",   "pattern",  "polygon", "polyline", "rect", "stop", "svg", "switch", "text", "textpath", "tspan", "use",
+};
+
+static const char *const k_svg_attr[] = {
+    "aria-hidden",     "clip-path",         "cx",           "cy",           "d",
+    "dominant-baseline", "dx",              "dy",           "fill",         "fill-opacity",
+    "focusable",       "font-family",       "font-size",    "font-weight",  "height",
+    "mask",            "offset",            "opacity",      "patterntransform", "patternunits", "preserveaspectratio",
+    "r",               "role",              "rx",           "ry",           "stop-color",
+    "stroke",          "stroke-dasharray",  "stroke-miterlimit", "stroke-width", "text-anchor",
+    "transform",       "viewbox",           "width",        "x",            "x1",
+    "x2",              "y",                 "y1",           "y2",
 };
 
 static const char *const k_global[] = {"dir", "lang", "title"};
@@ -268,6 +290,21 @@ static int add_link(San *s, const char *url, size_t n) {
     return 0;
 }
 
+/* A whole-value #ident stays in the letter. It is not a pav-link. */
+static int apply_fragment(lxb_dom_attr_t *attr, const char *url, size_t n) {
+    char frag[160];
+    int wrote;
+
+    if (url == NULL || n < 2 || url[0] != '#' || !ident_ok(url + 1, n - 1)) {
+        return 1;
+    }
+    wrote = snprintf(frag, sizeof(frag), "#m-%s", url + 1);
+    if (wrote < 0 || (size_t)wrote >= sizeof(frag)) {
+        return -1;
+    }
+    return set_val(attr, frag, (size_t)wrote);
+}
+
 static int apply_href(lxb_dom_attr_t *attr, San *s) {
     char *url = NULL;
     size_t n = 0;
@@ -277,6 +314,11 @@ static int apply_href(lxb_dom_attr_t *attr, San *s) {
 
     if (attr_dup(attr, &url, &n) != 0) {
         return -1;
+    }
+    rc = apply_fragment(attr, url, n);
+    if (rc <= 0) {
+        free(url);
+        return rc;
     }
     if (!href_ok(url, n)) {
         free(url);
@@ -491,6 +533,255 @@ static int apply_style_attr(lxb_dom_attr_t *attr, San *s) {
     return rc;
 }
 
+static int svg_tag(const char *tag) {
+    return listed(tag, k_svg, sizeof(k_svg) / sizeof(k_svg[0]));
+}
+
+static int ci_has(const char *s, size_t n, const char *lit) {
+    size_t m = strlen(lit);
+    size_t i;
+    size_t j;
+
+    if (m == 0 || n < m) {
+        return 0;
+    }
+    for (i = 0; i + m <= n; i++) {
+        for (j = 0; j < m; j++) {
+            unsigned char c = (unsigned char)s[i + j];
+
+            if (c >= 'A' && c <= 'Z') {
+                c = (unsigned char)(c - 'A' + 'a');
+            }
+            if (c != (unsigned char)lit[j]) {
+                break;
+            }
+        }
+        if (j == m) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* 1 when a paint or geometry value cannot carry a script or a remote fetch. */
+static int svg_value_ok(const char *s, size_t n) {
+    size_t i;
+
+    if (s == NULL) {
+        return 1;
+    }
+    for (i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+
+        if (c < 0x20 || c == 0x7f || c == '<' || c == '>') {
+            return 0;
+        }
+    }
+    if (ci_has(s, n, "javascript:") || ci_has(s, n, "vbscript:") || ci_has(s, n, "expression(") ||
+        ci_has(s, n, "http:") || ci_has(s, n, "https:") || ci_has(s, n, "data:")) {
+        return 0;
+    }
+    for (i = 0; i + 4 <= n; i++) {
+        if ((s[i] == 'u' || s[i] == 'U') && (s[i + 1] == 'r' || s[i + 1] == 'R') &&
+            (s[i + 2] == 'l' || s[i + 2] == 'L') && s[i + 3] == '(') {
+            size_t j = i + 4;
+
+            while (j < n && (s[j] == ' ' || s[j] == '\t')) {
+                j++;
+            }
+            if (j < n && (s[j] == '"' || s[j] == '\'')) {
+                j++;
+                while (j < n && (s[j] == ' ' || s[j] == '\t')) {
+                    j++;
+                }
+            }
+            if (j >= n || s[j] != '#') {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+static int svg_ref_ok(const char *s, size_t n) {
+    size_t i;
+
+    if (s == NULL || n < 2 || n > 2048) {
+        return 0;
+    }
+    if (s[0] == '#') {
+        for (i = 1; i < n; i++) {
+            unsigned char c = (unsigned char)s[i];
+
+            if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' ||
+                  c == '-')) {
+                return 0;
+            }
+        }
+        return 1;
+    }
+    return classify_img(s, n) == URL_DATA;
+}
+
+/* Length of an id starting at s, or 0. Caps at the same 128 as ident_ok. */
+static size_t ident_span(const char *s, size_t n) {
+    size_t i;
+
+    if (s == NULL || n == 0) {
+        return 0;
+    }
+    if (!((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z') || s[0] == '_')) {
+        return 0;
+    }
+    for (i = 1; i < n && i < 128; i++) {
+        unsigned char c = (unsigned char)s[i];
+
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) {
+            break;
+        }
+    }
+    if (i >= 128 && i < n) {
+        unsigned char c = (unsigned char)s[i];
+
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+            return 0;
+        }
+    }
+    return i;
+}
+
+/* When s[i] is url( ... #ident, *after is the index of the first ident byte. */
+static int url_hash_at(const char *s, size_t n, size_t i, size_t *after, size_t *idn) {
+    size_t j;
+    size_t id_len;
+
+    if (i + 4 > n) {
+        return 0;
+    }
+    if (!((s[i] == 'u' || s[i] == 'U') && (s[i + 1] == 'r' || s[i + 1] == 'R') &&
+          (s[i + 2] == 'l' || s[i + 2] == 'L') && s[i + 3] == '(')) {
+        return 0;
+    }
+    j = i + 4;
+    while (j < n && is_ws((unsigned char)s[j])) {
+        j++;
+    }
+    if (j < n && (s[j] == '"' || s[j] == '\'')) {
+        j++;
+        while (j < n && is_ws((unsigned char)s[j])) {
+            j++;
+        }
+    }
+    if (j >= n || s[j] != '#') {
+        return 0;
+    }
+    id_len = ident_span(s + j + 1, n - (j + 1));
+    if (id_len == 0) {
+        return 0;
+    }
+    *after = j + 1;
+    *idn = id_len;
+    return 1;
+}
+
+/* Prefix each url(#ident) the same way id is prefixed. *out is NULL when unchanged. */
+static int rewrite_svg_fragments(const char *s, size_t n, char **out, size_t *out_n) {
+    size_t i;
+    size_t hits = 0;
+    size_t w = 0;
+    char *buf;
+
+    *out = NULL;
+    *out_n = 0;
+    if (s == NULL || n == 0 || (memchr(s, 'u', n) == NULL && memchr(s, 'U', n) == NULL)) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        size_t after = 0;
+        size_t idn = 0;
+
+        if (url_hash_at(s, n, i, &after, &idn)) {
+            hits++;
+            i = after + idn - 1;
+        }
+    }
+    if (hits == 0) {
+        return 0;
+    }
+    buf = malloc(n + hits * 2 + 1);
+    if (buf == NULL) {
+        return -1;
+    }
+    i = 0;
+    while (i < n) {
+        size_t after = 0;
+        size_t idn = 0;
+
+        if (url_hash_at(s, n, i, &after, &idn)) {
+            memcpy(buf + w, s + i, after - i);
+            w += after - i;
+            buf[w++] = 'm';
+            buf[w++] = '-';
+            memcpy(buf + w, s + after, idn);
+            w += idn;
+            i = after + idn;
+            continue;
+        }
+        buf[w++] = s[i++];
+    }
+    buf[w] = '\0';
+    *out = buf;
+    *out_n = w;
+    return 0;
+}
+
+/* rename writes the kept value as href and drops the xlink name. */
+static int apply_svg_href(lxb_dom_element_t *el, lxb_dom_attr_t *attr, int rename) {
+    char *url = NULL;
+    size_t n = 0;
+
+    if (attr_dup(attr, &url, &n) != 0) {
+        return -1;
+    }
+    if (!svg_ref_ok(url != NULL ? url : "", n)) {
+        free(url);
+        drop_attr(attr);
+        return 0;
+    }
+    if (n >= 2 && url[0] == '#' && ident_ok(url + 1, n - 1)) {
+        char *prefixed = malloc(n + 3);
+
+        if (prefixed == NULL) {
+            free(url);
+            return -1;
+        }
+        prefixed[0] = '#';
+        prefixed[1] = 'm';
+        prefixed[2] = '-';
+        memcpy(prefixed + 3, url + 1, n - 1);
+        prefixed[n + 2] = '\0';
+        if (set_val(attr, prefixed, n + 2) != 0) {
+            free(prefixed);
+            free(url);
+            return -1;
+        }
+        free(prefixed);
+    }
+    free(url);
+    if (!rename) {
+        return 0;
+    }
+    /* Setting a new href while xlink:href still exists updates this same
+       attribute, and removing it afterwards would drop the picture.
+       The serializer prints xlink: while the namespace stays xlink. */
+    (void)el;
+    if (lxb_dom_attr_set_name(attr, (const lxb_char_t *)"href", 4, false) != LXB_STATUS_OK) {
+        return -1;
+    }
+    attr->node.ns = LXB_NS__UNDEF;
+    return 0;
+}
+
 static int filter_attrs(lxb_dom_element_t *el, const char *tag, San *s) {
     lxb_dom_attr_t *attr = el->first_attr;
 
@@ -501,8 +792,35 @@ static int filter_attrs(lxb_dom_element_t *el, const char *tag, San *s) {
         char name[64];
         int drop = 1;
 
-        if (fold_copy(qname, nlen, name, sizeof(name)) != 0 || memchr(name, ':', nlen) != NULL ||
-            (name[0] == 'o' && name[1] == 'n')) {
+        if (fold_copy(qname, nlen, name, sizeof(name)) != 0) {
+            drop_attr(attr);
+            attr = next;
+            continue;
+        }
+        if (strcmp(name, "xlink:href") == 0) {
+            if (strcmp(tag, "a") == 0) {
+                if (apply_href(attr, s) != 0) {
+                    return -1;
+                }
+                /* The link value is kept. The xlink namespace would still
+                   serialize the name as xlink:href. */
+                if (attr->owner != NULL) {
+                    if (lxb_dom_attr_set_name(attr, (const lxb_char_t *)"href", 4, false) != LXB_STATUS_OK) {
+                        return -1;
+                    }
+                    attr->node.ns = LXB_NS__UNDEF;
+                }
+            } else if (strcmp(tag, "image") == 0 || strcmp(tag, "use") == 0) {
+                if (apply_svg_href(el, attr, 1) != 0) {
+                    return -1;
+                }
+            } else {
+                drop_attr(attr);
+            }
+            attr = next;
+            continue;
+        }
+        if (memchr(name, ':', nlen) != NULL || (name[0] == 'o' && name[1] == 'n')) {
             drop_attr(attr);
             attr = next;
             continue;
@@ -587,6 +905,29 @@ static int filter_attrs(lxb_dom_element_t *el, const char *tag, San *s) {
         } else if (listed(tag, k_table_tag, sizeof(k_table_tag) / sizeof(k_table_tag[0])) &&
                    listed(name, k_table_attr, sizeof(k_table_attr) / sizeof(k_table_attr[0]))) {
             drop = 0;
+        } else if ((strcmp(tag, "image") == 0 || strcmp(tag, "use") == 0) && strcmp(name, "href") == 0) {
+            if (apply_svg_href(el, attr, 0) != 0) {
+                return -1;
+            }
+            attr = next;
+            continue;
+        } else if (svg_tag(tag) && listed(name, k_svg_attr, sizeof(k_svg_attr) / sizeof(k_svg_attr[0]))) {
+            size_t vn = 0;
+            const lxb_char_t *val = lxb_dom_attr_value(attr, &vn);
+            char *rewritten = NULL;
+            size_t rn = 0;
+
+            if (val != NULL && !svg_value_ok((const char *)val, vn)) {
+                drop_attr(attr);
+            } else if (val != NULL && rewrite_svg_fragments((const char *)val, vn, &rewritten, &rn) != 0) {
+                return -1;
+            } else if (rewritten != NULL && set_val(attr, rewritten, rn) != 0) {
+                free(rewritten);
+                return -1;
+            }
+            free(rewritten);
+            attr = next;
+            continue;
         }
         if (drop) {
             drop_attr(attr);

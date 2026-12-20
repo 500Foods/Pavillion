@@ -3,6 +3,7 @@
  */
 import { expect, test, vi } from "vitest";
 import { formatInstant } from "../formats.js";
+import { setAppliedIcons } from "../common/icons/registry.js";
 import { createMailReader, paneIdFromHtmlUrl } from "./reader.js";
 
 function fakeApi(messages) {
@@ -23,6 +24,9 @@ function fakeApi(messages) {
         const found = messages[id];
         if (found instanceof Error) {
           return Promise.reject(found);
+        }
+        if (body && body.allowRemote === true && found && typeof found === "object") {
+          return Promise.resolve({ ...found, remoteLoaded: true });
         }
         return Promise.resolve(found);
       },
@@ -64,7 +68,7 @@ const htmlMessage = {
   id: "msg:foods/a1:e1",
   from: [{ name: "Ann <script>", email: "ann@example.test" }],
   to: [{ email: "andrew@example.test" }],
-  cc: [],
+  cc: [{ name: "Bea", email: "bea@example.test" }],
   bcc: [],
   replyTo: [],
   subject: "<img src=x onerror=alert(1)>",
@@ -118,22 +122,63 @@ test("a selected message is text plus the sandboxed html url", async () => {
   expect(pane.querySelector(".mail-reader-date").textContent).toBe(formatInstant(1700000000000, "datetime"));
   expect(pane.querySelector(".mail-reader-remote").hidden).toBe(false);
   expect(pane.querySelector(".mail-reader-remote").textContent).toBe("Remote images are blocked.");
+  expect(pane.querySelector(".mail-reader-tab[data-view='message']").getAttribute("aria-selected")).toBe("true");
+  const zoom = pane.querySelector(".mail-reader-zoom");
+  expect(zoom.dataset.zoom).toBe("mailDetail");
+  const zoomInput = zoom.querySelector("input");
+  expect(zoomInput.type).toBe("range");
+  expect(zoomInput.min).toBe("0.05");
+  expect(zoomInput.max).toBe("5");
+  expect(zoomInput.step).toBe("0.05");
+  expect(zoomInput.getAttribute("aria-label")).toBe("Mail detail zoom");
+  expect(zoom.querySelector(".zoom-value").textContent).toBe("100%");
+  zoomInput.click();
+  expect(pane.querySelector(".mail-reader-tab[data-view='message']").getAttribute("aria-selected")).toBe("true");
+  expect(pane.querySelector(".mail-reader-tab[data-view='message'] [data-icon-key]").getAttribute("data-icon-key")).toBe(
+    "mail.tab.message",
+  );
+  expect(pane.querySelector(".mail-reader-tab[data-view='source'] [data-icon-key]").getAttribute("data-icon-key")).toBe(
+    "mail.tab.source",
+  );
+  expect(pane.querySelector(".mail-reader-own-tab").getAttribute("aria-label")).toBe("Open in a tab");
+  expect(pane.querySelector(".mail-reader-palette").getAttribute("aria-label")).toBe("Palette");
   const frame = pane.querySelector("iframe.html-pane");
-  expect(frame.getAttribute("sandbox")).toBe("");
-  expect(frame.getAttribute("src")).toContain("pav-html://mail/3");
+  expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
+  expect(frame.getAttribute("src")).toMatch(/pav-html:\/\/mail\/3\?s=[0-9a-f]{32}$/);
   expect(frame.getAttribute("srcdoc")).toBeNull();
   const names = [...pane.querySelectorAll(".mail-reader-files li")].map((item) => item.textContent);
   expect(names).toEqual(["saved.txt · text/plain · 4 B", "pic.png · image/png · 68 B"]);
+  expect(pane.querySelector(".mail-reader-files").hidden).toBe(true);
 
-  pane.querySelector(".mail-reader-details").click();
-  expect(pane.querySelector(".mail-reader-details").getAttribute("aria-expanded")).toBe("true");
-  expect(pane.querySelector(".mail-reader-more").textContent).toContain("andrew@example.test");
-  expect(pane.querySelector(".mail-reader-more").textContent).toContain("list.example");
+  pane.querySelector(".mail-reader-reveal").click();
+  expect(pane.querySelector(".mail-reader-reveal").getAttribute("aria-expanded")).toBe("true");
+  expect(pane.querySelector(".mail-reader-more").textContent).toContain("bea@example.test");
+  expect(pane.querySelector(".mail-reader-more").textContent).toContain("Bcc");
+  expect(pane.querySelector(".mail-reader-more").textContent).not.toContain("list.example");
+  expect(pane.querySelector(".mail-reader-more").textContent).not.toContain("To");
 
-  pane.querySelector(".mail-reader-toggle").click();
+  pane.querySelector(".mail-reader-tab[data-view='plain']").click();
   expect(pane.querySelector(".mail-reader-text").textContent).toBe("Plain hello");
   expect(pane.querySelector(".mail-reader-text").hidden).toBe(false);
-  expect(pane.querySelector(".mail-reader-toggle").textContent).toBe("HTML");
+  expect(pane.querySelector(".mail-reader-tab[data-view='plain']").getAttribute("aria-selected")).toBe("true");
+  expect(pane.querySelector(".mail-reader-remote").hidden).toBe(true);
+
+  pane.querySelector(".mail-reader-tab[data-view='message']").click();
+  pane.querySelector(".mail-reader-load-remote").click();
+  await vi.waitFor(() => {
+    expect(api.calls.at(-1)).toEqual({ id: "msg:foods/a1:e1", allowRemote: true });
+    expect(pane.querySelector(".mail-reader-remote").hidden).toBe(true);
+  });
+
+  pane.querySelector(".mail-reader-tab[data-view='translate']").click();
+  expect(pane.querySelector(".mail-reader-shell").textContent).toBe("This view is not built yet.");
+  expect(pane.querySelector(".mail-reader-shell").hidden).toBe(false);
+  expect(pane.querySelector(".mail-reader-body").hidden).toBe(true);
+
+  pane.querySelector(".mail-reader-tab[data-view='attachments']").click();
+  expect(pane.querySelector(".mail-reader-files").hidden).toBe(false);
+  pane.querySelector(".mail-reader-tab[data-view='message']").click();
 
   api.emit("link.clicked", { paneId: "isolation", n: 0 });
   expect(confirms).toEqual([]);
@@ -224,4 +269,23 @@ test("a failed open and a refused link stay on the pane", async () => {
   expect(api.opened).toEqual([]);
   reader.stop();
   pane.remove();
+});
+
+test("a saved icon override paints on the reader tabs", () => {
+  setAppliedIcons({ "mail.tab.message": '<i class="fa-solid fa-star"></i>' });
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  try {
+    createMailReader(pane, { api: { message: { get: () => Promise.resolve(null) } } });
+    const icon = pane.querySelector(".mail-reader-tab[data-view='message'] [data-icon-key]");
+    expect(icon.getAttribute("data-icon-key")).toBe("mail.tab.message");
+    expect(icon.getAttribute("data-icon-source")).toBe("override");
+    expect(icon.className).toContain("fa-star");
+    expect(icon.getAttribute("draggable")).toBe("false");
+    const source = pane.querySelector(".mail-reader-tab[data-view='source'] [data-icon-key]");
+    expect(source.getAttribute("data-icon-source")).toBe("shipped");
+  } finally {
+    setAppliedIcons({});
+    pane.remove();
+  }
 });

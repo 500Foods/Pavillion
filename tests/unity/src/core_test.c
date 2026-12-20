@@ -11609,7 +11609,8 @@ void test_message_get_html_pane(void) {
     pavillion_free(page.body);
 
     TEST_ASSERT_EQUAL_INT(0, pav_body_store_bytes(1, "foods/a1", mime, strlen(mime)));
-    root = call_reply("message.get", "{\"id\":\"msg:foods/a1:e1\",\"allowRemote\":true}");
+    /* true would fetch the remote image. This check stays on the blocked file. */
+    root = call_reply("message.get", "{\"id\":\"msg:foods/a1:e1\",\"allowRemote\":false}");
     assert_ok(root);
     data = json_object_get(root, "data");
     TEST_ASSERT_EQUAL_STRING("pav-html://mail/1", json_string_value(json_object_get(data, "htmlUrl")));
@@ -11647,6 +11648,34 @@ void test_message_get_html_pane(void) {
     TEST_ASSERT_NOT_NULL(strstr(page.headers_json, "default-src 'none'"));
     TEST_ASSERT_NOT_NULL(strstr(page.headers_json, "frame-src pav-link:"));
     TEST_ASSERT_NOT_NULL(strstr(page.headers_json, "Access-Control-Allow-Origin"));
+    TEST_ASSERT_NULL(strstr(page.headers_json, "script-src"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "scrollIntoView"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "<script"));
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol(
+                              "{\"scheme\":\"pav-html\",\"url\":\"pav-html://mail/1?s=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\","
+                              "\"method\":\"GET\"}",
+                              &page));
+    TEST_ASSERT_EQUAL_INT(404, page.status);
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol(
+                              "{\"scheme\":\"pav-html\",\"url\":\"pav-html://mail/1?s=0123456789abcdef0123456789abcdef\","
+                              "\"method\":\"GET\"}",
+                              &page));
+    TEST_ASSERT_EQUAL_INT(200, page.status);
+    TEST_ASSERT_NOT_NULL(page.body);
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "Visible hello"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "nonce=\"0123456789abcdef0123456789abcdef\""));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "scrollIntoView"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "script-src 'nonce-0123456789abcdef0123456789abcdef'"));
+    TEST_ASSERT_NOT_NULL(strstr(page.headers_json, "script-src 'nonce-0123456789abcdef0123456789abcdef'"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "SCRIPTSECRET"));
     pavillion_free(page.headers_json);
     pavillion_free(page.body);
 
@@ -13005,8 +13034,10 @@ int main(void) {
     RUN_TEST(test_sanitize_hostile_dir);
     RUN_TEST(test_sanitize_huge);
     RUN_TEST(test_sanitize_extra_property);
+    RUN_TEST(test_sanitize_dashboard);
     RUN_TEST(test_sanitize_bad_pane);
     RUN_TEST(test_sanitize_selectors);
+    RUN_TEST(test_remote_substitute_embeds_images);
     RUN_TEST(test_query_parse_all_keys);
     RUN_TEST(test_query_negation_and_or);
     RUN_TEST(test_query_dates_local_day);

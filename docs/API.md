@@ -708,9 +708,9 @@ State: planned (M-6)
 
 State: real (N-1)
 
-One stored message. Args: `{id, allowRemote}`. `id` is `msg:<ra_id>:<emailId>`, the same non-splitting shape as a mailbox id. `allowRemote` is a boolean and defaults to false. It is accepted and does not change the bytes in this phase. Any other key, a missing or empty id, an id that does not start with `msg:`, or a non-boolean `allowRemote` is `bad_args`. A well-formed id that is not a stored row is `not_found`.
+One stored message. Args: `{id, allowRemote}`. `id` is `msg:<ra_id>:<emailId>`, the same non-splitting shape as a mailbox id. `allowRemote` is a boolean and defaults to false. Any other key, a missing or empty id, an id that does not start with `msg:`, or a non-boolean `allowRemote` is `bad_args`. A well-formed id that is not a stored row is `not_found`.
 
-A cached body is returned when `body_state` is `fetched` and every stored body file is still on disk. Anything else fetches. When an HTML file is present, this command sanitizes it and returns `htmlUrl` plus `links`. `hasRemote` is true when that HTML referred to a remote image. `allowRemote` is accepted and does not fetch those images. Attachment rows carry part id, name, mime, size, cid, and disposition. Their bytes are not downloaded.
+A cached body is returned when `body_state` is `fetched` and every stored body file is still on disk. Anything else fetches. When an HTML file is present, this command sanitizes it and returns `htmlUrl` plus `links`. `hasRemote` is true when that HTML referred to a remote image. `allowRemote` false serves the blocked file and drops a loaded viewing. `allowRemote` true fetches those images for this viewing, rewrites them to `data:` URLs, and does not write the cached file or the shared store. `remoteLoaded` is true only when at least one image was embedded. Leaving the message, which is the next `message.get` with `allowRemote` false, drops that copy. A failed image stays the pixel. Attachment rows carry part id, name, mime, size, cid, and disposition. Their bytes are not downloaded.
 
 Result:
 
@@ -732,6 +732,7 @@ Result:
   "htmlUrl": "pav-html://mail/1",
   "links": ["https://example.test/a"],
   "hasRemote": false,
+  "remoteLoaded": false,
   "attachments": [
     {"partId": "2", "name": "a.png", "mime": "image/png", "size": 68, "cid": "logo@pavillion.test", "disposition": "inline"}
   ],
@@ -740,7 +741,7 @@ Result:
 }
 ```
 
-`date` is `sent_at`, then `received_at`, then null. Address fields are the stored arrays, or `[]`. `messageId` is the stored array of strings, a bare string wrapped as one entry, or `[]`. `identityHint` is the identity on that remote account whose email equals the first From address, or null. `text` is the whole plain-text file when that file is at most `preferences.cache.inlineMb` megabytes (default 2). A larger file leaves `text` null and sets `textOmitted` true. The reply never contains a prefix of the part. `htmlUrl` is `pav-html://mail/<rowid>` when a sanitized file is ready, and null when the message has no HTML. `links` is the real URLs in order, or `[]`. HTML bytes are not in the reply. The cached file uses the sentinel pane id `pav-sentinel`. `pav-html` rewrites that to the pane id in the URL as it serves. Strings are data.
+`date` is `sent_at`, then `received_at`, then null. Address fields are the stored arrays, or `[]`. `messageId` is the stored array of strings, a bare string wrapped as one entry, or `[]`. `identityHint` is the identity on that remote account whose email equals the first From address, or null. `text` is the whole plain-text file when that file is at most `preferences.cache.inlineMb` megabytes (default 2). A larger file leaves `text` null and sets `textOmitted` true. The reply never contains a prefix of the part. `htmlUrl` is `pav-html://mail/<rowid>` when a sanitized file is ready, and null when the message has no HTML. `links` is the real URLs in order, or `[]`. `remoteLoaded` is true only when this call embedded at least one remote image. HTML bytes are not in the reply. The cached file uses the sentinel pane id `pav-sentinel`. `pav-html` rewrites that to the pane id in the URL as it serves. Strings are data.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `auth`, `network`, `server`, `internal`.
 

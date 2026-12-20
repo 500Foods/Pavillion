@@ -1,5 +1,6 @@
 #include "sanitize_test.h"
 
+#include "pav_body.h"
 #include "pav_sanitize.h"
 #include "unity.h"
 
@@ -14,15 +15,36 @@
 #include <string.h>
 
 static const char *const k_elem[] = {
-    "a",          "abbr",   "b",       "blockquote", "body",   "br",     "caption", "center", "code",   "col",
-    "colgroup",   "dd",     "del",     "div",        "dl",     "dt",     "em",      "font",   "h1",     "h2",
-    "h3",         "h4",     "h5",      "h6",         "head",   "hr",     "html",    "i",      "img",    "ins",
-    "li",         "ol",     "p",       "pre",        "q",      "s",      "small",   "span",   "strike", "strong",
-    "style",      "sub",    "sup",     "table",      "tbody",  "td",     "tfoot",   "th",     "thead",  "title",
-    "tr",         "tt",     "u",       "ul",
+    "a",        "abbr",    "b",        "blockquote", "body",   "br",      "caption", "center", "circle",
+    "clippath", "code",    "col",      "colgroup",   "dd",     "defs",    "del",     "div",    "dl",
+    "dt",       "ellipse", "em",       "font",       "footer", "foreignobject", "g", "h1", "h2",
+    "h3",       "h4",      "h5",       "h6",         "head",   "header",  "hr",      "html",   "i",
+    "image",    "img",     "ins",      "label",      "li",     "line",    "lineargradient", "main", "mask",
+    "nav",      "ol",      "p",        "path",       "pattern","polygon", "polyline","pre",     "q",
+    "rect",     "s",       "section",  "small",      "span",   "stop",    "strike",  "strong", "style",
+    "sub",      "sup",     "svg",      "switch",     "table",  "tbody",   "td",      "text",
+    "textpath", "tfoot",   "th",       "thead",      "title",  "tr",      "tspan",   "tt",     "u",
+    "ul",       "use",
+};
+
+static const char *const k_svg[] = {
+    "circle", "clippath", "defs", "ellipse", "foreignobject", "g", "image", "line", "lineargradient", "mask",
+    "path", "pattern", "polygon", "polyline", "rect", "stop", "svg", "switch", "text", "textpath", "tspan", "use",
+};
+
+static const char *const k_svg_attr[] = {
+    "aria-hidden", "clip-path", "cx", "cy", "d", "dominant-baseline", "dx", "dy", "fill", "fill-opacity",
+    "focusable", "font-family", "font-size", "font-weight", "height", "mask", "offset", "opacity", "patterntransform",
+    "patternunits", "preserveaspectratio", "r", "role", "rx", "ry", "stop-color", "stroke", "stroke-dasharray",
+    "stroke-miterlimit", "stroke-width", "text-anchor", "transform", "viewbox", "width", "x", "x1", "x2", "y",
+    "y1", "y2",
 };
 
 static const char *const k_props[] = {
+    "align-content",
+    "align-items",
+    "align-self",
+    "aspect-ratio",
     "background",
     "background-color",
     "background-image",
@@ -58,13 +80,24 @@ static const char *const k_props[] = {
     "border-top-style",
     "border-top-width",
     "border-width",
+    "box-shadow",
     "box-sizing",
     "caption-side",
     "clear",
     "color",
+    "column-gap",
     "direction",
     "display",
     "empty-cells",
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "flex",
+    "flex-basis",
+    "flex-direction",
+    "flex-grow",
+    "flex-shrink",
+    "flex-wrap",
     "float",
     "font",
     "font-family",
@@ -73,7 +106,12 @@ static const char *const k_props[] = {
     "font-style",
     "font-variant",
     "font-weight",
+    "gap",
+    "grid-auto-flow",
+    "grid-template-columns",
+    "grid-template-rows",
     "height",
+    "justify-content",
     "letter-spacing",
     "line-height",
     "list-style",
@@ -89,6 +127,7 @@ static const char *const k_props[] = {
     "max-width",
     "min-height",
     "min-width",
+    "object-fit",
     "opacity",
     "overflow",
     "overflow-wrap",
@@ -99,16 +138,29 @@ static const char *const k_props[] = {
     "padding-left",
     "padding-right",
     "padding-top",
+    "row-gap",
+    "stroke",
+    "stroke-dasharray",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-opacity",
+    "stroke-width",
     "table-layout",
     "text-align",
+    "text-anchor",
     "text-decoration",
     "text-decoration-color",
     "text-decoration-line",
     "text-decoration-style",
     "text-indent",
+    "text-overflow",
     "text-transform",
+    "transform",
+    "transform-origin",
     "unicode-bidi",
     "vertical-align",
+    "visibility",
     "white-space",
     "width",
     "word-break",
@@ -125,7 +177,7 @@ static const char *const k_img_attr[] = {"alt", "height", "width"};
 static const char *const k_font_attr[] = {"color", "face", "size"};
 
 static const char *const k_forbid[] = {
-    "<script", "<iframe", "<form", "<svg", "<math", "javascript:", "vbscript:", "expression(", "@import",
+    "<script", "<iframe", "<form", "<math", "javascript:", "vbscript:", "expression(", "@import",
     "-moz-binding", "data:text/html",
 };
 
@@ -211,7 +263,17 @@ static int scan_decls(const char *s, size_t n, size_t *i) {
         if (k == 0 || *i >= n || s[*i] != ':') {
             return -1;
         }
-        if (!listed(name, k_props, sizeof(k_props) / sizeof(k_props[0]))) {
+        if (k >= 3 && name[0] == '-' && name[1] == '-') {
+            size_t c;
+
+            for (c = 2; c < k; c++) {
+                char ch = name[c];
+
+                if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')) {
+                    return -1;
+                }
+            }
+        } else if (!listed(name, k_props, sizeof(k_props) / sizeof(k_props[0]))) {
             return -1;
         }
         (*i)++;
@@ -310,7 +372,27 @@ static int attr_ok(const char *tag, const char *name, const char *value, size_t 
         return value == NULL || scan_decls(value, nvalue, &at) == 0;
     }
     if (strcmp(tag, "a") == 0 && strcmp(name, "href") == 0) {
-        return value != NULL && nvalue >= 14 && memcmp(value, "pav-link://t/", 13) == 0;
+        size_t i;
+
+        if (value == NULL) {
+            return 0;
+        }
+        /* An in-document link is #m- plus the prefixed ident. */
+        if (nvalue >= 4 && memcmp(value, "#m-", 3) == 0) {
+            if (!((value[3] >= 'A' && value[3] <= 'Z') || (value[3] >= 'a' && value[3] <= 'z') || value[3] == '_')) {
+                return 0;
+            }
+            for (i = 4; i < nvalue; i++) {
+                unsigned char c = (unsigned char)value[i];
+
+                if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' ||
+                      c == '-')) {
+                    return 0;
+                }
+            }
+            return 1;
+        }
+        return nvalue >= 14 && memcmp(value, "pav-link://t/", 13) == 0;
     }
     if ((strcmp(name, "src") == 0 && strcmp(tag, "img") == 0) || strcmp(name, "background") == 0) {
         if (value == NULL) {
@@ -332,6 +414,19 @@ static int attr_ok(const char *tag, const char *name, const char *value, size_t 
     }
     if (listed(tag, k_table_tag, sizeof(k_table_tag) / sizeof(k_table_tag[0])) &&
         listed(name, k_table_attr, sizeof(k_table_attr) / sizeof(k_table_attr[0]))) {
+        return 1;
+    }
+    if ((strcmp(tag, "image") == 0 || strcmp(tag, "use") == 0) && strcmp(name, "href") == 0) {
+        if (value == NULL) {
+            return 0;
+        }
+        if (value[0] == '#') {
+            return 1;
+        }
+        return nvalue >= 11 && memcmp(value, "data:image/", 11) == 0;
+    }
+    if (listed(tag, k_svg, sizeof(k_svg) / sizeof(k_svg[0])) &&
+        listed(name, k_svg_attr, sizeof(k_svg_attr) / sizeof(k_svg_attr[0]))) {
         return 1;
     }
     return 0;
@@ -501,17 +596,22 @@ void test_sanitize_links_and_remote(void) {
         "<a href=\"javascript:alert(1)\">no</a>"
         "<a href=\"http://example.test/a\">A</a>"
         "<a href=\"mailto:a@b.test\">M</a>"
+        "<a href=\"#ccc-toc\">T</a>"
+        "<a href=\"#1bad\">N</a>"
         "<img src=\"https://example.test/a.png\" alt=\"pic\">"
         "<img src=\"cid:foo@bar\" alt=\"c\">";
 
     TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
-    TEST_ASSERT_EQUAL_INT(1, ver);
+    TEST_ASSERT_EQUAL_INT(PAV_SANITIZER_VERSION, ver);
     TEST_ASSERT_EQUAL_INT(1, remote);
     TEST_ASSERT_EQUAL_UINT(2, (unsigned)n);
     TEST_ASSERT_EQUAL_STRING("http://example.test/a", links[0]);
     TEST_ASSERT_EQUAL_STRING("mailto:a@b.test", links[1]);
     TEST_ASSERT_NOT_NULL(strstr(out, "href=\"pav-link://t/0\""));
     TEST_ASSERT_NOT_NULL(strstr(out, "href=\"pav-link://t/1\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "href=\"#m-ccc-toc\""));
+    TEST_ASSERT_NULL(strstr(out, "href=\"#ccc-toc\""));
+    TEST_ASSERT_NULL(strstr(out, "#1bad"));
     TEST_ASSERT_NOT_NULL(strstr(out, "src=\"pav-cid://1/foo%40bar\""));
     TEST_ASSERT_NOT_NULL(strstr(out, PAV_SANITIZE_PIXEL));
     TEST_ASSERT_NULL(strstr(out, "javascript:"));
@@ -600,7 +700,7 @@ void test_sanitize_hostile_dir(void) {
         file = read_whole(path, &nfile);
         TEST_ASSERT_NOT_NULL(file);
         TEST_ASSERT_EQUAL_INT(0, pav_sanitize(file, nfile, &opts, &out, &links, &n, &remote, &ver));
-        TEST_ASSERT_EQUAL_INT(1, ver);
+        TEST_ASSERT_EQUAL_INT(PAV_SANITIZER_VERSION, ver);
         if (output_ok(out) != 0) {
             printf("hostile checker failed: %s\n%s\n", ent->d_name, out);
         }
@@ -650,7 +750,7 @@ void test_sanitize_huge(void) {
     }
     TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, n, &opts, &out, &links, &nlinks, &remote, &ver));
     free(html);
-    TEST_ASSERT_EQUAL_INT(1, ver);
+    TEST_ASSERT_EQUAL_INT(PAV_SANITIZER_VERSION, ver);
     TEST_ASSERT_EQUAL_INT(0, remote);
     TEST_ASSERT_EQUAL_UINT(0, (unsigned)nlinks);
     TEST_ASSERT_NOT_NULL(strstr(out, "<p>a</p>"));
@@ -658,8 +758,79 @@ void test_sanitize_huge(void) {
     pav_sanitize_result_free(out, links, nlinks);
 }
 
+void test_sanitize_dashboard(void) {
+    PavSanitizeOpts opts = base_opts(0, NULL);
+    char *out = NULL;
+    char **links = NULL;
+    size_t n = 0;
+    int remote = 0;
+    int ver = 0;
+    const char *html =
+        "<style>:root{--color-primary:#800000;--Color-Secondary:#400000}"
+        ".banner{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;"
+        "background:linear-gradient(135deg,var(--color-primary),var(--color-secondary))}"
+        ".toc{display:grid;grid-template-rows:repeat(7, 1fr);grid-auto-flow:column;gap:4px}"
+        "@font-face{font-family:X;src:url('https://fonts.example.test/a.woff2')}</style>"
+        "<header class=\"banner\"><svg viewBox=\"0 0 10 10\" onload=\"alert(1)\">"
+        "<script>alert(1)</script>"
+        "<defs><clipPath id=\"plot\"><rect width=\"4\" height=\"4\"></rect></clipPath>"
+        "<mask id=\"leaf\"><rect width=\"4\" height=\"4\" fill=\"#fff\"></rect></mask></defs>"
+        "<g clip-path=\"url(#plot)\" mask=\"url(#leaf)\">"
+        "<rect width=\"10\" height=\"10\" fill=\"#800000\"></rect></g>"
+        "<switch><foreignObject width=\"4\" height=\"4\"><span>ok</span></foreignObject></switch>"
+        "<image xlink:href=\"data:image/png;base64,aaaa\" width=\"10\" height=\"10\"></image>"
+        "<image href=\"https://evil.test/a.png\"></image>"
+        "<use href=\"#plot\"></use>"
+        "<path style=\"fill:#51a2da;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.24;text-anchor:end\"></path>"
+        "</svg><a xlink:href=\"https://example.test/z\">z</a></header>"
+        "<p style=\"aspect-ratio:1 / 1;aspect-ratio:expression(alert(1));fill:expression(alert(1));"
+        "fill:url(javascript:alert(1));text-anchor:expression(alert(1))\">sq</p>";
+
+    TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
+    TEST_ASSERT_EQUAL_INT(PAV_SANITIZER_VERSION, ver);
+    TEST_ASSERT_EQUAL_INT(0, remote);
+    TEST_ASSERT_NOT_NULL(strstr(out, "<svg"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "<rect"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "fill=\"#800000\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "fill=\"#fff\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "<header"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "class=\"m-banner\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "<mask"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "<switch"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "id=\"m-plot\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "id=\"m-leaf\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "url(#m-plot)"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "url(#m-leaf)"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "href=\"#m-plot\""));
+    TEST_ASSERT_NULL(strstr(out, "url(#plot)"));
+    TEST_ASSERT_NULL(strstr(out, "id=\"plot\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "data:image/png;base64,aaaa"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "--color-primary"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "--color-secondary"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "justify-content"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "display:grid"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "grid-auto-flow"));
+    TEST_ASSERT_NULL(strstr(out, "<script"));
+    TEST_ASSERT_NULL(strstr(out, "onload"));
+    TEST_ASSERT_NULL(strstr(out, "evil.test"));
+    TEST_ASSERT_NULL(strstr(out, "example.test"));
+    TEST_ASSERT_NULL(strstr(out, "xlink:"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "pav-link://"));
+    TEST_ASSERT_NULL(strstr(out, "fonts.example"));
+    TEST_ASSERT_NULL(strstr(out, "javascript:"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "fill:#51a2da"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "fill-opacity:1"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "fill-rule:nonzero"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "stroke:none"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "aspect-ratio:1 / 1"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "text-anchor:end"));
+    TEST_ASSERT_NULL(strstr(out, "expression"));
+    TEST_ASSERT_EQUAL_INT(0, output_ok(out));
+    pav_sanitize_result_free(out, links, n);
+}
+
 void test_sanitize_extra_property(void) {
-    const char *extra[] = {"gap", NULL};
+    const char *extra[] = {"cursor", NULL};
     const char *banned[] = {"position", NULL};
     PavSanitizeOpts opts = base_opts(0, NULL);
     char *out = NULL;
@@ -667,9 +838,9 @@ void test_sanitize_extra_property(void) {
     size_t n = 0;
     int remote = 0;
     int ver = 0;
-    const char *html = "<p style=\"gap: 1px; color: blue; position: absolute\">q</p>";
+    const char *html = "<p style=\"cursor: help; color: blue; position: absolute\">q</p>";
 
-    TEST_ASSERT_EQUAL_INT(1, pav_css_property_extra_ok("gap"));
+    TEST_ASSERT_EQUAL_INT(1, pav_css_property_extra_ok("cursor"));
     TEST_ASSERT_EQUAL_INT(0, pav_css_property_extra_ok("position"));
     TEST_ASSERT_EQUAL_INT(0, pav_css_property_extra_ok("behavior"));
     TEST_ASSERT_EQUAL_INT(0, pav_css_property_extra_ok("-moz-binding"));
@@ -679,14 +850,14 @@ void test_sanitize_extra_property(void) {
 
     TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
     TEST_ASSERT_NOT_NULL(strstr(out, "color:blue"));
-    TEST_ASSERT_NULL(strstr(out, "gap"));
+    TEST_ASSERT_NULL(strstr(out, "cursor"));
     TEST_ASSERT_EQUAL_INT(0, output_ok(out));
     pav_sanitize_result_free(out, links, n);
 
     opts.extra_properties = extra;
     out = NULL;
     TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
-    TEST_ASSERT_NOT_NULL(strstr(out, "gap:1px"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "cursor:help"));
     TEST_ASSERT_NOT_NULL(strstr(out, "color:blue"));
     TEST_ASSERT_NULL(strstr(out, "position"));
     pav_sanitize_result_free(out, links, n);
@@ -695,7 +866,7 @@ void test_sanitize_extra_property(void) {
     out = NULL;
     TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
     TEST_ASSERT_NULL(strstr(out, "position"));
-    TEST_ASSERT_NULL(strstr(out, "gap"));
+    TEST_ASSERT_NULL(strstr(out, "cursor"));
     pav_sanitize_result_free(out, links, n);
 }
 
@@ -726,7 +897,7 @@ void test_sanitize_bad_pane(void) {
     TEST_ASSERT_EQUAL_INT(0, pav_sanitize(NULL, 0, &opts, &out, &links, &n, &remote, &ver));
     TEST_ASSERT_NOT_NULL(out);
     TEST_ASSERT_EQUAL_STRING("", out);
-    TEST_ASSERT_EQUAL_INT(1, ver);
+    TEST_ASSERT_EQUAL_INT(PAV_SANITIZER_VERSION, ver);
     TEST_ASSERT_EQUAL_UINT(0, (unsigned)n);
     pav_sanitize_result_free(out, links, n);
 }
@@ -753,4 +924,41 @@ void test_sanitize_selectors(void) {
     TEST_ASSERT_NOT_NULL(strstr(out, "id=\"m-Foo\""));
     TEST_ASSERT_EQUAL_INT(0, output_ok(out));
     pav_sanitize_result_free(out, links, n);
+}
+
+void test_remote_substitute_embeds_images(void) {
+    static const unsigned char png[] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
+    static const unsigned char gif[] = {'G', 'I', 'F', '8', '9', 'a'};
+    const char *html =
+        "<p>Read https://example.test/docs before the pictures.</p>"
+        "<img src=\"https://images.example.test/a.png\">"
+        "<img src=\"https://images.example.test/a.png/extra\">"
+        "<img src=\"//cdn.example.test/b.gif?a=1&amp;b=2\">"
+        "<div style='background:url(\"https://cdn.example.test/b.gif?a=1&amp;b=2\")'></div>"
+        "<img src=\"https://eve:pw@evil.test/secret.png\">";
+    PavRemoteImage images[2];
+    char *out = NULL;
+    int embedded = 0;
+
+    memset(images, 0, sizeof(images));
+    images[0].fetch_url = "https://images.example.test/a.png";
+    images[0].bytes = png;
+    images[0].len = sizeof(png);
+    images[0].mime = "image/png";
+    images[1].fetch_url = "https://cdn.example.test/b.gif?a=1&b=2";
+    images[1].bytes = gif;
+    images[1].len = sizeof(gif);
+    images[1].mime = "image/gif";
+    TEST_ASSERT_EQUAL_INT(0, pav_remote_substitute(html, images, 2, &out, &embedded));
+    TEST_ASSERT_NOT_NULL(out);
+    TEST_ASSERT_EQUAL_INT(2, embedded);
+    TEST_ASSERT_NOT_NULL(strstr(out, "https://example.test/docs"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "data:image/png;base64,"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "data:image/gif;base64,"));
+    TEST_ASSERT_NOT_NULL(strstr(out, PAV_SANITIZE_PIXEL));
+    TEST_ASSERT_NULL(strstr(out, "images.example.test"));
+    TEST_ASSERT_NULL(strstr(out, "cdn.example.test"));
+    TEST_ASSERT_NULL(strstr(out, "evil.test"));
+    TEST_ASSERT_NULL(strstr(out, "/extra"));
+    free(out);
 }

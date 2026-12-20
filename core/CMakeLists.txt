@@ -82,6 +82,7 @@ add_library(pavillion_core STATIC
      src/message_list.c
      src/mime.c
      src/body.c
+     src/remote_view.c
      src/account_test.c
      src/icon_hosts.c
      src/icon_asset.c

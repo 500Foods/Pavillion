@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, vi } from "vitest";
-import { createHtmlPane, fitContentExtent, fitFrameBox, htmlPaneAfterLoad, htmlPaneInjectFit, htmlPaneSrcdoc } from "./htmlpane.js";
+import { centerScrollLeft, createHtmlPane, fitContentExtent, fitFrameBox, htmlPaneAfterLoad, htmlPaneInjectFit, htmlPaneSrcdoc } from "./htmlpane.js";
 
 const BLOCKED =
   "default-src 'none'; img-src pav-cid: data:; style-src 'unsafe-inline'; font-src data:; frame-src pav-link:";
@@ -53,7 +53,8 @@ test("fit style lays the document out in the host and sizes the frame from that"
   expect(fitted).toContain('data-pav-fit="pav-fit"');
   expect(fitted).toContain("overflow:hidden");
   expect(fitted).toContain("max-width:100%");
-  expect(fitted).toContain("img,svg,video,table{max-width:100%!important;}");
+  expect(fitted).toContain("img,video{max-width:100%;height:auto;}");
+  expect(fitted).not.toContain("svg,video,table");
   expect(fitted.indexOf("data-pav-fit")).toBeLessThan(fitted.indexOf("</head>"));
   expect(htmlPaneInjectFit(fitted)).toBe(fitted);
   expect(fitFrameBox(400, 200, 100, 300)).toEqual({ height: "400px", width: "100%" });
@@ -65,6 +66,12 @@ test("fit style lays the document out in the host and sizes the frame from that"
   /* hostWidth here is the visual pane, clientWidth times zoom. */
   expect(fitFrameBox(1000, 800, 200, 800)).toEqual({ height: "1000px", width: "100%" });
   expect(fitFrameBox(1000, 1000, 200, 800)).toEqual({ height: "1000px", width: "1000px" });
+  /* A wide frame is left-aligned. The host scroll starts at half the extra. */
+  expect(centerScrollLeft(1200, 400)).toBe(400);
+  expect(centerScrollLeft(800, 800)).toBeNull();
+  expect(centerScrollLeft(401, 400)).toBeNull();
+  expect(centerScrollLeft(0, 400)).toBeNull();
+  expect(centerScrollLeft(800, 0)).toBeNull();
 });
 
 const SERVED =
@@ -160,6 +167,11 @@ test("the fit script rewrites every CSP meta and leaves sender script without th
   expect(fitted).toContain("pav-fit-seal");
   expect(fitted).toContain("clearSeal()");
   expect(fitted).not.toContain('addEventListener("resize"');
+  const clickAt = fitted.indexOf('addEventListener("click"');
+  const preventAt = fitted.indexOf("event.preventDefault()", clickAt);
+  const lookupAt = fitted.indexOf("getElementById", clickAt);
+  expect(preventAt).toBeGreaterThan(clickAt);
+  expect(lookupAt).toBeGreaterThan(preventAt);
   const scriptAt = fitted.indexOf('data-pav-fit-script="1">');
   const script = fitted.slice(scriptAt + 'data-pav-fit-script="1">'.length, fitted.indexOf("</script>", scriptAt));
   expect(() => new Function(script)).not.toThrow();
@@ -203,11 +215,11 @@ test("a fitted frame sizes from a null-origin fit message and a stale width does
   });
   let zoomed = false;
   const onZoom = (event) => {
-    if (event.ctrlKey) {
+    if (event.type === "pav-zoom-wheel" && event.detail && event.detail.deltaY === -120) {
       zoomed = true;
     }
   };
-  el.addEventListener("wheel", onZoom);
+  el.addEventListener("pav-zoom-wheel", onZoom);
   try {
     pane.openUrl("pav-html://mail/4");
     await Promise.resolve();
@@ -262,8 +274,11 @@ test("a fitted frame sizes from a null-origin fit message and a stale width does
     expect(frame.style.height).toBe("100%");
     fitMessage(frame, { pav: "fit", kind: "wheel", x: 0, y: 40, mode: 0, ctrl: 0 });
     expect(top).toBe(40);
+    fitMessage(frame, { pav: "fit", kind: "anchor", top: 240 });
+    expect(top).toBe(240);
     fitMessage(frame, { pav: "fit", kind: "wheel", x: 0, y: -120, mode: 0, ctrl: 1 });
     expect(zoomed).toBe(true);
+    expect(top).toBe(240);
     fitMessage(frame, { pav: "fit", kind: "run", source: "alert(1)" });
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
     expect(layoutCalls.length).toBeGreaterThan(0);
@@ -275,7 +290,7 @@ test("a fitted frame sizes from a null-origin fit message and a stale width does
     expect(shown.getAttribute("srcdoc")).not.toContain("allow-scripts");
   } finally {
     layoutSpy.mockRestore();
-    el.removeEventListener("wheel", onZoom);
+    el.removeEventListener("pav-zoom-wheel", onZoom);
     vi.unstubAllGlobals();
     pane.clear();
     el.remove();
@@ -381,8 +396,9 @@ test("a failed pav-html read leaves the original frame and says so", async () =>
     await Promise.resolve();
     await Promise.resolve();
     const frame = el.querySelector("iframe.html-pane");
-    expect(frame.getAttribute("sandbox")).toBe("");
-    expect(frame.getAttribute("src")).toContain("pav-html://mail/11");
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
+    expect(frame.getAttribute("src")).toMatch(/pav-html:\/\/mail\/11\?s=[0-9a-f]{32}$/);
     expect(frame.getAttribute("srcdoc")).toBeNull();
     expect(el.querySelector(".mail-reader-fit-log")).toBeNull();
   } finally {
@@ -392,7 +408,49 @@ test("a failed pav-html read leaves the original frame and says so", async () =>
   }
 });
 
-test("a fitted frame that never reports a size returns to an empty sandbox", async () => {
+test("a letter past the fit limit scrolls inside the frame and does not reload", async () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const pane = createHtmlPane(el);
+  const text = vi.fn(async () => "should-not-read");
+  vi.stubGlobal("fetch", vi.fn(async () => ({
+    ok: true,
+    headers: { get: () => String(1024 * 1024 + 1) },
+    body: { cancel: () => Promise.resolve() },
+    text,
+  })));
+  try {
+    pane.openUrl("pav-html://mail/13");
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    const frame = el.querySelector("iframe.html-pane");
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
+    expect(frame.getAttribute("src")).toMatch(/^pav-html:\/\/mail\/13\?s=[0-9a-f]{32}$/);
+    expect(text).not.toHaveBeenCalled();
+    const host = frame.parentElement;
+    host.scrollTop = 80;
+    fitMessage(frame, { pav: "fit", kind: "anchor", top: 0 });
+    expect(host.scrollTop).toBe(80);
+    frame.dispatchEvent(new Event("load"));
+    expect(el.querySelector("iframe.html-pane")).toBe(frame);
+    expect(frame.getAttribute("src")).toMatch(/^pav-html:\/\/mail\/13\?s=[0-9a-f]{32}$/);
+    let zoomed = false;
+    el.addEventListener("pav-zoom-wheel", () => {
+      zoomed = true;
+    });
+    fitMessage(frame, { pav: "fit", kind: "wheel", x: 0, y: -40, mode: 0, ctrl: 1 });
+    expect(zoomed).toBe(true);
+    expect(host.scrollTop).toBe(80);
+  } finally {
+    vi.unstubAllGlobals();
+    pane.clear();
+    el.remove();
+  }
+});
+
+test("a fitted frame that never reports a size keeps one navigation script", async () => {
   vi.useFakeTimers();
   const el = document.createElement("div");
   document.body.append(el);
@@ -407,8 +465,9 @@ test("a fitted frame that never reports a size returns to an empty sandbox", asy
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
     await vi.advanceTimersByTimeAsync(4000);
     const fallen = el.querySelector("iframe.html-pane");
-    expect(fallen.getAttribute("sandbox")).toBe("");
-    expect(fallen.getAttribute("src")).toContain("pav-html://mail/8");
+    expect(fallen.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(fallen.getAttribute("sandbox")).not.toContain("allow-same-origin");
+    expect(fallen.getAttribute("src")).toMatch(/pav-html:\/\/mail\/8\?s=[0-9a-f]{32}$/);
     expect(fallen.getAttribute("srcdoc")).toBeNull();
     expect(el.querySelector(".mail-reader-fit-log")).toBeNull();
   } finally {
@@ -483,8 +542,9 @@ test("a refused read keeps the wait, and no later size shows the original frame"
     expect(el.querySelector(".mail-reader-load").textContent).toBe("Loading message");
     await vi.advanceTimersByTimeAsync(4000);
     const fallen = el.querySelector("iframe.html-pane");
-    expect(fallen.getAttribute("sandbox")).toBe("");
-    expect(fallen.getAttribute("src")).toContain("pav-html://mail/12");
+    expect(fallen.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(fallen.getAttribute("sandbox")).not.toContain("allow-same-origin");
+    expect(fallen.getAttribute("src")).toMatch(/pav-html:\/\/mail\/12\?s=[0-9a-f]{32}$/);
     expect(fallen.getAttribute("srcdoc")).toBeNull();
   } finally {
     vi.useRealTimers();

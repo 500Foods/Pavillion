@@ -14,6 +14,10 @@
    includes allow-same-origin. The origin is null. The parent does not read
    contentDocument. The script reports the content box, the furthest edge of
    the document, not the frame height, and it reports wheel deltas.
+   A click on an in-document # link reports that target's offset, and the
+   host scrolls. Ctrl+wheel is posted as pav-zoom-wheel. A made-up wheel
+   event does not keep ctrlKey on this WebKit, so the shell would treat it
+   as a scroll whenever the host can scroll.
    The parent sizes the frame. It sets the iframe to 1px tall before the
    script reads, because WebKit reports the pane height when the iframe is
    already that tall. That iframe stays hidden. Opening a pav-html message
@@ -29,7 +33,10 @@
    scrolling=no does not hide that bar. A refused size is not sealed. A
    message with no picture uses that same report. Picture bytes do not ride
    on it. show() stays an empty sandbox. A failed fetch, a missing nonce, or
-   no size report keeps src and an empty sandbox, and the panel fades out.
+   no size report keeps src with ?s= and 32 hex, and allow-scripts without
+   allow-same-origin. That script scrolls a # link inside the frame and
+   posts Ctrl+wheel. It does not measure. A fragment load does not put the
+   message back at the top. The panel fades out.
    The 4 second wait stays armed until the new frame is shown. Changing
    sandbox on an iframe that still holds the last document reloads that
    message, and this WebKit then keeps it. The load from our write is the
@@ -48,8 +55,9 @@ export function htmlPaneAfterLoad(pending) {
 const BASE_STYLE =
   ":root { color-scheme: dark; } body { margin: 0; font: 16px/1.45 system-ui, sans-serif; color: CanvasText; background: Canvas; } img { max-width: 100%; height: auto; }";
 
+/* svg and table keep the sizes the letter set. A picture still fits the frame. */
 const FIT_STYLE =
-  '<style data-pav-fit="pav-fit">html,body{height:auto!important;overflow:hidden!important;max-width:100%!important;}img,svg,video,table{max-width:100%!important;}img,svg,video{height:auto!important;}</style>';
+  '<style data-pav-fit="pav-fit">html,body{height:auto!important;overflow:hidden!important;max-width:100%!important;}img,video{max-width:100%;height:auto;}</style>';
 
 /* Runs inside the frame. Its source is copied into the script, so it must
    not close over this module. WebKit reports documentElement.scrollHeight as
@@ -221,10 +229,24 @@ const FIT_SCRIPT =
   "});" +
   "});" +
   "}" +
+  "document.addEventListener(\"click\",function(event){" +
+  "var node=event.target;" +
+  "while(node&&!(node.nodeType===1&&node.tagName&&node.tagName.toUpperCase()===\"A\"))node=node.parentNode;" +
+  "if(!node||node.nodeType!==1||!node.getAttribute)return;" +
+  "var href=node.getAttribute(\"href\")||\"\";" +
+  "if(href.charAt(0)!==\"#\"||href.length<2)return;" +
+  "event.preventDefault();" +
+  "var target=document.getElementById(href.slice(1));" +
+  "if(!target||!target.getBoundingClientRect)return;" +
+  "var rect=target.getBoundingClientRect();" +
+  "var top=rect.top+(window.scrollY||0);" +
+  "if(!(top>=0))return;" +
+  "parent.postMessage({pav:\"fit\",kind:\"anchor\",top:top},\"*\");" +
+  "},true);" +
   "window.addEventListener(\"wheel\",function(event){" +
   "parent.postMessage({pav:\"fit\",kind:\"wheel\",x:event.deltaX,y:event.deltaY,mode:event.deltaMode,ctrl:event.ctrlKey?1:0},\"*\");" +
   "event.preventDefault();" +
-  "},{passive:false});" +
+  "},{capture:true,passive:false});" +
   "document.addEventListener(\"load\",function(){" +
   "if(reading){dirty=1;return;}" +
   "parent.postMessage({pav:\"fit\",kind:\"again\"},\"*\");" +
@@ -353,6 +375,19 @@ export function fitFrameBox(contentHeight, contentWidth, hostHeight, hostWidth) 
   return { height, width };
 }
 
+/* The host scroll that puts a left-aligned frame's extra width in the middle
+   of the clip. A frame that already fits returns null. */
+export function centerScrollLeft(scrollWidth, clientWidth) {
+  if (!(scrollWidth > 0) || !(clientWidth > 0)) {
+    return null;
+  }
+  const extra = scrollWidth - clientWidth;
+  if (extra <= 1) {
+    return null;
+  }
+  return extra / 2;
+}
+
 /* Mail detail zoom is style.zoom on the pane. clientWidth stays CSS pixels.
    The fitting document's scrollWidth comes back as the visual width. */
 function paneVisualWidth(host) {
@@ -383,6 +418,8 @@ export function createHtmlPane(el) {
   let shownFrame = null;
   let probe = null;
   let zoomSwap = false;
+  let centered = false;
+  let centerGen = 0;
 
   let mode = "srcdoc";
   let html = "";
@@ -394,6 +431,8 @@ export function createHtmlPane(el) {
   let fitTimer = 0;
   let fitObserver = null;
   let fitListener = null;
+  let skipRestore = false;
+  let skipTimer = 0;
   let fitToken = 0;
   let fitting = false;
   let measuring = false;
@@ -421,6 +460,37 @@ export function createHtmlPane(el) {
       return;
     }
     relayoutScrollbars((candidate) => candidate === host);
+  }
+
+  /* Once for this document, after layout. Zoom passes force so a wider frame
+     is centered again. A later measure leaves the scroll where the user put it.
+     A read that still fits leaves the flag clear so a later wider read can center. */
+  function centerHost(force) {
+    const host = frame && frame.parentElement;
+    if (!host || (centered && !force)) {
+      return;
+    }
+    const gen = centerGen;
+    const view = viewOfPane();
+    const apply = () => {
+      if (gen !== centerGen || !host.isConnected) {
+        return;
+      }
+      if (centered && !force) {
+        return;
+      }
+      const left = centerScrollLeft(host.scrollWidth, host.clientWidth);
+      if (left == null) {
+        return;
+      }
+      host.scrollLeft = left;
+      centered = true;
+    };
+    if (typeof view.requestAnimationFrame === "function") {
+      view.requestAnimationFrame(apply);
+    } else {
+      apply();
+    }
   }
 
   function viewOfPane() {
@@ -723,11 +793,18 @@ export function createHtmlPane(el) {
       window.removeEventListener("message", fitListener);
       fitListener = null;
     }
+    skipRestore = false;
+    if (skipTimer) {
+      clearTimeout(skipTimer);
+      skipTimer = 0;
+    }
   }
 
   function stopFit() {
     fitGen += 1;
     fitReady = false;
+    centered = false;
+    centerGen += 1;
     clearFitWatch();
     dropProbe();
     if (frame && frame !== shownFrame) {
@@ -914,6 +991,7 @@ export function createHtmlPane(el) {
       fitReady = true;
       reveal(frame);
       noteHost();
+      centerHost(false);
       settleCover();
       return true;
     }
@@ -941,6 +1019,7 @@ export function createHtmlPane(el) {
       reveal(next, true);
       askSeal();
       noteHost();
+      centerHost(true);
       return true;
     }
     const target = probe ? frame : measured;
@@ -964,12 +1043,34 @@ export function createHtmlPane(el) {
     }
     askSeal();
     noteHost();
+    centerHost(false);
     settleCover();
     return true;
   }
 
+  function armSkipRestore() {
+    skipRestore = true;
+    if (skipTimer) {
+      clearTimeout(skipTimer);
+    }
+    skipTimer = setTimeout(() => {
+      skipRestore = false;
+      skipTimer = 0;
+    }, 400);
+  }
+
+  /* The oversized letter is not measured. The listener still takes a # click
+     and Ctrl+wheel. It does not start the fit timer. */
+  function armNav() {
+    clearFitWatch();
+    const generation = fitGen;
+    const onMessage = (event) => onFitMessage(event, generation);
+    window.addEventListener("message", onMessage);
+    fitListener = onMessage;
+  }
+
   function onFitMessage(event, generation) {
-    if (generation !== fitGen || mode !== "fit") {
+    if (generation !== fitGen || (mode !== "fit" && mode !== "url")) {
       return;
     }
     if (!frame.isConnected) {
@@ -986,6 +1087,9 @@ export function createHtmlPane(el) {
       return;
     }
     if (data.kind === "again") {
+      if (mode !== "fit") {
+        return;
+      }
       if (coverHold) {
         heldAgain = true;
         return;
@@ -994,6 +1098,9 @@ export function createHtmlPane(el) {
       return;
     }
     if (data.kind === "size") {
+      if (mode !== "fit") {
+        return;
+      }
       /* The frame on screen is tall. Its late size is not a new read. */
       if (viaFrame && probe) {
         return;
@@ -1011,6 +1118,24 @@ export function createHtmlPane(el) {
       }
       return;
     }
+    if (data.kind === "anchor") {
+      if (viaProbe) {
+        return;
+      }
+      /* WebKit can still load after preventDefault. Skip that one restore.
+         The oversized frame scrolls itself, so the host stays put. */
+      armSkipRestore();
+      if (mode !== "fit") {
+        return;
+      }
+      const top = fitLength(data.top);
+      const host = frame.parentElement;
+      if (top < 0 || !host) {
+        return;
+      }
+      host.scrollTop = top;
+      return;
+    }
     if (data.kind !== "wheel" || viaProbe) {
       return;
     }
@@ -1019,22 +1144,25 @@ export function createHtmlPane(el) {
     if (x === null || y === null || (data.mode !== 0 && data.mode !== 1 && data.mode !== 2)) {
       return;
     }
-    if (data.ctrl !== 0 && data.ctrl !== 1) {
+    const ctrl = data.ctrl === 1 || data.ctrl === true;
+    if (!ctrl && data.ctrl !== 0 && data.ctrl !== false) {
       return;
     }
     const host = frame.parentElement;
     if (!host) {
       return;
     }
-    if (data.ctrl === 1) {
-      host.dispatchEvent(new WheelEvent("wheel", {
+    /* A WheelEvent built here does not keep ctrlKey, so a scrollable host
+       treated Ctrl+wheel as a scroll. The shell listens for this event. */
+    if (ctrl) {
+      host.dispatchEvent(new CustomEvent("pav-zoom-wheel", {
         bubbles: true,
         cancelable: true,
-        ctrlKey: true,
-        deltaX: x,
-        deltaY: y,
-        deltaMode: data.mode,
+        detail: { deltaX: x, deltaY: y, deltaMode: data.mode },
       }));
+      return;
+    }
+    if (mode !== "fit") {
       return;
     }
     host.scrollTop += y;
@@ -1091,6 +1219,15 @@ export function createHtmlPane(el) {
     if (!frame || event.currentTarget !== frame) {
       return;
     }
+    if (skipRestore) {
+      skipRestore = false;
+      if (skipTimer) {
+        clearTimeout(skipTimer);
+        skipTimer = 0;
+      }
+      pending = 0;
+      return;
+    }
     const next = htmlPaneAfterLoad(pending);
     if (!next.restore) {
       pending = next.pending;
@@ -1124,10 +1261,14 @@ export function createHtmlPane(el) {
     if (mode === "url" && pageUrl) {
       pending = 1;
       const url = pageUrl;
+      const scripted = url.includes("?s=");
       mountFrame((next) => {
-        next.setAttribute("sandbox", "");
+        next.setAttribute("sandbox", scripted ? "allow-scripts" : "");
         next.src = url;
       });
+      if (scripted) {
+        armNav();
+      }
       return;
     }
     pending = 1;
@@ -1226,15 +1367,21 @@ export function createHtmlPane(el) {
   }
 
   function showOriginal(url) {
+    const nonce = freshFitNonce();
+    const scripted = fitNonceOk(nonce);
+    const shownUrl = scripted ? `${url}${url.includes("?") ? "&" : "?"}s=${nonce}` : url;
     pending = 1;
     mode = "url";
     html = "";
     shown = "";
-    pageUrl = url;
+    pageUrl = shownUrl;
     mountFrame((next) => {
-      next.setAttribute("sandbox", "");
-      next.src = url;
+      next.setAttribute("sandbox", scripted ? "allow-scripts" : "");
+      next.src = shownUrl;
     });
+    if (scripted) {
+      armNav();
+    }
     noteHost();
     settleCover();
   }

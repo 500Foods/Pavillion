@@ -610,6 +610,7 @@ static void *core_thread_main(void *arg) {
        and pav_net_stop does not run until this thread has returned. */
     pav_net_cancel_all();
     worker_drain();
+    pav_remote_view_clear();
     pthread_mutex_lock(&g_core_mu);
     g_core_alive = 0;
     core_fail_prefs_unlocked("core stopped");

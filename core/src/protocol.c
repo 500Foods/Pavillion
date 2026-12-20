@@ -39,17 +39,28 @@ static int fill_bytes(PavBytes *out, int status, const char *content_type, const
     return 0;
 }
 
-static int fill_html(PavBytes *out, const void *body, size_t n) {
+static int fill_html(PavBytes *out, const void *body, size_t n, const char *script_nonce) {
     char headers[768];
     int wrote;
 
-    wrote = snprintf(headers, sizeof(headers),
-                     "{\"Content-Type\":\"text/html; charset=utf-8\",\"Cache-Control\":\"no-store\","
-                     "\"Content-Length\":\"%zu\","
-                     "\"Access-Control-Allow-Origin\":\"*\","
-                     "\"Content-Security-Policy\":\"default-src 'none'; img-src pav-cid: data:; "
-                     "style-src 'unsafe-inline'; font-src data:; frame-src pav-link:\"}",
-                     n);
+    if (script_nonce != NULL) {
+        wrote = snprintf(headers, sizeof(headers),
+                         "{\"Content-Type\":\"text/html; charset=utf-8\",\"Cache-Control\":\"no-store\","
+                         "\"Content-Length\":\"%zu\","
+                         "\"Access-Control-Allow-Origin\":\"*\","
+                         "\"Content-Security-Policy\":\"default-src 'none'; script-src 'nonce-%s'; "
+                         "img-src pav-cid: data:; style-src 'unsafe-inline'; font-src data:; "
+                         "frame-src pav-link:\"}",
+                         n, script_nonce);
+    } else {
+        wrote = snprintf(headers, sizeof(headers),
+                         "{\"Content-Type\":\"text/html; charset=utf-8\",\"Cache-Control\":\"no-store\","
+                         "\"Content-Length\":\"%zu\","
+                         "\"Access-Control-Allow-Origin\":\"*\","
+                         "\"Content-Security-Policy\":\"default-src 'none'; img-src pav-cid: data:; "
+                         "style-src 'unsafe-inline'; font-src data:; frame-src pav-link:\"}",
+                         n);
+    }
     if (wrote < 0 || (size_t)wrote >= sizeof(headers)) {
         return -1;
     }
@@ -199,9 +210,11 @@ static int handle_pav_system(json_t *root, PavBytes *out) {
     return fill_bytes(out, 200, type, body, len);
 }
 
-/* pav-html://<paneId>/<rowid>. paneId matches pav-link. rowid is a positive
-   decimal int64 with no leading zero. */
-static int parse_pav_html(const char *url, char *pane, size_t pane_cap, int64_t *rowid_out) {
+/* pav-html://<paneId>/<rowid> with an optional ?s= and 32 lowercase hex.
+   paneId matches pav-link. rowid is a positive decimal int64 with no leading
+   zero. Anything else in the query is refused. nonce is cleared when absent. */
+static int parse_pav_html(const char *url, char *pane, size_t pane_cap, int64_t *rowid_out, char *nonce,
+                          size_t nonce_cap) {
     static const char prefix[] = "pav-html://";
     const char *rest;
     const char *slash;
@@ -210,6 +223,10 @@ static int parse_pav_html(const char *url, char *pane, size_t pane_cap, int64_t 
     size_t i;
     int64_t rowid = 0;
 
+    if (nonce == NULL || nonce_cap < 33) {
+        return -1;
+    }
+    nonce[0] = '\0';
     if (url == NULL || strncmp(url, prefix, sizeof(prefix) - 1) != 0) {
         return -1;
     }
@@ -231,7 +248,7 @@ static int parse_pav_html(const char *url, char *pane, size_t pane_cap, int64_t 
     if (digits[0] < '1' || digits[0] > '9') {
         return -1;
     }
-    for (; *digits != '\0'; digits++) {
+    for (; *digits != '\0' && *digits != '?'; digits++) {
         int digit;
 
         if (*digits < '0' || *digits > '9') {
@@ -243,6 +260,25 @@ static int parse_pav_html(const char *url, char *pane, size_t pane_cap, int64_t 
         }
         rowid = rowid * 10 + digit;
     }
+    if (*digits == '?') {
+        size_t k;
+
+        if (strncmp(digits, "?s=", 3) != 0) {
+            return -1;
+        }
+        for (k = 0; k < 32; k++) {
+            char c = digits[3 + k];
+
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+                return -1;
+            }
+            nonce[k] = c;
+        }
+        if (digits[35] != '\0') {
+            return -1;
+        }
+        nonce[32] = '\0';
+    }
     memcpy(pane, rest, pane_len);
     pane[pane_len] = '\0';
     *rowid_out = rowid;
@@ -252,16 +288,19 @@ static int parse_pav_html(const char *url, char *pane, size_t pane_cap, int64_t 
 static int handle_pav_html(json_t *root, PavBytes *out) {
     const char *url = json_string_value(json_object_get(root, "url"));
     char pane[65];
+    char nonce[33];
     int64_t rowid = 0;
     char *body = NULL;
     size_t n = 0;
     int served;
     int rc;
+    const char *script_nonce;
 
-    if (parse_pav_html(url, pane, sizeof(pane), &rowid) != 0) {
+    if (parse_pav_html(url, pane, sizeof(pane), &rowid, nonce, sizeof(nonce)) != 0) {
         return fill_status(out, 404, "not found");
     }
-    served = pav_html_serve(rowid, pane, &body, &n);
+    script_nonce = nonce[0] != '\0' ? nonce : NULL;
+    served = pav_html_serve(rowid, pane, script_nonce, &body, &n);
     if (served == 1) {
         free(body);
         return fill_status(out, 404, "not found");
@@ -270,7 +309,7 @@ static int handle_pav_html(json_t *root, PavBytes *out) {
         free(body);
         return fill_status(out, 500, "error");
     }
-    rc = fill_html(out, body, n);
+    rc = fill_html(out, body, n, script_nonce);
     free(body);
     return rc;
 }

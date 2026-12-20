@@ -52,7 +52,44 @@ void pav_body_cancel_all(void);
 
 /* The sanitized file for one email, with pane stamped into pav-link hrefs
    and wrapped as a document. *out is malloc'd. 0 served, 1 nothing to
-   serve, -1 on failure. *out is NULL unless the return is 0. */
-int pav_html_serve(int64_t email_rowid, const char *pane, char **out, size_t *out_n);
+   serve, -1 on failure. *out is NULL unless the return is 0. A remote
+   viewing slot for this row, when one is installed, is served instead of
+   the blocked file. script_nonce is NULL, or 32 lowercase hex. With a nonce
+   the wrapper CSP names that nonce and one script is written at the start
+   of the body. A bad nonce is nothing to serve. */
+int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_nonce, char **out, size_t *out_n);
+
+/* One in-memory HTML document with remote images embedded for this viewing.
+   Not the shared blob store and not the cached sanitized file. */
+
+typedef struct PavRemoteImage {
+    const char *fetch_url;
+    const void *bytes;
+    size_t len;
+    const char *mime;
+} PavRemoteImage;
+
+/* Drop the viewing slot. */
+void pav_remote_view_clear(void);
+
+/* Bump the generation and cancel image fetches still in flight. */
+void pav_remote_view_cancel(void);
+
+/* Generation a load must still match when it installs. */
+int pav_remote_view_generation(void);
+
+/* 0 and *out set when this row has a viewing document. 1 when it does not.
+   -1 on failure. The caller frees *out. */
+int pav_remote_view_copy(int64_t email_rowid, char **out);
+
+/* Fetch remote images in sanitized HTML that still names them, and install
+   the result when at least one image was embedded and gen is still current.
+   *embedded is that count. 0, or -1. Does not log the URL or the body. */
+int pav_remote_view_load(int64_t email_rowid, const char *html, int gen, int *embedded);
+
+/* Replace remote image URLs from images. A URL with no accepted bytes becomes
+   the pixel. *out is malloc'd. *embedded counts images that were embedded.
+   0, or -1. No network. */
+int pav_remote_substitute(const char *html, const PavRemoteImage *images, size_t nimages, char **out, int *embedded);
 
 #endif

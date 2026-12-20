@@ -29,6 +29,10 @@ typedef struct CssOut {
 } CssOut;
 
 static const char *const k_props[] = {
+    "align-content",
+    "align-items",
+    "align-self",
+    "aspect-ratio",
     "background",
     "background-color",
     "background-image",
@@ -64,13 +68,24 @@ static const char *const k_props[] = {
     "border-top-style",
     "border-top-width",
     "border-width",
+    "box-shadow",
     "box-sizing",
     "caption-side",
     "clear",
     "color",
+    "column-gap",
     "direction",
     "display",
     "empty-cells",
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "flex",
+    "flex-basis",
+    "flex-direction",
+    "flex-grow",
+    "flex-shrink",
+    "flex-wrap",
     "float",
     "font",
     "font-family",
@@ -79,7 +94,12 @@ static const char *const k_props[] = {
     "font-style",
     "font-variant",
     "font-weight",
+    "gap",
+    "grid-auto-flow",
+    "grid-template-columns",
+    "grid-template-rows",
     "height",
+    "justify-content",
     "letter-spacing",
     "line-height",
     "list-style",
@@ -95,6 +115,7 @@ static const char *const k_props[] = {
     "max-width",
     "min-height",
     "min-width",
+    "object-fit",
     "opacity",
     "overflow",
     "overflow-wrap",
@@ -105,16 +126,29 @@ static const char *const k_props[] = {
     "padding-left",
     "padding-right",
     "padding-top",
+    "row-gap",
+    "stroke",
+    "stroke-dasharray",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-opacity",
+    "stroke-width",
     "table-layout",
     "text-align",
+    "text-anchor",
     "text-decoration",
     "text-decoration-color",
     "text-decoration-line",
     "text-decoration-style",
     "text-indent",
+    "text-overflow",
     "text-transform",
+    "transform",
+    "transform-origin",
     "unicode-bidi",
     "vertical-align",
+    "visibility",
     "white-space",
     "width",
     "word-break",
@@ -125,9 +159,11 @@ static const char *const k_props[] = {
 static const char *const k_display[] = {
     "block",
     "flex",
+    "grid",
     "inline",
     "inline-block",
     "inline-flex",
+    "inline-grid",
     "inline-table",
     "list-item",
     "none",
@@ -305,8 +341,32 @@ static int ident_ok(const char *s, size_t n) {
     return 1;
 }
 
+/* Folded already. `--name` is 3 to 63 characters, then letters, digits, `_`, and `-`. */
+static int custom_prop(const char *name) {
+    size_t i;
+    size_t n = strlen(name);
+
+    if (n < 3 || n > 63 || name[0] != '-' || name[1] != '-') {
+        return 0;
+    }
+    for (i = 2; i < n; i++) {
+        char c = name[i];
+
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static int property_ok(const char *name, const char *const *extra) {
-    if (name[0] == '\0' || name[0] == '-') {
+    if (name[0] == '\0') {
+        return 0;
+    }
+    if (custom_prop(name)) {
+        return 1;
+    }
+    if (name[0] == '-') {
         return 0;
     }
     if (strcmp(name, "position") == 0 || strcmp(name, "behavior") == 0) {
@@ -541,7 +601,7 @@ static void note_ahead_url(Tok *t, size_t n, size_t i, CssOut *o) {
     }
 }
 
-static void skip_balanced(Tok *t, size_t n, size_t *i, CssOut *o, int stop_semi) {
+static void skip_balanced(Tok *t, size_t n, size_t *i, CssOut *o, int stop_semi, int note_urls) {
     int depth = 0;
 
     while (*i < n) {
@@ -554,10 +614,10 @@ static void skip_balanced(Tok *t, size_t n, size_t *i, CssOut *o, int stop_semi)
             (*i)++;
             return;
         }
-        if (type == LXB_CSS_SYNTAX_TOKEN_URL) {
+        if (note_urls && type == LXB_CSS_SYNTAX_TOKEN_URL) {
             note_url(o, t[*i].raw, t[*i].raw_n);
         }
-        if (type == LXB_CSS_SYNTAX_TOKEN_FUNCTION && eq_ci(t[*i].raw, t[*i].raw_n, "url")) {
+        if (note_urls && type == LXB_CSS_SYNTAX_TOKEN_FUNCTION && eq_ci(t[*i].raw, t[*i].raw_n, "url")) {
             note_ahead_url(t, n, *i, o);
         }
         if (type == LXB_CSS_SYNTAX_TOKEN_FUNCTION || type == LXB_CSS_SYNTAX_TOKEN_L_PARENTHESIS ||
@@ -663,6 +723,17 @@ static int collect_value(Tok *t, size_t n, size_t *i, Buf *val, CssOut *o, int *
             continue;
         }
         if (tok->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
+            if (tok->raw != NULL && tok->raw_n >= 2 && tok->raw[0] == '-' && tok->raw[1] == '-') {
+                char folded[64];
+
+                if (fold_name(tok->raw, tok->raw_n, folded, sizeof(folded)) != 0 || !custom_prop(folded)) {
+                    reject = 1;
+                } else if (buf_add(val, folded, strlen(folded)) != 0) {
+                    return -1;
+                }
+                (*i)++;
+                continue;
+            }
             if (strcmp(prop, "display") == 0) {
                 idents++;
                 if (fold_name(tok->raw, tok->raw_n, shown, sizeof(shown)) != 0) {
@@ -741,7 +812,7 @@ static int parse_decls(Tok *t, size_t n, size_t *i, Buf *out, CssOut *o) {
             continue;
         }
         if (t[*i].type == LXB_CSS_SYNTAX_TOKEN_AT_KEYWORD || t[*i].type == LXB_CSS_SYNTAX_TOKEN_LC_BRACKET) {
-            skip_balanced(t, n, i, o, 1);
+            skip_balanced(t, n, i, o, 1, 1);
             continue;
         }
         if (t[*i].type != LXB_CSS_SYNTAX_TOKEN_IDENT || fold_name(t[*i].raw, t[*i].raw_n, name, sizeof(name)) != 0 ||
@@ -749,13 +820,13 @@ static int parse_decls(Tok *t, size_t n, size_t *i, Buf *out, CssOut *o) {
             if (t[*i].type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
                 (*i)++;
             }
-            skip_balanced(t, n, i, o, 1);
+            skip_balanced(t, n, i, o, 1, 1);
             continue;
         }
         (*i)++;
         skip_ws(t, n, i);
         if (*i >= n || t[*i].type != LXB_CSS_SYNTAX_TOKEN_COLON) {
-            skip_balanced(t, n, i, o, 1);
+            skip_balanced(t, n, i, o, 1, 1);
             continue;
         }
         (*i)++;
@@ -1020,10 +1091,15 @@ static int parse_rules(Tok *t, size_t n, size_t *i, Buf *out, CssOut *o, int dep
                     return -1;
                 }
             } else {
+                int note_urls = 1;
+
+                if (eq_ci(t[*i].raw, t[*i].raw_n, "font-face")) {
+                    note_urls = 0;
+                }
                 if (eq_ci(t[*i].raw, t[*i].raw_n, "import")) {
                     note_ahead_url(t, n, *i, o);
                 }
-                skip_balanced(t, n, i, o, 1);
+                skip_balanced(t, n, i, o, 1, note_urls);
             }
             continue;
         }
@@ -1043,7 +1119,7 @@ static int parse_rules(Tok *t, size_t n, size_t *i, Buf *out, CssOut *o, int dep
         (*i)++;
         if (bad) {
             buf_free(&sel);
-            skip_balanced(t, n, i, o, 0);
+            skip_balanced(t, n, i, o, 0, 1);
             if (*i < n && t[*i].type == LXB_CSS_SYNTAX_TOKEN_RC_BRACKET) {
                 (*i)++;
             }

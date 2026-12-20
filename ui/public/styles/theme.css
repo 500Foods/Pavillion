@@ -499,20 +499,74 @@
   color: var(--pav-text);
 }
 
-.pav-root .mail-reader-head,
-.pav-root .mail-reader-remote,
+.pav-root .mail-reader-top,
+.pav-root .mail-reader-tabs,
+.pav-root .mail-reader-remote-row,
 .pav-root .mail-reader-files,
 .pav-root .mail-reader-status,
-.pav-root .mail-reader-empty {
+.pav-root .mail-reader-empty,
+.pav-root .mail-reader-shell,
+.pav-root .mail-reader-nohtml,
+.pav-root .mail-reader-nofiles {
   flex: none;
 }
 
-.pav-root .mail-reader-head,
+.pav-root .mail-reader-top {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--pav-border);
+}
+
+.pav-root .mail-reader-tools {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 0.1rem;
+  padding: 0.35rem 0.35rem 0.35rem 0.45rem;
+  border-right: 1px solid var(--pav-border);
+}
+
+.pav-root .mail-reader-reveal,
+.pav-root .mail-reader-own-tab,
+.pav-root .mail-reader-palette {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--pav-text);
+}
+
+.pav-root .mail-reader-tools .icon {
+  pointer-events: none;
+}
+
+.pav-root .mail-reader-reveal[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
 .pav-root .mail-reader-empty,
-.pav-root .mail-reader-remote,
-.pav-root .mail-reader-status {
+.pav-root .mail-reader-status,
+.pav-root .mail-reader-shell,
+.pav-root .mail-reader-nohtml,
+.pav-root .mail-reader-nofiles {
   margin: 0;
   padding: 0.55rem 0.8rem 0;
+}
+
+.pav-root .mail-reader-head {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0.55rem 0.8rem 0.35rem 0.7rem;
 }
 
 .pav-root .mail-reader-subject {
@@ -534,9 +588,82 @@
   margin: 0 0 0.25rem;
 }
 
-.pav-root .mail-reader-details,
-.pav-root .mail-reader-toggle {
-  margin-top: 0.4rem;
+.pav-root .mail-reader-tabs {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin: 0;
+  border-top: 1px solid var(--pav-border);
+  border-bottom: 1px solid var(--pav-border);
+}
+
+.pav-root .mail-reader-zoom {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-left: auto;
+  padding: 0 0.45rem;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pav-root .mail-reader-zoom input {
+  width: 6.5rem;
+  margin: 0;
+}
+
+.pav-root .mail-reader-zoom .zoom-value {
+  width: 3.2rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.pav-root .mail-reader-tab {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0.3rem 0.65rem;
+  border: 0;
+  border-right: 1px solid var(--pav-border);
+  background: transparent;
+  color: var(--pav-text);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pav-root .mail-reader-tab:first-child {
+  border-left: 1px solid var(--pav-border);
+}
+
+.pav-root .mail-reader-tab .icon {
+  pointer-events: none;
+}
+
+.pav-root .mail-reader-tab[aria-selected="true"] {
+  box-shadow: inset 0 -2px 0 var(--pav-text);
+  font-weight: 600;
+}
+
+.pav-root .mail-reader-remote-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0.45rem 0.8rem 0;
+}
+
+.pav-root .mail-reader-remote {
+  margin: 0;
+  padding: 0;
+}
+
+.pav-root .mail-reader-load-remote {
+  margin: 0;
+  padding: 0.15rem 0.55rem;
+  border: 1px solid var(--pav-border);
+  background: transparent;
+  color: var(--pav-text);
 }
 
 .pav-root .mail-reader-files {
@@ -546,15 +673,22 @@
 }
 
 .pav-root .mail-reader-body {
-  flex: 1;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
+/* Width stays 100%. This WebKit lays the child out in the zoomed body's
+   pre-zoom box and paints it at the zoom, so the letter fills the pane.
+   Dividing by the zoom again leaves the letter short of the pane. */
 .pav-root .mail-reader-frame-host {
   position: relative;
   flex: 1;
+  width: 100%;
   min-height: 0;
   min-width: 0;
   overflow: auto;
@@ -596,6 +730,7 @@
 
 .pav-root .mail-reader-text {
   flex: 1;
+  width: 100%;
   min-height: 0;
   min-width: 0;
   margin: 0;
