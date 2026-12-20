@@ -183,7 +183,7 @@ Revert green: [run 38962706169](https://github.com/500Foods/Pavillion/actions/ru
 
 ## CI hang (2026-12-11)
 
-**Status:** Wrapped. Not a phase. D-9 and N-4 stay in progress. The phase stamp stays `0.71.0`. The cap is the CI Lock bullet. The deadlock is the M Lock.
+**Status:** Wrapped. Not a phase. D-9 is Done (2026-12-19). N-4 is the next sitting. The phase stamp is `0.72.0`. The cap is the CI Lock bullet. The deadlock is the M Lock.
 
 **Lessons learned:**
 

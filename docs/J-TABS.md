@@ -376,7 +376,7 @@ V-7 adds the paste-ready Grok Bots note as a page in this corpus. It does not bu
 
 ## Help shaping (2026-12-10)
 
-**Status:** Wrapped. Not a phase. Andrew asked to stop. The Formats column change was not checked in the window. D-9 and N-4 stay in progress. Do not mark them done. V-7 was not started. The phase stamp stays `0.71.0`. Full `make test` was not re-run. The last full run remains 267 Unity, 2 Rust, and 511 Vitest, exit 0 (2026-12-10), from before this shaping. The agent does not commit.
+**Status:** Wrapped. Not a phase. Andrew asked to stop. The Formats column change was not checked in the window. D-9 is Done (2026-12-19). N-4 is the next sitting. Do not mark N-4 done. V-7 was not started. The phase stamp is `0.72.0`. Full `make test` was not re-run for this shaping. The last full run remains 267 Unity, 2 Rust, and 511 Vitest, exit 0 (2026-12-10), from before this shaping. The agent does not commit.
 
 **Accomplished:** The Help index is TreeController. Every row is one page. Collapse, selection, and scroll are `preferences.ui.trees.help`. Disclosure is one UI icon, `ui.disclosure`, and it turns 90 degrees over 250 ms with the group. Help does not keep its own icons. A topic's `iconKey` names an icon that already exists. The first row is the roof mark (`nav.mail`). The Help title is `nav.help`. Settings headings are alphabetical, and each page title shows that heading's icon. The help icon on a settings page opens that topic and expands the branch. Tabs opens After a restart. Formats links to Tokens from the page. Now and Sample on Settings → Formats size to their text.
 

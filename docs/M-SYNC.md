@@ -553,7 +553,7 @@ Andrew opened the live profile. Courses was idle in under a second. Foods took a
 
 ## CI hang (2026-12-11)
 
-**Status:** Wrapped. Not a phase. D-9 and N-4 stay in progress. The phase stamp stays `0.71.0`. The rule is the HTTP timeouts bullet. This section is why it is there.
+**Status:** Wrapped. Not a phase. D-9 is Done (2026-12-19). N-4 is the next sitting. The phase stamp is `0.72.0`. The rule is the HTTP timeouts bullet. This section is why it is there.
 
 **Lessons learned:**
 
