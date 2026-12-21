@@ -31,9 +31,10 @@ int pav_body_take_core(void *result);
 /* Parse raw MIME and store it the same way. */
 int pav_body_store_bytes(int64_t email_rowid, const char *ra, const void *bytes, size_t len);
 
-/* Unfetched and evicted rows for one profile account. mode is none, recent,
-   or all. recent keeps received_at within 30 days of now_ms. Writes at most
-   limit rowids. 0, or -1. */
+/* Rows the body wave still needs for one profile account. mode is none,
+   recent, or all. recent keeps never-fetched received_at within 30 days of
+   now_ms. Fetched rows whose store_version is missing or behind are included
+   for every mode, including none. Writes at most limit rowids. 0, or -1. */
 int pav_body_select(const char *account_id, const char *mode, int64_t now_ms, int limit,
                     int64_t *out, int *out_n);
 

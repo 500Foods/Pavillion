@@ -23,6 +23,8 @@ import { createLogView } from "./log/view.js";
 import { createMailList } from "./mail/list.js";
 import { createMailReader } from "./mail/reader.js";
 import { createMailNav } from "./mail/nav.js";
+import { createMailSearch } from "./mail/search.js";
+import { createMailToolbar, mailboxPath } from "./mail/toolbar.js";
 import { renderRow } from "./tree/render.js";
 import { defaultLibraries, mergeShippedLibraries } from "./common/iconhosts.js";
 import { iconNode, navEntries, registryEntry, setAppliedIcons } from "./common/icons/registry.js";
@@ -35,7 +37,8 @@ import { mountAssetsPanel } from "./settings/assets.js";
 import { createIconSearch } from "./common/icons/search.js";
 import { applyIconBenchZoom, applyIconEditorZoom, applyIconResultZoom, applyIconWizardZoom, openIconWizard } from "./common/icons/wizard.js";
 import { bindColorPicker, colorZoomOf } from "./common/coloris.js";
-import { setStatusPoster, shortDuration, STATUS_FADE_MS, STATUS_HOLD_MS, zoomStatus } from "./common/status.js";
+import { postStatus, setStatusPoster, shortDuration, STATUS_FADE_MS, STATUS_HOLD_MS, zoomStatus } from "./common/status.js";
+import { base64ToBytes, bytesToBase64, createUndo } from "./common/undo.js";
 import { DEFAULT_UI, FEATURE_KEYS, RAIL_KEYS, chordsOf, clampUi, railOf, snapZoom } from "./prefs.js";
 import { installScrollbars, refreshScrollbarIcons, relayoutScrollbars, scrollbarZoomTarget, setScrollbarScale } from "./common/scrollbar.js";
 import { setMailViewScales } from "./common/htmlpane.js";
@@ -73,6 +76,7 @@ function waitLog(what, how) {
 }
 
 let ui = clampUi({});
+let historyCtl = null;
 let scrollbars = null;
 
 /* shell is the master scale on the root; each pane multiplies on top of it.
@@ -221,6 +225,25 @@ function mailZoomKey() {
 
 /* Message zoom scales the iframe. The other viewer tabs keep CSS zoom
    on their own view. The header stays at the shell size. */
+function paintMailPath(mailboxId) {
+  if (!mailToolbar) {
+    return;
+  }
+  mailToolbar.setPath(mailboxPath(mailTree, mailboxId));
+}
+
+function paintActiveMailPath() {
+  if (!tabCtl) {
+    return;
+  }
+  const active = tabCtl.list().find((item) => item.active);
+  if (!active || active.section !== "mail") {
+    return;
+  }
+  const mailboxId = active.context && typeof active.context.mailboxId === "string" ? active.context.mailboxId : "";
+  paintMailPath(mailboxId);
+}
+
 function paintMailDetailZoom() {
   if (!mountRoot) {
     return;
@@ -320,7 +343,7 @@ function applyZoomKey(key) {
     return;
   }
   if (key === "filters") {
-    for (const panel of mountRoot.querySelectorAll(".help-filter-panel")) {
+    for (const panel of mountRoot.querySelectorAll(".help-filter-panel, .mail-filter-panel")) {
       panel.style.setProperty("--pav-filter-zoom", String(scale));
     }
   }
@@ -403,7 +426,7 @@ function applyZoom() {
   }
   /* The filter strip is its own scale. The chevron stays on the toolbar. */
   const filterZoom = ui.zoom.shell * ui.zoom.filters;
-  for (const panel of mountRoot.querySelectorAll(".help-filter-panel")) {
+  for (const panel of mountRoot.querySelectorAll(".help-filter-panel, .mail-filter-panel")) {
     panel.style.setProperty("--pav-filter-zoom", String(filterZoom));
   }
   if (logView) {
@@ -453,7 +476,7 @@ function zoomKeyAt(target) {
   if (target.closest(".button-bar")) {
     return "navButtons";
   }
-  if (target.closest("#help-filter-panel")) {
+  if (target.closest("#help-filter-panel") || target.closest("#mail-filter-panel")) {
     return "filters";
   }
   if (target.closest(".nav-body") || target.closest("#month")) {
@@ -1303,6 +1326,73 @@ function repaintFormatSurfaces() {
   }
 }
 
+function paintHistory(undoBtn, redoBtn) {
+  if (!historyCtl || !undoBtn || !redoBtn) {
+    return;
+  }
+  const next = historyCtl.view();
+  const undoTip = next.canUndo ? `Undo ${next.undoLabel}` : "Nothing to undo";
+  const redoTip = next.canRedo ? `Redo ${next.redoLabel}` : "Nothing to redo";
+  undoBtn.setAttribute("aria-disabled", next.canUndo ? "false" : "true");
+  redoBtn.setAttribute("aria-disabled", next.canRedo ? "false" : "true");
+  undoBtn.setAttribute("aria-label", undoTip);
+  redoBtn.setAttribute("aria-label", redoTip);
+  undoBtn.setAttribute("data-pav-tip", undoTip);
+  redoBtn.setAttribute("data-pav-tip", redoTip);
+}
+
+function bindHistory() {
+  if (!mountRoot || !api) {
+    return;
+  }
+  const undoBtn = mountRoot.querySelector("#undo");
+  const redoBtn = mountRoot.querySelector("#redo");
+  historyCtl = createUndo({
+    initial: ui.undo,
+    async put(id, bytes) {
+      await api.undo.put({ id, base64: bytesToBase64(bytes) });
+    },
+    async get(id) {
+      const data = await api.undo.get({ id });
+      return base64ToBytes(data && data.base64);
+    },
+    async drop(ids) {
+      if (!ids || ids.length === 0) {
+        return;
+      }
+      await api.undo.drop({ ids });
+    },
+    save(index) {
+      ui.undo = index;
+      dirty = true;
+      scheduleUiSave();
+    },
+    status: postStatus,
+  });
+  if (undoBtn && undoBtn.dataset.historyBound !== "1") {
+    undoBtn.dataset.historyBound = "1";
+    undoBtn.addEventListener("click", () => {
+      if (!historyCtl || undoBtn.getAttribute("aria-disabled") === "true") {
+        return;
+      }
+      void historyCtl.undo();
+    });
+  }
+  if (redoBtn && redoBtn.dataset.historyBound !== "1") {
+    redoBtn.dataset.historyBound = "1";
+    redoBtn.addEventListener("click", () => {
+      if (!historyCtl || redoBtn.getAttribute("aria-disabled") === "true") {
+        return;
+      }
+      void historyCtl.redo();
+    });
+  }
+  if (historyCtl) {
+    historyCtl.subscribe(() => paintHistory(undoBtn, redoBtn));
+  }
+  paintHistory(undoBtn, redoBtn);
+}
+
 async function loadPrefs() {
   const stored = clampUi(await api.prefs.ui.get());
   ui.nav = stored.nav;
@@ -1388,6 +1478,11 @@ async function loadPrefs() {
   ui.formats = stored.formats;
   ui.accountStamp = stored.accountStamp === "relative" ? "relative" : "datetime";
   ui.session = stored.session;
+  ui.searchHistory = stored.searchHistory;
+  ui.helpSearchHistory = stored.helpSearchHistory;
+  ui.searchOptions = stored.searchOptions;
+  ui.savedSearches = stored.savedSearches;
+  ui.undo = stored.undo;
   sessionSnapshot = JSON.stringify(ui.session);
   sessionDirty = false;
   paintSessionRestore();
@@ -1400,6 +1495,7 @@ async function loadPrefs() {
     dirty = true;
     await flushUiSave();
   }
+  bindHistory();
 }
 
 const sections = {
@@ -1655,6 +1751,8 @@ let logTimeZone = "America/Vancouver";
 let mailTree = null;
 let mailNav = null;
 let mailList = null;
+let mailSearch = null;
+let mailToolbar = null;
 let mailReader = null;
 let syncing = 0;
 let syncTurn = null;
@@ -1917,7 +2015,7 @@ function showNav(section) {
     body.hidden = body.dataset.nav !== navSection;
   }
   if (navSection === "mail" && mailNav) {
-    void mailNav.start();
+    void Promise.resolve(mailNav.start()).then(() => paintActiveMailPath());
   }
   if (navSection === "activity") {
     void kickActivity();
@@ -2013,6 +2111,10 @@ function applyHomeContext(entry) {
         }
       }
     }
+    if (mailSearch && mailSearch.active()) {
+      mailSearch.dismiss();
+    }
+    paintMailPath(mailboxId);
     if (mailList) {
       pendingHome = Promise.resolve(mailList.open(mailboxId));
     }
@@ -2133,6 +2235,26 @@ function bindTabKeys() {
   tab("tab.new", [["Ctrl+T"]], () => {});
   tab("tab.reopen", [["Ctrl+Shift+T"]], () => {
     tabCtl.reopenClosed();
+  });
+  keys.register({
+    id: "edit.undo",
+    scope: "global",
+    chords: [["Ctrl+Z"]],
+    run() {
+      if (historyCtl) {
+        void historyCtl.undo();
+      }
+    },
+  });
+  keys.register({
+    id: "edit.redo",
+    scope: "global",
+    chords: [["Ctrl+Shift+Z"]],
+    run() {
+      if (historyCtl) {
+        void historyCtl.redo();
+      }
+    },
   });
   tab("tab.reload", [["Ctrl+R"]], () => {
     tabCtl.reloadActive();
@@ -2654,6 +2776,9 @@ function iconPageCtx() {
     search(body) {
       return searchIcons(body);
     },
+    history() {
+      return historyCtl;
+    },
     reload() {
       if (host && typeof host.reload === "function") {
         host.reload();
@@ -2819,6 +2944,9 @@ function wizardForCaller(parent, opts) {
   }
   if (caller.helpThemeHtml === undefined) {
     caller.helpThemeHtml = fileDecl("--pav-icon-help");
+  }
+  if (caller.history === undefined) {
+    caller.history = historyCtl;
   }
   if (host && typeof host.openIconWizard === "function") {
     return host.openIconWizard(parent, caller);
@@ -3116,6 +3244,14 @@ export function stopShell() {
     mailReader.stop();
     mailReader = null;
   }
+  if (mailSearch) {
+    mailSearch.stop();
+    mailSearch = null;
+  }
+  if (mailToolbar) {
+    mailToolbar.stop();
+    mailToolbar = null;
+  }
   if (mailList) {
     mailList.stop();
     mailList = null;
@@ -3195,6 +3331,7 @@ export function stopShell() {
   api = null;
   host = null;
   ui = clampUi({});
+  historyCtl = null;
 }
 
 export async function startShell(surface, nextApi, nextHost, result) {
@@ -3468,7 +3605,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
         onPersist(treeId, patch) {
           ui.trees = ui.trees || {};
           ui.trees[treeId] = { ...ui.trees[treeId], ...patch };
-          if (treeId === "mail") {
+          if (treeId === "mail" && mailTree) {
             ui.trees[treeId].showFavorites = mailTree.viewState.showFavorites;
             ui.trees[treeId].showHeart = mailTree.viewState.showHeart;
             ui.trees[treeId].hideInfrequent = mailTree.viewState.hideInfrequent;
@@ -3766,6 +3903,11 @@ export async function startShell(surface, nextApi, nextHost, result) {
     tooltips: widgets && widgets.tooltips,
     state: ui.trees && ui.trees.help,
     icons: () => ui.icons,
+    history: ui.helpSearchHistory,
+    onHistory(rows) {
+      ui.helpSearchHistory = rows;
+      persistLayout();
+    },
     onPersist(treeId, patch) {
       ui.trees = ui.trees || {};
       ui.trees[treeId] = { ...(ui.trees[treeId] || {}), ...patch };
@@ -3885,9 +4027,60 @@ export async function startShell(surface, nextApi, nextHost, result) {
     }
   }
   const mailListEl = mountRoot.querySelector("#mail-list");
+  const mailBar = mountRoot.querySelector("#mail-workspace-toolbar");
+  const mailFilter = mountRoot.querySelector("#mail-filter-panel");
+  if (mailBar) {
+    mailToolbar = createMailToolbar(mailBar, mailFilter, {
+      menu: widgets && widgets.menus,
+      tooltips: widgets && widgets.tooltips,
+    });
+    paintHelpMarks();
+    placeRailButtons();
+  }
   if (mailListEl) {
-    mailList = createMailList(api, mailListEl, {
+    mailSearch = createMailSearch(api, mailListEl, {
+      toolbar: mailToolbar ? mailToolbar.searchHost : null,
+      menu: widgets && widgets.menus,
+      tooltips: widgets && widgets.tooltips,
+      savedHost: mountRoot.querySelector("#mail-saved"),
+      history: ui.searchHistory,
+      saved: ui.savedSearches,
+      searchOptions: ui.searchOptions,
+      uiBlob: () => ui,
+      currentMailbox: () => (mailList && typeof mailList.mailboxId === "function" ? mailList.mailboxId() : ""),
+      showLocal(query, flags) {
+        return mailList ? mailList.showSearch(query, undefined, flags) : Promise.resolve();
+      },
+      showServer(query, data) {
+        return mailList ? mailList.showSearch(query, data) : Promise.resolve();
+      },
+      onLeave(mailboxId) {
+        paintMailPath(mailboxId);
+        return mailList ? mailList.open(mailboxId) : Promise.resolve();
+      },
+      onPersist(patch) {
+        ui.searchHistory = patch.searchHistory;
+        ui.savedSearches = patch.savedSearches;
+        ui.searchOptions = patch.searchOptions;
+        persistLayout();
+      },
+      prompt(spec) {
+        if (!widgets || !widgets.dialogs) {
+          return Promise.resolve("");
+        }
+        return widgets.dialogs.prompt(spec);
+      },
+      onError(text) {
+        showBanner(text);
+      },
+    });
+    mailList = createMailList(api, mailSearch.listPane, {
       keys,
+      onSearchChange() {
+        if (mailSearch) {
+          void mailSearch.reload();
+        }
+      },
       onSelect(id) {
         if (mailReader) {
           return mailReader.open(id);
@@ -3914,6 +4107,39 @@ export async function startShell(surface, nextApi, nextHost, result) {
       },
     });
     scaleMailList();
+    applyIcons();
+    applyZoomKey("filters");
+    if (keys) {
+      keys.register({
+        id: "mail.search",
+        scope: "workspace",
+        chords: [["/"]],
+        run() {
+          if (navSection !== "mail" || !mailSearch) {
+            return;
+          }
+          mailSearch.focus();
+        },
+      });
+      keys.register({
+        id: "search.focus",
+        scope: "workspace",
+        chords: [["Ctrl+K"]],
+        run() {
+          if (navSection === "mail" && mailSearch) {
+            mailSearch.focus();
+            return;
+          }
+          if (navSection === "help") {
+            const field = mountRoot && mountRoot.querySelector("#help-search");
+            if (field) {
+              field.focus();
+              field.select();
+            }
+          }
+        },
+      });
+    }
   }
   waitLog("initial tabs", "start");
   await openInitialTabs();
@@ -3925,6 +4151,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
   if (mailNav && mailPane && !mailPane.hidden) {
     waitLog("mail nav", "start");
     await mailNav.start();
+    paintActiveMailPath();
     waitLog("mail nav", "stop (ready)");
   }
   const activityPane = mountRoot && mountRoot.querySelector('[data-nav="activity"]');

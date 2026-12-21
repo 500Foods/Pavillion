@@ -27,9 +27,9 @@ test("tree controller builds from model and renders rows", () => {
   const items = container.querySelectorAll('[role="treeitem"]');
   expect(items.length).toBeGreaterThan(0);
 
-  const inboxRow = container.querySelector('[data-node-id="inbox"]');
+  const inboxRow = container.querySelector('[data-node-id="inbox"] [role="treeitem"]');
   expect(inboxRow).not.toBeNull();
-  expect(inboxRow.getAttribute("aria-current")).toBeNull();
+  expect(inboxRow.getAttribute("aria-current")).toBe("true");
 
   tree.destroy();
 });
@@ -40,19 +40,19 @@ test("tree controller select sets aria-current and fires callback", () => {
   const tree = createTreeController(container, { label: "Mail", nodes: sampleNodes() });
   tree.onSelect(onSelect);
 
-  tree.select("inbox");
-
-  expect(tree.isSelected("inbox")).toBe(true);
-  const row = container.querySelector('[data-node-id="inbox"] [role="treeitem"]');
-  expect(row.getAttribute("aria-current")).toBe("true");
-  expect(onSelect).toHaveBeenCalledWith("inbox", null);
-
-  const inboxButton = container.querySelector('[data-node-id="inbox"] [role="treeitem"]');
   tree.select("drafts");
+
   expect(tree.isSelected("drafts")).toBe(true);
-  expect(inboxButton.getAttribute("aria-current")).toBeNull();
-  expect(container.querySelector('[data-node-id="inbox"] [role="treeitem"]')).toBe(inboxButton);
-  expect(container.querySelector('[data-node-id="drafts"] [role="treeitem"]').getAttribute("aria-current")).toBe("true");
+  const row = container.querySelector('[data-node-id="drafts"] [role="treeitem"]');
+  expect(row.getAttribute("aria-current")).toBe("true");
+  expect(onSelect).toHaveBeenCalledWith("drafts", "inbox");
+
+  const draftsButton = container.querySelector('[data-node-id="drafts"] [role="treeitem"]');
+  tree.select("inbox");
+  expect(tree.isSelected("inbox")).toBe(true);
+  expect(draftsButton.getAttribute("aria-current")).toBeNull();
+  expect(container.querySelector('[data-node-id="drafts"] [role="treeitem"]')).toBe(draftsButton);
+  expect(container.querySelector('[data-node-id="inbox"] [role="treeitem"]').getAttribute("aria-current")).toBe("true");
 
   tree.destroy();
 });
@@ -247,6 +247,16 @@ test("tree controller destroys and removes from DOM", () => {
   expect(container.contains(root)).toBe(true);
   tree.destroy();
   expect(container.contains(root)).toBe(false);
+});
+
+test("a tree with rows keeps a selected row, and a removed selection moves on", () => {
+  const container = document.createElement("div");
+  const tree = createTreeController(container, { label: "Mail", nodes: sampleNodes() });
+  expect(tree.viewState.selected).toBe("inbox");
+  tree.select("drafts");
+  tree.remove(["drafts"]);
+  expect(tree.viewState.selected).toBe("projects");
+  tree.destroy();
 });
 
 test("tree controller setNodes drops rows that are not in the new list", () => {

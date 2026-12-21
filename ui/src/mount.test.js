@@ -182,6 +182,8 @@ test("mount renders inside the element and unmount leaves the page", async () =>
     expect(strut.getPropertyValue("content")).toBe('"Mg"');
     expect(strut.getPropertyValue("padding")).toBe("var(--pav-bar-pad-y) 0");
     expect(declared.get(".pav-root .pav-module-toolbar .pav-module-search").getPropertyValue("font-size")).toBe("var(--pav-bar-font-size)");
+    expect(declared.get(".pav-root .pav-module-toolbar .pav-search-field .pav-module-search, .pav-root .pav-search-field .pav-module-search").getPropertyValue("padding-left")).toBe("2rem");
+    expect(declared.get(".pav-root .pav-module-toolbar .pav-search-field .pav-module-search, .pav-root .pav-search-field .pav-module-search").getPropertyValue("padding-right")).toBe("2rem");
     expect(declared.get(".pav-root .button-bar").getPropertyValue("max-height")).toBe("");
     expect(declared.get(".pav-root .button-bar").getPropertyValue("min-height")).toBe("");
     const shellButton = root.querySelector(".nav-buttons button");

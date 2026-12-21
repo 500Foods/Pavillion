@@ -180,7 +180,7 @@ Result: `{activities:[activity]}`. Each activity is:
   "dismissed": false }
 ```
 
-`state` is `queued`, `running`, `done`, `failed`, or `cancelled`. `dismissed` is true only after `activity.dismiss`. `kind` is `sync.mail`, `sync.contacts`, `sync.calendar`, `sync.files`, `body.fetch`, `attachment.download`, `cache.evict`, `files.upload`, `files.download`, `send`, `index.rebuild`, `rules.run`, `import`, `export`, or `retention`. A later phase adds a kind here in the same sitting that first uses it. `progress` is null until the first progress report. `progress.total` and `etaMs` are null when the total is unknown. `etaMs` stays null until two progress samples exist. `parentId` is `act-<n>` or null. `endedMs` and `error` are null while the activity is unfinished. Finished rows are reloaded from SQLite on the next start. Running rows are not.
+`state` is `queued`, `running`, `done`, `failed`, or `cancelled`. `dismissed` is true only after `activity.dismiss`. `kind` is `sync.mail`, `sync.contacts`, `sync.calendar`, `sync.files`, `body.fetch`, `attachment.download`, `cache.evict`, `files.upload`, `files.download`, `send`, `index.rebuild`, `search.server`, `rules.run`, `import`, `export`, or `retention`. A later phase adds a kind here in the same sitting that first uses it. `progress` is null until the first progress report. `progress.total` and `etaMs` are null when the total is unknown. `etaMs` stays null until two progress samples exist. `parentId` is `act-<n>` or null. `endedMs` and `error` are null while the activity is unfinished. Finished rows are reloaded from SQLite on the next start. Running rows are not.
 
 Errors: `bad_args`.
 
@@ -710,9 +710,9 @@ State: real (N-1)
 
 One stored message. Args: `{id, allowRemote, trusted, headers}`. `id` is `msg:<ra_id>:<emailId>`, the same non-splitting shape as a mailbox id. `allowRemote` is a boolean and defaults to false. `trusted` is a boolean and defaults to false. `headers` is a boolean and defaults to false. Any other key, a missing or empty id, an id that does not start with `msg:`, a non-boolean `allowRemote`, a non-boolean `trusted`, or a non-boolean `headers` is `bad_args`. A well-formed id that is not a stored row is `not_found`. Adding `trusted` does not bump `PAVILLION_API_VERSION`. Adding `headers` does not bump it either.
 
-A cached body is returned when `body_state` is `fetched` and every stored body file is still on disk. Anything else fetches. When an HTML file is present, this command uses the sanitized files written when the body was stored, writes them first if they are missing or stale, and returns `htmlUrl`, `htmlBytes`, `links`, and `linkText`. `htmlBytes` is the size of the HTML `pav-html` will serve for this viewing. `hasRemote` is true when that HTML referred to a remote image. `allowRemote` false serves the blocked file for this viewing and drops a loaded viewing. `allowRemote` true sanitizes the raw HTML again with those remote addresses kept, fetches the images for this viewing, rewrites them to `data:` URLs, and does not write the cached files or the shared store. A fetch follows one same-host `http` to `https` redirect. `remoteLoaded` is true only when at least one image was embedded.
+A cached body is returned when `body_state` is `fetched` and every stored body file is still on disk. When `body_cache.store_version` is missing or behind the current store version, that open downloads the raw message once and stores the current parse. A failed upgrade still returns the old cache. Anything else fetches. When an HTML file is present, this command uses the sanitized files written when the body was stored, writes them first if they are missing or stale, and returns `htmlUrl`, `htmlBytes`, `links`, and `linkText`. `htmlBytes` is the size of the HTML `pav-html` will serve for this viewing. `hasRemote` is true when that HTML referred to a remote image. `allowRemote` false serves the blocked file for this viewing and drops a loaded viewing. `allowRemote` true sanitizes the raw HTML again with those remote addresses kept, fetches the images for this viewing, rewrites them to `data:` URLs, and does not write the cached files or the shared store. A fetch follows one same-host `http` to `https` redirect. `remoteLoaded` is true only when at least one image was embedded.
 
-`trusted` true serves the cached trusted file, which keeps a checkbox `input` and a `label` `for`, and which writes chart tooltips as `data-pav-tip`. Scripts stay out. An untrusted file writes no chart tip. That file is written with the untrusted file. It does not replace the untrusted file. `trusted` false, or the next `message.get` that omits it, serves the untrusted file and drops a loaded slot unless `allowRemote` installed one. Leaving the message, which is the next `message.get` with `allowRemote` false and `trusted` false, drops that copy. A failed image stays the pixel. Attachment rows carry part id, name, mime, size, cid, and disposition. A Content-ID leaf is served on `pav-cid` when that cid belongs to that email. Other attachment bytes are not downloaded. A cached body whose cid leaf is missing downloads the raw message once and splits that leaf into the profile-wide store. When the cached sanitizer version is older, and the letter has Content-ID parts, that open downloads the raw message again and stores those parts again. `headers` true downloads the raw message once when `body-head:<rowid>` is missing, and writes that header block. An ordinary open does not download just for the header block.
+`trusted` true serves the cached trusted file, which keeps a checkbox `input` and a `label` `for`, and which writes chart tooltips as `data-pav-tip`. Scripts stay out. An untrusted file writes no chart tip. That file is written with the untrusted file. It does not replace the untrusted file. `trusted` false, or the next `message.get` that omits it, serves the untrusted file and drops a loaded slot unless `allowRemote` installed one. Leaving the message, which is the next `message.get` with `allowRemote` false and `trusted` false, drops that copy. A failed image stays the pixel. Attachment rows carry part id, name, mime, size, cid, disposition, and the leaf hash when that parse stored it. A Content-ID leaf is served on `pav-cid` when that cid belongs to that email. Other attachment bytes stay in the shared store after the parse. Opening and saving them stays N-7. A cached body whose store version is behind, or whose cid leaf is missing, downloads the raw message once and splits every leaf into the profile-wide store. When the cached sanitizer version is older, and the letter has Content-ID parts, that open downloads the raw message again and stores those parts again. `headers` true downloads the raw message once when `body-head:<rowid>` is missing, and writes that header block.
 
 Result:
 
@@ -780,6 +780,8 @@ Args: `{view}`. `view.kind` is `mailbox`, `search`, `unified`, or `threaded`.
 `unified` takes `{name}`. `name` is `inbox`, `unread`, `flagged`, `drafts`, or `sent`. `inbox`, `drafts`, and `sent` are those roles across accounts. `unread` is every unseen message, including an unseen draft. `flagged` is every flagged message. There is no `id`. An unknown name is `bad_args`. An empty match is `total` 0.
 
 `search` takes `{query}` and is the local search syntax. There is no `id`. It is the same call as `search.run` with `server` false.
+Optional `caseSensitive`, `includeArchive`, and `includeJunk` are booleans.
+Omitted means case off, archive on, and junk and trash on. A non-boolean is `bad_args`.
 
 Any other key, any other `view` key, a missing kind, `offset`, or `limit` is `bad_args`.
 
@@ -910,7 +912,7 @@ Result:
   "chrome": "system",
   "logLevel": "info",
   "cache": { "bodiesMb": 2048, "blobsMb": 4096, "listRows": 10000, "inlineMb": 2 },
-  "mail": { "cssExtra": [], "messageTheme": null },
+  "mail": { "cssExtra": [], "messageTheme": null, "remoteImageMb": 10, "remoteImageCount": 500, "remoteImagesMb": 50, "remoteImageSec": 8, "remoteImagesSec": 20 },
   "sync": { "maxInFlightPerServer": 6, "maxInFlightPerAccount": 2 }
 }
 ```
@@ -925,7 +927,13 @@ State: real (G-2)
 
 Writes the same fields. Keys that are absent stay as stored. `{}` is `bad_args`. An unknown key is `bad_args`. Profile fields are written once. `logLevel` is written on the index and applied to the running process as the view default; it does not change what is captured. A request that only sets `logLevel` does not write the profile.
 
-Args: any subset of the `prefs.get` result. Booleans are JSON booleans. Width, height, and coordinates are integers. `windowX` or `windowY` set to null clears that coordinate. Strings must be non-empty and fit the profile field (`timezone` 63 bytes, `weekStart` 15, `timeFormat` 7, `theme` 15, `density` 15, `chrome` 15). Width and height are 200 to 10000. A set coordinate is -32000 to 32000. `chrome` is `system` or `hidden`. `logLevel` is `error`, `warn`, `info`, or `debug`. `cache` is an object with `bodiesMb`, `blobsMb`, `listRows`, `inlineMb`, or any subset of those. `bodiesMb`, `blobsMb`, and `inlineMb` are integers from 1 to 1048576. `inlineMb` defaults to 2 and is the largest plain-text file `message.get` includes. `listRows` is an integer from 1 to 10000. An empty `cache` object, or any other cache key, is `bad_args`. Absent cache keys stay as stored. `mail` is an object with `cssExtra`, `messageTheme`, or both. `cssExtra` is an array of property names. A name matches `^[a-z][a-z0-9-]{0,39}$`. `position`, `behavior`, and a leading `-` are rejected. At most 32 names. Duplicates are allowed. An empty array clears the extras. `messageTheme` is `light` or `dark`. Absent mail keys stay as stored. An empty `mail` object, a non-string, an unknown mail key, a `messageTheme` outside that pair, or a name outside that rule is `bad_args`. The built-in CSS list does not change. `prefs.get` returns `messageTheme` as the stored string, or null when it is unset. `sync` is an object with `maxInFlightPerServer`, `maxInFlightPerAccount`, or both. Each is an integer from 1 to 32. The account cap is stored no higher than the server cap. An empty `sync` object, or any other sync key, is `bad_args`. Absent sync keys stay as stored. The running caps change with the write.
+Args: any subset of the `prefs.get` result. Booleans are JSON booleans. Width, height, and coordinates are integers. `windowX` or `windowY` set to null clears that coordinate. Strings must be non-empty and fit the profile field (`timezone` 63 bytes, `weekStart` 15, `timeFormat` 7, `theme` 15, `density` 15, `chrome` 15). Width and height are 200 to 10000. A set coordinate is -32000 to 32000. `chrome` is `system` or `hidden`. `logLevel` is `error`, `warn`, `info`, or `debug`.
+
+`cache` is an object with `bodiesMb`, `blobsMb`, `listRows`, `inlineMb`, or any subset of those. `bodiesMb`, `blobsMb`, and `inlineMb` are integers from 1 to 1048576. `inlineMb` defaults to 2 and is the largest plain-text file `message.get` includes. `listRows` is an integer from 1 to 10000. An empty `cache` object, or any other cache key, is `bad_args`. Absent cache keys stay as stored.
+
+`mail` is an object with `cssExtra`, `messageTheme`, `remoteImageMb`, `remoteImageCount`, `remoteImagesMb`, `remoteImageSec`, `remoteImagesSec`, or any subset of those. `cssExtra` is an array of property names. A name matches `^[a-z][a-z0-9-]{0,39}$`. `position`, `behavior`, and a leading `-` are rejected. At most 32 names. Duplicates are allowed. An empty array clears the extras. `messageTheme` is `light` or `dark`. `remoteImageMb` is an integer from 1 to 20. `remoteImageCount` is an integer from 1 to 1000. `remoteImagesMb` is an integer from 1 to 100. `remoteImageSec` is an integer from 1 to 16. `remoteImagesSec` is an integer from 1 to 40. Absent mail keys stay as stored. An empty `mail` object, a non-string, an unknown mail key, a `messageTheme` outside that pair, a Load cap that is not an integer or is outside its range, or a name outside that rule is `bad_args`. The built-in CSS list does not change. `prefs.get` returns `messageTheme` as the stored string, or null when it is unset. `prefs.get` returns the five Load caps as stored integers.
+
+`sync` is an object with `maxInFlightPerServer`, `maxInFlightPerAccount`, or both. Each is an integer from 1 to 32. The account cap is stored no higher than the server cap. An empty `sync` object, or any other sync key, is `bad_args`. Absent sync keys stay as stored. The running caps change with the write.
 
 Result: the `prefs.get` object after the write.
 
@@ -1033,15 +1041,17 @@ Saves one script. `minApi` is optional.
 
 ### search.run
 
-State: real (Q-1)
+State: real (Q-2)
 
-Args: `{query, scope?, server, limit?}`. `query` is required, non-empty, and at most 2000 bytes. `server` is required and must be false. `true` is `bad_args` (`server search is not available`) until Q-2. `limit` is an integer from 1 to 1000. Omitted, it is 100. `scope` is `{accountIds?, mailboxId?}`. Omitted or `{}` searches every account. `accountIds` is profile account ids, at most 64, and an empty array is `bad_args`. An id that is not in `account_state` or `remote_account` is `not_found`. `mailboxId` is `mbx:<ra_id>:<mailbox id>`. A missing mailbox is `not_found`.
+Args: `{query, scope?, server, limit?, caseSensitive?, includeArchive?, includeJunk?}`. `query` is required, non-empty, and at most 2000 bytes. `server` is required. `false` searches the local index. `true` runs that local search, then `Email/query` on each JMAP remote account in scope, fetches headers for ids that are not local, and merges those rows. IMAP accounts are skipped until M-8. `limit` is an integer from 1 to 1000. Omitted, it is 100. `scope` is `{accountIds?, mailboxId?}`. Omitted or `{}` searches every account. `accountIds` is profile account ids, at most 64, and an empty array is `bad_args`. An id that is not in `account_state` or `remote_account` is `not_found`. `mailboxId` is `mbx:<ra_id>:<mailbox id>`. A missing mailbox is `not_found`.
+`caseSensitive`, `includeArchive`, and `includeJunk` are optional booleans. Omitted means case off, archive on, and junk and trash on. A non-boolean is `bad_args`.
+Case sensitive keeps a row only when each positive term appears with that case in the field it names. Include archive off drops a message in a mailbox whose role is `archive`. Include junk off drops `junk` and `trash` the same way.
 
 The query syntax is `from:`, `to:`, `cc:`, `subject:`, `has:attachment`, `is:unread`, `is:read`, `is:flagged`, `is:answered`, `before:YYYY-MM-DD`, `after:YYYY-MM-DD`, `in:<mailbox name or role>`, `account:<number|name>`, `"exact phrase"`, bare words, `-word`, and `OR`. An unknown `key:` is text. Dates are local days in the profile timezone. `before:` is strictly before local midnight. `after:` is at or after it. `account:` is not an error when nothing matches. An `in:` that matches nothing is an empty result.
 
-Result: the same shape as `message.list`: `{accountId, total, messages:[{id, raId, from, to, subject, preview, receivedAt, seen, flagged, answered, forwarded, hasAttachment, accountId}]}`. `accountId` is the one profile account the search is pinned to, or null. Each row's `accountId` is that message's profile account. `raId` is that message's remote account id. `total` is the full match count. A row whose keywords contain `$deleted` is omitted from the page and from `total`. `messages` is the first page, ranked by bm25, then `received_at` descending, then `email.rowid` descending, and also cut so the reply stays under 2 MB. Message ids are the stored email ids. The page asks `message.get` for `msg:<raId>:<id>`.
+Result: the same shape as `message.list`: `{accountId, total, messages:[{id, raId, from, to, subject, preview, receivedAt, seen, flagged, answered, forwarded, hasAttachment, accountId}]}`. `accountId` is the one profile account the search is pinned to, or null. Each row's `accountId` is that message's profile account. `raId` is that message's remote account id. `total` is the full match count. A row whose keywords contain `$deleted` is omitted from the page and from `total`. `messages` is the first page, ranked by bm25, then `received_at` descending, then `email.rowid` descending, and also cut so the reply stays under 2 MB. Message ids are the stored email ids. The page asks `message.get` for `msg:<raId>:<id>`. When `server` is true, the reply also has `serverPending` (false when the call returns) and each row has `serverOnly` (true when that header was fetched for this search). The activity kind is `search.server`.
 
-Errors: `bad_args`, `not_found`, `not_ready`, `internal`, `too_large`.
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`, `too_large`, `network`.
 
 ### signature.list
 
@@ -1122,6 +1132,42 @@ Args: `{}`.
 Result: `{folder, chosen, fallback, themes, missing?}`. `folder` is the absolute directory being read. `chosen` is the stored `themes_folder` string, or `""` when the index has none. `fallback` is the working directory, which is the directory read when `chosen` is empty. `themes` is `[{name, text}]`, sorted by name, one level only, and only names that end with `.theme`. A file over 256 KB, a file that cannot be read, or a file that is not text is skipped. At most 128 files are returned. `missing` is true when that directory cannot be read. `themes` is then empty. Startup still succeeds. `chosen` and `fallback` are still present when `missing` is true.
 
 Errors: `bad_args`, `not_ready`, `internal`.
+
+### undo.drop
+
+State: real (2026-12-21)
+
+Deletes undo payload files by id. A missing file is left out of `dropped`. The directory is `undo/` beside the profile sqlite file.
+
+Args: `{ids}`. `ids` is an array of 1 to 30 ids. Each id matches `[A-Za-z0-9_-]{1,64}`.
+
+Result: `{dropped}`. `dropped` is how many files were removed.
+
+Errors: `bad_args`, `not_ready`, `internal`.
+
+### undo.get
+
+State: real (2026-12-21)
+
+Returns one undo payload. The raw bytes are at most 1 MB, then base64.
+
+Args: `{id}`. `id` matches `[A-Za-z0-9_-]{1,64}`.
+
+Result: `{base64}`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `too_large`, `internal`.
+
+### undo.put
+
+State: real (2026-12-21)
+
+Stores one undo payload. After base64 decoding, the raw bytes are at most 1 MB. The file is `0600` in `undo/` beside the profile sqlite file. The directory is `0700`. A new id is refused when that directory already holds 30 files. The same id overwrites its file. The core does not read the bytes.
+
+Args: `{id, base64}`. `id` matches `[A-Za-z0-9_-]{1,64}`.
+
+Result: `{id}`.
+
+Errors: `bad_args`, `not_ready`, `too_large`, `internal`.
 
 ### window.initial
 

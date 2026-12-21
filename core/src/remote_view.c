@@ -4,6 +4,8 @@
 
 #include "pav_body.h"
 
+#include "dispatch.h"
+#include "pav_config.h"
 #include "pav_net.h"
 #include "pav_platform.h"
 #include "pav_sanitize.h"
@@ -19,12 +21,12 @@
 #include <time.h>
 
 #define REMOTE_URL_MAX 2048
-#define REMOTE_FETCH_MAX 16
-#define REMOTE_IMAGE_MAX (1024 * 1024)
-#define REMOTE_TOTAL_MAX (4 * 1024 * 1024)
-#define REMOTE_TIMEOUT_MS 8000
-#define REMOTE_BUDGET_MS 20000
-#define REMOTE_WATCH_MAX 16
+#define REMOTE_FETCH_MAX PAV_REMOTE_IMAGE_COUNT_MAX
+#define REMOTE_IMAGE_MAX ((size_t)PAV_REMOTE_IMAGE_MB_DEFAULT * 1024u * 1024u)
+#define REMOTE_TOTAL_MAX ((size_t)PAV_REMOTE_IMAGES_MB_DEFAULT * 1024u * 1024u)
+#define REMOTE_TIMEOUT_MS (PAV_REMOTE_IMAGE_SEC_DEFAULT * 1000)
+#define REMOTE_BUDGET_MS ((int64_t)PAV_REMOTE_IMAGES_SEC_DEFAULT * 1000)
+#define REMOTE_WATCH_MAX PAV_REMOTE_IMAGE_COUNT_MAX
 
 typedef struct RemoteSpan {
     size_t at;
@@ -38,7 +40,16 @@ typedef struct RemotePlan {
     size_t cap;
     char *urls[REMOTE_FETCH_MAX];
     size_t nurls;
+    size_t fetch_max;
 } RemotePlan;
+
+typedef struct LoadCaps {
+    size_t fetch_max;
+    size_t image_max;
+    size_t total_max;
+    int timeout_ms;
+    int64_t budget_ms;
+} LoadCaps;
 
 typedef struct RemoteBatch RemoteBatch;
 
@@ -50,6 +61,7 @@ typedef struct ImgFetch {
     const char *mail_origin;
     char *data_url;
     size_t nbytes;
+    size_t image_max;
     int ok;
     int submitted;
     int hop;
@@ -283,7 +295,7 @@ static int slot_for(RemotePlan *plan, const char *fetch) {
             return (int)i;
         }
     }
-    if (plan->nurls >= REMOTE_FETCH_MAX) {
+    if (plan->nurls >= plan->fetch_max || plan->nurls >= REMOTE_FETCH_MAX) {
         return -1;
     }
     plan->urls[plan->nurls] = dup_text(fetch);
@@ -320,11 +332,63 @@ static int note_value(RemotePlan *plan, const char *raw, size_t at, size_t len) 
     return add_span(plan, at, len, slot);
 }
 
-static int plan_html(const char *html, RemotePlan *plan) {
+static int clamp_cap(int value, int def, int min, int max) {
+    if (value < min || value > max) {
+        return def;
+    }
+    return value;
+}
+
+static LoadCaps default_caps(void) {
+    LoadCaps caps;
+
+    caps.fetch_max = (size_t)PAV_REMOTE_IMAGE_COUNT_DEFAULT;
+    caps.image_max = REMOTE_IMAGE_MAX;
+    caps.total_max = REMOTE_TOTAL_MAX;
+    caps.timeout_ms = REMOTE_TIMEOUT_MS;
+    caps.budget_ms = REMOTE_BUDGET_MS;
+    return caps;
+}
+
+static LoadCaps saved_caps(void) {
+    PavConfigLoad *load = pav_core_load();
+    LoadCaps caps = default_caps();
+    int image_mb;
+    int count;
+    int total_mb;
+    int image_sec;
+    int set_sec;
+
+    if (load == NULL || load->profile == NULL) {
+        return caps;
+    }
+    image_mb = clamp_cap(load->profile->remote_image_mb, PAV_REMOTE_IMAGE_MB_DEFAULT, PAV_REMOTE_IMAGE_MB_MIN,
+                         PAV_REMOTE_IMAGE_MB_MAX);
+    count = clamp_cap(load->profile->remote_image_count, PAV_REMOTE_IMAGE_COUNT_DEFAULT, PAV_REMOTE_IMAGE_COUNT_MIN,
+                      PAV_REMOTE_IMAGE_COUNT_MAX);
+    total_mb = clamp_cap(load->profile->remote_images_mb, PAV_REMOTE_IMAGES_MB_DEFAULT, PAV_REMOTE_IMAGES_MB_MIN,
+                         PAV_REMOTE_IMAGES_MB_MAX);
+    image_sec = clamp_cap(load->profile->remote_image_sec, PAV_REMOTE_IMAGE_SEC_DEFAULT, PAV_REMOTE_IMAGE_SEC_MIN,
+                          PAV_REMOTE_IMAGE_SEC_MAX);
+    set_sec = clamp_cap(load->profile->remote_images_sec, PAV_REMOTE_IMAGES_SEC_DEFAULT, PAV_REMOTE_IMAGES_SEC_MIN,
+                        PAV_REMOTE_IMAGES_SEC_MAX);
+    caps.fetch_max = (size_t)count;
+    caps.image_max = (size_t)image_mb * 1024u * 1024u;
+    caps.total_max = (size_t)total_mb * 1024u * 1024u;
+    caps.timeout_ms = image_sec * 1000;
+    caps.budget_ms = (int64_t)set_sec * 1000;
+    return caps;
+}
+
+static int plan_html(const char *html, RemotePlan *plan, size_t fetch_max) {
     size_t n;
     size_t i = 0;
 
     memset(plan, 0, sizeof(*plan));
+    plan->fetch_max = fetch_max;
+    if (plan->fetch_max == 0 || plan->fetch_max > REMOTE_FETCH_MAX) {
+        plan->fetch_max = REMOTE_FETCH_MAX;
+    }
     if (html == NULL) {
         return 0;
     }
@@ -779,7 +843,7 @@ static void on_img(PavReq *req, void *user) {
         }
     }
     if (!req->cancelled && req->status_code == 200 && !req->body_capped && req->body_out != NULL && req->body_out_len > 0 &&
-        req->body_out_len <= REMOTE_IMAGE_MAX) {
+        req->body_out_len <= img->image_max) {
         const char *mime = accept_mime(header_type(req->resp_headers), req->body_out, req->body_out_len);
 
         if (mime != NULL) {
@@ -795,7 +859,7 @@ static void on_img(PavReq *req, void *user) {
     finish_img(img, data, n);
 }
 
-static void wait_batch(RemoteBatch *batch, int gen, int64_t start) {
+static void wait_batch(RemoteBatch *batch, int gen, int64_t start, int64_t budget_ms) {
     pthread_mutex_lock(&batch->mu);
     while (batch->left > 0) {
         struct timespec ts;
@@ -807,7 +871,7 @@ static void wait_batch(RemoteBatch *batch, int gen, int64_t start) {
         current = g_gen;
         pthread_mutex_unlock(&g_mu);
         now = pav_now_ms();
-        if (current != gen || (start > 0 && now > start && now - start > REMOTE_BUDGET_MS)) {
+        if (current != gen || (start > 0 && now > start && now - start > budget_ms)) {
             size_t i;
 
             for (i = 0; i < REMOTE_FETCH_MAX; i++) {
@@ -918,6 +982,7 @@ int pav_remote_substitute(const char *html, const PavRemoteImage *images, size_t
     RemotePlan plan;
     char *repl[REMOTE_FETCH_MAX];
     size_t i;
+    size_t used;
     int rc;
 
     if (out == NULL || embedded == NULL) {
@@ -925,10 +990,11 @@ int pav_remote_substitute(const char *html, const PavRemoteImage *images, size_t
     }
     *out = NULL;
     *embedded = 0;
-    if (plan_html(html, &plan) != 0) {
+    if (plan_html(html, &plan, (size_t)PAV_REMOTE_IMAGE_COUNT_DEFAULT) != 0) {
         return -1;
     }
     memset(repl, 0, sizeof(repl));
+    used = 0;
     for (i = 0; i < plan.nurls; i++) {
         size_t k;
 
@@ -941,11 +1007,17 @@ int pav_remote_substitute(const char *html, const PavRemoteImage *images, size_t
             if (images[k].bytes == NULL || images[k].len == 0 || images[k].len > REMOTE_IMAGE_MAX) {
                 break;
             }
+            if (used + images[k].len > REMOTE_TOTAL_MAX) {
+                break;
+            }
             mime = accept_mime(images[k].mime, images[k].bytes, images[k].len);
             if (mime == NULL) {
                 break;
             }
             repl[i] = make_data(mime, images[k].bytes, images[k].len);
+            if (repl[i] != NULL) {
+                used += images[k].len;
+            }
             break;
         }
     }
@@ -1028,7 +1100,7 @@ static int same_origin(const char *url, const char *origin) {
 int pav_remote_view_load(int64_t email_rowid, const char *html, int gen, int *embedded, const char *ca_file,
                          const char *mail_origin) {
     RemotePlan plan;
-    RemoteBatch batch;
+    RemoteBatch *batch = NULL;
     char *repl[REMOTE_FETCH_MAX];
     char *doc = NULL;
     size_t i;
@@ -1036,6 +1108,7 @@ int pav_remote_view_load(int64_t email_rowid, const char *html, int gen, int *em
     int count = 0;
     int64_t start;
     RemotePlan check;
+    LoadCaps caps = saved_caps();
 
     if (embedded == NULL) {
         return -1;
@@ -1044,21 +1117,25 @@ int pav_remote_view_load(int64_t email_rowid, const char *html, int gen, int *em
     if (html == NULL || html[0] == '\0') {
         return 0;
     }
-    if (plan_html(html, &plan) != 0) {
+    if (plan_html(html, &plan, caps.fetch_max) != 0) {
         return -1;
     }
     if (plan.nurls == 0) {
         plan_clear(&plan);
         return 0;
     }
-    memset(&batch, 0, sizeof(batch));
-    pthread_mutex_init(&batch.mu, NULL);
-    pthread_cond_init(&batch.cv, NULL);
+    batch = calloc(1, sizeof(*batch));
+    if (batch == NULL) {
+        plan_clear(&plan);
+        return -1;
+    }
+    pthread_mutex_init(&batch->mu, NULL);
+    pthread_cond_init(&batch->cv, NULL);
     start = pav_now_ms();
     for (i = 0; i < plan.nurls; i++) {
-        ImgFetch *img = &batch.imgs[i];
+        ImgFetch *img = &batch->imgs[i];
 
-        img->batch = &batch;
+        img->batch = batch;
         img->ca_file = ca_file;
         img->mail_origin = mail_origin;
         img->gen = gen;
@@ -1071,8 +1148,10 @@ int pav_remote_view_load(int64_t email_rowid, const char *html, int gen, int *em
         img->req.url = img->url;
         img->req.on_done = on_img;
         img->req.user = img;
+        img->image_max = caps.image_max;
         img->req.retry_count = PAV_NET_RETRY_MAX - 1;
-        img->req.timeout_ms = REMOTE_TIMEOUT_MS;
+        img->req.timeout_ms = caps.timeout_ms;
+        img->req.body_max = caps.image_max;
         if (ca_file != NULL && ca_file[0] != '\0' && same_origin(plan.urls[i], mail_origin)) {
             img->req.ca_file = ca_file;
         }
@@ -1080,42 +1159,43 @@ int pav_remote_view_load(int64_t email_rowid, const char *html, int gen, int *em
         if (img->req.cancelled) {
             continue;
         }
-        pthread_mutex_lock(&batch.mu);
-        batch.left++;
-        pthread_mutex_unlock(&batch.mu);
+        pthread_mutex_lock(&batch->mu);
+        batch->left++;
+        pthread_mutex_unlock(&batch->mu);
         if (pav_net_request(&img->req) != 0) {
-            pthread_mutex_lock(&batch.mu);
-            if (batch.left > 0) {
-                batch.left--;
+            pthread_mutex_lock(&batch->mu);
+            if (batch->left > 0) {
+                batch->left--;
             }
-            pthread_cond_signal(&batch.cv);
-            pthread_mutex_unlock(&batch.mu);
+            pthread_cond_signal(&batch->cv);
+            pthread_mutex_unlock(&batch->mu);
             unwatch(&img->req);
             continue;
         }
         img->submitted = 1;
     }
-    wait_batch(&batch, gen, start);
+    wait_batch(batch, gen, start, caps.budget_ms);
     memset(repl, 0, sizeof(repl));
     for (i = 0; i < plan.nurls; i++) {
-        if (!batch.imgs[i].ok || batch.imgs[i].data_url == NULL) {
+        if (!batch->imgs[i].ok || batch->imgs[i].data_url == NULL) {
             continue;
         }
-        if (used + batch.imgs[i].nbytes > REMOTE_TOTAL_MAX) {
-            free(batch.imgs[i].data_url);
-            batch.imgs[i].data_url = NULL;
+        if (used + batch->imgs[i].nbytes > caps.total_max) {
+            free(batch->imgs[i].data_url);
+            batch->imgs[i].data_url = NULL;
             continue;
         }
-        used += batch.imgs[i].nbytes;
-        repl[i] = batch.imgs[i].data_url;
-        batch.imgs[i].data_url = NULL;
+        used += batch->imgs[i].nbytes;
+        repl[i] = batch->imgs[i].data_url;
+        batch->imgs[i].data_url = NULL;
         count++;
     }
     for (i = 0; i < REMOTE_FETCH_MAX; i++) {
-        free(batch.imgs[i].data_url);
+        free(batch->imgs[i].data_url);
     }
-    pthread_mutex_destroy(&batch.mu);
-    pthread_cond_destroy(&batch.cv);
+    pthread_mutex_destroy(&batch->mu);
+    pthread_cond_destroy(&batch->cv);
+    free(batch);
     if (count <= 0 || apply_plan(html, &plan, repl, &doc, embedded) != 0) {
         for (i = 0; i < REMOTE_FETCH_MAX; i++) {
             free(repl[i]);
@@ -1129,7 +1209,7 @@ int pav_remote_view_load(int64_t email_rowid, const char *html, int gen, int *em
         free(repl[i]);
     }
     plan_clear(&plan);
-    if (*embedded <= 0 || plan_html(doc, &check) != 0 || check.nspans > 0) {
+    if (*embedded <= 0 || plan_html(doc, &check, caps.fetch_max) != 0 || check.nspans > 0) {
         plan_clear(&check);
         free(doc);
         *embedded = 0;

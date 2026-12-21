@@ -33,6 +33,23 @@ const TAB_ZOOM_LABEL = {
   mailSource: "Source zoom",
 };
 
+function tabForMessage(wanted, htmlUrl, sourceUrl) {
+  const tab = typeof wanted === "string" ? wanted : "";
+  if (tab === "plain" || tab === "attachments" || tab === "header") {
+    return tab;
+  }
+  if (tab === "source") {
+    if (sourceUrl !== "") {
+      return "source";
+    }
+    return htmlUrl !== "" ? "message" : "plain";
+  }
+  if ((tab === "message" || tab === "translate") && htmlUrl !== "") {
+    return tab;
+  }
+  return htmlUrl !== "" ? "message" : "plain";
+}
+
 export function paneIdFromHtmlUrl(url) {
   if (typeof url !== "string" || !url.startsWith("pav-html://")) {
     return "";
@@ -324,6 +341,7 @@ export function createMailReader(pane, options = {}) {
   const paneWidget = createHtmlPane(frameHost);
   let generation = 0;
   let current = null;
+  let fetching = false;
   let view = "message";
   let messageId = "";
   let loadingRemote = false;
@@ -858,6 +876,7 @@ export function createMailReader(pane, options = {}) {
     const rowid = rowidFromUrl(htmlUrl) || rowidFromUrl(headerUrl) || rowidFromUrl(sourceUrl);
     dropEditors();
     openedUrl = "";
+    const keepTab = current != null;
     current = {
       htmlUrl,
       htmlBytes: typeof record.htmlBytes === "number" && Number.isFinite(record.htmlBytes) ? record.htmlBytes : 0,
@@ -875,8 +894,9 @@ export function createMailReader(pane, options = {}) {
     if (typeof record.id === "string" && record.id !== "") {
       messageId = record.id;
     }
-    /* A new message starts on Message when HTML exists. No HTML opens on Plain. */
-    view = htmlUrl !== "" ? "message" : "plain";
+    /* The first message after an empty pane opens on Message, or Plain with no HTML.
+       A later selection keeps the tab already chosen when that tab can show. */
+    view = tabForMessage(keepTab ? view : "", htmlUrl, sourceUrl);
     applyView();
   }
 
@@ -1091,17 +1111,23 @@ export function createMailReader(pane, options = {}) {
     },
     open(id) {
       mount();
+      const next = typeof id === "string" ? id : "";
+      /* The same open message, or the same load still in flight, stays. */
+      if (next !== "" && next === messageId && (current || fetching)) {
+        return Promise.resolve();
+      }
       const mine = generation + 1;
       generation = mine;
-      const next = typeof id === "string" ? id : "";
       messageId = next;
       trusted = false;
       paintTrust();
       if (next === "") {
+        fetching = false;
         setEmpty();
         return Promise.resolve();
       }
       if (!api.message || typeof api.message.get !== "function") {
+        fetching = false;
         fail(mine);
         return Promise.resolve();
       }
@@ -1116,15 +1142,22 @@ export function createMailReader(pane, options = {}) {
       files.hidden = true;
       frameHost.hidden = false;
       paneWidget.prepare();
+      fetching = true;
       return Promise.resolve()
         .then(() => api.message.get({ id: next, allowRemote: false }))
         .then((data) => {
           if (mine !== generation) {
             return;
           }
+          fetching = false;
           paint(data);
         })
-        .catch((error) => fail(mine, error));
+        .catch((error) => {
+          if (mine === generation) {
+            fetching = false;
+          }
+          fail(mine, error);
+        });
     },
     stop() {
       generation += 1;

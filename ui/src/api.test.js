@@ -108,6 +108,23 @@ describe("createApi over the mock transport", () => {
     await expect(api.link.open({ url: "mailto:a@b.test" })).rejects.toMatchObject({ code: "bad_args" });
   });
 
+  test("search.run and index.rebuild send their commands", async () => {
+    const transport = mockTransport();
+    const api = createApi(transport);
+    await expect(api.search.run({ query: "hello", server: false })).resolves.toEqual({
+      accountId: null,
+      total: 0,
+      messages: [],
+      serverPending: false,
+    });
+    expect(transport.seen.at(-1)).toEqual({
+      cmd: "search.run",
+      args: { query: "hello", server: false },
+    });
+    await expect(api.index.rebuild()).resolves.toEqual({ activityId: "act-1" });
+    expect(transport.seen.at(-1)).toEqual({ cmd: "index.rebuild", args: {} });
+  });
+
   test("message.list sends the mailbox view", async () => {
     const transport = mockTransport();
     const api = createApi(transport);

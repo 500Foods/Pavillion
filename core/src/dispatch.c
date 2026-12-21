@@ -10,6 +10,7 @@
 #include "window_state.h"
 #include "pav_secret.h"
 #include "pav_icon.h"
+#include "pav_undo.h"
 
 #include "pav_platform.h"
 #include "pavillion.h"
@@ -115,12 +116,15 @@ static const PavCommand k_commands[] = {
     {"prefs.set", cmd_prefs_set, 0},
     {"prefs.ui.get", cmd_prefs_ui_get, 0},
     {"prefs.ui.set", cmd_prefs_ui_set, 0},
-    {"search.run", pav_cmd_search_run, 0},
+    {"search.run", pav_cmd_search_run, PAV_CMD_WORKER | PAV_CMD_NET},
     {"sync.now", cmd_sync_now, 0},
     {"system.status", cmd_status, 0},
     {"themes.ensure", pav_themes_ensure, 0},
     {"themes.folder.set", pav_themes_folder_set, 0},
     {"themes.list", pav_themes_list, 0},
+    {"undo.drop", pav_cmd_undo_drop, PAV_CMD_WORKER},
+    {"undo.get", pav_cmd_undo_get, PAV_CMD_WORKER},
+    {"undo.put", pav_cmd_undo_put, PAV_CMD_WORKER},
     {"window.initial", pav_cmd_window_initial, 0},
     {"window.report", pav_cmd_window_report, PAV_CMD_SILENT},
 };

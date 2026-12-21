@@ -311,10 +311,8 @@ export function openIconWizard(parent, options = {}) {
   let pngSurface = null;
   let pngGeneration = 0;
   let assetLoad = 0;
-  const pngUndo = [];
-  const pngRedo = [];
   let pngPainting = false;
-  let pngHistoryPaint = null;
+  let unregisterPng = () => {};
   const pngFields = { scale: null, scaleValue: null, rotate: null, rotateValue: null, mask: null, background: null };
   const previews = {};
   let svgHtml = mode === "svg" ? current : "";
@@ -766,28 +764,20 @@ export function openIconWizard(parent, options = {}) {
       }
     }
 
-    function paintPngHistory() {
-      if (pngHistoryPaint) {
-        pngHistoryPaint();
-      }
-    }
-
-    function clearPngHistory() {
-      pngUndo.length = 0;
-      pngRedo.length = 0;
-      paintPngHistory();
-    }
-
-    function pushPngUndo(before) {
-      if (!before) {
+    function pushPngUndo(before, label) {
+      if (!before || !options.history || typeof options.history.push !== "function") {
         return;
       }
-      pngUndo.push(before);
-      if (pngUndo.length > 30) {
-        pngUndo.shift();
-      }
-      pngRedo.length = 0;
-      paintPngHistory();
+      const target = typeof options.title === "string" && options.title.trim() !== ""
+        ? options.title.trim()
+        : "this icon";
+      void options.history.push({
+        kind: "png",
+        label: typeof label === "string" && label !== "" ? label : "Edit",
+        iconKey: typeof options.key === "string" ? options.key : "",
+        target,
+        bytes: before,
+      });
     }
 
     function swapPng(next) {
@@ -802,27 +792,68 @@ export function openIconWizard(parent, options = {}) {
       return current;
     }
 
-    function undoPng() {
-      if (pngPainting || pngUndo.length === 0) {
-        return;
+    function pngSameIcon(entry) {
+      const key = typeof options.key === "string" ? options.key : "";
+      if (key !== "") {
+        return key === (entry && entry.iconKey || "");
       }
-      const current = swapPng(pngUndo.pop());
-      if (current) {
-        pngRedo.push(current);
-      }
-      paintPngHistory();
+      const title = typeof options.title === "string" ? options.title : "";
+      return title !== "" && title === (entry && entry.target || "");
     }
 
-    function redoPng() {
-      if (pngPainting || pngRedo.length === 0) {
+    function pngReason(entry, verb) {
+      const name = entry && entry.target ? entry.target : "that icon";
+      if (!dialog.isConnected || !pngSameIcon(entry)) {
+        return `Open ${name} to ${verb}`;
+      }
+      if (mode !== "png") {
+        return `Open the PNG editor to ${verb}`;
+      }
+      return "";
+    }
+
+    if (options.history && typeof options.history.register === "function") {
+      unregisterPng = options.history.register("png", {
+        blocking() {
+          return pngPainting;
+        },
+        reason: pngReason,
+        current() {
+          return pngBytes ? pngBytes.slice() : null;
+        },
+        restore(bytes) {
+          swapPng(bytes);
+        },
+      });
+    }
+
+    dialog.addEventListener("keydown", (event) => {
+      if (!options.history || event.defaultPrevented || event.isComposing) {
         return;
       }
-      const current = swapPng(pngRedo.pop());
-      if (current) {
-        pngUndo.push(current);
+      if (event.altKey || event.metaKey || !event.ctrlKey) {
+        return;
       }
-      paintPngHistory();
-    }
+      if (event.key !== "z" && event.key !== "Z") {
+        return;
+      }
+      const el = doc.activeElement;
+      if (el instanceof Element) {
+        if (el.closest("input, textarea, select")) {
+          return;
+        }
+        const editable = el.closest("[contenteditable]");
+        if (editable instanceof Element && editable.getAttribute("contenteditable") !== "false") {
+          return;
+        }
+      }
+      event.preventDefault();
+      if (event.shiftKey) {
+        void options.history.redo();
+      } else {
+        void options.history.undo();
+      }
+    });
 
     function isPng(bytes) {
       return Boolean(bytes && bytes.length >= 8
@@ -861,7 +892,6 @@ export function openIconWizard(parent, options = {}) {
       pngBitmap = null;
       pngSurface = null;
       pngHtml = html;
-      clearPngHistory();
       resetPngView();
       if (shelves.some((item) => item.id === "png")) {
         showShelf("png");
@@ -1610,10 +1640,6 @@ export function openIconWizard(parent, options = {}) {
       tolerance.setAttribute("aria-label", "Tolerance");
       const load = button(doc, "Load", "pav-icon-tool");
       const save = button(doc, "Save", "pav-icon-tool");
-      const undo = button(doc, "Undo", "pav-icon-tool");
-      const redo = button(doc, "Redo", "pav-icon-tool");
-      undo.disabled = true;
-      redo.disabled = true;
       const editorZoom = doc.createElement("input");
       editorZoom.type = "range";
       editorZoom.min = "100";
@@ -1993,7 +2019,7 @@ export function openIconWizard(parent, options = {}) {
         drawPngHost(chipDark);
         drawPngHost(chipLight);
       }
-      async function commitSurface(before) {
+      async function commitSurface(before, label) {
         const surface = pngSurface;
         if (surface && typeof surface.toBlob === "function") {
           const blob = await new Promise((resolve) => {
@@ -2003,7 +2029,7 @@ export function openIconWizard(parent, options = {}) {
             pngBytes = new Uint8Array(await blob.arrayBuffer());
           }
         }
-        pushPngUndo(before);
+        pushPngUndo(before, label);
         edited = true;
         preview();
       }
@@ -2038,10 +2064,9 @@ export function openIconWizard(parent, options = {}) {
         pngPainting = true;
         try {
           ctx.putImageData(frame, 0, 0);
-          await commitSurface(before);
+          await commitSurface(before, modeName === "fill" ? "Fill" : "Erase");
         } finally {
           pngPainting = false;
-          paintPngHistory();
         }
       }
       let stroke = null;
@@ -2172,11 +2197,10 @@ export function openIconWizard(parent, options = {}) {
             }
           }
           if (done.changed) {
-            await commitSurface(done.before);
+            await commitSurface(done.before, done.kind === "line" ? "Line" : "Pen");
           }
         } finally {
           pngPainting = false;
-          paintPngHistory();
         }
       }
       function drawPng(canvas) {
@@ -2499,9 +2523,8 @@ export function openIconWizard(parent, options = {}) {
         wrap.append(input, mark);
         return wrap;
       }
-      const fileButtons = kind === "png" ? [load, save, undo, redo] : [load, save];
       const sections = [
-        section(actions(...fileButtons)),
+        section(actions(load, save)),
         section(fieldLabel(doc, "Zoom", pair(editorZoom, editorZoomBox))),
         section(fieldLabel(doc, "Scale", pair(scale, scaleBox))),
         section(fieldLabel(doc, "Rotate", pair(rotate, rotateBox))),
@@ -2524,13 +2547,6 @@ export function openIconWizard(parent, options = {}) {
           node.setAttribute("aria-pressed", "false");
           node.addEventListener("click", () => setPaintTool(name));
         }
-        undo.addEventListener("click", () => undoPng());
-        redo.addEventListener("click", () => redoPng());
-        pngHistoryPaint = () => {
-          undo.disabled = pngUndo.length === 0;
-          redo.disabled = pngRedo.length === 0;
-        };
-        pngHistoryPaint();
         void mountColoris(penColor, options.swatches);
         void mountColoris(fillColor, options.swatches);
       }
@@ -2596,7 +2612,6 @@ export function openIconWizard(parent, options = {}) {
       pngBytes = bytes;
       pngBitmap = null;
       pngSurface = null;
-      clearPngHistory();
       if (previews.png) {
         previews.png();
       }
@@ -2728,6 +2743,8 @@ export function openIconWizard(parent, options = {}) {
       }
       settled = true;
       cancelSearch();
+      unregisterPng();
+      unregisterPng = () => {};
       liveWizards.delete(slot);
       if (flagObserver) {
         flagObserver.disconnect();

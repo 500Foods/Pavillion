@@ -346,11 +346,21 @@ test("Settings → Limits shows the defaults, saves them, and keeps the help jum
     "Document",
     "Message list",
     "Inline text",
+    "Remote image",
+    "Remote images",
+    "Remote images total",
+    "Image timeout",
+    "Image set",
     "Requests per server",
     "Requests per account",
     "Recent icons",
   ]);
   expect(pane.querySelector("#limits-list-rows").value).toBe("10000");
+  expect(pane.querySelector("#limits-remote-image").value).toBe("10");
+  expect(pane.querySelector("#limits-remote-count").value).toBe("500");
+  expect(pane.querySelector("#limits-remote-total").value).toBe("50");
+  expect(pane.querySelector("#limits-remote-sec").value).toBe("8");
+  expect(pane.querySelector("#limits-remote-set").value).toBe("20");
   expect([...pane.querySelectorAll(".limits-kind")].map((node) => node.textContent)).toEqual([
     "(Mail, Contacts, Calendars)",
     "(Attachments, Files)",
@@ -369,6 +379,13 @@ test("Settings → Limits shows the defaults, saves them, and keeps the help jum
   expect(transport.seen.filter((item) => item.cmd === "prefs.set").pop().args).toEqual({
     cache: { bodiesMb: 100, blobsMb: 50, listRows: 10000, inlineMb: 2 },
     sync: { maxInFlightPerServer: 6, maxInFlightPerAccount: 2 },
+    mail: {
+      remoteImageMb: 10,
+      remoteImageCount: 500,
+      remoteImagesMb: 50,
+      remoteImageSec: 8,
+      remoteImagesSec: 20,
+    },
   });
   expect((await api.prefs.get()).cache).toEqual({ bodiesMb: 100, blobsMb: 50, listRows: 10000, inlineMb: 2 });
   bodies.value = "12";
@@ -441,6 +458,58 @@ test("Apply writes the recent icon cap when the field is present", async () => {
   await settings.apply();
   expect(caps).toEqual([1, 48]);
   expect(transport.seen.filter((item) => item.cmd === "prefs.set").pop().args.cache.listRows).toBe(10000);
+  settings.destroy();
+});
+
+test("Apply writes the Load caps and clamps them", async () => {
+  const transport = mockTransport();
+  const root = document.createElement("div");
+  // html-ok: static test fixture, not outside data.
+  root.innerHTML = `
+    <div id="limits-toolbar" class="button-bar"></div>
+    <input id="limits-bodies" type="number" value="2048" />
+    <input id="limits-blobs" type="number" value="4096" />
+    <input id="limits-remote-image" type="number" min="1" max="20" value="10" />
+    <input id="limits-remote-count" type="number" min="1" max="1000" value="500" />
+    <input id="limits-remote-total" type="number" min="1" max="100" value="50" />
+    <input id="limits-remote-sec" type="number" min="1" max="16" value="8" />
+    <input id="limits-remote-set" type="number" min="1" max="40" value="20" />
+    <div id="limits-footer" class="button-bar"></div>`;
+  document.body.append(root);
+  const settings = createLimitsSettings(createApi(transport), root);
+  await settings.refresh();
+  const image = root.querySelector("#limits-remote-image");
+  const count = root.querySelector("#limits-remote-count");
+  expect(image.value).toBe("10");
+  expect(count.value).toBe("500");
+  image.value = "0";
+  count.value = "2000";
+  await settings.apply();
+  expect(image.value).toBe("1");
+  expect(count.value).toBe("1000");
+  expect(transport.seen.filter((item) => item.cmd === "prefs.set").pop().args.mail).toEqual({
+    remoteImageMb: 1,
+    remoteImageCount: 1000,
+    remoteImagesMb: 50,
+    remoteImageSec: 8,
+    remoteImagesSec: 20,
+  });
+  image.value = "21";
+  await settings.apply();
+  expect(image.value).toBe("20");
+  image.value = "nope";
+  image.dispatchEvent(new Event("blur"));
+  expect(image.value).toBe("20");
+  await createApi(transport).prefs.set({ mail: { cssExtra: ["gap"] } });
+  expect((await createApi(transport).prefs.get()).mail).toEqual({
+    cssExtra: ["gap"],
+    messageTheme: null,
+    remoteImageMb: 20,
+    remoteImageCount: 1000,
+    remoteImagesMb: 50,
+    remoteImageSec: 8,
+    remoteImagesSec: 20,
+  });
   settings.destroy();
 });
 

@@ -457,7 +457,7 @@ static int walk_object(PavMimeDoc *doc, GMimeObject *object, const char *id) {
     }
     rc = add_part(doc, id != NULL ? id : "1", part_name(object), mime, part_size(GMIME_PART(object)),
                   g_mime_object_get_content_id(object), disp);
-    if (rc == 0 && doc->part_n > 0 && doc->parts[doc->part_n - 1].cid != NULL) {
+    if (rc == 0 && doc->part_n > 0) {
         unsigned char *raw = NULL;
         size_t raw_n = 0;
 

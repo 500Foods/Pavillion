@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static const char k_png_b64[] =
@@ -345,5 +346,45 @@ void test_icon_assets_and_catalog(void) {
     TEST_ASSERT_EQUAL_STRING("home", json_string_value(json_object_get(json_array_get(json_object_get(data, "icons"), 0), "name")));
     json_decref(data);
 
+    halt();
+}
+
+void test_undo_payload_files(void) {
+    json_t *data;
+    char args[256];
+    char path[512];
+    struct stat st;
+    int i;
+
+    boot();
+    snprintf(args, sizeof(args), "{\"id\":\"pen1\",\"base64\":\"%s\"}", k_png_b64);
+    data = call_ok("undo.put", args);
+    TEST_ASSERT_EQUAL_STRING("pen1", json_string_value(json_object_get(data, "id")));
+    json_decref(data);
+    snprintf(path, sizeof(path), "%s/undo/pen1", g_dir);
+    TEST_ASSERT_EQUAL_INT(0, stat(path, &st));
+    TEST_ASSERT_TRUE(S_ISREG(st.st_mode));
+    TEST_ASSERT_EQUAL_INT(0600, (int)(st.st_mode & 0777));
+    snprintf(path, sizeof(path), "%s/undo", g_dir);
+    TEST_ASSERT_EQUAL_INT(0, stat(path, &st));
+    TEST_ASSERT_TRUE(S_ISDIR(st.st_mode));
+    TEST_ASSERT_EQUAL_INT(0700, (int)(st.st_mode & 0777));
+    data = call_ok("undo.get", "{\"id\":\"pen1\"}");
+    TEST_ASSERT_EQUAL_STRING(k_png_b64, json_string_value(json_object_get(data, "base64")));
+    json_decref(data);
+    data = call_ok("undo.drop", "{\"ids\":[\"pen1\"]}");
+    TEST_ASSERT_EQUAL_INT(1, (int)json_integer_value(json_object_get(data, "dropped")));
+    json_decref(data);
+    call_fail("undo.get", "{\"id\":\"pen1\"}", "not_found", "gone");
+    call_fail("undo.put", "{\"id\":\"../x\",\"base64\":\"YQ==\"}", "bad_args", "id");
+    for (i = 0; i < 30; i++) {
+        snprintf(args, sizeof(args), "{\"id\":\"u%d\",\"base64\":\"%s\"}", i, k_png_b64);
+        data = call_ok("undo.put", args);
+        json_decref(data);
+    }
+    call_fail("undo.put", "{\"id\":\"overflow\",\"base64\":\"YQ==\"}", "too_large", "30");
+    snprintf(args, sizeof(args), "{\"id\":\"u0\",\"base64\":\"%s\"}", k_png_b64);
+    data = call_ok("undo.put", args);
+    json_decref(data);
     halt();
 }

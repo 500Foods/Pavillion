@@ -33,6 +33,7 @@ export const shellMarkup = `<div class="shell">
         </div>
         <div class="nav-body">
           <div data-nav="mail">
+            <div id="mail-saved" class="mail-saved" hidden></div>
             <div class="tree-toolbar" id="mail-tree-toolbar" role="toolbar" aria-label="Mail tree">
               <button type="button" id="mail-tree-star" data-tree-filter="star" aria-pressed="false" aria-label="Show favorites only">
                 <i class="icon fa-solid fa-star" data-icon-key="mail.tree.star" aria-hidden="true"></i>
@@ -121,12 +122,22 @@ export const shellMarkup = `<div class="shell">
             <div class="tabs-spacer" data-tauri-drag-region></div>
           </div>
           <p class="tabs-message" id="tabs-message" role="status" aria-live="polite" hidden></p>
+          <button type="button" class="tabs-history" id="undo" aria-label="Nothing to undo" aria-disabled="true" data-pav-tip="Nothing to undo">
+            <i class="icon fa-solid fa-rotate-left" data-icon-key="ui.undo" data-icon-definition="fa-solid fa-rotate-left" draggable="false" aria-hidden="true"></i>
+          </button>
+          <button type="button" class="tabs-history" id="redo" aria-label="Nothing to redo" aria-disabled="true" data-pav-tip="Nothing to redo">
+            <i class="icon fa-solid fa-rotate-right" data-icon-key="ui.redo" data-icon-definition="fa-solid fa-rotate-right" draggable="false" aria-hidden="true"></i>
+          </button>
         </div>
         <p class="banner" id="banner" hidden></p>
-        <div class="panel split" id="panel-mail" role="tabpanel">
-          <div class="pane pane-list" id="mail-list"></div>
-          <button type="button" class="split-resize" data-split="mail" aria-label="Resize mail panes"></button>
-          <div class="pane pane-detail"></div>
+        <div class="panel" id="panel-mail" role="tabpanel">
+          <div class="button-bar pav-module-toolbar mail-workspace-toolbar" id="mail-workspace-toolbar" role="toolbar" aria-label="Mail"></div>
+          <div class="mail-workspace split">
+            <div class="mail-filter-panel" id="mail-filter-panel" aria-hidden="true"></div>
+            <div class="pane pane-list" id="mail-list"></div>
+            <button type="button" class="split-resize" data-split="mail" aria-label="Resize mail panes"></button>
+            <div class="pane pane-detail"></div>
+          </div>
         </div>
         <div class="panel split" id="panel-contacts" role="tabpanel" hidden>
           <div class="pane pane-list rolodex">
@@ -336,6 +347,26 @@ export const shellMarkup = `<div class="shell">
                   <input id="limits-inline" type="number" min="1" max="1048576" step="1" value="2" inputmode="numeric" />
                   <span class="zoom-value">MB</span>
                 </label>
+                <label class="zoom"><span class="zoom-label">Remote image</span>
+                  <input id="limits-remote-image" type="number" min="1" max="20" step="1" value="10" inputmode="numeric" />
+                  <span class="zoom-value">MB</span>
+                </label>
+                <label class="zoom"><span class="zoom-label">Remote images</span>
+                  <input id="limits-remote-count" type="number" min="1" max="1000" step="1" value="500" inputmode="numeric" />
+                  <span class="zoom-value">pictures</span>
+                </label>
+                <label class="zoom"><span class="zoom-label">Remote images total</span>
+                  <input id="limits-remote-total" type="number" min="1" max="100" step="1" value="50" inputmode="numeric" />
+                  <span class="zoom-value">MB</span>
+                </label>
+                <label class="zoom"><span class="zoom-label">Image timeout</span>
+                  <input id="limits-remote-sec" type="number" min="1" max="16" step="1" value="8" inputmode="numeric" />
+                  <span class="zoom-value">s</span>
+                </label>
+                <label class="zoom"><span class="zoom-label">Image set</span>
+                  <input id="limits-remote-set" type="number" min="1" max="40" step="1" value="20" inputmode="numeric" />
+                  <span class="zoom-value">s</span>
+                </label>
                 <label class="zoom"><span class="zoom-label">Requests per server</span>
                   <input id="limits-server" type="number" min="1" max="32" step="1" value="6" inputmode="numeric" />
                 </label>
@@ -370,7 +401,7 @@ export const shellMarkup = `<div class="shell">
                   </tr>
                 </tfoot>
               </table>
-              <p class="muted">Database is message text, contacts, and calendars. Document is attachments and files. They stay on this machine up to these sizes. Beside each one is what is on disk now, and the free space on the volume that holds this storage. Each account lists how many of those entries are on the server, and their size. The Total row adds each column on its own. Database and Document are not added together. Database counts messages, contacts, and events. Document counts attachments and files. A size is shown after Check sizes has split mail into message text and attachments. A contact, calendar, or file size that was not reported is left out. A progress bar and Cancel show while that runs, and the line beside the button is when it last finished. Message list is how many messages a folder shows, newest first. It starts at 10000 and is a whole number from 1 to 10000. It is not a disk size. Inline text starts at 2 MB and is a whole number from 1 to 1048576. A plain-text message within that size is included whole. A larger one stays in its file, and a cut-off copy is not shown. HTML stays in its file. Requests per server starts at 6 and requests per account starts at 2. Each is a whole number from 1 to 32, and the account number is not saved above the server number. When one account is the only one using a server, it may use the full server number. Recent icons is how many Icon Wizard picks are kept, from 1 to 48, starting at 12. Apply saves these limits. The next finished sync drops the oldest opened message text and documents that are over a limit. Drafts, flagged messages, and mail waiting to send stay. Contacts and calendars stay. The log size cap is on Logs.</p>
+              <p class="muted">Database is message text, contacts, and calendars. Document is attachments and files. They stay on this machine up to these sizes. Beside each one is what is on disk now, and the free space on the volume that holds this storage. Each account lists how many of those entries are on the server, and their size. The Total row adds each column on its own. Database and Document are not added together. Database counts messages, contacts, and events. Document counts attachments and files. A size is shown after Check sizes has split mail into message text and attachments. A contact, calendar, or file size that was not reported is left out. A progress bar and Cancel show while that runs, and the line beside the button is when it last finished. Message list is how many messages a folder shows, newest first. It starts at 10000 and is a whole number from 1 to 10000. It is not a disk size. Inline text starts at 2 MB and is a whole number from 1 to 1048576. A plain-text message within that size is included whole. A larger one stays in its file, and a cut-off copy is not shown. HTML stays in its file. Remote image starts at 10 MB and is a whole number from 1 to 20. Remote images starts at 500 and is a whole number from 1 to 1000. Remote images total starts at 50 MB and is a whole number from 1 to 100. Image timeout starts at 8 s and is a whole number from 1 to 16. Image set starts at 20 s and is a whole number from 1 to 40. Those five are how Load fetches pictures in a letter. A picture past the saved count, size, or total stays blank. Requests per server starts at 6 and requests per account starts at 2. Each is a whole number from 1 to 32, and the account number is not saved above the server number. When one account is the only one using a server, it may use the full server number. Recent icons is how many Icon Wizard picks are kept, from 1 to 48, starting at 12. Apply saves these limits. The next finished sync drops the oldest opened message text and documents that are over a limit. Drafts, flagged messages, and mail waiting to send stay. Contacts and calendars stay. The log size cap is on Logs.</p>
             </div>
             <div class="button-bar pav-module-footer" id="limits-footer" role="toolbar" aria-label="Limits actions"></div>
           </div>
@@ -385,6 +416,10 @@ export const shellMarkup = `<div class="shell">
                 <textarea id="mail-css-extra" rows="8" spellcheck="false" aria-label="Extra CSS properties"></textarea>
               </label>
               <p class="muted">One property name per line. The built-in list stays fixed. A name starts with a lowercase letter and may continue with lowercase letters, digits, and hyphens. position, behavior, and a name that starts with a hyphen are refused. At most 32 names. Apply saves the list. An empty box clears it.</p>
+              <p class="mail-rebuild">
+                <button type="button" id="mail-rebuild">Rebuild index</button>
+              </p>
+              <p class="muted">Rebuild index rewrites the local search index from the stored messages. It runs as an activity and can be cancelled.</p>
             </div>
             <div class="button-bar pav-module-footer" id="mail-footer" role="toolbar" aria-label="Mail actions"></div>
           </div>

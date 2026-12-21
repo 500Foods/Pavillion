@@ -305,11 +305,14 @@ static int apply_auth_header(PavReq *req) {
 static size_t write_to_memory(void *ptr, size_t size, size_t nmemb, void *userp) {
     size_t total = size * nmemb;
     PavReq *req = userp;
-    if (req->body_out_len + total > PAV_NET_BODY_MAX) {
+    size_t cap = req->body_max > 0 ? req->body_max : PAV_NET_BODY_MAX;
+    char *nb;
+
+    if (req->body_out_len + total > cap) {
         req->body_capped = 1;
         return 0;
     }
-    char *nb = realloc(req->body_out, req->body_out_len + total + 1);
+    nb = realloc(req->body_out, req->body_out_len + total + 1);
     if (!nb) return 0;
     memcpy(nb + req->body_out_len, ptr, total);
     req->body_out = nb;

@@ -150,13 +150,22 @@ test("D-10: the Help toolbar has the title, search, then Back to the opener", as
     const appIcon = document.querySelector("#help-index [data-node-id='app'] [data-icon-key='nav.mail']");
     expect(appIcon.tagName).toBe("IMG");
     expect(appIcon.getAttribute("src")).toBe("pav-system://mark");
-    expect(document.querySelector("#help-search").placeholder).toBe("🔍 Search help");
+    expect(document.querySelector("#help-search").placeholder).toBe("Search help");
     expect(document.querySelector("#help-back").classList.contains("pav-labeled-action")).toBe(true);
     for (const id of ["help-copy", "help-save", "help-print"]) {
       expect(document.querySelector(`#${id}`).classList.contains("pav-labeled-action")).toBe(true);
     }
-    const order = [...bar.children].filter((c) => !c.hidden).map((c) => c.id || c.className);
-    expect(order.indexOf("help-search")).toBeLessThan(order.indexOf("help-back"));
+    const ids = [...bar.querySelectorAll("#help-search, #help-back")].map((c) => c.id);
+    expect(ids.indexOf("help-search")).toBeLessThan(ids.indexOf("help-back"));
+    expect(bar.querySelector(".help-jump")).toBeNull();
+    expect(document.querySelector("#help-search").closest(".pav-search").nextElementSibling.id).toBe("help-back");
+    const mailJump = document.querySelector("#mail-workspace-toolbar .help-jump");
+    expect(mailJump).not.toBeNull();
+    expect(document.querySelector("#mail-workspace-toolbar #mail-toolbar-search").nextElementSibling).toBe(mailJump);
+    mailJump.click();
+    expect(document.querySelector("#panel-help").hidden).toBe(false);
+    expect(document.querySelector("#help-article h2").textContent).toBe("Mail");
+    document.querySelector("#help-back").click();
     document.querySelector('[data-section="settings"]').click();
     document.querySelector('[data-heading="accounts"]').click();
     document.querySelector('.help-jump[data-help-section="accounts"]').click();

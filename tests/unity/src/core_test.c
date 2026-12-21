@@ -265,6 +265,7 @@ void tearDown(void) {
     pav_secret_delete("pavillion", "default/bcid");
     pav_secret_delete("pavillion", "default/bload");
     pav_secret_delete("pavillion", "default/bhop");
+    pav_secret_delete("pavillion", "default/qsrv");
     clear_email_overlay();
     if (g_email_hold) {
         g_email_hold = 0;
@@ -656,7 +657,17 @@ void test_parse_index_and_profile(void) {
 
         TEST_ASSERT_TRUE(json_is_array(extra));
         TEST_ASSERT_EQUAL_UINT(0, (unsigned)json_array_size(extra));
+        TEST_ASSERT_EQUAL_INT(10, (int)json_integer_value(json_object_get(mail, "remoteImageMb")));
+        TEST_ASSERT_EQUAL_INT(500, (int)json_integer_value(json_object_get(mail, "remoteImageCount")));
+        TEST_ASSERT_EQUAL_INT(50, (int)json_integer_value(json_object_get(mail, "remoteImagesMb")));
+        TEST_ASSERT_EQUAL_INT(8, (int)json_integer_value(json_object_get(mail, "remoteImageSec")));
+        TEST_ASSERT_EQUAL_INT(20, (int)json_integer_value(json_object_get(mail, "remoteImagesSec")));
     }
+    TEST_ASSERT_EQUAL_INT(10, profile->remote_image_mb);
+    TEST_ASSERT_EQUAL_INT(500, profile->remote_image_count);
+    TEST_ASSERT_EQUAL_INT(50, profile->remote_images_mb);
+    TEST_ASSERT_EQUAL_INT(8, profile->remote_image_sec);
+    TEST_ASSERT_EQUAL_INT(20, profile->remote_images_sec);
 
     pav_index_free(index);
     pav_profile_free(profile);
@@ -763,7 +774,12 @@ static const char k_default_profile[] =
     "      \"inlineMb\": 2\n"
     "    },\n"
     "    \"mail\": {\n"
-    "      \"cssExtra\": []\n"
+    "      \"cssExtra\": [],\n"
+    "      \"remoteImageMb\": 10,\n"
+    "      \"remoteImageCount\": 500,\n"
+    "      \"remoteImagesMb\": 50,\n"
+    "      \"remoteImageSec\": 8,\n"
+    "      \"remoteImagesSec\": 20\n"
     "    },\n"
     "    \"window\": {\n"
     "      \"maximized\": false,\n"
@@ -4574,7 +4590,7 @@ void test_activity_history_capped(void) {
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
     snprintf(path, sizeof(path), "%s/default.sqlite", g_cfg_dir);
-    TEST_ASSERT_EQUAL_INT(5, user_version(path));
+    TEST_ASSERT_EQUAL_INT(6, user_version(path));
     TEST_ASSERT_EQUAL_INT(PAV_STORE_TABLES, user_table_count(path));
 
     for (i = 0; i < 501; i++) {
@@ -4617,7 +4633,7 @@ void test_activity_history_capped(void) {
 
     pavillion_stop();
     TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
-    TEST_ASSERT_EQUAL_INT(5, user_version(path));
+    TEST_ASSERT_EQUAL_INT(6, user_version(path));
     rows = activity_rows(1);
     TEST_ASSERT_EQUAL_INT(501, (int)json_array_size(rows));
     TEST_ASSERT_NOT_NULL(find_act(rows, failed_text));
@@ -5331,9 +5347,10 @@ void test_migrate_fresh_to_v1(void) {
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     snprintf(path, sizeof(path), "%s/mail.sqlite", g_cfg_dir);
     open_v1(path);
-    TEST_ASSERT_EQUAL_INT(5, user_version(path));
+    TEST_ASSERT_EQUAL_INT(6, user_version(path));
     TEST_ASSERT_EQUAL_INT(PAV_STORE_TABLES, user_table_count(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('icon_meta') WHERE name='family'"));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('body_cache') WHERE name='store_version'"));
     TEST_ASSERT_TRUE(journal_is_wal(path));
     for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         TEST_ASSERT_TRUE(table_exists(path, names[i]));
@@ -5373,11 +5390,11 @@ void test_migrate_is_idempotent(void) {
     g_test_store = store;
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(5, user_version(path));
+    TEST_ASSERT_EQUAL_INT(6, user_version(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM activity WHERE id=7 AND title='kept'"));
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(5, user_version(path));
+    TEST_ASSERT_EQUAL_INT(6, user_version(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM activity WHERE id=7 AND title='kept'"));
     TEST_ASSERT_EQUAL_INT(PAV_STORE_TABLES, user_table_count(path));
     close_test_store();
@@ -5400,7 +5417,7 @@ void test_newer_db_is_error(void) {
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT(-1, pav_store_migrate(store, err, sizeof(err)));
     TEST_ASSERT_NOT_NULL(strstr(err, "9"));
-    TEST_ASSERT_NOT_NULL(strstr(err, "5"));
+    TEST_ASSERT_NOT_NULL(strstr(err, "6"));
     TEST_ASSERT_NOT_NULL(strstr(err, "newer"));
     close_test_store();
 }
@@ -5476,12 +5493,13 @@ void test_migrate_v1_to_v2(void) {
     g_test_store = store;
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(5, user_version(path));
+    TEST_ASSERT_EQUAL_INT(6, user_version(path));
     TEST_ASSERT_TRUE(table_exists(path, "email"));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('email') WHERE name='list_id'"));
     TEST_ASSERT_EQUAL_INT(
         1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('email') WHERE name='auth_summary'"));
     TEST_ASSERT_TRUE(table_exists(path, "body_cache"));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('body_cache') WHERE name='store_version'"));
     TEST_ASSERT_TRUE(table_exists(path, "email_fts"));
     TEST_ASSERT_TRUE(table_exists(path, "outbox"));
     TEST_ASSERT_TRUE(table_exists(path, "draft_local"));
@@ -5489,7 +5507,7 @@ void test_migrate_v1_to_v2(void) {
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM kv WHERE key='keep' AND value='yes'"));
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(5, user_version(path));
+    TEST_ASSERT_EQUAL_INT(6, user_version(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM activity WHERE id=4 AND title='kept-v1'"));
     close_test_store();
 }
@@ -6375,7 +6393,11 @@ void test_profile_mail_css_extra_fill(void) {
     pav_profile_free(profile);
     profile = NULL;
 
-    nomail = replace_once(k_default_profile, "    \"mail\": {\n      \"cssExtra\": []\n    },\n", "");
+    nomail = replace_once(k_default_profile,
+                          "    \"mail\": {\n      \"cssExtra\": [],\n      \"remoteImageMb\": 10,\n"
+                          "      \"remoteImageCount\": 500,\n      \"remoteImagesMb\": 50,\n"
+                          "      \"remoteImageSec\": 8,\n      \"remoteImagesSec\": 20\n    },\n",
+                          "");
     TEST_ASSERT_NOT_NULL(nomail);
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT(0, pav_profile_parse(nomail, &profile, err, sizeof(err)));
@@ -6387,6 +6409,11 @@ void test_profile_mail_css_extra_fill(void) {
         TEST_ASSERT_TRUE(json_is_array(extra));
         TEST_ASSERT_EQUAL_UINT(0, (unsigned)json_array_size(extra));
     }
+    TEST_ASSERT_EQUAL_INT(10, profile->remote_image_mb);
+    TEST_ASSERT_EQUAL_INT(500, profile->remote_image_count);
+    TEST_ASSERT_EQUAL_INT(50, profile->remote_images_mb);
+    TEST_ASSERT_EQUAL_INT(8, profile->remote_image_sec);
+    TEST_ASSERT_EQUAL_INT(20, profile->remote_images_sec);
     pav_profile_free(profile);
     profile = NULL;
     free(nomail);
@@ -6407,7 +6434,10 @@ void test_profile_mail_css_extra_fill(void) {
     TEST_ASSERT_NOT_NULL(strstr(err, "not an array"));
     free(bad);
 
-    bad = replace_once(k_default_profile, "    \"mail\": {\n      \"cssExtra\": []\n    },\n",
+    bad = replace_once(k_default_profile,
+                       "    \"mail\": {\n      \"cssExtra\": [],\n      \"remoteImageMb\": 10,\n"
+                       "      \"remoteImageCount\": 500,\n      \"remoteImagesMb\": 50,\n"
+                       "      \"remoteImageSec\": 8,\n      \"remoteImagesSec\": 20\n    },\n",
                        "    \"mail\": {\n      \"split\": 0.5,\n      \"min\": 0.25,\n      \"max\": 0.75,\n"
                        "      \"cssExtra\": [\"gap\"]\n    },\n");
     TEST_ASSERT_NOT_NULL(bad);
@@ -6547,6 +6577,84 @@ void test_prefs_mail_css_extra(void) {
     text = slurp(path);
     TEST_ASSERT_NOT_NULL(strstr(text, "\"cssExtra\": []"));
     free(text);
+}
+
+void test_prefs_mail_load_caps(void) {
+    json_t *root;
+    json_t *mail;
+    char *missing;
+    PavProfile *profile = NULL;
+    char err[256];
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    root = call_reply("prefs.get", "{}");
+    mail = json_object_get(json_object_get(root, "data"), "mail");
+    TEST_ASSERT_EQUAL_INT(10, (int)json_integer_value(json_object_get(mail, "remoteImageMb")));
+    TEST_ASSERT_EQUAL_INT(500, (int)json_integer_value(json_object_get(mail, "remoteImageCount")));
+    TEST_ASSERT_EQUAL_INT(50, (int)json_integer_value(json_object_get(mail, "remoteImagesMb")));
+    TEST_ASSERT_EQUAL_INT(8, (int)json_integer_value(json_object_get(mail, "remoteImageSec")));
+    TEST_ASSERT_EQUAL_INT(20, (int)json_integer_value(json_object_get(mail, "remoteImagesSec")));
+    json_decref(root);
+
+    root = call_reply("prefs.set",
+                      "{\"mail\":{\"remoteImageMb\":12,\"remoteImageCount\":40,\"remoteImagesMb\":30,"
+                      "\"remoteImageSec\":4,\"remoteImagesSec\":10}}");
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(root, "ok")));
+    mail = json_object_get(json_object_get(root, "data"), "mail");
+    TEST_ASSERT_EQUAL_INT(12, (int)json_integer_value(json_object_get(mail, "remoteImageMb")));
+    TEST_ASSERT_EQUAL_INT(40, (int)json_integer_value(json_object_get(mail, "remoteImageCount")));
+    TEST_ASSERT_EQUAL_INT(30, (int)json_integer_value(json_object_get(mail, "remoteImagesMb")));
+    TEST_ASSERT_EQUAL_INT(4, (int)json_integer_value(json_object_get(mail, "remoteImageSec")));
+    TEST_ASSERT_EQUAL_INT(10, (int)json_integer_value(json_object_get(mail, "remoteImagesSec")));
+    json_decref(root);
+
+    root = call_reply("prefs.set", "{\"mail\":{\"cssExtra\":[\"gap\"]}}");
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(root, "ok")));
+    mail = json_object_get(json_object_get(root, "data"), "mail");
+    TEST_ASSERT_EQUAL_INT(12, (int)json_integer_value(json_object_get(mail, "remoteImageMb")));
+    TEST_ASSERT_EQUAL_INT(40, (int)json_integer_value(json_object_get(mail, "remoteImageCount")));
+    json_decref(root);
+
+    root = call_reply("prefs.set", "{\"mail\":{\"remoteImageMb\":0}}");
+    assert_call_error(root, "bad_args", "out of range");
+    json_decref(root);
+    root = call_reply("prefs.set", "{\"mail\":{\"remoteImageMb\":21}}");
+    assert_call_error(root, "bad_args", "out of range");
+    json_decref(root);
+    root = call_reply("prefs.set", "{\"mail\":{\"remoteImageCount\":1001}}");
+    assert_call_error(root, "bad_args", "out of range");
+    json_decref(root);
+    root = call_reply("prefs.set", "{\"mail\":{\"remoteImagesMb\":101}}");
+    assert_call_error(root, "bad_args", "out of range");
+    json_decref(root);
+    root = call_reply("prefs.set", "{\"mail\":{\"remoteImageSec\":17}}");
+    assert_call_error(root, "bad_args", "out of range");
+    json_decref(root);
+    root = call_reply("prefs.set", "{\"mail\":{\"remoteImagesSec\":41}}");
+    assert_call_error(root, "bad_args", "out of range");
+    json_decref(root);
+    root = call_reply("prefs.set", "{\"mail\":{\"remoteImageMb\":\"no\"}}");
+    assert_call_error(root, "bad_args", "integer");
+    json_decref(root);
+    pavillion_stop();
+
+    missing = replace_once(k_default_profile,
+                           "      \"cssExtra\": [],\n      \"remoteImageMb\": 10,\n"
+                           "      \"remoteImageCount\": 500,\n      \"remoteImagesMb\": 50,\n"
+                           "      \"remoteImageSec\": 8,\n      \"remoteImagesSec\": 20\n",
+                           "      \"cssExtra\": []\n");
+    TEST_ASSERT_NOT_NULL(missing);
+    err[0] = '\0';
+    TEST_ASSERT_EQUAL_INT(0, pav_profile_parse(missing, &profile, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(1, profile->cache_filled);
+    TEST_ASSERT_EQUAL_INT(10, profile->remote_image_mb);
+    TEST_ASSERT_EQUAL_INT(500, profile->remote_image_count);
+    TEST_ASSERT_EQUAL_INT(50, profile->remote_images_mb);
+    TEST_ASSERT_EQUAL_INT(8, profile->remote_image_sec);
+    TEST_ASSERT_EQUAL_INT(20, profile->remote_images_sec);
+    pav_profile_free(profile);
+    free(missing);
 }
 
 void test_db_bind_never_concatenates(void) {
@@ -7388,6 +7496,49 @@ void test_net_simple_get(void) {
     TEST_ASSERT_EQUAL_INT(200, req.status_code);
     TEST_ASSERT_NOT_NULL(req.body_out);
     TEST_ASSERT_NOT_NULL(strstr(req.body_out, "\"apiUrl\""));
+    pav_net_free(req.body_out);
+    pav_net_stop();
+}
+
+void test_net_body_max(void) {
+    const char *url = getenv("PAV_FIXTURE_URL");
+    const char *ca = getenv("PAV_FIXTURE_CA");
+    PavReq req;
+    NetDone done;
+    char full[512];
+
+    TEST_ASSERT_NOT_NULL_MESSAGE(url, "PAV_FIXTURE_URL must be set by make test");
+    TEST_ASSERT_NOT_NULL_MESSAGE(ca, "PAV_FIXTURE_CA must be set by make test");
+
+    TEST_ASSERT_EQUAL_INT(0, pav_net_start());
+    snprintf(full, sizeof(full), "%s/bytes/3m", url);
+
+    net_done_init(&done);
+    memset(&req, 0, sizeof(req));
+    req.method = "GET";
+    req.url = full;
+    req.ca_file = ca;
+    req.on_done = net_done_cb;
+    req.user = &done;
+    TEST_ASSERT_EQUAL_INT(0, pav_net_request(&req));
+    NET_CHECK(net_wait_done(&done, 5));
+    TEST_ASSERT_EQUAL_INT(1, req.body_capped);
+    TEST_ASSERT_TRUE(req.body_out_len <= 2 * 1024 * 1024);
+    pav_net_free(req.body_out);
+
+    net_done_init(&done);
+    memset(&req, 0, sizeof(req));
+    req.method = "GET";
+    req.url = full;
+    req.ca_file = ca;
+    req.body_max = 10 * 1024 * 1024;
+    req.on_done = net_done_cb;
+    req.user = &done;
+    TEST_ASSERT_EQUAL_INT(0, pav_net_request(&req));
+    NET_CHECK(net_wait_done(&done, 5));
+    TEST_ASSERT_EQUAL_INT(0, req.body_capped);
+    TEST_ASSERT_EQUAL_INT(200, req.status_code);
+    TEST_ASSERT_EQUAL_UINT(3145728u, (unsigned)req.body_out_len);
     pav_net_free(req.body_out);
     pav_net_stop();
 }
@@ -11759,6 +11910,8 @@ void test_message_get_html_pane(void) {
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "Vanadium Sans"));
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "insetSides"));
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "topGap"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "edgeGaps"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "min=5"));
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "pav-msg-theme"));
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "applyTheme"));
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "window.print"));
@@ -12202,7 +12355,9 @@ void test_body_select_prefetch_window(void) {
         "(4, 'foods/a1', 'fail', 1700000000000, 'failed'),"
         "(5, 'foods/a1', 'got', 1700000000000, 'fetched'),"
         "(6, 'other/b1', 'x', 1700000000000, 'none'),"
-        "(7, 'foods/a1', 'newer', 1700000000001, 'none');";
+        "(7, 'foods/a1', 'newer', 1700000000001, 'none'),"
+        "(8, 'foods/a1', 'stale', 1697321600000, 'fetched');"
+        "INSERT INTO body_cache (email_rowid, store_version) VALUES (5, 1), (8, 0);";
     char path[160];
     int64_t ids[8];
     int n = -1;
@@ -12211,19 +12366,21 @@ void test_body_select_prefetch_window(void) {
     TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_db_call(exec_sql_job, (void *)sql), g_sql_err);
     snprintf(path, sizeof(path), "%s/default.sqlite", g_cfg_dir);
-    TEST_ASSERT_EQUAL_INT(7, scalar_int(path, "SELECT count(*) FROM email"));
+    TEST_ASSERT_EQUAL_INT(8, scalar_int(path, "SELECT count(*) FROM email"));
     TEST_ASSERT_EQUAL_INT(0, pav_body_select("foods", "none", 1700000000000LL, 8, ids, &n));
-    TEST_ASSERT_EQUAL_INT(0, n);
+    TEST_ASSERT_EQUAL_INT(1, n);
+    TEST_ASSERT_EQUAL_INT64(8, ids[0]);
     TEST_ASSERT_EQUAL_INT(0, pav_body_select("foods", "recent", 1700000000000LL, 2, ids, &n));
     TEST_ASSERT_EQUAL_INT(2, n);
     TEST_ASSERT_EQUAL_INT64(7, ids[0]);
     TEST_ASSERT_EQUAL_INT64(1, ids[1]);
     TEST_ASSERT_EQUAL_INT(0, pav_body_select("foods", "all", 1700000000000LL, 8, ids, &n));
-    TEST_ASSERT_EQUAL_INT(4, n);
+    TEST_ASSERT_EQUAL_INT(5, n);
     TEST_ASSERT_EQUAL_INT64(7, ids[0]);
     TEST_ASSERT_EQUAL_INT64(1, ids[1]);
     TEST_ASSERT_EQUAL_INT64(3, ids[2]);
-    TEST_ASSERT_EQUAL_INT64(2, ids[3]);
+    TEST_ASSERT_EQUAL_INT64(8, ids[3]);
+    TEST_ASSERT_EQUAL_INT64(2, ids[4]);
     TEST_ASSERT_EQUAL_INT(0, pav_body_select("other", "all", 1700000000000LL, 8, ids, &n));
     TEST_ASSERT_EQUAL_INT(1, n);
     TEST_ASSERT_EQUAL_INT64(6, ids[0]);
@@ -12268,6 +12425,7 @@ void test_prefetch_ends_body_fetch(void) {
     TEST_ASSERT_EQUAL_INT_MESSAGE(
         0, wait_count(path, "SELECT count(*) FROM email WHERE body_state='fetched'", 1, "bpre", got, sizeof(got)),
         got);
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM body_cache WHERE store_version=1"));
     json_decref(rows);
     rows = activity_rows(1);
     item = find_kind(rows, "body.fetch");
@@ -12302,6 +12460,7 @@ void test_message_get_from_fixture(void) {
     data = json_object_get(root, "data");
     TEST_ASSERT_NOT_NULL(strstr(json_string_value(json_object_get(data, "text")), "Hello e0"));
     TEST_ASSERT_EQUAL_STRING("list.example", json_string_value(json_object_get(data, "listId")));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT store_version FROM body_cache"));
     TEST_ASSERT_EQUAL_STRING("example.com; dkim=pass",
                              json_string_value(json_object_get(data, "authenticationResults")));
     TEST_ASSERT_NULL(json_object_get(data, "htmlSanitized"));
@@ -12353,6 +12512,7 @@ void test_message_get_cid_from_fixture(void) {
     TEST_ASSERT_TRUE(rowid > 0);
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM attachment WHERE cid='logo@pavillion.test' AND "
                                               "blob_id IS NOT NULL AND blob_id != ''"));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT store_version FROM body_cache"));
     snprintf(sql, sizeof(sql),
              "{\"scheme\":\"pav-cid\",\"url\":\"pav-cid://%d/logo%%40pavillion.test\",\"method\":\"GET\"}", rowid);
     memset(&image, 0, sizeof(image));
@@ -13139,7 +13299,9 @@ void test_search_run_local(void) {
     assert_call_error(root, "bad_args", "exclusion");
     json_decref(root);
     root = call_reply("search.run", "{\"query\":\"hello\",\"server\":true}");
-    assert_call_error(root, "bad_args", "server search is not available");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_INT(3, reply_total(root));
+    TEST_ASSERT_TRUE(json_is_false(json_object_get(json_object_get(root, "data"), "serverPending")));
     json_decref(root);
     root = call_reply("search.run", "{\"query\":\"hello\"}");
     assert_call_error(root, "bad_args", "server");
@@ -13163,6 +13325,30 @@ void test_search_run_local(void) {
     TEST_ASSERT_TRUE(json_is_null(json_object_get(data, "accountId")));
     TEST_ASSERT_EQUAL_INT(3, reply_total(root));
     TEST_ASSERT_NOT_NULL(json_array_get(json_object_get(data, "messages"), 0));
+    json_decref(root);
+    assert_search_total("{\"query\":\"Hello\",\"server\":false}", 3);
+    assert_search_total("{\"query\":\"Hello\",\"server\":false,\"caseSensitive\":true}", 0);
+    root = call_reply("search.run", "{\"query\":\"hello\",\"server\":false,\"caseSensitive\":1}");
+    assert_call_error(root, "bad_args", "caseSensitive");
+    json_decref(root);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_db_call(exec_sql_job,
+        "INSERT INTO mailbox (ra_id, id, name, role) VALUES "
+        "('foods/a1', 'arch', 'Archive', 'archive'), ('foods/a1', 'junk', 'Junk', 'junk');"
+        "INSERT INTO email (rowid, ra_id, id, subject, from_json, received_at, seen, body_state) VALUES "
+        "(8, 'foods/a1', 'hello-arch', 'hello archive', '[]', 1, 0, 'none'),"
+        "(9, 'foods/a1', 'hello-junk', 'hello junk', '[]', 1, 0, 'none');"
+        "INSERT INTO email_mailbox (email_rowid, ra_id, mailbox_id, received_at) VALUES "
+        "(8, 'foods/a1', 'arch', 1), (9, 'foods/a1', 'junk', 1);"
+        "INSERT INTO email_fts (rowid, subject, from_text, to_text, body) VALUES "
+        "(8, 'hello archive', '', '', ''), (9, 'hello junk', '', '', '');"),
+        g_sql_err);
+    assert_search_total("{\"query\":\"hello\",\"server\":false}", 5);
+    assert_search_total("{\"query\":\"hello\",\"server\":false,\"includeArchive\":false}", 4);
+    assert_search_total("{\"query\":\"hello\",\"server\":false,\"includeJunk\":false}", 4);
+    root = call_reply("message.list",
+                      "{\"view\":{\"kind\":\"search\",\"query\":\"hello\",\"includeArchive\":false,\"includeJunk\":false}}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_INT(3, reply_total(root));
     json_decref(root);
     root = call_reply("message.list", "{\"view\":{\"kind\":\"unified\",\"id\":\"mbx:foods/a1:in\"}}");
     assert_call_error(root, "bad_args", "view.id");
@@ -13192,6 +13378,82 @@ static void wait_rebuild(const char *id) {
         usleep(20000);
     }
     TEST_FAIL_MESSAGE("index rebuild did not finish");
+}
+
+void test_search_run_server(void) {
+    char path[160];
+    char got[192];
+    json_t *root;
+    json_t *data;
+    json_t *messages;
+    json_t *row;
+    json_t *rows;
+    json_t *item;
+    size_t i;
+    int saw = 0;
+
+    /* The fake keyring holds 32 secrets for the whole process. Earlier fixture
+       tests leave theirs. Drop one so this add has a slot. */
+    (void)pav_secret_delete("pavillion", "default/dblob");
+    start_email_account("qsrv", "?emails=4", path, sizeof(path));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path, "SELECT count(*) FROM email WHERE ra_id='qsrv/a1'", 4, "qsrv",
+                                                got, sizeof(got)),
+                                  got);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_account_state(path, "qsrv", "idle", got, sizeof(got)), got);
+
+    root = call_reply("search.run", "{\"query\":\"subject:\\\"Hello 0\\\"\",\"server\":false}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_INT(1, reply_total(root));
+    json_decref(root);
+
+    TEST_ASSERT_TRUE(exec_sql(path,
+        "INSERT INTO email_fts(email_fts, rowid, subject, from_text, to_text, body) "
+        "SELECT 'delete', rowid, 'Hello 0', 'Ann <ann@example.com>', "
+        "'Andrew <andrew@test-a.local>, Bea <bea@example.com>', '' "
+        "FROM email WHERE ra_id='qsrv/a1' AND id='e0'") >= 0);
+    TEST_ASSERT_EQUAL_INT(1, exec_sql(path, "DELETE FROM email_mailbox WHERE ra_id='qsrv/a1' AND email_rowid IN "
+                                           "(SELECT rowid FROM email WHERE ra_id='qsrv/a1' AND id='e0')"));
+    TEST_ASSERT_EQUAL_INT(1, exec_sql(path, "DELETE FROM email WHERE ra_id='qsrv/a1' AND id='e0'"));
+
+    root = call_reply("search.run", "{\"query\":\"subject:\\\"Hello 0\\\"\",\"server\":false}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_INT(0, reply_total(root));
+    json_decref(root);
+
+    root = call_reply("search.run", "{\"query\":\"subject:\\\"Hello 0\\\"\",\"server\":true}");
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    TEST_ASSERT_TRUE(json_is_false(json_object_get(data, "serverPending")));
+    TEST_ASSERT_EQUAL_INT(1, reply_total(root));
+    messages = json_object_get(data, "messages");
+    TEST_ASSERT_TRUE(json_is_array(messages));
+    for (i = 0; i < json_array_size(messages); i++) {
+        row = json_array_get(messages, i);
+        if (strcmp(json_string_value(json_object_get(row, "id")), "e0") == 0) {
+            TEST_ASSERT_TRUE(json_is_true(json_object_get(row, "serverOnly")));
+            saw = 1;
+        }
+    }
+    TEST_ASSERT_TRUE(saw);
+    json_decref(root);
+
+    rows = activity_rows(1);
+    item = NULL;
+    for (i = 0; i < json_array_size(rows); i++) {
+        json_t *one = json_array_get(rows, i);
+        const char *kind = json_string_value(json_object_get(one, "kind"));
+
+        if (kind != NULL && strcmp(kind, "search.server") == 0) {
+            item = one;
+        }
+    }
+    TEST_ASSERT_NOT_NULL(item);
+    TEST_ASSERT_EQUAL_STRING("done", json_string_value(json_object_get(item, "state")));
+    json_decref(rows);
+    /* The fake keyring holds 32 secrets for the whole process. Drop this one. */
+    root = call_reply("account.remove", "{\"id\":\"qsrv\"}");
+    assert_ok(root);
+    json_decref(root);
 }
 
 void test_index_rebuild(void) {
@@ -13571,6 +13833,7 @@ int main(void) {
     RUN_TEST(test_prefs_cache_round_trip);
     RUN_TEST(test_profile_mail_css_extra_fill);
     RUN_TEST(test_prefs_mail_css_extra);
+    RUN_TEST(test_prefs_mail_load_caps);
     RUN_TEST(test_db_bind_never_concatenates);
     RUN_TEST(test_secret_roundtrip);
     RUN_TEST(test_secret_missing);
@@ -13599,6 +13862,7 @@ int main(void) {
     RUN_TEST(test_net_start_and_stop);
     RUN_TEST(test_net_server_for_matches_url);
     RUN_TEST(test_net_simple_get);
+    RUN_TEST(test_net_body_max);
     RUN_TEST(test_net_timeout_ms_one_attempt);
     RUN_TEST(test_net_cancel_all_drops_inflight);
     RUN_TEST(test_net_post_with_body);
@@ -13653,6 +13917,7 @@ int main(void) {
     RUN_TEST(test_sanitize_url_space);
     RUN_TEST(test_sanitize_selectors);
     RUN_TEST(test_remote_substitute_embeds_images);
+    RUN_TEST(test_remote_substitute_limits);
     RUN_TEST(test_query_parse_all_keys);
     RUN_TEST(test_query_negation_and_or);
     RUN_TEST(test_query_dates_local_day);
@@ -13661,10 +13926,12 @@ int main(void) {
     RUN_TEST(test_fts_body_reinsert);
     RUN_TEST(test_fts_remove_retries_empty_body);
     RUN_TEST(test_search_run_local);
+    RUN_TEST(test_search_run_server);
     RUN_TEST(test_index_rebuild);
     RUN_TEST(test_search_200k_under_100ms);
     RUN_TEST(test_icon_sha256_vectors);
     RUN_TEST(test_icon_system_mark);
     RUN_TEST(test_icon_assets_and_catalog);
+    RUN_TEST(test_undo_payload_files);
     return UNITY_END();
 }

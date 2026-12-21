@@ -8,6 +8,7 @@
 import { clampWidth, growWeights } from "../common/column-widths.js";
 import { cleanPlace } from "../common/table-place.js";
 import { iconClass } from "../common/icons/registry.js";
+import { keepSelected, shownIds } from "../common/row-select.js";
 import { createTable } from "../common/table.js";
 import { formatInstant } from "../formats.js";
 
@@ -75,23 +76,22 @@ function icon(doc, name, mark) {
 
 export function createMailList(api, pane, options = {}) {
   const doc = pane.ownerDocument || globalThis.document;
-  const count = doc.createElement("p");
   const host = doc.createElement("div");
   const keys = options.keys || null;
   const mailboxOf = typeof options.mailboxOf === "function" ? options.mailboxOf : () => ({});
-  count.className = "mail-list-count";
   host.className = "mail-list-table";
-  pane.replaceChildren(count, host);
-  count.textContent = "Select a folder.";
+  pane.replaceChildren(host);
 
   let table = null;
   let listScale = { width: 1, font: 1 };
   let tableAddress = "";
   let generation = 0;
   let mailboxId = "";
+  let searchQuery = "";
   let accountId = "";
   let selected = "";
   let shown = [];
+  let lastShown = [];
   let scrollMailbox = "";
   let addressField = "from";
   let addressTitle = "From";
@@ -219,6 +219,12 @@ export function createMailList(api, pane, options = {}) {
           if (data.forwarded === true) {
             wrap.append(icon(doc, "fa-share", "mail-forwarded"));
           }
+          if (data.serverOnly === true) {
+            const mark = doc.createElement("span");
+            mark.className = "mail-server-only";
+            mark.textContent = "server";
+            wrap.append(mark);
+          }
           return wrap;
         },
       }),
@@ -312,13 +318,24 @@ export function createMailList(api, pane, options = {}) {
           savePlace({ selected, top: pos.top, left: pos.left });
         },
         rowClass(data) {
-          return data && data.seen === false ? "pav-row-unread" : "";
+          const marks = [];
+          if (data && data.seen === false) {
+            marks.push("pav-row-unread");
+          }
+          if (data && data.serverOnly === true) {
+            marks.push("pav-row-server");
+          }
+          return marks.join(" ");
         },
         onRowClick(data) {
           host.focus();
-          selected = data && typeof data.id === "string" ? data.id : "";
+          const id = data && typeof data.id === "string" ? data.id : "";
+          if (id === "") {
+            return;
+          }
+          selected = id;
           savePlace({ selected });
-          if (table && selected !== "") {
+          if (table) {
             table.select(selected);
           }
           publish(selected);
@@ -406,12 +423,24 @@ export function createMailList(api, pane, options = {}) {
     return options.onSelect(stored === "" ? "" : wireId(stored));
   }
 
+  function rowIds(rows) {
+    return shownIds((Array.isArray(rows) ? rows : []).map((row) => (row && typeof row.id === "string" ? row.id : "")));
+  }
+
   function selectShown(rows, switching, scroll) {
     if (!table) {
       return;
     }
-    if (selected !== "" && rows.some((row) => row && row.id === selected)) {
+    const nextIds = rowIds(rows);
+    const next = keepSelected(nextIds, selected, lastShown.length > 0 ? lastShown : nextIds);
+    lastShown = nextIds;
+    if (next !== "") {
+      const changed = selected !== next;
+      selected = next;
       table.select(selected, { reveal: switching ? !pinnedScroll(scroll) : false });
+      if (changed) {
+        savePlace({ selected });
+      }
     } else {
       const had = selected !== "";
       selected = "";
@@ -427,7 +456,7 @@ export function createMailList(api, pane, options = {}) {
     if (!table) {
       return [];
     }
-    return table.ids().filter((id) => typeof id === "string" && id !== "");
+    return shownIds(table.ids());
   }
 
   function moveTo(index) {
@@ -473,14 +502,40 @@ export function createMailList(api, pane, options = {}) {
     }
   }
 
+  function paintReply(data, mine) {
+    if (mine !== generation) {
+      return;
+    }
+    const messages = data && Array.isArray(data.messages) ? data.messages : [];
+    accountId = data && typeof data.accountId === "string" ? data.accountId : "";
+    return show(messages);
+  }
+
+  function failPaint(mine) {
+    if (mine !== generation) {
+      return;
+    }
+    accountId = "";
+    selected = "";
+    shown = [];
+    lastShown = [];
+    publish("");
+    if (table) {
+      table.select(null);
+      table.setData([]);
+    }
+  }
+
   function open(id) {
     const mine = generation + 1;
     const nextId = typeof id === "string" ? id : "";
     generation = mine;
+    searchQuery = "";
     const switchingMailbox = nextId !== mailboxId;
     if (switchingMailbox) {
       selected = "";
       shown = [];
+      lastShown = [];
       publish("");
     }
     mailboxId = nextId;
@@ -489,8 +544,8 @@ export function createMailList(api, pane, options = {}) {
       accountId = "";
       selected = "";
       shown = [];
+      lastShown = [];
       scrollMailbox = "";
-      count.textContent = "Select a folder.";
       if (table) {
         table.select(null);
         table.setData([]);
@@ -502,34 +557,55 @@ export function createMailList(api, pane, options = {}) {
     }
     return Promise.resolve()
       .then(() => api.message.list({ view: { kind: "mailbox", id: mailboxId } }))
-      .then((data) => {
-        if (mine !== generation) {
-          return;
-        }
-        const messages = data && Array.isArray(data.messages) ? data.messages : [];
-        const total = data && Number.isInteger(data.total) && data.total >= 0 ? data.total : messages.length;
-        accountId = data && typeof data.accountId === "string" ? data.accountId : "";
-        count.textContent = formatListCount(messages.length, total);
-        return show(messages);
-      })
+      .then((data) => paintReply(data, mine))
       .catch(() => {
-        if (mine !== generation) {
-          return;
-        }
-        accountId = "";
-        selected = "";
-        shown = [];
-        publish("");
-        count.textContent = "";
-        if (table) {
-          table.select(null);
-          table.setData([]);
-        }
+        failPaint(mine);
+      });
+  }
+
+  function showSearch(query, data, flags) {
+    const mine = generation + 1;
+    generation = mine;
+    searchQuery = typeof query === "string" ? query : "";
+    mailboxId = "";
+    applyMailbox("");
+    selected = "";
+    shown = [];
+    lastShown = [];
+    scrollMailbox = "";
+    if (searchQuery === "") {
+      if (table) {
+        table.select(null);
+        table.setData([]);
+      }
+      publish("");
+      return Promise.resolve();
+    }
+    if (data) {
+      return Promise.resolve(paintReply(data, mine));
+    }
+    const view = { kind: "search", query: searchQuery };
+    if (flags && typeof flags === "object") {
+      view.caseSensitive = flags.caseSensitive === true;
+      view.includeArchive = flags.includeArchive !== false;
+      view.includeJunk = flags.includeJunk !== false;
+    }
+    return Promise.resolve()
+      .then(() => api.message.list({ view }))
+      .then((reply) => paintReply(reply, mine))
+      .catch(() => {
+        failPaint(mine);
       });
   }
 
   if (typeof api.on === "function") {
     stopEvents = api.on("mail.messages_changed", (payload) => {
+      if (searchQuery !== "") {
+        if (typeof options.onSearchChange === "function") {
+          options.onSearchChange();
+        }
+        return;
+      }
       if (mailboxId === "" || accountId === "" || !payload || payload.accountId !== accountId) {
         return;
       }
@@ -565,6 +641,13 @@ export function createMailList(api, pane, options = {}) {
 
   return {
     open,
+    showSearch,
+    mailboxId() {
+      return mailboxId;
+    },
+    searching() {
+      return searchQuery !== "";
+    },
     setZoom(widthScale, fontScale) {
       listScale = { width: widthScale, font: fontScale };
       if (table && typeof table.setScale === "function") {
@@ -574,8 +657,10 @@ export function createMailList(api, pane, options = {}) {
     stop() {
       generation += 1;
       mailboxId = "";
+      searchQuery = "";
       accountId = "";
       selected = "";
+      lastShown = [];
       if (typeof stopEvents === "function") {
         stopEvents();
         stopEvents = null;

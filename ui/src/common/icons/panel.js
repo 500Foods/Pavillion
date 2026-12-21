@@ -138,6 +138,7 @@ export function mountIconsPanel(root, ctx) {
       title: entry.label,
       section: entry.section,
       key: entry.key,
+      history: typeof ctx.history === "function" ? ctx.history() : ctx.history,
       current: resolved.html,
       assetKind: kindFor(resolved.html),
       kindFor: (html) => kindFor(html),

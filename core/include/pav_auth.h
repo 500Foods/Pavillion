@@ -45,6 +45,8 @@ typedef struct PavReq {
     int timeout_ms;
     /* 1 when the memory buffer hit the cap. The caller downloads the file. */
     int body_capped;
+    /* 0 keeps the default memory cap. A positive value is the cap in bytes. */
+    size_t body_max;
 } PavReq;
 
 typedef struct PavSecret {

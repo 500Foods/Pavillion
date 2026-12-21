@@ -132,6 +132,16 @@
 .pav-root .log-gear :is(.icon, svg, i),
 .pav-root .help-filter-chevron :is(.icon, svg),
 .pav-root .help-filter-chip :is(.icon, svg),
+.pav-root .mail-filter-chevron :is(.icon, svg),
+.pav-root .mail-filter-chip :is(.icon, svg),
+.pav-root .mail-query-history-toggle :is(.icon, svg),
+.pav-root .mail-query-more :is(.icon, svg),
+.pav-root .pav-search-history-toggle :is(.icon, svg),
+.pav-root .pav-search-options-toggle :is(.icon, svg),
+.pav-root .pav-search-glass :is(.icon, svg),
+.pav-root .pav-search-clear :is(.icon, svg),
+.pav-root .pav-search-history-pin :is(.icon, svg),
+.pav-root .pav-search-history-remove :is(.icon, svg),
 .pav-root .feature-icon :is(.icon, svg),
 .pav-root .feature-grip :is(.icon, svg),
 .pav-root .feature-check :is(.icon, svg),
@@ -167,6 +177,14 @@
 .pav-root .log-gear img.icon.fa-fw,
 .pav-root .help-filter-chevron img.icon.fa-fw,
 .pav-root .help-filter-chip img.icon.fa-fw,
+.pav-root .mail-filter-chevron img.icon.fa-fw,
+.pav-root .mail-filter-chip img.icon.fa-fw,
+.pav-root .mail-query-history-toggle img.icon.fa-fw,
+.pav-root .mail-query-more img.icon.fa-fw,
+.pav-root .pav-search-history-toggle img.icon.fa-fw,
+.pav-root .pav-search-options-toggle img.icon.fa-fw,
+.pav-root .pav-search-glass img.icon.fa-fw,
+.pav-root .pav-search-clear img.icon.fa-fw,
 .pav-root .feature-icon img.icon.fa-fw,
 .pav-root .feature-grip img.icon.fa-fw,
 .pav-root .feature-check img.icon.fa-fw,
@@ -379,6 +397,36 @@
   opacity: 1;
 }
 
+.pav-root .tabs-history {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(2.25rem * var(--pav-bar-zoom));
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-left: calc(1px / var(--pav-bar-zoom)) solid var(--pav-border);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pav-root .tabs-history[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.pav-root .tabs-history :is(.icon, svg) {
+  width: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+  height: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+  font-size: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pav-root .tabs-message {
     transition: none;
@@ -430,16 +478,315 @@
   overflow: hidden;
 }
 
-.pav-root #mail-list .mail-list-count {
-  flex: none;
-  margin: 0;
-  padding: 0.35rem 0.6rem;
-  color: var(--pav-text-muted);
+.pav-root #panel-mail {
+  flex-direction: column;
+}
+
+.pav-root .mail-workspace {
+  --pav-help-icon-box: calc(var(--pav-bar-icon-size) + var(--pav-bar-pad-y) * 2);
+  --pav-help-transition: 160ms;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .pav-root #mail-list .mail-list-table {
   flex: 1;
   min-height: 0;
+}
+
+.pav-root #mail-list .mail-list-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.pav-root .mail-workspace-toolbar {
+  --pav-help-icon-box: calc(var(--pav-bar-icon-size) + var(--pav-bar-pad-y) * 2);
+}
+
+.pav-root .mail-workspace-toolbar .mail-filter-chevron {
+  position: relative;
+  box-sizing: border-box;
+  flex: none;
+  justify-content: center;
+  width: var(--pav-help-icon-box);
+  margin-right: 0;
+  padding-left: 0;
+  padding-right: 0;
+  font-size: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+}
+
+.pav-root .mail-filter-separator {
+  flex: none;
+  width: 0;
+  border-left: calc(1px / var(--pav-bar-zoom)) solid var(--pav-border);
+}
+
+.pav-root .mail-toolbar-path {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  max-width: 18rem;
+  padding: 0 0.7rem;
+  overflow: hidden;
+  font-size: var(--pav-bar-font-size);
+  white-space: nowrap;
+}
+
+.pav-root .mail-toolbar-path-bit {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pav-root .mail-toolbar-path-sep {
+  color: var(--pav-text-muted);
+}
+
+.pav-root .mail-toolbar-actions {
+  display: flex;
+  flex: 1;
+  align-items: stretch;
+  justify-content: space-evenly;
+  min-width: 0;
+}
+
+.pav-root .mail-toolbar-actions > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: var(--pav-bar-pad-y) var(--pav-bar-pad-x);
+  font-size: var(--pav-bar-font-size);
+  line-height: 1.2;
+}
+
+.pav-root .mail-toolbar-actions > button.pav-labeled-action:has(> :is(.icon, svg, i)) {
+  font-size: var(--pav-bar-font-size);
+}
+
+.pav-root .mail-toolbar-actions > button.pav-labeled-action :is(.icon, svg, i) {
+  position: static;
+  left: auto;
+  top: auto;
+  width: auto;
+  height: 1em;
+  translate: none;
+  font-size: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+  line-height: 1;
+}
+
+.pav-root .mail-toolbar-search {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  margin-left: auto;
+}
+
+.pav-root .pav-search,
+.pav-root .mail-query-field {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+
+.pav-root .pav-search-field {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  flex: 0 1 16rem;
+}
+
+.pav-root .pav-search-field .pav-module-search,
+.pav-root .mail-query-field .pav-module-search {
+  width: 16rem;
+  flex: 0 1 16rem;
+  padding-left: 2rem;
+  padding-right: 2rem;
+}
+
+.pav-root .pav-search-field .pav-module-search::-webkit-search-cancel-button {
+  display: none;
+}
+
+.pav-root .pav-search-glass,
+.pav-root .pav-search-clear {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+}
+
+.pav-root .pav-search-glass {
+  left: 0.15rem;
+}
+
+.pav-root .pav-search-clear {
+  right: 0.15rem;
+}
+
+.pav-root .pav-search-history-toggle.is-open .icon,
+.pav-root .pav-search-history-toggle.is-open svg {
+  transform: rotate(180deg);
+}
+
+.pav-root .pav-search-options-toggle.is-modified {
+  color: var(--pav-accent);
+}
+
+.pav-root .pav-search-history-toggle,
+.pav-root .pav-search-options-toggle,
+.pav-root .mail-query-history-toggle,
+.pav-root .mail-query-more {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--pav-help-icon-box);
+  border: 0;
+  border-left: calc(1px / var(--pav-bar-zoom)) solid var(--pav-border);
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  font-size: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+}
+
+.pav-root .pav-search-history-toggle::after,
+.pav-root .pav-search-options-toggle::after,
+.pav-root .mail-query-history-toggle::after,
+.pav-root .mail-query-more::after {
+  content: "";
+  width: 1em;
+  height: 1em;
+}
+
+.pav-root .pav-search-history,
+.pav-root .pav-search-options,
+.pav-root .mail-query-history {
+  position: absolute;
+  z-index: 4;
+  left: 0;
+  right: 0;
+  top: 100%;
+  max-height: 16rem;
+  overflow: auto;
+  border: 1px solid var(--pav-border);
+  background: var(--pav-surface-list);
+}
+
+.pav-root .pav-search-history-row,
+.pav-root .pav-search-history-pick,
+.pav-root .pav-search-history-clear,
+.pav-root .pav-search-option,
+.pav-root .mail-query-history-row,
+.pav-root .mail-query-history-clear,
+.pav-root .mail-saved-open,
+.pav-root .mail-saved-remove,
+.pav-root .mail-search-server,
+.pav-root .mail-search-save,
+.pav-root #mail-rebuild {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0.3rem 0.5rem;
+}
+
+.pav-root .pav-search-history-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.pav-root .pav-search-history-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pav-root .pav-search-history-when,
+.pav-root .pav-search-history-account,
+.pav-root .pav-search-option-label {
+  color: var(--pav-text-muted);
+  padding: 0.3rem 0.5rem;
+}
+
+.pav-root .pav-search-history-clear,
+.pav-root .mail-query-history-clear {
+  color: var(--pav-text-muted);
+  border-top: 1px solid var(--pav-border);
+}
+
+.pav-root .mail-search-title {
+  flex: none;
+  margin: 0;
+  padding: 0.35rem 0.6rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--pav-text-muted);
+}
+
+.pav-root .mail-query-menu {
+  position: absolute;
+  z-index: 4;
+  right: 0;
+  top: 100%;
+  min-width: 10rem;
+  border: 1px solid var(--pav-border);
+  background: var(--pav-surface-list);
+}
+
+.pav-root .mail-search-server,
+.pav-root .mail-search-save,
+.pav-root #mail-rebuild {
+  width: auto;
+  border: 1px solid var(--pav-border);
+}
+
+.pav-root .mail-saved {
+  padding: 0.25rem 0.4rem 0.1rem;
+}
+
+.pav-root .mail-saved-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.pav-root .mail-saved-open {
+  flex: 1;
+}
+
+.pav-root .mail-saved-remove {
+  width: auto;
+  color: var(--pav-text-muted);
+}
+
+.pav-root .mail-server-only {
+  margin-left: 0.25rem;
+  color: var(--pav-text-muted);
+  font-size: 0.75rem;
+}
+
+.pav-root .mail-rebuild {
+  margin: 0.8rem 0 0.3rem;
 }
 
 .pav-root .mail-swatch {
@@ -1750,6 +2097,74 @@
   color: var(--pav-help-index-text);
 }
 
+.pav-root .mail-filter-chevron :is(.icon, svg) {
+  color: var(--pav-text);
+  transition: transform 250ms ease-out;
+}
+
+.pav-root .mail-filter-chevron[aria-pressed="true"] :is(.icon, svg) {
+  transform: rotate(90deg);
+}
+
+.pav-root .mail-filter-panel {
+  --pav-filter-zoom: 1;
+  --pav-help-filter-width: calc(var(--pav-help-icon-box) * var(--pav-filter-zoom));
+  flex: none;
+  box-sizing: border-box;
+  width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--pav-surface-list);
+  color: var(--pav-text);
+  border-right: 0 solid var(--pav-border);
+  overflow: hidden;
+  opacity: 0;
+  transition: width var(--pav-help-transition) ease, opacity var(--pav-help-transition) ease;
+}
+
+.pav-root .mail-filter-panel[aria-hidden="false"] {
+  width: var(--pav-help-filter-width);
+  border-right-width: calc(1px / var(--pav-filter-zoom));
+  opacity: 1;
+}
+
+.pav-root .mail-filter-icon-strip {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: calc(0.15rem * var(--pav-filter-zoom, 1));
+  padding: calc(0.2rem * var(--pav-filter-zoom, 1)) 0;
+  width: 100%;
+  min-width: var(--pav-help-filter-width);
+}
+
+.pav-root .mail-filter-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: calc(0.35rem * var(--pav-filter-zoom, 1)) 0;
+  border-radius: 0.3rem;
+  font-size: calc(var(--pav-bar-icon-size) * var(--pav-filter-zoom, 1));
+  cursor: pointer;
+}
+
+.pav-root .mail-filter-chip::after {
+  content: "";
+  width: 1em;
+  height: 1em;
+}
+
+.pav-root .mail-filter-chip[aria-pressed="true"] {
+  background: var(--pav-table-row-hover-bg);
+  color: var(--pav-text);
+}
+
 .pav-root .help-index {
   background: var(--pav-help-index-bg);
   color: var(--pav-help-index-text);
@@ -1885,6 +2300,12 @@
   font-size: var(--pav-bar-font-size);
 }
 
+.pav-root .pav-module-toolbar .pav-search-field .pav-module-search,
+.pav-root .pav-search-field .pav-module-search {
+  padding-left: 2rem;
+  padding-right: 2rem;
+}
+
 .pav-root .pav-module-toolbar > button,
 .pav-root .pav-module-footer button {
   border: 0;
@@ -1903,6 +2324,21 @@
   background: var(--pav-surface-button);
   color: var(--pav-text);
   padding: 0 0.65rem;
+}
+
+.pav-root .log-topbar > button.help-jump {
+  box-sizing: border-box;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: calc(2.5rem * var(--pav-bar-zoom));
+  min-width: calc(2.5rem * var(--pav-bar-zoom));
+  padding: 0;
+  border: 0;
+  border-left: calc(1px / var(--pav-bar-zoom)) solid var(--pav-border);
+  background: transparent;
+  color: var(--pav-text);
+  font-size: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
 }
 
 .pav-root .log-menu {

@@ -4,10 +4,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Email/get asks the server to keep a body value under this. A larger part is
-   downloaded as the raw message. The stored text and HTML files are the full
-   decoded parts. A part with a Content-ID keeps its decoded bytes so N-4 can
-   write the shared leaf. Other attachment bytes are not kept. */
+/* Email/get asks the server to keep a body value under this. A body store
+   downloads the raw message. The stored text and HTML files are the full
+   decoded parts. Every leaf keeps its decoded bytes so the store can hash
+   that part into the shared blob store. */
 #define PAV_MIME_BODY_MAX (2u * 1024u * 1024u)
 
 typedef struct PavMimePart {

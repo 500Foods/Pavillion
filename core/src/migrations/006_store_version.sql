@@ -1,0 +1,1 @@
+ALTER TABLE body_cache ADD COLUMN store_version INT NOT NULL DEFAULT 0;

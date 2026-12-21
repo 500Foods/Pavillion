@@ -15,6 +15,7 @@ import {
   singleFontAwesome,
 } from "../common/iconhosts.js";
 import { growWeights } from "../common/column-widths.js";
+import { keepSelected } from "../common/row-select.js";
 import { ensureSplit, mountModuleTable } from "./split-table.js";
 
 const CHOOSER = [
@@ -310,9 +311,11 @@ export function mountLibrariesPanel(root, ctx) {
     if (!ok) {
       return;
     }
-    selectedId = null;
+    const previous = list().map((item) => item.id);
+    const next = list().filter((item) => item.id !== entry.id);
+    selectedId = keepSelected(next.map((item) => item.id), entry.id, previous) || null;
     drafting = false;
-    await commit(list().filter((item) => item.id !== entry.id));
+    await commit(next);
   }
 
   function columns(documentRef, hidden, widths) {
@@ -458,6 +461,7 @@ export function mountLibrariesPanel(root, ctx) {
         || row.styleLabel.toLowerCase().includes(q);
     },
     getSelected: () => selectedId,
+    allowEmpty: () => drafting,
     onSelect: (id) => {
       drafting = false;
       selectedId = id;

@@ -160,7 +160,7 @@ test("the mail list shows the folder columns as text and reloads for that accoun
       return { role: "inbox", swatch: "red" };
     },
   });
-  expect(pane.querySelector(".mail-list-count").textContent).toBe("Select a folder.");
+  expect(pane.querySelector(".mail-list-count")).toBeNull();
 
   await list.open("mbx:foods/a1:in");
   await vi.waitFor(() => expect(made.length).toBe(1));
@@ -195,7 +195,7 @@ test("the mail list shows the folder columns as text and reloads for that accoun
   expect(table.options.columnDefaults.resizable).toBe("header");
   expect(table.options.columns.every((item) => item.headerSort === false)).toBe(true);
   expect(table.options.data).toEqual(first.messages);
-  expect(pane.querySelector(".mail-list-count").textContent).toBe("2 of 5");
+  expect(pane.querySelector(".mail-list-count")).toBeNull();
 
   const sample = {
     id: "a",
@@ -260,7 +260,7 @@ test("the mail list shows the folder columns as text and reloads for that accoun
   api.emit("mail.messages_changed", { accountId: "foods", created: ["c"], updated: [], destroyed: [] });
   await vi.waitFor(() => expect(api.calls).toHaveLength(2));
   expect(table.replaced.at(-1)).toEqual(second.messages);
-  expect(pane.querySelector(".mail-list-count").textContent).toBe("2 of 12,000");
+  expect(pane.querySelector(".mail-list-count")).toBeNull();
   expect(table.picked).toBe("a");
 
   await list.open("mbx:foods/a1:out");
@@ -271,7 +271,7 @@ test("the mail list shows the folder columns as text and reloads for that accoun
   made[1].handlers.tableBuilt();
 
   await list.open("");
-  expect(pane.querySelector(".mail-list-count").textContent).toBe("Select a folder.");
+  expect(pane.querySelector(".mail-list-count")).toBeNull();
   expect(made[1].replaced.at(-1)).toEqual([]);
 
   api.emit("mail.messages_changed", { accountId: "foods", created: [], updated: ["a"], destroyed: [] });
@@ -413,9 +413,9 @@ test("opening a folder again selects that folder's message and scroll", async ()
   expect(holder.scrollLeft).toBe(4);
 
   await list.open("mbx:foods/a1:else");
-  expect(table.picked).toBeNull();
+  expect(table.picked).toBe("b");
   expect(holder.scrollTop).toBe(0);
-  expect(place.mailbox).toBe("mbx:foods/a1:in");
+  expect(place.mailbox).toBe("mbx:foods/a1:else");
   expect(place.selected).toBe("b");
   list.stop();
   pane.remove();
@@ -490,8 +490,9 @@ test("a click, j, and Enter tell the reader which message is selected", async ()
   await list.open("mbx:foods/a1:in");
   await vi.waitFor(() => expect(made.length).toBe(before + 1));
   const table = made[before];
-  expect(picked.at(-1)).toBe("");
+  expect(picked.at(-1)).toBe("a");
   table.handlers.tableBuilt();
+  expect(table.picked).toBe("a");
   table.handlers.rowClick(null, { getData: () => ({ id: "a" }) });
   expect(picked.at(-1)).toBe("a");
   expect(table.picked).toBe("a");

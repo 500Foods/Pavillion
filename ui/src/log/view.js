@@ -371,6 +371,18 @@ export function createLogView(parent, api, options = {}) {
   const gear = addMenu("end");
   gear.button.classList.add("log-gear");
   gear.button.setAttribute("aria-label", "Log options");
+  const help = document.createElement("button");
+  help.type = "button";
+  help.className = "help-jump";
+  help.dataset.helpPage = "activity";
+  help.dataset.helpSection = "views";
+  help.setAttribute("aria-label", "Help for Activity");
+  help.dataset.pavTip = "Help for Activity";
+  const helpIcon = document.createElement("i");
+  helpIcon.className = "icon fa-solid fa-circle-question";
+  helpIcon.setAttribute("aria-hidden", "true");
+  helpIcon.draggable = false;
+  help.append(helpIcon);
   const gearIcon = document.createElement("i");
   gearIcon.className = `icon ${iconClass("log.settings")}`;
   gearIcon.setAttribute("aria-hidden", "true");
@@ -473,13 +485,13 @@ export function createLogView(parent, api, options = {}) {
   }
 
   if (topbar && bottombar) {
-    topbar.append(severity.root, subsystem.root, rangeSelect, custom, sessionSelect, topSpacer, search, gear.root);
+    topbar.append(severity.root, subsystem.root, rangeSelect, custom, sessionSelect, topSpacer, search, gear.root, help);
     bottombar.append(refresh, status, bottomSpacer, copy, save, print);
     parent.replaceChildren(editorHost, sheet);
   } else {
     const localTop = document.createElement("div");
     localTop.className = "button-bar log-topbar";
-    localTop.append(severity.root, subsystem.root, rangeSelect, custom, sessionSelect, topSpacer, search, gear.root);
+    localTop.append(severity.root, subsystem.root, rangeSelect, custom, sessionSelect, topSpacer, search, gear.root, help);
     const localBottom = document.createElement("div");
     localBottom.className = "button-bar log-bottombar";
     localBottom.append(refresh, status, bottomSpacer, copy, save, print);

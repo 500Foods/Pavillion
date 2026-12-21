@@ -69,6 +69,7 @@ add_library(pavillion_core STATIC
     src/logdb.c
     src/activity.c
     src/blobs.c
+    src/undo.c
     src/cache_usage.c
     src/secret.c
     src/auth_basic.c
@@ -78,6 +79,7 @@ add_library(pavillion_core STATIC
      src/fts.c
      src/query.c
      src/search.c
+     src/search_server.c
      src/sync.c
      src/message_list.c
      src/mime.c

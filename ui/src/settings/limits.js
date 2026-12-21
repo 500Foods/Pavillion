@@ -1,17 +1,22 @@
-/* Settings → Limits (L Lock, J Lock, M Lock): preferences.cache bodiesMb,
-   blobsMb, listRows, and inlineMb, labeled Database, Document, Message
-   list, and Inline text.
+/* Settings → Limits (L Lock, J Lock, M Lock, N Lock): preferences.cache
+   bodiesMb, blobsMb, listRows, and inlineMb, labeled Database, Document,
+   Message list, and Inline text. Load caps are preferences.mail
+   remoteImageMb, remoteImageCount, remoteImagesMb, remoteImageSec, and
+   remoteImagesSec, labeled Remote image, Remote images, Remote images
+   total, Image timeout, and Image set.
    Requests per server and Requests per account are
    preferences.sync.maxInFlightPerServer and maxInFlightPerAccount.
    Refresh reloads them. Apply writes them through prefs.set. The page
    clamps the megabyte values to 1..1048576, the message list to
-   1..10000, and each request cap to 1..32. The account cap is not
-   saved above the server cap. Recent icons is preferences.ui.iconRecentMax
-   (1..48). Apply writes it through onRecent, which saves the ui blob,
-   and a fixture without that field leaves it alone. The log size cap
-   stays on Logs. A fixture without the message-list field omits
-   listRows. A fixture without the inline field omits inlineMb. A fixture
-   without the request fields omits sync. */
+   1..10000, each Load cap to 1 up to twice its default, and each
+   request cap to 1..32. The account cap is not saved above the server
+   cap. Recent icons is preferences.ui.iconRecentMax (1..48). Apply
+   writes it through onRecent, which saves the ui blob, and a fixture
+   without that field leaves it alone. The log size cap stays on Logs.
+   A fixture without the message-list field omits listRows. A fixture
+   without the inline field omits inlineMb. A fixture without a Load
+   field omits that mail key. A fixture without the request fields
+   omits sync. */
 
 import { iconClass } from "../common/icons/registry.js";
 import { moduleFooter, moduleToolbar, mountBar } from "../common/module-bar.js";
@@ -32,6 +37,13 @@ const MIN_FLIGHT = 1;
 const MAX_FLIGHT = 32;
 const DEFAULT_SERVER = 6;
 const DEFAULT_ACCOUNT = 2;
+const LOAD_FIELDS = [
+  { id: "limits-remote-image", key: "remoteImageMb", def: 10, min: 1, max: 20 },
+  { id: "limits-remote-count", key: "remoteImageCount", def: 500, min: 1, max: 1000 },
+  { id: "limits-remote-total", key: "remoteImagesMb", def: 50, min: 1, max: 100 },
+  { id: "limits-remote-sec", key: "remoteImageSec", def: 8, min: 1, max: 16 },
+  { id: "limits-remote-set", key: "remoteImagesSec", def: 20, min: 1, max: 40 },
+];
 const MB = 1024 * 1024;
 const GB = 1024 * 1024 * 1024;
 
@@ -237,6 +249,11 @@ function storedRows(cache) {
   return Number.isInteger(value) && value >= MIN_ROWS && value <= MAX_ROWS ? value : DEFAULT_ROWS;
 }
 
+function storedLoad(mail, field) {
+  const value = mail && mail[field.key];
+  return Number.isInteger(value) && value >= field.min && value <= field.max ? value : field.def;
+}
+
 export function createLimitsSettings(api, root, options = {}) {
   const bodies = root.querySelector("#limits-bodies");
   const blobs = root.querySelector("#limits-blobs");
@@ -245,6 +262,10 @@ export function createLimitsSettings(api, root, options = {}) {
   const serverInput = root.querySelector("#limits-server");
   const accountInput = root.querySelector("#limits-account");
   const recentInput = root.querySelector("#limits-recent");
+  const loadInputs = LOAD_FIELDS.map((field) => ({
+    field,
+    input: root.querySelector(`#${field.id}`),
+  }));
   if (!bodies || !blobs) {
     return {
       refresh: () => Promise.resolve(),
@@ -272,6 +293,10 @@ export function createLimitsSettings(api, root, options = {}) {
   let savedServer = DEFAULT_SERVER;
   let savedAccount = DEFAULT_ACCOUNT;
   let savedRecent = DEFAULT_RECENT;
+  const savedLoad = {};
+  for (const field of LOAD_FIELDS) {
+    savedLoad[field.key] = field.def;
+  }
   if (typeof options.recentMax === "function" && Number.isInteger(options.recentMax())) {
     savedRecent = options.recentMax();
   }
@@ -384,6 +409,11 @@ export function createLimitsSettings(api, root, options = {}) {
     if (recentInput) {
       recentInput.value = String(savedRecent);
     }
+    for (const row of loadInputs) {
+      if (row.input) {
+        row.input.value = String(savedLoad[row.field.key]);
+      }
+    }
   }
 
   function onProgress(payload) {
@@ -458,6 +488,9 @@ export function createLimitsSettings(api, root, options = {}) {
       }
       if (typeof options.recentMax === "function" && Number.isInteger(options.recentMax())) {
         savedRecent = options.recentMax();
+      }
+      for (const field of LOAD_FIELDS) {
+        savedLoad[field.key] = storedLoad(prefs && prefs.mail, field);
       }
       paint();
       if (usage) {
@@ -537,6 +570,15 @@ export function createLimitsSettings(api, root, options = {}) {
       }
       args.sync = { maxInFlightPerServer: serverN, maxInFlightPerAccount: accountN };
     }
+    const mailPatch = {};
+    for (const row of loadInputs) {
+      if (row.input) {
+        mailPatch[row.field.key] = readBounded(row.input, savedLoad[row.field.key], row.field.min, row.field.max);
+      }
+    }
+    if (Object.keys(mailPatch).length > 0) {
+      args.mail = mailPatch;
+    }
     if (recentInput && typeof options.onRecent === "function") {
       const next = readBounded(recentInput, savedRecent, MIN_RECENT, MAX_RECENT);
       savedRecent = next;
@@ -558,6 +600,9 @@ export function createLimitsSettings(api, root, options = {}) {
       savedAccount = storedFlight(prefs && prefs.sync, "maxInFlightPerAccount", savedAccount);
       if (savedAccount > savedServer) {
         savedAccount = savedServer;
+      }
+      for (const field of LOAD_FIELDS) {
+        savedLoad[field.key] = storedLoad(prefs && prefs.mail, field);
       }
       paint();
       settleButton();
@@ -592,6 +637,12 @@ export function createLimitsSettings(api, root, options = {}) {
     if (input === recentInput) {
       readBounded(input, savedRecent, MIN_RECENT, MAX_RECENT);
       return;
+    }
+    for (const row of loadInputs) {
+      if (input === row.input) {
+        readBounded(input, savedLoad[row.field.key], row.field.min, row.field.max);
+        return;
+      }
     }
     readMb(input, input === bodies ? savedBodies : savedBlobs);
   }
@@ -664,6 +715,12 @@ export function createLimitsSettings(api, root, options = {}) {
     recentInput.addEventListener("blur", onBlur);
     recentInput.addEventListener("keydown", onKey);
   }
+  for (const row of loadInputs) {
+    if (row.input) {
+      row.input.addEventListener("blur", onBlur);
+      row.input.addEventListener("keydown", onKey);
+    }
+  }
   if (measureButton) {
     measureButton.addEventListener("click", onMeasure);
   }
@@ -708,6 +765,12 @@ export function createLimitsSettings(api, root, options = {}) {
       if (recentInput) {
         recentInput.removeEventListener("blur", onBlur);
         recentInput.removeEventListener("keydown", onKey);
+      }
+      for (const row of loadInputs) {
+        if (row.input) {
+          row.input.removeEventListener("blur", onBlur);
+          row.input.removeEventListener("keydown", onKey);
+        }
       }
       if (measureButton) {
         measureButton.removeEventListener("click", onMeasure);

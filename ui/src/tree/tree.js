@@ -1,3 +1,4 @@
+import { keepSelected } from "../common/row-select.js";
 import { createModel } from "./model.js";
 import { createViewState } from "./state.js";
 import { renderRow, DEFAULT_REGIONS, patchRow } from "./render.js";
@@ -141,6 +142,7 @@ export function createTreeController(container, options = {}) {
 
   let selectionCallbacks = [];
   let expandCallbacks = [];
+  let lastVisible = [];
   let persisted = false;
   let persistFn = options.onPersist || null;
   let rowMenuProvider = null;
@@ -180,6 +182,70 @@ export function createTreeController(container, options = {}) {
     return prev;
   }
 
+  function visibleIds() {
+    const out = [];
+    function walk(list) {
+      if (!list) {
+        return;
+      }
+      for (const item of list.children) {
+        if (!(item instanceof Element) || item.tagName !== "LI") {
+          continue;
+        }
+        const row = item.querySelector(':scope > [role="treeitem"]');
+        const id = row && row.dataset ? row.dataset.nodeId : "";
+        if (typeof id === "string" && id !== "") {
+          out.push(id);
+        }
+        const group = item.querySelector(':scope > ul[role="group"]');
+        if (group && group.classList.contains("tree-group-expanded")) {
+          walk(group);
+        }
+      }
+    }
+    walk(root);
+    return out;
+  }
+
+  function shownAncestor(id, visible) {
+    if (visible.includes(id)) {
+      return id;
+    }
+    for (const parent of model.ancestors(id)) {
+      if (visible.includes(parent)) {
+        return parent;
+      }
+    }
+    return "";
+  }
+
+  function ensureSelection() {
+    const visible = visibleIds();
+    const current = typeof viewState.selected === "string" ? viewState.selected : "";
+    /* An unloaded tree has no rows yet. Keep the stored selection until nodes arrive. */
+    if (visible.length === 0 && model.rootIds().length === 0) {
+      return;
+    }
+    let next = "";
+    if (current !== "" && model.has(current) && !visible.includes(current)) {
+      next = shownAncestor(current, visible);
+    }
+    if (next === "") {
+      next = keepSelected(visible, current, lastVisible.length > 0 ? lastVisible : visible);
+    }
+    lastVisible = visible;
+    if (next === current) {
+      return;
+    }
+    if (next === "") {
+      if (current !== "") {
+        select(null);
+      }
+      return;
+    }
+    select(next);
+  }
+
   function focus(id) {
     viewState.focus(id);
   }
@@ -188,6 +254,7 @@ export function createTreeController(container, options = {}) {
     const now = viewState.toggle(id);
     syncGroupContainer(id);
     syncRowExpanded(id);
+    ensureSelection();
     emit(expandCallbacks, id, now);
     if (persistFn) {
       persistFn(treeId, { expanded: [...viewState.expanded] });
@@ -200,6 +267,7 @@ export function createTreeController(container, options = {}) {
     if (changed) {
       syncGroupContainer(id);
       syncRowExpanded(id);
+      ensureSelection();
       emit(expandCallbacks, id, true);
       if (persistFn) {
         persistFn(treeId, { expanded: [...viewState.expanded] });
@@ -213,6 +281,7 @@ export function createTreeController(container, options = {}) {
     if (changed) {
       syncGroupContainer(id);
       syncRowExpanded(id);
+      ensureSelection();
       emit(expandCallbacks, id, false);
       if (persistFn) {
         persistFn(treeId, { expanded: [...viewState.expanded] });
@@ -224,11 +293,13 @@ export function createTreeController(container, options = {}) {
   function patch(newNodes) {
     model.patch(newNodes);
     renderTree(root, viewState, model, regions);
+    ensureSelection();
   }
 
   function remove(ids) {
     const removed = model.remove(ids);
     renderTree(root, viewState, model, regions);
+    ensureSelection();
     return removed;
   }
 
@@ -238,6 +309,7 @@ export function createTreeController(container, options = {}) {
     model.clear();
     model.patch(Array.isArray(newNodes) ? newNodes : []);
     renderTree(root, viewState, model, regions);
+    ensureSelection();
   }
 
   function collapseAllReset() {
@@ -248,6 +320,7 @@ export function createTreeController(container, options = {}) {
         syncRowExpanded(id);
       }
     }
+    ensureSelection();
     emit(expandCallbacks, null, false);
     if (persistFn) {
       persistFn(treeId, { expanded: [], selected: viewState.selected, focused: viewState.focused });
@@ -265,6 +338,7 @@ export function createTreeController(container, options = {}) {
     if (persistFn) {
       persistFn(treeId, { expanded: [] });
     }
+    ensureSelection();
     return snapshot;
   }
 
@@ -279,12 +353,14 @@ export function createTreeController(container, options = {}) {
     if (persistFn) {
       persistFn(treeId, { expanded: [...snapshot] });
     }
+    ensureSelection();
   }
 
   function collapseBranch(id) {
     viewState.collapseBranch(id);
     syncGroupContainer(id);
     syncRowExpanded(id);
+    ensureSelection();
     if (persistFn) {
       persistFn(treeId, { expanded: [...viewState.expanded] });
     }
@@ -335,6 +411,7 @@ export function createTreeController(container, options = {}) {
      visibility (e.g. filter toggles). */
   function renderTreeFn() {
     renderTree(root, viewState, model, regions);
+    ensureSelection();
   }
 
   function patchNode(id, updates) {
@@ -382,6 +459,7 @@ export function createTreeController(container, options = {}) {
   }
 
   renderTree(root, viewState, model, regions);
+  ensureSelection();
 
   return {
     container: root,

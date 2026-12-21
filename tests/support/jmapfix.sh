@@ -35,9 +35,11 @@
 #   ?cid=1               -> on GET /jmap/session, e0 is a Content-ID letter and
 #                           blob b0 is that raw message.
 #   ?remote=1            -> on GET /jmap/session, e0's HTML names one image on
-#                           this fixture host.
+#                           this fixture host. A later download of b0 is that
+#                           raw message, even if an earlier test left a blob.
 #   ?redirect=1          -> on GET /jmap/session, e0's HTML names one http
-#                           image that answers 301 to the https pixel.
+#                           image that answers 301 to the https pixel. A later
+#                           download of b0 is that raw message.
 #   ?emailHold=1|0       -> on POST /jmap/proxy, hold or release Email/query
 #                           pages whose position is past 0. A held page waits
 #                           up to 15 seconds.
@@ -69,6 +71,7 @@
 #   POST /jmap/upload          -> store the body, return a blobId
 #   GET  /img/pixel.png        -> a 1x1 PNG
 #   GET  /img/moved.png        -> 301 to https://127.0.0.1:<https>/img/pixel.png
+#   GET  /bytes/3m             -> 3 MiB of zeros, for the memory body cap
 #   GET  /jmap/download/<id>   -> the stored blob bytes, including the
 #                                 /<account>/<blob>/<name> form the client
 #                                 builds when downloadUrl has no placeholders
@@ -345,8 +348,48 @@ serve_events() {
   exit 0
 }
 
+synth_fixture_blob() {
+  local blob=$1 n kind host http html
+  case "$blob" in
+    b[0-9]*) n=${blob#b} ;;
+    *) return 1 ;;
+  esac
+  kind=""
+  host="localhost"
+  http=""
+  if [ -f "$run/mail-kind" ]; then kind=$(tr -d '\n' < "$run/mail-kind"); fi
+  if [ -f "$run/mail-host" ]; then host=$(tr -d '\n' < "$run/mail-host"); fi
+  if [ -f "$run/mail-http" ]; then http=$(tr -d '\n' < "$run/mail-http"); fi
+  html="<p>Hello e${n}</p>"
+  if [ "$kind" = "remote" ] && [ "$n" = "0" ]; then
+    html="<p>Hello e0</p><img src=\"https://${host}/img/pixel.png\">"
+  elif [ "$kind" = "redirect" ] && [ "$n" = "0" ]; then
+    html="<p>Hello e0</p><img src=\"http://127.0.0.1:${http}/img/moved.png\">"
+  fi
+  mkdir -p "$run/blobs"
+  {
+    printf 'From: Ann <ann@example.com>\r\n'
+    printf 'To: Andrew <andrew@test-a.local>\r\n'
+    printf 'Subject: Hello %s\r\n' "$n"
+    printf 'MIME-Version: 1.0\r\n'
+    printf 'List-Id: list.example\r\n'
+    printf 'Authentication-Results: example.com; dkim=pass\r\n'
+    printf 'Content-Type: multipart/alternative; boundary="alt"\r\n'
+    printf '\r\n'
+    printf -- '--alt\r\n'
+    printf 'Content-Type: text/plain; charset=utf-8\r\n'
+    printf '\r\n'
+    printf 'Hello e%s\r\n' "$n"
+    printf -- '--alt\r\n'
+    printf 'Content-Type: text/html; charset=utf-8\r\n'
+    printf '\r\n'
+    printf '%s\r\n' "$html"
+    printf -- '--alt--\r\n'
+  } > "$run/blobs/$blob"
+}
+
 serve_download() {
-  local id=$1 blob f size
+  local id=$1 blob f size kind
   blob=$id
   case "$id" in
     */*)
@@ -358,6 +401,24 @@ serve_download() {
     ''|*[!A-Za-z0-9_-]*) f="" ;;
     *) f="$run/blobs/$blob" ;;
   esac
+  kind=""
+  if [ -f "$run/mail-kind" ]; then kind=$(tr -d '\n' < "$run/mail-kind"); fi
+  # A Content-ID session writes b0. Every other generated blob is rebuilt from
+  # the current session so a leftover file cannot hide a remote or default letter.
+  if [ -n "$f" ]; then
+    case "$blob" in
+      b[0-9]*)
+        if [ "$kind" != "cid" ]; then
+          synth_fixture_blob "$blob" || true
+        fi
+        ;;
+      *)
+        if [ ! -f "$f" ]; then
+          synth_fixture_blob "$blob" || true
+        fi
+        ;;
+    esac
+  fi
   if [ -z "$f" ] || [ ! -f "$f" ]; then
     send_json 404 '{"error": {"code": "notFound", "description": "unknown blob"}}'
     return
@@ -735,6 +796,33 @@ serve_api() {
         | (if ($upd | has("keywords")) then .keywords = $upd.keywords else . end)
         | (if ($upd | has("mailboxIds")) then .mailboxIds = $upd.mailboxIds else . end)
       end;
+    def addr_text($list):
+      if ($list | type) != "array" then ""
+      else [$list[] | (((.name // "") + " " + (.email // "")))] | join(" ") end;
+    def has_kw($e; $k):
+      ((($e.keywords // {})[$k] // false) == true);
+    def contains_ci($hay; $need):
+      (($hay // "") | ascii_downcase | contains(($need // "") | ascii_downcase));
+    def match_cond($e; $f):
+      if $f == null or $f == {} then true
+      elif ($f | type) != "object" then true
+      elif $f.operator == "AND" then ([$f.conditions[]? | match_cond($e; .)] | all)
+      elif $f.operator == "OR" then ([$f.conditions[]? | match_cond($e; .)] | any)
+      elif $f.operator == "NOT" then (([$f.conditions[]? | match_cond($e; .)] | any) | not)
+      elif ($f.inMailbox | type) == "string" then ((($e.mailboxIds // {})[$f.inMailbox] // false) == true)
+      elif ($f.text | type) == "string" then
+        contains_ci((($e.subject // "") + " " + ($e.preview // "") + " " + addr_text($e.from) + " " + addr_text($e.to)); $f.text)
+      elif ($f.subject | type) == "string" then contains_ci($e.subject; $f.subject)
+      elif ($f.from | type) == "string" then contains_ci(addr_text($e.from); $f.from)
+      elif ($f.to | type) == "string" then contains_ci(addr_text($e.to); $f.to)
+      elif ($f.cc | type) == "string" then contains_ci(addr_text($e.cc); $f.cc)
+      elif $f.hasAttachment == true then ($e.hasAttachment == true)
+      elif $f.hasAttachment == false then ($e.hasAttachment != true)
+      elif ($f.hasKeyword | type) == "string" then has_kw($e; $f.hasKeyword)
+      elif ($f.notKeyword | type) == "string" then (has_kw($e; $f.notKeyword) | not)
+      elif ($f.before | type) == "string" then (($e.receivedAt // "") < $f.before)
+      elif ($f.after | type) == "string" then (($e.receivedAt // "") >= $f.after)
+      else true end;
     def live_emails($n):
       ([range(0; $n) | eobj(.)
          | select(.id as $id | (as_arr(D.destroy) | index($id)) | not)
@@ -874,9 +962,9 @@ serve_api() {
               | (if $ask > $mbxcap then $mbxcap else $ask end) as $lim
               | ((($a.sort // []) | if type == "array" and length > 0 then .[0] else {} end)) as $sort
               | ($sort.property == "receivedAt" and $sort.isAscending == false) as $desc
-              | ($a.filter.inMailbox // "") as $box
+              | ($a.filter) as $filter
               | (live_emails($n)
-                 | map(select($box != "" and (((.mailboxIds // {})[$box] // false) == true)))
+                 | map(select(match_cond(.; $filter)))
                  | sort_by(.receivedAt) | if $desc then reverse else . end) as $ordered
               | ($ordered | length) as $total
               | ($ordered[$pos:$pos+$lim] | map(.id)) as $ids
@@ -916,8 +1004,10 @@ serve_api() {
               | (if $ask > $mbxcap then $mbxcap else $ask end) as $lim
               | ((($a.sort // []) | if type == "array" and length > 0 then .[0] else {} end)) as $sort
               | ($sort.property == "receivedAt" and $sort.isAscending == false) as $desc
-              | (if $n > 0 and (($a.filter.inMailbox // "") == "in") then $n else 0 end) as $total
-              | (qids($total; $pos; $lim; $desc)) as $ids
+              | ([range(0; $n) | eobj(.) | select(match_cond(.; $a.filter))]
+                 | sort_by(.receivedAt) | if $desc then reverse else . end) as $ordered
+              | ($ordered | length) as $total
+              | ($ordered[$pos:$pos+$lim] | map(.id)) as $ids
               | [note($state; ("Email/query:" + ($pos | tostring) + ":" + ($ask | tostring))),
                  [$m, {accountId:$aid, queryState:"em-1", canCalculateChanges:false,
                        position:$pos, ids:$ids, total:$total}]]
@@ -1075,6 +1165,11 @@ do_get() {
       if [ -f "$run/https-port" ]; then httpsport=$(cat "$run/https-port"); fi
       status_line 301
       printf 'Location: https://127.0.0.1:%s/img/pixel.png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "$httpsport"
+      ;;
+    /bytes/3m)
+      status_line 200
+      printf 'Content-Type: application/octet-stream\r\nContent-Length: 3145728\r\nConnection: close\r\n\r\n'
+      dd if=/dev/zero bs=1048576 count=3 2>/dev/null
       ;;
     /xhost)
       status_line 302

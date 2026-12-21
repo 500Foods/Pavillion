@@ -13,7 +13,8 @@ int pav_cmd_search_run(json_t *args, json_t **data, PavError *err);
 int pav_cmd_index_rebuild(json_t *args, json_t **data, PavError *err);
 
 /* message.list {view:{kind:"search", query}}. */
-int pav_cmd_message_search(const char *query, json_t **data, PavError *err);
+int pav_cmd_message_search(const char *query, int case_sensitive, int include_archive, int include_junk,
+                          json_t **data, PavError *err);
 
 /* Direct search for tests. ra_ids NULL does not filter accounts. ra_n 0
    matches nothing. mailbox_node is mbx:<ra>:<id> or NULL. zone NULL uses
@@ -29,9 +30,23 @@ typedef struct PavSearchIn {
     /* Set when account: did not match a profile account. Rows stay when the
        remote account id or its name equals this token. */
     const char *account_token;
+    int case_sensitive;
+    int include_archive;
+    int include_junk;
 } PavSearchIn;
 
+/* Defaults: case off, archive on, junk and trash on. */
+void pav_search_in_defaults(PavSearchIn *in);
+
+/* After a local search.run with server true: Email/query, fetch missing
+   headers, append ids the local index missed, and mark serverOnly. */
+int pav_search_server_merge(const char *query, const PavQuery *parsed, const PavSearchIn *in, json_t **data,
+                            PavError *err);
+
 int pav_search_exec(sqlite3 *db, const PavQuery *query, const PavSearchIn *in, json_t **data, PavError *err);
+
+/* Drop reply rows that fail case or the archive and junk flags. */
+int pav_search_trim_flags(sqlite3 *db, const PavQuery *query, const PavSearchIn *in, json_t *data);
 
 /* A keywords object that contains $deleted. NULL and invalid JSON stay. */
 #define PAV_SQL_NOT_DELETED "json_type(e.keywords, '$.\"$deleted\"') IS NULL"

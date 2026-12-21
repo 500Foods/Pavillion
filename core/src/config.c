@@ -225,9 +225,22 @@ static int css_extra_names_ok(const json_t *extra, char *err, size_t err_len) {
     return 0;
 }
 
-/* Missing preferences.mail or cssExtra becomes []. An old profile is rewritten
-   once because this sets cache_filled. Call after fill_cache: that function
-   assigns cache_filled and would clear this flag. */
+static int fill_mail_int(json_t *mail, const char *key, int def, int *filled, char *err, size_t err_len) {
+    if (json_object_get(mail, key) != NULL) {
+        return 0;
+    }
+    if (json_object_set_new(mail, key, json_integer(def)) != 0) {
+        cfg_err(err, err_len, "out of memory");
+        return -1;
+    }
+    *filled = 1;
+    return 0;
+}
+
+/* Missing preferences.mail or cssExtra becomes []. Missing Load caps take
+   their defaults. An old profile is rewritten once because this sets
+   cache_filled. Call after fill_cache: that function assigns cache_filled
+   and would clear this flag. */
 static int fill_mail(json_t *prefs, PavProfile *profile, char *err, size_t err_len) {
     json_t *mail = json_object_get(prefs, "mail");
     int filled = 0;
@@ -280,6 +293,25 @@ static int fill_mail(json_t *prefs, PavProfile *profile, char *err, size_t err_l
                 }
             }
         }
+    }
+    if (fill_mail_int(mail, "remoteImageMb", PAV_REMOTE_IMAGE_MB_DEFAULT, &filled, err, err_len) != 0 ||
+        fill_mail_int(mail, "remoteImageCount", PAV_REMOTE_IMAGE_COUNT_DEFAULT, &filled, err, err_len) != 0 ||
+        fill_mail_int(mail, "remoteImagesMb", PAV_REMOTE_IMAGES_MB_DEFAULT, &filled, err, err_len) != 0 ||
+        fill_mail_int(mail, "remoteImageSec", PAV_REMOTE_IMAGE_SEC_DEFAULT, &filled, err, err_len) != 0 ||
+        fill_mail_int(mail, "remoteImagesSec", PAV_REMOTE_IMAGES_SEC_DEFAULT, &filled, err, err_len) != 0) {
+        return -1;
+    }
+    if (cfg_int_range(mail, "remoteImageMb", PAV_REMOTE_IMAGE_MB_DEFAULT, PAV_REMOTE_IMAGE_MB_MIN,
+                      PAV_REMOTE_IMAGE_MB_MAX, 0, &profile->remote_image_mb, err, err_len) != 0 ||
+        cfg_int_range(mail, "remoteImageCount", PAV_REMOTE_IMAGE_COUNT_DEFAULT, PAV_REMOTE_IMAGE_COUNT_MIN,
+                      PAV_REMOTE_IMAGE_COUNT_MAX, 0, &profile->remote_image_count, err, err_len) != 0 ||
+        cfg_int_range(mail, "remoteImagesMb", PAV_REMOTE_IMAGES_MB_DEFAULT, PAV_REMOTE_IMAGES_MB_MIN,
+                      PAV_REMOTE_IMAGES_MB_MAX, 0, &profile->remote_images_mb, err, err_len) != 0 ||
+        cfg_int_range(mail, "remoteImageSec", PAV_REMOTE_IMAGE_SEC_DEFAULT, PAV_REMOTE_IMAGE_SEC_MIN,
+                      PAV_REMOTE_IMAGE_SEC_MAX, 0, &profile->remote_image_sec, err, err_len) != 0 ||
+        cfg_int_range(mail, "remoteImagesSec", PAV_REMOTE_IMAGES_SEC_DEFAULT, PAV_REMOTE_IMAGES_SEC_MIN,
+                      PAV_REMOTE_IMAGES_SEC_MAX, 0, &profile->remote_images_sec, err, err_len) != 0) {
+        return -1;
     }
     if (filled) {
         profile->cache_filled = 1;

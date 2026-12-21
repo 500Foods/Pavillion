@@ -1,6 +1,7 @@
 /* Accounts-style settings table: search, column chooser, groups, footer navigator.
    The caller owns the rows and the editor on the right. */
 import { clampWidth } from "../common/column-widths.js";
+import { keepSelected, shownIds } from "../common/row-select.js";
 import { createTable, INDICATOR_WIDTH } from "../common/table.js";
 import { appliedIcons, iconNode } from "../common/icons/registry.js";
 import { openColumnChooser } from "../common/column-chooser.js";
@@ -142,6 +143,7 @@ export function mountModuleTable(root, spec) {
   let footerEl = null;
   let restoringOrder = false;
   let tableScale = { width: 1, font: 1 };
+  let lastShown = [];
   const rowId = spec.rowId || "id";
 
   function hiddenColumns() {
@@ -326,12 +328,30 @@ export function mountModuleTable(root, spec) {
     });
   }
 
+  function allowEmpty() {
+    return typeof spec.allowEmpty === "function" && spec.allowEmpty() === true;
+  }
+
+  function ensureSelected() {
+    if (!table || allowEmpty()) {
+      return;
+    }
+    const shown = shownIds(table.ids());
+    const current = spec.getSelected();
+    const next = keepSelected(shown, typeof current === "string" ? current : "", lastShown.length > 0 ? lastShown : shown);
+    lastShown = shown;
+    if (next !== "" && next !== current) {
+      spec.onSelect(next);
+    }
+  }
+
   function applySearch(value) {
     query = String(value || "");
     if (table) {
       const needle = query.trim();
       table.setFilter(needle === "" ? null : (row) => spec.match(row, needle));
     }
+    ensureSelected();
     paintNav();
   }
 
@@ -390,6 +410,7 @@ export function mountModuleTable(root, spec) {
       empty.className = "settings-empty";
       empty.textContent = spec.empty || "";
       treeEl.append(empty);
+      lastShown = [];
       paintNav();
       return;
     }
@@ -441,6 +462,7 @@ export function mountModuleTable(root, spec) {
       table.setData(rows);
     }
     table.select(spec.getSelected(), { reveal: created ? !pinnedScroll(openingScroll) : false });
+    ensureSelected();
     paintNav();
   }
 

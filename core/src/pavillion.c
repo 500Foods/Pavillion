@@ -1611,6 +1611,17 @@ int pav_core_prefs_get_data(json_t **data, PavError *err) {
                 return -1;
             }
         }
+        if (json_object_set_new(mail, "remoteImageMb", json_integer(profile->remote_image_mb)) != 0 ||
+            json_object_set_new(mail, "remoteImageCount", json_integer(profile->remote_image_count)) != 0 ||
+            json_object_set_new(mail, "remoteImagesMb", json_integer(profile->remote_images_mb)) != 0 ||
+            json_object_set_new(mail, "remoteImageSec", json_integer(profile->remote_image_sec)) != 0 ||
+            json_object_set_new(mail, "remoteImagesSec", json_integer(profile->remote_images_sec)) != 0) {
+            json_decref(cache);
+            json_decref(mail);
+            json_decref(obj);
+            pav_error_set(err, "internal", "out of memory", 0);
+            return -1;
+        }
         if (json_set_or_oom(obj, "cache", cache, err) != 0) {
             json_decref(mail);
             return -1;
@@ -1737,6 +1748,45 @@ static int write_css_extra(PavProfile *profile, json_t *names, char *err, size_t
     }
     copy = json_deep_copy(names);
     if (copy == NULL || json_object_set_new(mail, "cssExtra", copy) != 0) {
+        snprintf(err, err_len, "%s", "out of memory");
+        return -1;
+    }
+    return 0;
+}
+
+static int take_mail_int(json_t *value, int *out, const char *wire, int min, int max, PavError *err) {
+    json_int_t number;
+    char buf[96];
+
+    if (!json_is_integer(value)) {
+        snprintf(buf, sizeof(buf), "%s must be an integer", wire);
+        pav_error_set(err, "bad_args", buf, 0);
+        return -1;
+    }
+    number = json_integer_value(value);
+    if (number < min || number > max) {
+        snprintf(buf, sizeof(buf), "%s is out of range", wire);
+        pav_error_set(err, "bad_args", buf, 0);
+        return -1;
+    }
+    *out = (int)number;
+    return 0;
+}
+
+static int write_mail_int(PavProfile *profile, const char *key, int value, char *err, size_t err_len) {
+    json_t *prefs = cfg_obj(profile->doc, "preferences", 0);
+    json_t *mail;
+
+    if (prefs == NULL) {
+        snprintf(err, err_len, "%s", "missing profile fields");
+        return -1;
+    }
+    mail = cfg_obj(prefs, "mail", 1);
+    if (mail == NULL) {
+        snprintf(err, err_len, "%s", "preferences.mail is not an object");
+        return -1;
+    }
+    if (json_object_set_new(mail, key, json_integer(value)) != 0) {
         snprintf(err, err_len, "%s", "out of memory");
         return -1;
     }
@@ -1959,6 +2009,16 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
     json_t *css_extra_in = NULL;
     int message_theme_set = 0;
     const char *message_theme = NULL;
+    int remote_image_mb = 0;
+    int remote_image_count = 0;
+    int remote_images_mb = 0;
+    int remote_image_sec = 0;
+    int remote_images_sec = 0;
+    int remote_image_mb_set = 0;
+    int remote_image_count_set = 0;
+    int remote_images_mb_set = 0;
+    int remote_image_sec_set = 0;
+    int remote_images_sec_set = 0;
     int sync_set = 0;
     int flight_server = PAV_NET_PER_SERVER_CAP;
     int flight_account = PAV_NET_PER_ACCOUNT_CAP;
@@ -2110,6 +2170,36 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
                     }
                     message_theme = name;
                     message_theme_set = 1;
+                } else if (strcmp(mail_key, "remoteImageMb") == 0) {
+                    if (take_mail_int(mail_value, &remote_image_mb, "remoteImageMb", PAV_REMOTE_IMAGE_MB_MIN,
+                                      PAV_REMOTE_IMAGE_MB_MAX, err) != 0) {
+                        return -1;
+                    }
+                    remote_image_mb_set = 1;
+                } else if (strcmp(mail_key, "remoteImageCount") == 0) {
+                    if (take_mail_int(mail_value, &remote_image_count, "remoteImageCount", PAV_REMOTE_IMAGE_COUNT_MIN,
+                                      PAV_REMOTE_IMAGE_COUNT_MAX, err) != 0) {
+                        return -1;
+                    }
+                    remote_image_count_set = 1;
+                } else if (strcmp(mail_key, "remoteImagesMb") == 0) {
+                    if (take_mail_int(mail_value, &remote_images_mb, "remoteImagesMb", PAV_REMOTE_IMAGES_MB_MIN,
+                                      PAV_REMOTE_IMAGES_MB_MAX, err) != 0) {
+                        return -1;
+                    }
+                    remote_images_mb_set = 1;
+                } else if (strcmp(mail_key, "remoteImageSec") == 0) {
+                    if (take_mail_int(mail_value, &remote_image_sec, "remoteImageSec", PAV_REMOTE_IMAGE_SEC_MIN,
+                                      PAV_REMOTE_IMAGE_SEC_MAX, err) != 0) {
+                        return -1;
+                    }
+                    remote_image_sec_set = 1;
+                } else if (strcmp(mail_key, "remoteImagesSec") == 0) {
+                    if (take_mail_int(mail_value, &remote_images_sec, "remoteImagesSec", PAV_REMOTE_IMAGES_SEC_MIN,
+                                      PAV_REMOTE_IMAGES_SEC_MAX, err) != 0) {
+                        return -1;
+                    }
+                    remote_images_sec_set = 1;
                 } else {
                     snprintf(buf, sizeof(buf), "unknown preference mail.%s", mail_key);
                     pav_error_set(err, "bad_args", buf, 0);
@@ -2171,7 +2261,8 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
     }
     profile_touched = window_touched || timezone != NULL || week_start != NULL || time_format != NULL ||
                       theme != NULL || density != NULL || bodies_set || blobs_set || list_set || inline_set ||
-                      css_extra_set || message_theme_set || sync_set;
+                      css_extra_set || message_theme_set || remote_image_mb_set || remote_image_count_set ||
+                      remote_images_mb_set || remote_image_sec_set || remote_images_sec_set || sync_set;
     if (profile_touched && window_touched &&
         pav_profile_write_shell(profile, &shell, PAV_PREFS_WINDOW, errbuf, sizeof(errbuf)) != 0) {
         return fail_profile(err, errbuf);
@@ -2197,6 +2288,15 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
         (inline_set && write_cache_mb(profile, "inlineMb", inline_mb, errbuf, sizeof(errbuf)) != 0) ||
         (css_extra_set && write_css_extra(profile, css_extra_in, errbuf, sizeof(errbuf)) != 0) ||
         (message_theme_set && write_message_theme(profile, message_theme, errbuf, sizeof(errbuf)) != 0) ||
+        (remote_image_mb_set && write_mail_int(profile, "remoteImageMb", remote_image_mb, errbuf, sizeof(errbuf)) != 0) ||
+        (remote_image_count_set &&
+         write_mail_int(profile, "remoteImageCount", remote_image_count, errbuf, sizeof(errbuf)) != 0) ||
+        (remote_images_mb_set &&
+         write_mail_int(profile, "remoteImagesMb", remote_images_mb, errbuf, sizeof(errbuf)) != 0) ||
+        (remote_image_sec_set &&
+         write_mail_int(profile, "remoteImageSec", remote_image_sec, errbuf, sizeof(errbuf)) != 0) ||
+        (remote_images_sec_set &&
+         write_mail_int(profile, "remoteImagesSec", remote_images_sec, errbuf, sizeof(errbuf)) != 0) ||
         (sync_set &&
          (write_sync_int(profile, "maxInFlightPerServer", flight_server, errbuf, sizeof(errbuf)) != 0 ||
           write_sync_int(profile, "maxInFlightPerAccount", flight_account, errbuf, sizeof(errbuf)) != 0))) {
@@ -2216,6 +2316,21 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
     }
     if (inline_set) {
         profile->inline_mb = inline_mb;
+    }
+    if (remote_image_mb_set) {
+        profile->remote_image_mb = remote_image_mb;
+    }
+    if (remote_image_count_set) {
+        profile->remote_image_count = remote_image_count;
+    }
+    if (remote_images_mb_set) {
+        profile->remote_images_mb = remote_images_mb;
+    }
+    if (remote_image_sec_set) {
+        profile->remote_image_sec = remote_image_sec;
+    }
+    if (remote_images_sec_set) {
+        profile->remote_images_sec = remote_images_sec;
     }
     if (bodies_set || blobs_set) {
         pav_cache_set_limits(profile->bodies_mb, profile->blobs_mb);

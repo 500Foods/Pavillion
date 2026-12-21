@@ -43,7 +43,15 @@ function defaultPrefs() {
     chrome: "system",
     logLevel: "info",
     cache: { bodiesMb: 2048, blobsMb: 4096, listRows: 10000, inlineMb: 2 },
-    mail: { cssExtra: [], messageTheme: null },
+    mail: {
+      cssExtra: [],
+      messageTheme: null,
+      remoteImageMb: 10,
+      remoteImageCount: 500,
+      remoteImagesMb: 50,
+      remoteImageSec: 8,
+      remoteImagesSec: 20,
+    },
     sync: { maxInFlightPerServer: 6, maxInFlightPerAccount: 2 },
   };
 }
@@ -78,6 +86,19 @@ function takeSync(value, current) {
 
 const CSS_EXTRA_MAX = 32;
 const CSS_EXTRA_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+const MAIL_LOAD = {
+  remoteImageMb: { min: 1, max: 20, def: 10 },
+  remoteImageCount: { min: 1, max: 1000, def: 500 },
+  remoteImagesMb: { min: 1, max: 100, def: 50 },
+  remoteImageSec: { min: 1, max: 16, def: 8 },
+  remoteImagesSec: { min: 1, max: 40, def: 20 },
+};
+
+function storedMailInt(current, key) {
+  const spec = MAIL_LOAD[key];
+  const value = current && current[key];
+  return Number.isInteger(value) && value >= spec.min && value <= spec.max ? value : spec.def;
+}
 
 function takeMail(value, current) {
   if (!isObject(value)) {
@@ -92,9 +113,14 @@ function takeMail(value, current) {
     messageTheme: current && (current.messageTheme === "light" || current.messageTheme === "dark")
       ? current.messageTheme
       : null,
+    remoteImageMb: storedMailInt(current, "remoteImageMb"),
+    remoteImageCount: storedMailInt(current, "remoteImageCount"),
+    remoteImagesMb: storedMailInt(current, "remoteImagesMb"),
+    remoteImageSec: storedMailInt(current, "remoteImageSec"),
+    remoteImagesSec: storedMailInt(current, "remoteImagesSec"),
   };
   for (const key of keys) {
-    if (key !== "cssExtra" && key !== "messageTheme") {
+    if (key !== "cssExtra" && key !== "messageTheme" && !Object.prototype.hasOwnProperty.call(MAIL_LOAD, key)) {
       throw fail("bad_args", `unknown preference mail.${key}`);
     }
   }
@@ -121,6 +147,20 @@ function takeMail(value, current) {
       throw fail("bad_args", "messageTheme must be light or dark");
     }
     next.messageTheme = value.messageTheme;
+  }
+  for (const key of Object.keys(MAIL_LOAD)) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) {
+      continue;
+    }
+    const spec = MAIL_LOAD[key];
+    const number = value[key];
+    if (!Number.isInteger(number)) {
+      throw fail("bad_args", `${key} must be an integer`);
+    }
+    if (number < spec.min || number > spec.max) {
+      throw fail("bad_args", `${key} is out of range`);
+    }
+    next[key] = number;
   }
   return next;
 }
@@ -362,10 +402,37 @@ export function mockTransport() {
       if (extra.length > 0) {
         throw fail("bad_args", `unknown argument ${extra[0]}`);
       }
-      if (!isObject(view) || view.kind !== "mailbox" || typeof view.id !== "string" || view.id === "") {
+      if (!isObject(view) || (view.kind !== "mailbox" && view.kind !== "search")) {
         throw fail("bad_args", "view.kind must be mailbox");
       }
-      return { accountId: "default", messages: [], total: 0 };
+      if (view.kind === "mailbox" && (typeof view.id !== "string" || view.id === "")) {
+        throw fail("bad_args", "view.kind must be mailbox");
+      }
+      if (view.kind === "search" && (typeof view.query !== "string" || view.query === "")) {
+        throw fail("bad_args", "query is empty");
+      }
+      return { accountId: view.kind === "search" ? null : "default", messages: [], total: 0 };
+    }
+    if (cmd === "search.run") {
+      if (typeof input.query !== "string" || input.query === "") {
+        throw fail("bad_args", "query is empty");
+      }
+      if (typeof input.server !== "boolean") {
+        throw fail("bad_args", "server is required");
+      }
+      return {
+        accountId: null,
+        total: 0,
+        messages: [],
+        serverPending: false,
+      };
+    }
+    if (cmd === "index.rebuild") {
+      const keys = Object.keys(input);
+      if (keys.length > 0) {
+        throw fail("bad_args", `unknown argument ${keys[0]}`);
+      }
+      return { activityId: "act-1" };
     }
      if (cmd === "sync.now") {
        if (input.accountId !== undefined && (typeof input.accountId !== "string" || input.accountId === "")) {

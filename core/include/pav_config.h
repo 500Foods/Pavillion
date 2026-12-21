@@ -21,6 +21,23 @@ typedef struct PavShellPrefs {
 
 #define PAV_PREFS_WINDOW 2u
 
+/* Load caps. Settings → Limits. Each maximum is twice the default. */
+#define PAV_REMOTE_IMAGE_MB_DEFAULT 10
+#define PAV_REMOTE_IMAGE_MB_MIN 1
+#define PAV_REMOTE_IMAGE_MB_MAX 20
+#define PAV_REMOTE_IMAGE_COUNT_DEFAULT 500
+#define PAV_REMOTE_IMAGE_COUNT_MIN 1
+#define PAV_REMOTE_IMAGE_COUNT_MAX 1000
+#define PAV_REMOTE_IMAGES_MB_DEFAULT 50
+#define PAV_REMOTE_IMAGES_MB_MIN 1
+#define PAV_REMOTE_IMAGES_MB_MAX 100
+#define PAV_REMOTE_IMAGE_SEC_DEFAULT 8
+#define PAV_REMOTE_IMAGE_SEC_MIN 1
+#define PAV_REMOTE_IMAGE_SEC_MAX 16
+#define PAV_REMOTE_IMAGES_SEC_DEFAULT 20
+#define PAV_REMOTE_IMAGES_SEC_MIN 1
+#define PAV_REMOTE_IMAGES_SEC_MAX 40
+
 typedef struct PavIndex {
     int schema;
     char kind[32];
@@ -60,7 +77,12 @@ typedef struct PavProfile {
     int blobs_mb;      /* preferences.cache.blobsMb, default 4096 */
     int list_rows;     /* preferences.cache.listRows, default 10000 */
     int inline_mb;     /* preferences.cache.inlineMb, default 2 */
-    int cache_filled;  /* parse inserted a missing cache key or preferences.mail.cssExtra */
+    int remote_image_mb;     /* preferences.mail.remoteImageMb, default 10 */
+    int remote_image_count;  /* preferences.mail.remoteImageCount, default 500 */
+    int remote_images_mb;    /* preferences.mail.remoteImagesMb, default 50 */
+    int remote_image_sec;    /* preferences.mail.remoteImageSec, default 8 */
+    int remote_images_sec;   /* preferences.mail.remoteImagesSec, default 20 */
+    int cache_filled;  /* parse inserted a missing cache key or preferences.mail key */
     size_t account_count;
     char resolved_logs[4096];
     char resolved_blobs[4096];

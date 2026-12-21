@@ -489,3 +489,72 @@ test("a saved icon override paints on the reader tabs", () => {
     pane.remove();
   }
 });
+
+test("choosing another message keeps the selected viewer tab", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const previous = globalThis.fetch;
+  globalThis.fetch = (url) => {
+    if (String(url).includes("/header/")) {
+      return Promise.resolve({ ok: true, text: () => Promise.resolve("Subject: Next\n\n[]") });
+    }
+    return Promise.resolve({ ok: false, text: () => Promise.resolve("") });
+  };
+  const api = fakeApi({
+    "msg:foods/a1:e1": htmlMessage,
+    "msg:foods/a1:e2": { ...htmlMessage, id: "msg:foods/a1:e2", subject: "Next", htmlUrl: "pav-html://mail/4", headerUrl: "pav-html://header/4", sourceUrl: "pav-html://source/4" },
+    "msg:foods/a1:plain": { ...htmlMessage, id: "msg:foods/a1:plain", subject: "Plain only", htmlUrl: null, headerUrl: "pav-html://header/5", sourceUrl: null, hasRemote: false, text: "plain only" },
+  });
+  const reader = createMailReader(pane, { api, confirm: () => Promise.resolve(false) });
+  try {
+    await reader.open("msg:foods/a1:e1");
+    expect(pane.querySelector(".mail-reader-tab[data-view='message']").getAttribute("aria-selected")).toBe("true");
+    pane.querySelector(".mail-reader-tab[data-view='header']").click();
+    await vi.waitFor(() => {
+      expect(pane.querySelector(".mail-reader-tab[data-view='header']").getAttribute("aria-selected")).toBe("true");
+    });
+    await reader.open("msg:foods/a1:e2");
+    expect(pane.querySelector(".mail-reader-tab[data-view='header']").getAttribute("aria-selected")).toBe("true");
+    expect(pane.querySelector(".mail-reader-header").hidden).toBe(false);
+    await reader.open("msg:foods/a1:plain");
+    expect(pane.querySelector(".mail-reader-tab[data-view='header']").getAttribute("aria-selected")).toBe("true");
+    pane.querySelector(".mail-reader-tab[data-view='message']").click();
+    await reader.open("msg:foods/a1:e1");
+    expect(pane.querySelector(".mail-reader-tab[data-view='message']").getAttribute("aria-selected")).toBe("true");
+    await reader.open("msg:foods/a1:plain");
+    expect(pane.querySelector(".mail-reader-tab[data-view='plain']").getAttribute("aria-selected")).toBe("true");
+    expect(pane.querySelector(".mail-reader-text").textContent).toBe("plain only");
+    await reader.open("msg:foods/a1:e2");
+    expect(pane.querySelector(".mail-reader-tab[data-view='plain']").getAttribute("aria-selected")).toBe("true");
+  } finally {
+    globalThis.fetch = previous;
+    reader.stop();
+    pane.remove();
+  }
+});
+
+test("opening the message already shown does not load it again", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  const reader = createMailReader(pane, { api, confirm: () => Promise.resolve(false) });
+  await reader.open("msg:foods/a1:e1");
+  expect(api.calls).toHaveLength(1);
+  await reader.open("msg:foods/a1:e1");
+  expect(api.calls).toHaveLength(1);
+  reader.stop();
+  pane.remove();
+});
+
+test("the first message with no HTML still opens on Plain", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const api = fakeApi({
+    "msg:foods/a1:plain": { ...htmlMessage, id: "msg:foods/a1:plain", htmlUrl: null, headerUrl: "pav-html://header/5", sourceUrl: null, hasRemote: false, text: "plain only" },
+  });
+  const reader = createMailReader(pane, { api, confirm: () => Promise.resolve(false) });
+  await reader.open("msg:foods/a1:plain");
+  expect(pane.querySelector(".mail-reader-tab[data-view='plain']").getAttribute("aria-selected")).toBe("true");
+  reader.stop();
+  pane.remove();
+});

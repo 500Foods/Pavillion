@@ -1,5 +1,6 @@
 import { formatInstant } from "../formats.js";
 import { postStatus } from "../common/status.js";
+import { keepSelected, shownIds } from "../common/row-select.js";
 import { createTable, INDICATOR_WIDTH } from "../common/table.js";
 import { iconClass } from "../common/icons/registry.js";
 import { storeSvgText } from "../common/icons/panel.js";
@@ -36,6 +37,8 @@ export function createAccountsView(api, root, options = {}) {
   let urlNote = "";
   let accounts = [];
   let selectedId = null;
+  let lastShown = [];
+  let blankForm = false;
   let testPending = false;
   let testResult = { ok: false, capabilities: [], error: "" };
   /* IMAP/SMTP Test has no server call. These lines replace the JMAP result. */
@@ -409,6 +412,7 @@ export function createAccountsView(api, root, options = {}) {
       return;
     }
     selectedId = id;
+    blankForm = false;
     if (typeof options.saveTableSelected === "function") {
       options.saveTableSelected("accounts", id);
     }
@@ -447,6 +451,7 @@ export function createAccountsView(api, root, options = {}) {
       empty.className = "accounts-empty";
       empty.textContent = "No accounts yet.";
       treeEl.append(empty);
+      lastShown = [];
       return;
     }
     const rows = accountRows(accounts, timeZone());
@@ -496,7 +501,15 @@ export function createAccountsView(api, root, options = {}) {
     } else {
       table.setData(rows);
     }
-    table.select(selectedId, { reveal: created ? !pinnedScroll(openingScroll) : false });
+    if (!blankForm) {
+      const shown = table && typeof table.ids === "function" ? shownIds(table.ids()) : shownIds(rows.map((row) => row.id));
+      const next = keepSelected(shown, selectedId || "", lastShown.length > 0 ? lastShown : shown);
+      lastShown = shown;
+      if (next !== "" && next !== selectedId) {
+        selectAccount(next);
+      }
+    }
+    table.select(blankForm ? null : selectedId, { reveal: created ? !pinnedScroll(openingScroll) : false });
     paintNavState();
   }
 
@@ -652,6 +665,18 @@ export function createAccountsView(api, root, options = {}) {
     if (table) {
       table.setFilter(query.trim() === "" ? null : (row) => accountMatches(row, query));
     }
+    if (!blankForm && table) {
+      const shown = shownIds(table.ids());
+      const next = keepSelected(shown, selectedId || "", lastShown.length > 0 ? lastShown : shown);
+      lastShown = shown;
+      if (next !== "" && next !== selectedId) {
+        selectAccount(next);
+        table.select(next);
+        paintHeader();
+        paintForm();
+        paintNavState();
+      }
+    }
   }
 
   /* D-10 Clone: the selected account minus username, password, id, number,
@@ -664,6 +689,7 @@ export function createAccountsView(api, root, options = {}) {
     }
     const copy = cloneAccount(selected);
     clearForm();
+    blankForm = true;
     clearSecretField();
     syncFormState({ ...copy, username: "" });
     if (table) {
@@ -677,6 +703,7 @@ export function createAccountsView(api, root, options = {}) {
   /* D-10 (D-Q21) Add: a blank unsaved form; the form's Add creates it. */
   function newAccount() {
     clearForm();
+    blankForm = true;
     clearSecretField();
     if (table) {
       table.select(null);
@@ -1156,7 +1183,17 @@ export function createAccountsView(api, root, options = {}) {
       const result = await api.account.list();
       accounts = result.accounts || [];
       if (selectedId && !accounts.find((a) => a.id === selectedId)) {
-        clearForm();
+        const gone = selectedId;
+        const next = keepSelected(accounts.map((row) => row.id), gone, lastShown.length > 0 ? lastShown : accounts.map((row) => row.id));
+        if (next !== "") {
+          selectedId = next;
+          const match = accounts.find((row) => row.id === next);
+          if (match) {
+            syncFormState(match);
+          }
+        } else {
+          clearForm();
+        }
       }
       if (!selectedId && typeof options.tableSelected === "function") {
         const savedId = options.tableSelected("accounts");

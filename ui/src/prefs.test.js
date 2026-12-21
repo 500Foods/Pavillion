@@ -310,3 +310,21 @@ test("tables, details, and settings default to 1, and a saved Accounts zoom move
   expect(kept.details).toBe(0.8);
   expect(kept.accountsTable).toBeUndefined();
 });
+
+test("search history and saved searches clamp", () => {
+  expect(clampUi({}).searchHistory).toEqual([]);
+  expect(clampUi({}).savedSearches).toEqual([]);
+  expect(clampUi({ searchHistory: [" hello ", "hello", "", 2, "world"] }).searchHistory).toEqual([
+    { query: "hello", at: 0, pinned: false },
+    { query: "world", at: 0, pinned: false },
+  ]);
+  expect(clampUi({}).searchOptions).toEqual({
+    caseSensitive: false,
+    includeArchive: true,
+    includeJunk: true,
+    location: "auto",
+  });
+  expect(clampUi({
+    savedSearches: [{ id: "a", name: " Unread ", query: " is:unread " }, { name: "", query: "x" }],
+  }).savedSearches).toEqual([{ id: "a", name: "Unread", query: "is:unread" }]);
+});

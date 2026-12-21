@@ -2,6 +2,8 @@ import { colorZoomOf, swatchList } from "./common/coloris.js";
 import { libraryExtras } from "./common/iconhosts.js";
 import { normalizeFormats } from "./formats.js";
 import { normalizeFilter } from "./log/filter.js";
+import { clampSearchHistory } from "./common/search.js";
+import { clampUndo } from "./common/undo.js";
 import { clampSession } from "./shell/session.js";
 import { themeNameOk } from "./theme-catalog.js";
 
@@ -144,6 +146,11 @@ const KNOWN = new Set([
   "iconEditorZoom",
   "iconFlagBox",
   "accountStamp",
+  "searchHistory",
+  "helpSearchHistory",
+  "savedSearches",
+  "searchOptions",
+  "undo",
 ]);
 
 function isObject(value) {
@@ -553,6 +560,32 @@ export function clampUi(raw) {
   const iconSource = sourceOf(src.iconSource);
   if (iconSource) {
     out.iconSource = iconSource;
+  }
+  out.searchHistory = clampSearchHistory(src.searchHistory);
+  out.helpSearchHistory = clampSearchHistory(src.helpSearchHistory);
+  out.searchOptions = {
+    caseSensitive: Boolean(src.searchOptions && src.searchOptions.caseSensitive === true),
+    includeArchive: !(src.searchOptions && src.searchOptions.includeArchive === false),
+    includeJunk: !(src.searchOptions && src.searchOptions.includeJunk === false),
+    location: src.searchOptions && (src.searchOptions.location === "local" || src.searchOptions.location === "server")
+      ? src.searchOptions.location
+      : "auto",
+  };
+  out.undo = clampUndo(src.undo);
+  out.savedSearches = [];
+  if (Array.isArray(src.savedSearches)) {
+    for (const item of src.savedSearches) {
+      if (!item || typeof item !== "object") {
+        continue;
+      }
+      const name = typeof item.name === "string" ? item.name.trim() : "";
+      const query = typeof item.query === "string" ? item.query.trim() : "";
+      const id = typeof item.id === "string" && item.id.trim() !== "" ? item.id.trim() : `s${out.savedSearches.length + 1}`;
+      if (name === "" || query === "" || out.savedSearches.some((row) => row.id === id)) {
+        continue;
+      }
+      out.savedSearches.push({ id, name, query });
+    }
   }
   for (const key of Object.keys(src)) {
     if (!KNOWN.has(key)) {

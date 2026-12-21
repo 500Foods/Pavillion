@@ -2,6 +2,7 @@ import { iconClass, iconNode } from "../common/icons/registry.js";
 import { formatTokenTables } from "../formats.js";
 import { helpPages } from "./pages.js";
 import { moduleToolbar, moduleFooter, mountBar } from "../common/module-bar.js";
+import { createSearch } from "../common/search.js";
 import { createTreeController } from "../tree/tree.js";
 
 let tokenSearchText = "";
@@ -86,12 +87,38 @@ function paintTable(spec, doc) {
 export function createHelpView(root, pages = helpPages, options = {}) {
   const doc = root.ownerDocument || document;
   const toolbarHost = root.querySelector("#help-toolbar");
+  let helpSearch = null;
   if (toolbarHost && !toolbarHost.querySelector("#help-search")) {
     mountBar(toolbarHost, moduleToolbar({
       title: "Help",
-      search: { id: "help-search", label: "Search help", placeholder: "🔍 Search help" },
       after: [{ id: "help-back", action: "back", icon: iconClass("help.back"), text: "Back", label: "Back", className: "pav-labeled-action", onClick: () => typeof options.onBack === "function" && options.onBack() }],
     }, doc));
+    helpSearch = createSearch({
+      id: "help-search",
+      label: "Search help",
+      placeholder: "Search help",
+      history: true,
+      entries: options.history,
+      live: true,
+      debounce: 0,
+      runOnLive: false,
+      onHistory(rows) {
+        if (typeof options.onHistory === "function") {
+          options.onHistory(rows);
+        }
+      },
+      onRun(value) {
+        if (helpSearch) {
+          helpSearch.remember(value);
+        }
+      },
+    }, doc);
+    const back = toolbarHost.querySelector("#help-back");
+    if (back) {
+      toolbarHost.insertBefore(helpSearch.root, back);
+    } else {
+      toolbarHost.append(helpSearch.root);
+    }
   }
   const footerHost = root.querySelector("#help-toolbar-bottom");
   if (footerHost && !footerHost.querySelector("button")) {
@@ -543,13 +570,22 @@ export function createHelpView(root, pages = helpPages, options = {}) {
 
   function onKey(event) {
     if (event.key === "Escape") {
+      if (event.defaultPrevented) {
+        return;
+      }
       search.value = "";
       query = "";
       apply();
+      if (helpSearch) {
+        helpSearch.setValue("");
+      }
       return;
     }
     if (event.key !== "Enter") {
       return;
+    }
+    if (helpSearch) {
+      helpSearch.remember(search.value);
     }
     const hits = visibleMatches();
     if (hits.length === 0 || !tree) {
@@ -702,6 +738,9 @@ export function createHelpView(root, pages = helpPages, options = {}) {
       if (search) {
         search.removeEventListener("input", onInput);
         search.removeEventListener("keydown", onKey);
+      }
+      if (helpSearch) {
+        helpSearch.stop();
       }
       if (index) {
         index.removeEventListener("click", onIndexClick);

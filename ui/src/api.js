@@ -102,6 +102,27 @@ export function createApi(transport) {
         return call("mailbox.list", args);
       },
     },
+    search: {
+      run(body) {
+        const args = {};
+        if (body && typeof body.query === "string") {
+          args.query = body.query;
+        }
+        if (body && body.scope && typeof body.scope === "object") {
+          args.scope = body.scope;
+        }
+        args.server = body && body.server === true;
+        if (body && Number.isInteger(body.limit)) {
+          args.limit = body.limit;
+        }
+        return call("search.run", args);
+      },
+    },
+    index: {
+      rebuild() {
+        return call("index.rebuild", {});
+      },
+    },
     message: {
       list(body) {
         const view = body && body.view;
@@ -196,6 +217,17 @@ export function createApi(transport) {
       },
       delete(body) {
         return call("asset.delete", body ?? {});
+      },
+    },
+    undo: {
+      put(body) {
+        return call("undo.put", body ?? {});
+      },
+      get(body) {
+        return call("undo.get", body ?? {});
+      },
+      drop(body) {
+        return call("undo.drop", body ?? {});
       },
     },
     iconlib: {

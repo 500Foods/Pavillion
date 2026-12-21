@@ -1331,3 +1331,124 @@ void test_remote_substitute_embeds_images(void) {
     TEST_ASSERT_NULL(strstr(out, "/extra"));
     free(out);
 }
+
+void test_remote_substitute_limits(void) {
+    static const unsigned char png[] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
+    char html[4096];
+    char image_urls[17][64];
+    PavRemoteImage images[17];
+    PavRemoteImage many[501];
+    char *many_html = NULL;
+    char *urls = NULL;
+    unsigned char *big = NULL;
+    unsigned char *over = NULL;
+    unsigned char *ten = NULL;
+    char *out = NULL;
+    int embedded = 0;
+    size_t i;
+    size_t n = 0;
+    size_t many_n = 0;
+
+    html[0] = '\0';
+    memset(images, 0, sizeof(images));
+    for (i = 0; i < 17; i++) {
+        char tag[96];
+
+        snprintf(image_urls[i], sizeof(image_urls[i]), "https://images.example.test/%zu.png", i);
+        snprintf(tag, sizeof(tag), "<img src=\"%s\">", image_urls[i]);
+        TEST_ASSERT_TRUE(n + strlen(tag) < sizeof(html));
+        memcpy(html + n, tag, strlen(tag) + 1);
+        n += strlen(tag);
+        images[i].fetch_url = image_urls[i];
+        images[i].bytes = png;
+        images[i].len = sizeof(png);
+        images[i].mime = "image/png";
+    }
+    TEST_ASSERT_EQUAL_INT(0, pav_remote_substitute(html, images, 17, &out, &embedded));
+    TEST_ASSERT_NOT_NULL(out);
+    TEST_ASSERT_EQUAL_INT(17, embedded);
+    TEST_ASSERT_NULL(strstr(out, "images.example.test"));
+    free(out);
+    out = NULL;
+
+    many_html = malloc(501 * 80 + 1);
+    urls = malloc(501 * 64);
+    TEST_ASSERT_NOT_NULL(many_html);
+    TEST_ASSERT_NOT_NULL(urls);
+    many_html[0] = '\0';
+    memset(many, 0, sizeof(many));
+    for (i = 0; i < 501; i++) {
+        char tag[96];
+        char *url = urls + i * 64;
+
+        snprintf(url, 64, "https://images.example.test/m%zu.png", i);
+        snprintf(tag, sizeof(tag), "<img src=\"%s\">", url);
+        TEST_ASSERT_TRUE(many_n + strlen(tag) < 501 * 80 + 1);
+        memcpy(many_html + many_n, tag, strlen(tag) + 1);
+        many_n += strlen(tag);
+        many[i].fetch_url = url;
+        many[i].bytes = png;
+        many[i].len = sizeof(png);
+        many[i].mime = "image/png";
+    }
+    TEST_ASSERT_EQUAL_INT(0, pav_remote_substitute(many_html, many, 501, &out, &embedded));
+    TEST_ASSERT_NOT_NULL(out);
+    TEST_ASSERT_EQUAL_INT(500, embedded);
+    TEST_ASSERT_NOT_NULL(strstr(out, PAV_SANITIZE_PIXEL));
+    free(out);
+    out = NULL;
+    free(many_html);
+    free(urls);
+
+    big = malloc(1024 * 1024 + 16);
+    TEST_ASSERT_NOT_NULL(big);
+    memset(big, 0, 1024 * 1024 + 16);
+    memcpy(big, png, sizeof(png));
+    images[0].bytes = big;
+    images[0].len = 1024 * 1024 + 16;
+    TEST_ASSERT_EQUAL_INT(0, pav_remote_substitute("<img src=\"https://images.example.test/0.png\">", images, 1, &out, &embedded));
+    TEST_ASSERT_EQUAL_INT(1, embedded);
+    TEST_ASSERT_NOT_NULL(strstr(out, "data:image/png;base64,"));
+    free(out);
+    out = NULL;
+
+    over = malloc(10 * 1024 * 1024 + 1);
+    TEST_ASSERT_NOT_NULL(over);
+    memset(over, 0, 10 * 1024 * 1024 + 1);
+    memcpy(over, png, sizeof(png));
+    images[0].bytes = over;
+    images[0].len = 10 * 1024 * 1024 + 1;
+    TEST_ASSERT_EQUAL_INT(0, pav_remote_substitute("<img src=\"https://images.example.test/0.png\">", images, 1, &out, &embedded));
+    TEST_ASSERT_EQUAL_INT(0, embedded);
+    TEST_ASSERT_NOT_NULL(strstr(out, PAV_SANITIZE_PIXEL));
+    free(out);
+    out = NULL;
+
+    ten = malloc(10 * 1024 * 1024);
+    TEST_ASSERT_NOT_NULL(ten);
+    memset(ten, 0, 10 * 1024 * 1024);
+    memcpy(ten, png, sizeof(png));
+    html[0] = '\0';
+    n = 0;
+    for (i = 0; i < 6; i++) {
+        char tag[96];
+
+        snprintf(image_urls[i], sizeof(image_urls[i]), "https://images.example.test/t%zu.png", i);
+        snprintf(tag, sizeof(tag), "<img src=\"%s\">", image_urls[i]);
+        TEST_ASSERT_TRUE(n + strlen(tag) < sizeof(html));
+        memcpy(html + n, tag, strlen(tag) + 1);
+        n += strlen(tag);
+        images[i].fetch_url = image_urls[i];
+        images[i].bytes = ten;
+        images[i].len = 10 * 1024 * 1024;
+        images[i].mime = "image/png";
+    }
+    TEST_ASSERT_EQUAL_INT(0, pav_remote_substitute(html, images, 6, &out, &embedded));
+    TEST_ASSERT_NOT_NULL(out);
+    TEST_ASSERT_EQUAL_INT(5, embedded);
+    TEST_ASSERT_NOT_NULL(strstr(out, PAV_SANITIZE_PIXEL));
+    free(out);
+    free(big);
+    free(over);
+    free(ten);
+}

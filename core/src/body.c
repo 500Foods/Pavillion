@@ -1,7 +1,9 @@
 /* N-1 and N-4. Fetch one message body, cache the render text, sanitize HTML
    into a file, and answer message.get. The reply carries htmlUrl, not HTML
-   bytes. A Content-ID leaf is written to the profile-wide SHA-256 store.
-   Other attachment bytes stay on the server until N-7. */
+   bytes. A body store downloads the raw message, GMime parses it, and every
+   leaf is written to the profile-wide SHA-256 store. store_version 1 is that
+   parse. Opening, saving, and a preview of bytes that have no Content-ID
+   stay N-7. */
 
 #define _POSIX_C_SOURCE 200809L
 
@@ -54,6 +56,7 @@ struct BodyJob {
     int auth_rc;
     int body_capped;
     int stage;
+    int upgrade;
     int64_t activity;
     int64_t rowid;
     char account_id[64];
@@ -112,6 +115,8 @@ static char *g_serve_html;
 static size_t g_serve_n;
 
 #define PAV_BODY_GET_TIMEOUT_MS 10000
+#define PAV_BODY_STORE_VERSION 1
+#define UPGRADE_MAX 32
 
 static int sanitize_stored(int64_t rowid, const char *ra, const char *html_path);
 static void serve_cache_drop(void);
@@ -649,6 +654,7 @@ typedef struct StoreCtx {
     const PavMimeDoc *doc;
     char **blob_ids;
     int headers_only;
+    int store_version;
     int64_t now_ms;
     const char *state;
     const char *old_body;
@@ -679,14 +685,14 @@ static int store_job(void *ctx, sqlite3 *db) {
     stmt = NULL;
     if (pav_db_prepare(db, "body.cache",
                        "INSERT INTO body_cache (email_rowid, text_plain_path, html_raw_path, html_sanitized_path, "
-                       "has_remote, sanitizer_version, fetched_at) VALUES (?, ?, ?, NULL, 0, 0, ?) "
+                       "has_remote, sanitizer_version, fetched_at, store_version) VALUES (?, ?, ?, NULL, 0, 0, ?, ?) "
                        "ON CONFLICT(email_rowid) DO UPDATE SET text_plain_path = excluded.text_plain_path, "
                        "html_raw_path = excluded.html_raw_path, html_sanitized_path = NULL, has_remote = 0, "
-                       "sanitizer_version = 0, fetched_at = excluded.fetched_at",
+                       "sanitizer_version = 0, fetched_at = excluded.fetched_at, store_version = excluded.store_version",
                        &stmt) != 0 ||
         pav_db_bind_int64(stmt, 1, s->rowid) != 0 || pav_db_bind_text(stmt, 2, s->text_path) != 0 ||
         pav_db_bind_text(stmt, 3, s->html_path) != 0 || pav_db_bind_int64(stmt, 4, s->now_ms) != 0 ||
-        pav_db_step(stmt) != SQLITE_DONE) {
+        pav_db_bind_int(stmt, 5, s->store_version) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
         return -1;
     }
     stmt = NULL;
@@ -814,8 +820,8 @@ static void blob_ids_free(char **ids, int n) {
     free(ids);
 }
 
-/* Hash each Content-ID leaf and write it once. Other parts stay without bytes. */
-static int write_cid_leaves(const PavMimeDoc *doc, char ***out) {
+/* Hash each leaf that kept its decoded bytes and write it once. */
+static int write_leaf_hashes(const PavMimeDoc *doc, char ***out) {
     char **ids;
     int i;
 
@@ -831,7 +837,7 @@ static int write_cid_leaves(const PavMimeDoc *doc, char ***out) {
         const PavMimePart *part = &doc->parts[i];
         char hash[65];
 
-        if (part->cid == NULL || part->cid[0] == '\0' || part->bytes == NULL) {
+        if (part->bytes == NULL) {
             continue;
         }
         if (pav_icon_sha256(part->bytes, part->bytes_n, hash) != 0 ||
@@ -929,6 +935,7 @@ static int store_doc(int64_t rowid, const char *ra, const PavMimeDoc *doc, int h
     ctx.auth = auth;
     ctx.doc = doc;
     ctx.headers_only = headers_only;
+    ctx.store_version = doc->headers != NULL ? PAV_BODY_STORE_VERSION : 0;
     ctx.now_ms = pav_now_ms();
     if (ctx.now_ms < 0) {
         ctx.now_ms = 0;
@@ -948,7 +955,7 @@ static int store_doc(int64_t rowid, const char *ra, const PavMimeDoc *doc, int h
             write_body_file(ra, rowid, "text", doc->text, text_path, sizeof(text_path)) != 0 ||
             write_body_file(ra, rowid, "html", doc->html, html_path, sizeof(html_path)) != 0 ||
             write_body_file(ra, rowid, "index", index_body, NULL, 0) != 0 ||
-            write_cid_leaves(doc, &blob_ids) != 0 || write_skel(ra, rowid, doc, blob_ids) != 0 ||
+            write_leaf_hashes(doc, &blob_ids) != 0 || write_skel(ra, rowid, doc, blob_ids) != 0 ||
             (doc->headers != NULL && doc->headers[0] != '\0' &&
              write_body_file(ra, rowid, "head", doc->headers, NULL, 0) != 0)) {
             blob_ids_free(blob_ids, doc->part_n);
@@ -1252,9 +1259,11 @@ int pav_body_select(const char *account_id, const char *mode, int64_t now_ms, in
     int n = 0;
     static const char k_sql[] =
         "SELECT e.rowid FROM email e JOIN remote_account r ON r.id = e.ra_id "
-        "WHERE r.account_id = ? AND e.body_state IN ('none', 'evicted') "
-        "AND (? = 'all' OR (? = 'recent' AND IFNULL(e.received_at, 0) >= ?)) "
-        "ORDER BY e.received_at DESC, e.rowid DESC LIMIT ?";
+        "LEFT JOIN body_cache b ON b.email_rowid = e.rowid "
+        "WHERE r.account_id = ? AND ("
+        "(e.body_state IN ('none', 'evicted') AND (? = 'all' OR (? = 'recent' AND IFNULL(e.received_at, 0) >= ?))) "
+        "OR (e.body_state = 'fetched' AND IFNULL(b.store_version, 0) < ?)"
+        ") ORDER BY e.received_at DESC, e.rowid DESC LIMIT ?";
 
     if (out_n == NULL) {
         return -1;
@@ -1263,10 +1272,7 @@ int pav_body_select(const char *account_id, const char *mode, int64_t now_ms, in
     if (account_id == NULL || mode == NULL || out == NULL || limit <= 0) {
         return -1;
     }
-    if (strcmp(mode, "none") == 0) {
-        return 0;
-    }
-    if (strcmp(mode, "recent") != 0 && strcmp(mode, "all") != 0) {
+    if (strcmp(mode, "none") != 0 && strcmp(mode, "recent") != 0 && strcmp(mode, "all") != 0) {
         return -1;
     }
     cutoff = now_ms - RECENT_MS;
@@ -1276,7 +1282,7 @@ int pav_body_select(const char *account_id, const char *mode, int64_t now_ms, in
     if (pav_db_prepare(pav_db_read_handle(read), "body.select", k_sql, &stmt) != 0 ||
         pav_db_bind_text(stmt, 1, account_id) != 0 || pav_db_bind_text(stmt, 2, mode) != 0 ||
         pav_db_bind_text(stmt, 3, mode) != 0 || pav_db_bind_int64(stmt, 4, cutoff) != 0 ||
-        pav_db_bind_int(stmt, 5, limit) != 0) {
+        pav_db_bind_int(stmt, 5, PAV_BODY_STORE_VERSION) != 0 || pav_db_bind_int(stmt, 6, limit) != 0) {
         pav_db_read_end(read);
         return -1;
     }
@@ -1319,6 +1325,7 @@ typedef struct MailRow {
     int64_t size;
     int has_remote;
     int san_version;
+    int store_version;
 } MailRow;
 
 static void mail_row_free(MailRow *row) {
@@ -1357,7 +1364,7 @@ static int load_row(const char *wire_id, MailRow *row) {
         "e.cc_json, e.bcc_json, e.reply_to_json, e.sent_at, e.received_at, e.draft, e.body_state, "
         "e.list_id, e.auth_summary, r.account_id, r.jmap_account_id, s.session_json, "
         "b.text_plain_path, b.html_raw_path, b.html_sanitized_path, b.has_remote, b.sanitizer_version, "
-        "e.size "
+        "e.size, b.store_version "
         "FROM email e JOIN remote_account r ON r.id = e.ra_id "
         "LEFT JOIN account_state s ON s.account_id = r.account_id "
         "LEFT JOIN body_cache b ON b.email_rowid = e.rowid "
@@ -1405,6 +1412,7 @@ static int load_row(const char *wire_id, MailRow *row) {
     row->has_remote = sqlite3_column_int(stmt, 23);
     row->san_version = sqlite3_column_type(stmt, 24) == SQLITE_NULL ? 0 : sqlite3_column_int(stmt, 24);
     row->size = sqlite3_column_type(stmt, 25) == SQLITE_NULL ? 0 : sqlite3_column_int64(stmt, 25);
+    row->store_version = sqlite3_column_type(stmt, 26) == SQLITE_NULL ? 0 : sqlite3_column_int(stmt, 26);
     pav_db_read_end(read);
     if (strcmp(row->body_state, "fetched") == 0) {
         int text_ok = row->text_path == NULL || pav_exists(row->text_path);
@@ -1541,7 +1549,8 @@ static json_t *attachment_json(int64_t rowid) {
     sqlite3_stmt *stmt = NULL;
     json_t *arr = json_array();
     static const char k_sql[] =
-        "SELECT part_id, name, mime, size, cid, disposition FROM attachment WHERE email_rowid = ? ORDER BY part_id";
+        "SELECT part_id, name, mime, size, cid, disposition, blob_id FROM attachment WHERE email_rowid = ? "
+        "ORDER BY part_id";
 
     if (arr == NULL || pav_db_read_begin(&read) != 0) {
         json_decref(arr);
@@ -1568,8 +1577,21 @@ static json_t *attachment_json(int64_t rowid) {
             json_object_set_new(one, "cid", sqlite3_column_type(stmt, 4) == SQLITE_NULL
                                                 ? json_null()
                                                 : json_string((const char *)sqlite3_column_text(stmt, 4))) != 0 ||
-            json_object_set_new(one, "disposition", disp != NULL ? json_string(disp) : json_null()) != 0 ||
-            json_array_append_new(arr, one) != 0) {
+            json_object_set_new(one, "disposition", disp != NULL ? json_string(disp) : json_null()) != 0) {
+            json_decref(one);
+            json_decref(arr);
+            pav_db_read_end(read);
+            return NULL;
+        }
+        if (sqlite3_column_type(stmt, 6) != SQLITE_NULL && sqlite3_column_text(stmt, 6) != NULL &&
+            ((const char *)sqlite3_column_text(stmt, 6))[0] != '\0' &&
+            json_object_set_new(one, "blobId", json_string((const char *)sqlite3_column_text(stmt, 6))) != 0) {
+            json_decref(one);
+            json_decref(arr);
+            pav_db_read_end(read);
+            return NULL;
+        }
+        if (json_array_append_new(arr, one) != 0) {
             json_decref(one);
             json_decref(arr);
             pav_db_read_end(read);
@@ -2475,37 +2497,67 @@ static const char k_nav_bar_js[] =
     "e.preventDefault();stepBar(dir);},true);"
     "document.addEventListener(\"pointerup\",function(){drag=null;},true);";
 
-/* Uncentered letters take the same left and right inset as the top gap. */
+/* Uncentered letters take the same left and right inset as the top gap.
+   A side closer than 5px to the frame is raised to 5px. */
 static const char k_nav_inset_js[] =
+    "function skipKid(el){"
+    "return el.getAttribute&&(el.getAttribute(\"data-pav-bar\")||el.getAttribute(\"data-pav-tipbox\"));}"
     "function topGap(){"
     "var html=document.documentElement,body=document.body,origin=0,min=null,i,el,r,n,kids;"
     "if(!html||!body||!body.getBoundingClientRect)return 0;"
     "origin=html.getBoundingClientRect().top||0;kids=body.children;"
     "if(kids){for(i=0;i<kids.length;i++){el=kids[i];"
-    "if(!el.getBoundingClientRect)continue;"
-    "if(el.getAttribute&&(el.getAttribute(\"data-pav-bar\")||el.getAttribute(\"data-pav-tipbox\")))continue;"
+    "if(!el.getBoundingClientRect||skipKid(el))continue;"
     "r=el.getBoundingClientRect();if(!(r.width>0||r.height>0))continue;"
     "n=r.top-origin;if(n<0)n=0;if(min===null||n<min)min=n;}}"
     "if(min===null){n=(body.getBoundingClientRect().top||0)-origin;min=n>0?n:0;}"
     "return min;}"
+    "function edgeGaps(){"
+    "var html=document.documentElement,body=document.body,hr,i,el,r,kids,scrollY,docH;"
+    "var top=null,left=null,right=null,bottom=null,n;"
+    "if(!html||!body||!body.getBoundingClientRect)return {top:0,left:0,right:0,bottom:0};"
+    "hr=html.getBoundingClientRect();scrollY=html.scrollTop||0;"
+    "docH=Math.max(html.scrollHeight||0,body.scrollHeight||0,html.clientHeight||0);kids=body.children;"
+    "if(kids){for(i=0;i<kids.length;i++){el=kids[i];"
+    "if(!el.getBoundingClientRect||skipKid(el))continue;"
+    "r=el.getBoundingClientRect();if(!(r.width>0||r.height>0))continue;"
+    "n=r.top-(hr.top||0);if(n<0)n=0;if(top===null||n<top)top=n;"
+    "n=r.left-(hr.left||0);if(n<0)n=0;if(left===null||n<left)left=n;"
+    "n=(html.clientWidth||hr.width||0)-(r.right-(hr.left||0));if(n<0)n=0;if(right===null||n<right)right=n;"
+    "n=docH-(r.bottom-(hr.top||0)+scrollY);if(n<0)n=0;if(bottom===null||n<bottom)bottom=n;}}"
+    "return {top:top===null?0:top,left:left===null?0:left,right:right===null?0:right,bottom:bottom===null?0:bottom};}"
     "function clearInset(){"
     "var body=document.body;if(!body||body.getAttribute(\"data-pav-inset\")!==\"1\")return;"
     "body.style.paddingLeft=body.getAttribute(\"data-pav-pl\")||\"\";"
     "body.style.paddingRight=body.getAttribute(\"data-pav-pr\")||\"\";"
+    "body.style.paddingTop=body.getAttribute(\"data-pav-pt\")||\"\";"
+    "body.style.paddingBottom=body.getAttribute(\"data-pav-pb\")||\"\";"
     "body.style.boxSizing=body.getAttribute(\"data-pav-bs\")||\"\";"
     "body.removeAttribute(\"data-pav-inset\");}"
-    "function insetSides(){"
-    "var html=document.documentElement,body=document.body,gap,cs,pl,pr;"
-    "if(!html||!body)return;clearInset();centerPage();"
-    "if((parseFloat(body.style.marginLeft)||0)>0)return;"
-    "gap=topGap();if(!(gap>0))return;"
-    "cs=getComputedStyle(body);pl=parseFloat(cs.paddingLeft)||0;pr=parseFloat(cs.paddingRight)||0;"
+    "function markInset(body){"
+    "if(body.getAttribute(\"data-pav-inset\")===\"1\")return;"
     "body.setAttribute(\"data-pav-pl\",body.style.paddingLeft||\"\");"
     "body.setAttribute(\"data-pav-pr\",body.style.paddingRight||\"\");"
+    "body.setAttribute(\"data-pav-pt\",body.style.paddingTop||\"\");"
+    "body.setAttribute(\"data-pav-pb\",body.style.paddingBottom||\"\");"
     "body.setAttribute(\"data-pav-bs\",body.style.boxSizing||\"\");"
     "body.setAttribute(\"data-pav-inset\",\"1\");"
-    "body.style.boxSizing=\"border-box\";"
-    "body.style.paddingLeft=(pl+gap)+\"px\";body.style.paddingRight=(pr+gap)+\"px\";}";
+    "body.style.boxSizing=\"border-box\";}"
+    "function addPad(body,side,amount){"
+    "var cs,cur;if(!(amount>0))return;markInset(body);"
+    "cs=getComputedStyle(body);cur=parseFloat(cs[\"padding\"+side])||0;"
+    "body.style[\"padding\"+side]=(cur+amount)+\"px\";}"
+    "function insetSides(){"
+    "var html=document.documentElement,body=document.body,gap,edges,min=5;"
+    "if(!html||!body)return;clearInset();centerPage();"
+    "gap=topGap();"
+    "if(!((parseFloat(body.style.marginLeft)||0)>0)&&gap>0){"
+    "addPad(body,\"Left\",gap);addPad(body,\"Right\",gap);}"
+    "edges=edgeGaps();"
+    "if(edges.top<min)addPad(body,\"Top\",min-edges.top);"
+    "if(edges.left<min)addPad(body,\"Left\",min-edges.left);"
+    "if(edges.right<min)addPad(body,\"Right\",min-edges.right);"
+    "if(edges.bottom<min)addPad(body,\"Bottom\",min-edges.bottom);}";
 
 /* Default message color and ground. Written first so a letter that set its
    own still wins. Print stays inside this script. */
@@ -3547,6 +3599,9 @@ static int store_path(BodyJob *job) {
     }
     rc = store_doc(job->rowid, job->ra, &doc, 0);
     pav_mime_free(&doc);
+    if (rc == 0 && job->final_path[0] != '\0') {
+        remove(job->final_path);
+    }
     return rc;
 }
 
@@ -3600,7 +3655,6 @@ int pav_body_after_email_get(int status, int have_email, int missing, int applie
 
 static int run_fetch(BodyJob *job, PavError *err) {
     json_t *email = NULL;
-    char *email_text = NULL;
     int missing = 0;
     int rc = -1;
 
@@ -3617,28 +3671,11 @@ static int run_fetch(BodyJob *job, PavError *err) {
         goto done;
     }
     /* A transport failure is status 0. That used to fall through into the
-       raw download and sit on the low-speed cap. Any non-200 stops here. */
+       raw download and sit on the low-speed cap. Any non-200 stops here.
+       A 200 that returned the message always downloads the raw blob. */
     {
-        int have = 0;
-        int applied = 0;
-        int next;
-
-        if (job->status == 200 && take_email_object(job, &email, &missing) == 0 && email != NULL && !missing) {
-            email_text = json_dumps(email, JSON_COMPACT);
-            applied = email_text != NULL ? pav_body_apply_jmap(job->rowid, job->ra, email_text) : -1;
-            have = 1;
-        }
-        next = pav_body_after_email_get(job->status, have, missing, applied);
-        if (next == 0) {
-            rc = 0;
-            goto done;
-        }
-        if (next != 1) {
-            if (have && applied < 0) {
-                pav_error_set(err, "internal", "cannot store body", 0);
-            } else {
-                map_status(job, missing, err);
-            }
+        if (job->status != 200 || take_email_object(job, &email, &missing) != 0 || email == NULL || missing) {
+            map_status(job, missing, err);
             goto done;
         }
     }
@@ -3663,7 +3700,6 @@ static int run_fetch(BodyJob *job, PavError *err) {
 done:
     open_end(job);
     json_decref(email);
-    free(email_text);
     if (rc == 0) {
         pav_log("mail", PAV_INFO, 1, "body fetched %s", job->email_id);
         if (job->activity > 0) {
@@ -3711,7 +3747,8 @@ typedef struct BodyWave {
 
 static BodyWave g_waves[BODY_WAVE_MAX];
 
-static int prefetch_one(const char *account_id, int64_t rowid);
+static int prefetch_one(const char *account_id, int64_t rowid, int upgrade);
+static int load_rowid(int64_t rowid, MailRow *row);
 
 static BodyWave *wave_find(const char *account_id, int create) {
     int i;
@@ -3802,19 +3839,80 @@ static int claim_job(void *ctx, sqlite3 *db) {
     return sqlite3_changes(db) == 1 ? 0 : 1;
 }
 
+static pthread_mutex_t g_upgrade_mu = PTHREAD_MUTEX_INITIALIZER;
+static int64_t g_upgrade[UPGRADE_MAX];
+static int g_upgrade_n;
+
+static int upgrade_held(int64_t rowid) {
+    int i;
+    int held = 0;
+
+    pthread_mutex_lock(&g_upgrade_mu);
+    for (i = 0; i < g_upgrade_n; i++) {
+        if (g_upgrade[i] == rowid) {
+            held = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_upgrade_mu);
+    return held;
+}
+
+static int upgrade_count(void) {
+    int n;
+
+    pthread_mutex_lock(&g_upgrade_mu);
+    n = g_upgrade_n;
+    pthread_mutex_unlock(&g_upgrade_mu);
+    return n;
+}
+
+static int upgrade_claim(int64_t rowid) {
+    int i;
+
+    pthread_mutex_lock(&g_upgrade_mu);
+    for (i = 0; i < g_upgrade_n; i++) {
+        if (g_upgrade[i] == rowid) {
+            pthread_mutex_unlock(&g_upgrade_mu);
+            return 1;
+        }
+    }
+    if (g_upgrade_n >= UPGRADE_MAX) {
+        pthread_mutex_unlock(&g_upgrade_mu);
+        return 1;
+    }
+    g_upgrade[g_upgrade_n++] = rowid;
+    pthread_mutex_unlock(&g_upgrade_mu);
+    return 0;
+}
+
+static void upgrade_release(int64_t rowid) {
+    int i;
+
+    pthread_mutex_lock(&g_upgrade_mu);
+    for (i = 0; i < g_upgrade_n; i++) {
+        if (g_upgrade[i] == rowid) {
+            g_upgrade[i] = g_upgrade[g_upgrade_n - 1];
+            g_upgrade_n--;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_upgrade_mu);
+}
+
 static int count_bodies(const char *account_id, const char *mode, int64_t now_ms, int *out) {
     PavDbRead *read = NULL;
     sqlite3_stmt *stmt = NULL;
     int64_t cutoff;
     static const char k_sql[] =
         "SELECT count(*) FROM email e JOIN remote_account r ON r.id = e.ra_id "
-        "WHERE r.account_id = ? AND e.body_state IN ('none', 'evicted') "
-        "AND (? = 'all' OR (? = 'recent' AND IFNULL(e.received_at, 0) >= ?))";
+        "LEFT JOIN body_cache b ON b.email_rowid = e.rowid "
+        "WHERE r.account_id = ? AND ("
+        "(e.body_state IN ('none', 'evicted') AND (? = 'all' OR (? = 'recent' AND IFNULL(e.received_at, 0) >= ?))) "
+        "OR (e.body_state = 'fetched' AND IFNULL(b.store_version, 0) < ?)"
+        ")";
 
     *out = 0;
-    if (strcmp(mode, "none") == 0) {
-        return 0;
-    }
     cutoff = now_ms - RECENT_MS;
     if (pav_db_read_begin(&read) != 0) {
         return -1;
@@ -3822,7 +3920,7 @@ static int count_bodies(const char *account_id, const char *mode, int64_t now_ms
     if (pav_db_prepare(pav_db_read_handle(read), "body.count", k_sql, &stmt) != 0 ||
         pav_db_bind_text(stmt, 1, account_id) != 0 || pav_db_bind_text(stmt, 2, mode) != 0 ||
         pav_db_bind_text(stmt, 3, mode) != 0 || pav_db_bind_int64(stmt, 4, cutoff) != 0 ||
-        pav_db_step(stmt) != SQLITE_ROW) {
+        pav_db_bind_int(stmt, 5, PAV_BODY_STORE_VERSION) != 0 || pav_db_step(stmt) != SQLITE_ROW) {
         pav_db_read_end(read);
         return -1;
     }
@@ -3853,11 +3951,12 @@ static void post_body_kick(const char *account_id, int settled) {
 static int prefetch_kick(const char *account_id, int settled) {
     BodyWave *wave;
     const char *mode;
-    int64_t ids[PAV_NET_CAP_MAX];
+    int64_t ids[PAV_NET_CAP_MAX + UPGRADE_MAX];
     int n = 0;
     int i;
     int cap;
     int room;
+    int want;
     int64_t now;
     int64_t left;
 
@@ -3897,27 +3996,55 @@ static int prefetch_kick(const char *account_id, int settled) {
     }
     mode = profile_account_mode(account_id);
     now = pav_now_ms();
-    if (pav_body_select(account_id, mode, now > 0 ? now : 0, room, ids, &n) != 0) {
+    want = room + upgrade_count();
+    if (want > (int)(sizeof(ids) / sizeof(ids[0]))) {
+        want = (int)(sizeof(ids) / sizeof(ids[0]));
+    }
+    if (pav_body_select(account_id, mode, now > 0 ? now : 0, want, ids, &n) != 0) {
         return wave->active <= 0;
     }
     if (n == 0 && wave->active <= 0) {
         return 1;
     }
-    for (i = 0; i < n; i++) {
+    for (i = 0; i < n && room > 0; i++) {
         int64_t rowid = ids[i];
+        MailRow row;
+        int upgrade = 0;
 
+        if (upgrade_held(rowid)) {
+            continue;
+        }
         if (!slot_begin_prefetch(account_id, cap)) {
             break;
         }
-        if (pav_db_call(claim_job, &rowid) != 0) {
+        memset(&row, 0, sizeof(row));
+        if (load_rowid(rowid, &row) != 0) {
             slot_end_prefetch(account_id);
             continue;
         }
-        if (prefetch_one(account_id, rowid) != 0) {
-            mark_state(rowid, "none");
+        if (strcmp(row.body_state, "fetched") == 0 && row.store_version < PAV_BODY_STORE_VERSION) {
+            upgrade = 1;
+        }
+        mail_row_free(&row);
+        if (upgrade) {
+            if (upgrade_claim(rowid) != 0) {
+                slot_end_prefetch(account_id);
+                continue;
+            }
+        } else if (pav_db_call(claim_job, &rowid) != 0) {
+            slot_end_prefetch(account_id);
+            continue;
+        }
+        if (prefetch_one(account_id, rowid, upgrade) != 0) {
+            if (upgrade) {
+                upgrade_release(rowid);
+            } else {
+                mark_state(rowid, "none");
+            }
             continue;
         }
         wave->active++;
+        room--;
     }
     return wave->active <= 0;
 }
@@ -3951,6 +4078,9 @@ static int load_rowid(int64_t rowid, MailRow *row) {
 
 static void prefetch_done(BodyJob *job, int ok, int cancelled) {
     flight_del(job->activity);
+    if (job->upgrade) {
+        upgrade_release(job->rowid);
+    }
     if (cancelled) {
         remove(job->tmp_path);
         if (job->activity > 0) {
@@ -3960,6 +4090,10 @@ static void prefetch_done(BodyJob *job, int ok, int cancelled) {
         pav_log("mail", PAV_DEBUG, 1, "body fetched %s", job->email_id);
         if (job->activity > 0) {
             pav_activity_end(job->activity, PAV_ACT_DONE, NULL);
+        }
+    } else if (job->upgrade) {
+        if (job->activity > 0) {
+            pav_activity_end(job->activity, PAV_ACT_FAILED, NULL);
         }
     } else {
         mark_state(job->rowid, "failed");
@@ -3985,9 +4119,7 @@ static void prefetch_done(BodyJob *job, int ok, int cancelled) {
 
 static void prefetch_after_json(BodyJob *job) {
     json_t *email = NULL;
-    char *text = NULL;
     int missing = 0;
-    int applied = -1;
     int cancelled;
 
     pthread_mutex_lock(&job->mu);
@@ -3997,24 +4129,14 @@ static void prefetch_after_json(BodyJob *job) {
         prefetch_done(job, 0, 1);
         return;
     }
-    if (job->status == 200 && take_email_object(job, &email, &missing) == 0 && email != NULL && !missing) {
-        text = json_dumps(email, JSON_COMPACT);
-        applied = text != NULL ? pav_body_apply_jmap(job->rowid, job->ra, text) : -1;
-    }
-    json_decref(email);
-    free(text);
-    if (applied == 0) {
-        prefetch_done(job, 1, 0);
-        return;
-    }
-    if (job->body_capped) {
-        pav_log("mail", PAV_INFO, 2, "body capped %s %lld", job->email_id, (long long)job->copied_len);
-        missing = 0;
-        applied = 1;
-    }
-    if (missing || applied < 0) {
+    if (job->status != 200 || take_email_object(job, &email, &missing) != 0 || email == NULL || missing) {
+        json_decref(email);
         prefetch_done(job, 0, 0);
         return;
+    }
+    json_decref(email);
+    if (job->body_capped) {
+        pav_log("mail", PAV_INFO, 2, "body capped %s %lld", job->email_id, (long long)job->copied_len);
     }
     {
         BodyCore *core = calloc(1, sizeof(*core));
@@ -4105,7 +4227,7 @@ int pav_body_take_core(void *result) {
     return 1;
 }
 
-static int prefetch_one(const char *account_id, int64_t rowid) {
+static int prefetch_one(const char *account_id, int64_t rowid, int upgrade) {
     MailRow row;
     BodyJob *job;
     PavError err;
@@ -4125,17 +4247,15 @@ static int prefetch_one(const char *account_id, int64_t rowid) {
         return -1;
     }
     {
-        int64_t msg_size = row.size;
         int have_blob = row.blob_id[0] != '\0';
 
         mail_row_free(&row);
         job->wait = 0;
         job->activity = 0;
+        job->upgrade = upgrade;
         job->req.on_done = prefetch_on_net;
-        /* A message larger than the JSON body cap is the file. The request
-           buffer stops at 2 MB and would abort the transfer. */
-        if (msg_size > (int64_t)PAV_MIME_BODY_MAX && have_blob) {
-            pav_log("mail", PAV_INFO, 2, "body file %s %lld", job->email_id, (long long)msg_size);
+        /* Header sync already stored blobId. Download the raw message. */
+        if (have_blob) {
             if (submit_download(job) != 0) {
                 job_free(job);
                 slot_end_prefetch(account_id);
@@ -4162,9 +4282,6 @@ int pav_body_begin_wave(const char *account_id, const char *api_url, int64_t act
         return 1;
     }
     mode = profile_account_mode(account_id);
-    if (strcmp(mode, "none") == 0) {
-        return 1;
-    }
     if (pav_db_call(reset_fetching_job, (void *)account_id) != 0) {
         return -1;
     }
@@ -4196,10 +4313,10 @@ int pav_body_begin_wave(const char *account_id, const char *api_url, int64_t act
     return 0;
 }
 
-/* Sync stores text and HTML from body values. The first open downloads the
-   raw message when a Content-ID leaf is still missing, then splits those
-   leaves. An older sanitizer version downloads again when the letter has
-   those parts. A failed download leaves the letter and the image stays 404. */
+/* A stored body behind the current store version downloads the raw message
+   once and reparses. A missing Content-ID leaf, or an older sanitizer
+   version on a letter with those parts, does the same. A failed download
+   leaves the old cache. */
 static void ensure_cid_bytes(const MailRow *row, int force) {
     BodyJob *job;
     PavError err;
@@ -4309,6 +4426,16 @@ int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {
         }
         job_free(job);
         fetched = 1;
+        mail_row_free(&row);
+        memset(&row, 0, sizeof(row));
+        if (load_row(id, &row) != 0 || !row.found) {
+            mail_row_free(&row);
+            pav_error_set(err, "internal", "cannot read message", 0);
+            return -1;
+        }
+    }
+    if (row.cache && row.store_version < PAV_BODY_STORE_VERSION) {
+        ensure_cid_bytes(&row, 1);
         mail_row_free(&row);
         memset(&row, 0, sizeof(row));
         if (load_row(id, &row) != 0 || !row.found) {

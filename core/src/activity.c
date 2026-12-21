@@ -45,6 +45,7 @@ static const char *const k_kinds[] = {
     "index.rebuild",
     "retention",
     "rules.run",
+    "search.server",
     "send",
     "sync.calendar",
     "sync.contacts",

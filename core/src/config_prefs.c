@@ -14,7 +14,7 @@ static const char *const k_blob_keys[] = {
 
 /* An old preferences.mail is the split {split,min,max}. N-2 stores
    preferences.mail.cssExtra in that same object. The layout keys move
-   under ui. cssExtra and messageTheme stay. */
+   under ui. cssExtra, messageTheme, and the Load caps stay. */
 static int move_mail_layout(json_t *prefs, json_t *ui, int *changed, char *err, size_t err_len) {
     json_t *outside = json_object_get(prefs, "mail");
     json_t *ui_mail;

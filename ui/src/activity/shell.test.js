@@ -160,6 +160,11 @@ test("the activity page uses action and account menus instead of the log filters
   expect(severity.textContent).toBe("3 severities");
   expect(action.closest(".log-menu").hidden).toBe(true);
   expect(root.querySelector(".log-topbar").getAttribute("aria-label")).toBe("Log tools");
+  const logHelp = root.querySelector(".log-topbar .help-jump");
+  expect(logHelp).not.toBeNull();
+  expect(root.querySelector(".log-topbar").lastElementChild).toBe(logHelp);
+  expect(search.nextElementSibling.classList.contains("log-menu")).toBe(true);
+  expect(logHelp.dataset.helpPage).toBe("activity");
 
   root.querySelector('[data-activity-view="activity"]').click();
   expect(severity.closest(".log-menu").hidden).toBe(true);
@@ -179,6 +184,8 @@ test("the activity page uses action and account menus instead of the log filters
   ]);
   expect(root.querySelector(".log-topbar").getAttribute("aria-label")).toBe("Activity tools");
   expect(root.querySelector(".activity-bar")).toBeNull();
+  expect(logHelp.hidden).toBe(false);
+  expect(root.querySelector(".log-topbar").lastElementChild).toBe(logHelp);
 
   root.querySelector('[data-activity-view="log"]').click();
   expect(severity.closest(".log-menu").hidden).toBe(false);

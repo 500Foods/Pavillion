@@ -294,6 +294,15 @@ static int take_view(json_t *args, int *kind, const char **id, const char **quer
                 return -1;
             }
             *name = text;
+        } else if (strcmp(key, "caseSensitive") == 0 || strcmp(key, "includeArchive") == 0 ||
+                   strcmp(key, "includeJunk") == 0) {
+            if (!json_is_boolean(value)) {
+                char buf[128];
+
+                snprintf(buf, sizeof(buf), "view.%s must be a boolean", key);
+                pav_error_set(err, "bad_args", buf, 0);
+                return -1;
+            }
         } else {
             char buf[128];
 
@@ -304,6 +313,12 @@ static int take_view(json_t *args, int *kind, const char **id, const char **quer
     }
     if (!saw_kind) {
         pav_error_set(err, "bad_args", "view.kind must be mailbox, search, unified, or threaded", 0);
+        return -1;
+    }
+    if (*kind != VIEW_SEARCH && (json_object_get(view, "caseSensitive") != NULL ||
+                                 json_object_get(view, "includeArchive") != NULL ||
+                                 json_object_get(view, "includeJunk") != NULL)) {
+        pav_error_set(err, "bad_args", "search flags need view.kind search", 0);
         return -1;
     }
     if (*kind == VIEW_SEARCH) {
@@ -651,7 +666,14 @@ int pav_cmd_message_list(json_t *args, json_t **data, PavError *err) {
         return -1;
     }
     if (kind == VIEW_SEARCH) {
-        return pav_cmd_message_search(search_query, data, err);
+        json_t *view = json_object_get(args, "view");
+        int case_sensitive = json_is_true(json_object_get(view, "caseSensitive"));
+        int include_archive = json_object_get(view, "includeArchive") == NULL ||
+                              json_is_true(json_object_get(view, "includeArchive"));
+        int include_junk = json_object_get(view, "includeJunk") == NULL ||
+                           json_is_true(json_object_get(view, "includeJunk"));
+
+        return pav_cmd_message_search(search_query, case_sensitive, include_archive, include_junk, data, err);
     }
     if (profile_ready(err) != 0) {
         return -1;

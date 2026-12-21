@@ -112,6 +112,8 @@ Two kinds of filter, applied from preset toolbar buttons:
 
 Hidden roots live in view state, alongside expanded IDs and presets. Marking a root infrequent does not delete it, and restoring it brings its subtree back exactly as it was. Presets can record which roots were visible, so switching presets can re-show or re-hide roots wholesale. Toggling a filter filters what renders; it never changes node IDs, parentage, or any backend data.
 
+When the shared filter strip (D Lock, 2026-12-21) is on this nav, Star, Heart, and Ghost move onto that strip. Until then they stay on the toolbar above the tree. E-5 still owns named presets. A tree that shows at least one row always has a selected row, so the Menu key has a row to open the radial menu on. When none is stored, the first shown row is selected. When the selected node is removed or hidden, the next shown row is selected, or the previous shown row when it was last. A node inside a closed branch is not shown, and the nearest shown ancestor is selected instead.
+
 ## Three collapse behaviors, not two
 
 | Behavior | Effect |
@@ -621,3 +623,5 @@ Settings → Accounts stays the Tabulator table. The mail tree uses the `mailbox
 - 2026-12-10 Expand and Collapse are the tree glyphs in Settings → Icons. Disclosure and Group disclosure follow them. Not a phase.
 - 2026-12-10 Disclosure is one icon in UI. It turns 90 degrees over 250 ms, with the group. Not a phase.
 - 2026-12-10 The 2026-10-17 plain-list deferral is closed. Help's index is TreeController. E-5 and E-6 do not own that switch. Lessons are under Help shaping in [J-TABS.md](J-TABS.md). Not a phase. D-9 and N-4 stay in progress.
+- 2026-12-21 Not a phase. When the shared filter strip is on the mailbox nav, Star, Heart, and Ghost move onto it. The strip is not built. E-5 was not started.
+- 2026-12-21 Not a phase. A tree that shows rows keeps one selected. A missing selection moves to the next shown row, or the previous one when it was last. A node inside a closed branch selects the nearest shown ancestor. E-5 was not started.

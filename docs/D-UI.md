@@ -400,6 +400,8 @@ Its own settings heading, the same Tabulator split (`preferences.ui.assetPane`, 
 
 The recent-icon cap (`preferences.ui.iconRecentMax`, default **12**; D-Q13) is a field on Limits, with the cache sizes. Apply writes it through the ui prefs and trims `iconRecent`. It is not on the Icons page.
 
+Load's picture caps are fields on Limits (Andrew, 2026-12-21). The labels are Remote image, Remote images, Remote images total, Image timeout, and Image set. They write `preferences.mail.remoteImageMb`, `remoteImageCount`, `remoteImagesMb`, `remoteImageSec`, and `remoteImagesSec`. The N Lock owns the defaults and the ranges.
+
 ### Zooms (Lock, 2026-10-28)
 
 Share a zoom when the size should match. Give a control its own zoom when it should not, and use that same value everywhere the control appears. A longer Zooms list is fine. A surface that cannot be zoomed is the thing to avoid.
@@ -417,6 +419,32 @@ Share a zoom when the size should match. Give a control its own zoom when it sho
 - **Mail list** stays `mailList` and uses `setScale` (width = Shell × Mail list, font = Mail list). The list pane does not get CSS `zoom`. Each viewer tab has its own zoom, except Translate, which uses the Message row (Andrew, 2026-12-20). `mailDetail` is Message and Translate. `mailPlain` is Plain. `mailAttachments` is Attachments. `mailHeader` is Header. `mailSource` is Source. Each runs from 5% to 500% by 5%, default 100%, and Shell multiplies it. A missing `mailPlain`, `mailAttachments`, `mailHeader`, or `mailSource` copies `mailDetail` once, then those keys stand on their own. The header, the remote-image line, and the tab strip stay at the shell size. Message zoom is not CSS zoom on `.mail-reader-body`. The Message iframe fills that panel. The parent posts Shell and the Message row into the frame, and scales the iframe by their product. The script does not zoom the letter. Changing that row or Shell paints the percent at once and posts the new view. There is no hidden copy and no 300 ms remasure. Plain, Attachments, Header, and Source use CSS zoom on their own view. The slider on the right of the tab strip follows the tab on screen. Ctrl and the wheel over that tab change that tab's row. Inside the Message frame, the script posts the zoom steps and the parent applies them. Settings → Zooms lists Message, Plain, Attachments, Header, and Source. Translate has no row of its own.
 - Shell, Button bars, Nav body, Log, Help index, and Help content stay as they are. The log text uses Log. The Logs settings page body uses Settings. Empty homes, dialogs, and toasts are not new rows. Dialogs and toasts stay on Shell, except the Icon Wizard and the color picker.
 - A saved `accountsTable` is copied to `tables` once when `tables` is absent. A saved `accountsForm` is copied to `details` once when `details` is absent. The old keys are then dropped. Adding these keys does not bump `PAVILLION_API_VERSION`.
+
+### Filter strip and radial menu (2026-12-21)
+
+Andrew, 2026-12-21. The convention is [UI-FILTER.md](UI-FILTER.md). Not built in that sitting.
+
+The strip filters rows that already carry a mark. It does not write a mark. Closed, the chevron (`ui.disclosure`) points right. Open, it turns 180° and points left. Help and Mail still turn 90° until this strip replaces them.
+
+Top to bottom: All (`filter.all`) clears every filter. Expand all (`filter.expand`) and Collapse all (`filter.collapse`) open or close the attached tree, or the groups of an attached table. A flat list has nothing to open, and those two do nothing there. A horizontal line. Then Heart, Star, Bookmark, Tag, Clock, and Briefcase (`filter.heart`, `filter.star`, `filter.bookmark`, `filter.tag`, `filter.clock`, `filter.briefcase`). Each icon is set from Settings → Icons. A pressed tag shows rows that already carry that mark. The tags combine.
+
+A radial menu applies marks. Hovering a tree row or a table row shows `row.menu` at the far right. Clicking it, right-clicking the row, or the Menu key opens the menu. The left half is those six marks in a circle. Each toggles, and the row shows the marks that are on. The right half is six actions in a circle. The placeholders are Move, Copy, Reply, Forward, Delete, and Reload (`row.move`, `row.copy`, `row.reply`, `row.forward`, `row.delete`, `row.reload`). A screen may put Export in one of those slots when that screen is built. The placeholders have no commands. There is no pencil mode and no mode to remember.
+
+A tab view or a tree view that shows at least one row always has a selected row. The Menu key opens the radial menu on that row. An empty view has no selection. When the view first has rows and none is stored, the first shown row is selected. When the selected row is filtered out or removed, the next shown row is selected, or the previous shown row when the missing row was last. A collapsed tree row is not shown: if the selected node is inside a closed branch, the nearest shown ancestor is selected. This applies to the Mail list, the mailbox tree, the Help tree, and the Accounts, Icons, Libraries, and Assets tables (Andrew, 2026-12-21). Accounts Add and Clone, and Libraries Add, leave the table unselected while the form is a new unsaved row.
+
+On the Mail list, selecting a row opens that message in the reading pane. Opening a folder or a search result that has messages selects the stored message when that row is still shown, and otherwise selects the first shown message and opens it. Selecting the message already open in the reading pane does not load it again. A list reload that keeps the same selected message does not load it again. Enter on that row does not load it again. A failed open can be tried again.
+
+When this strip is on the mailbox nav, Star, Heart, and Ghost leave the tree toolbar and live on the strip. E-5 still owns named presets. N-5 supplies the mail actions on the right half. The widget is `ui/src/common/`, with `pav-filter-*` classes and `--pav-filter-*` variables in all four theme files.
+
+### History (2026-12-21)
+
+Andrew, 2026-12-21. Not a phase. The tab-bar pair is the undo control. Detail is the J Lock.
+
+`preferences.ui.undo` is `{ undo: Entry[], redo: Entry[] }`. An entry is `{ id, kind, label, iconKey, target }`. `id` matches `[A-Za-z0-9_-]{1,64}`. `kind` is a short word. This sitting writes `png`. `label` is the action, at most 80 characters. `iconKey` and `target` are at most 80 characters. The two arrays together hold at most 30 entries. The same id is not on both lists. The core does not read this object. The page clamps it.
+
+Each entry's bytes are one file in `undo/`, beside the profile sqlite file: the parent of `resolved_storage`, then `undo`, joined with `pav_path_join`. The file name is the id. Files are `0600`. The directory is `0700`. These files are not under the blob root and are not in the cache budget. A file holds the bytes that applying that entry restores. At most 30 files, and at most 1 MB each. A new edit drops every redo file, writes one undo file, and drops the oldest undo file when the undo list would pass 30. Undo and redo overwrite that entry's file with the bytes the other stack restores. The commands are `undo.put`, `undo.get`, and `undo.drop`. Adding them does not bump `PAVILLION_API_VERSION`.
+
+PNG pixel edits (pen, line, fill, erase) push onto this stack. The Icon Wizard has no Undo or Redo buttons. Zoom, scale, rotate, flip, mask, and background are not entries. The Wizard handles Ctrl+Z and Ctrl+Shift+Z on the picture. When the top entry is a PNG and that icon's PNG editor is not open, the entry stays, and the status line says to open it. Mail, calendar, and a history page are later. Settings → Themes keeps its own Undo. M-6 does not add a toast.
 
 ### Scrollbars (2026-12-10)
 
@@ -682,7 +710,7 @@ These choices started on the Icon Wizard. A later screen uses the same ones.
 - A label that names a group of controls is bold and uses `--pav-accent`. On the Wizard that is the caption's first segment, Icon Format, Family, Style, and Color. The first control on a tools toolbar is indented by `--pav-bar-pad-x`.
 - Adjacent menus share one edge. The second menu does not draw a second line with a gap in front of it.
 - A choice menu uses the window canvas and text, a check on the chosen row, and a fill only while the pointer or the keyboard is on the row.
-- A search placeholder starts with 🔍 and a space. The accessible name stays the words.
+- A search placeholder starts with 🔍 and a space. The accessible name stays the words. Help and Mail use the shared search control below, and their placeholders are the words alone (Andrew, 2026-12-21).
 - Check, Cancel, Import, Export, and Revert are registry icons: `ui.check`, `ui.cancel`, `ui.import` (`fa-upload`), `ui.export` (`fa-download`), and `ui.revert` (`fa-rotate-left`). A later screen uses those keys.
 - A horizontal strip that scrolls hides its scrollbar. A wheel with no modifier, or a drag, scrolls it. Ctrl+wheel still zooms. A pinned first item stays outside the strip and keeps a right edge.
 - A menu trigger shows `Name (N)` when N is greater than 0. Zero shows the name alone. A smaller X inside that control, to the left of its right edge, clears the set.
@@ -690,6 +718,19 @@ These choices started on the Icon Wizard. A later screen uses the same ones.
 - A labeled bar button keeps its icon in the line beside the word, at the bar icon size, with a left border and no right border. Import, Export, and Revert all use it, and so do Help's Back, Copy, Save, and Print.
 - An icon-only control whose glyph is taken out of the line keeps a 1em square in the line, so the glyph has a box. Nav buttons do this. Help's filter chips do this too.
 - Filter strips use the zoom key `filters`. The row is labeled Filters. Ctrl+wheel over a strip changes it. The Help chevron stays on Button bars. The Help strip is as wide as the chevron when those two scales match.
+
+### Shared search control (Lock, 2026-12-21)
+
+Andrew decided this while Q-2 was in progress. The builder is `createSearch` in `ui/src/common/search.js`. Help and Mail use it now. Accounts, Icons, the Icon Wizard, and Logs keep the current field until they adopt it.
+
+- The field is `type="search"`, class `pav-module-search`, 16rem wide. An inset `fa-magnifying-glass` sits in the field. The placeholder is the words. The accessible name stays those words. The placeholder and the typed text sit clear of that glass, and of the clear icon while it is shown (Andrew, 2026-12-21).
+- After the control, every toolbar except Help has the Help jump. Help has Back after the control. The jump hides when Help is off (Andrew, 2026-12-21).
+- While the field has text, `fa-delete-left` shows. A click clears the text and keeps focus.
+- A module that keeps history shows `fa-angle-down` beside the field. The icon rotates to point up while the list is open. The list is newest first, at most 20, pinned rows first. Each row shows the query, Today / Yesterday / Last week / Older, a pin, and a remove control. Clear history sits at the bottom. Up and Down move through the open list.
+- A module that has options shows `fa-sliders`. The icon uses `--pav-accent` when any option differs from its default. Help has history and no options. Mail has both. Mail's option list is the Q Lock.
+- History and options are mutually exclusive. A click outside closes either. Esc closes an open menu first.
+- Typing filters Help at once. Typing searches Mail after 300 ms. Enter and a click on the magnifying glass run the search at once. `/` still focuses Mail only. Ctrl+K focuses the search of the active section.
+- Outside data in a history row is `textContent`.
 - The Wizard's four toolbars are button bars. Ctrl+wheel over one changes Button bars zoom, and the bar shows that zoom. Ctrl+wheel over the rest of the Wizard changes Icon Wizard zoom. Ctrl+wheel over the result grid changes Icon results.
 - A search-result cell has a 10 px margin and 20 px of padding around the icon and its name.
 - A Font Awesome search waits 500 ms after the last key. A search that is still running finishes before the next one starts. There is no minimum length. The grid shows the first 80 matches of a query capped at 200.
@@ -865,3 +906,12 @@ The window is shown only after the saved rectangle is applied, so it does not fl
 - 2026-12-20 Not a phase. The per-tab zoom rows and the in-frame Message bars are in the tree. Message zoom is posted into the frame. Help describes those rows. N-4 stays in progress. The window is not accepted. The agent does not commit.
 - 2026-12-20 Not a phase. Andrew's window changed the Message zoom percent and the letter did not scale. The nonce script never applied the posted view, because hiding the native bar threw first. The script now applies that view. A switched letter also takes the pointer when ready arrives. N-4 stays in progress. The window is not accepted. The agent does not commit.
 - 2026-12-20 Not a phase. Message zoom scales the iframe by Shell × Message, from the top left, and the iframe's width and height are `100 / (Shell × Message)` percent. The script paints the bar at `14 × Scrollbars / Message` and posts ready when the document is parsed. Help describes that. N-4 stays in progress. The window was not opened. The window is not accepted. The agent does not commit.
+- 2026-12-21 Not a phase. Settings → Limits gained Remote image, Remote images, Remote images total, Image timeout, and Image set. They write the five Load caps in `preferences.mail`. The N Lock owns the defaults and the ranges. Q-2 stays in progress. The window was not opened. The agent does not commit.
+- 2026-12-21 Not a phase. Andrew decided the shared search control. The D Lock records it. Help and Mail adopt it in Q-2. Other modules keep the 🔍 placeholder until they adopt it. Q-2 stays in progress. The window was not opened. The agent does not commit.
+- 2026-12-21 Not a phase. The shared search control is in `ui/src/common/search.js`. Help and Mail use it. `make test`: 291 Unity, 2 Rust, 586 Vitest, exit 0. Q-2 stays in progress. The window was not opened. The agent does not commit.
+- 2026-12-21 Not a phase. Andrew asked for more inset on the shared search field, a Help jump after every search except Help, and Back after Help search. The D Lock records it. The field pads past the glass. Mail and Logs have the Help jump. Help still has Back. `make test`: 291 Unity, 2 Rust, 586 Vitest, exit 0. Q-2 stays in progress. The window was not opened. The agent does not commit.
+- 2026-12-21 Not a phase. Andrew set the shared search inset to 2rem. `make test`: 291 Unity, 2 Rust, 586 Vitest, exit 0. Q-2 stays in progress. The window was not opened. The agent does not commit.
+- 2026-12-21 Q-2 complete, step 62. Andrew accepted the window. Help and Mail use the shared search control. Stamp `0.74.0`. The index names M-6 next. M-6 was not started. The agent does not commit.
+- 2026-12-21 Not a phase. Andrew chose a radial menu for tagging and a filter strip that only reads marks. The D Lock records both. The strip is not built. The tab-bar Undo and Redo pair is in. PNG pen, line, fill, and erase use it. The Icon Wizard buttons are gone. `make test`: 292 Unity, 2 Rust, 590 Vitest, exit 0. The window was not opened. Stamp stays `0.74.0`. M-6 was not started. The agent does not commit.
+- 2026-12-21 Not a phase. Andrew: a tab view or a tree view that shows at least one row always has a selected row, so the Menu key can open the radial menu. The D Lock records it. The strip is not built. Stamp stays `0.74.0`. M-6 was not started. The agent does not commit.
+- 2026-12-21 Not a phase. A tree or a selectable table that shows rows keeps one selected. A missing selection moves to the next shown row, or the previous one when it was last. The Mail list opens that message. Selecting the message already open does not load it again. The D Lock was written first. `make test`: 292 Unity, 2 Rust, 593 Vitest, exit 0. The window was not opened. Stamp stays `0.74.0`. M-6 was not started. The agent does not commit.

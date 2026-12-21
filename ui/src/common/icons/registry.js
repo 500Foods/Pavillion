@@ -68,6 +68,11 @@ export const REGISTRY = [
   row("mail.role.error", "Mail", "Error", `${SOLID} fa-circle-exclamation`, { smallChrome: true, sizeHint: 16 }),
   row("mail.list.flag", "Mail list", "Flag", `${SOLID} fa-flag`, { smallChrome: true, sizeHint: 16 }),
   row("mail.list.reply", "Mail list", "Reply", `${SOLID} fa-reply`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.toolbar.reply", "Mail", "Reply", `${SOLID} fa-reply`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.toolbar.forward", "Mail", "Forward", `${SOLID} fa-share`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.toolbar.mark", "Mail", "Mark", `${SOLID} fa-flag`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.toolbar.actions", "Mail", "Actions", `${SOLID} fa-ellipsis`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.toolbar.more", "Mail", "Search options", `${SOLID} fa-ellipsis-vertical`, { smallChrome: true, sizeHint: 16 }),
   row("mail.list.share", "Mail list", "Share", `${SOLID} fa-share`, { smallChrome: true, sizeHint: 16 }),
   row("mail.list.file", "Mail list", "Attachment", `${SOLID} fa-paperclip`, { smallChrome: true, sizeHint: 16 }),
   row("mail.reveal", "Mail", "Cc and Bcc", `${SOLID} fa-chevron-right`, { smallChrome: true, sizeHint: 16 }),
@@ -165,10 +170,17 @@ export const REGISTRY = [
   row("ui.export", "UI", "Export", `${SOLID} fa-download`),
   row("ui.import", "UI", "Import", `${SOLID} fa-upload`),
   row("ui.revert", "UI", "Revert", `${SOLID} fa-rotate-left`),
+  row("ui.undo", "UI", "Undo", `${SOLID} fa-rotate-left`, { smallChrome: true, sizeHint: 16 }),
+  row("ui.redo", "UI", "Redo", `${SOLID} fa-rotate-right`, { smallChrome: true, sizeHint: 16 }),
   row("ui.scroll.up", "UI", "Scroll up", `${SOLID} fa-chevron-up`, { smallChrome: true, sizeHint: 16 }),
   row("ui.scroll.down", "UI", "Scroll down", `${SOLID} fa-chevron-down`, { smallChrome: true, sizeHint: 16 }),
   row("ui.scroll.left", "UI", "Scroll left", `${SOLID} fa-chevron-left`, { smallChrome: true, sizeHint: 16 }),
   row("ui.scroll.right", "UI", "Scroll right", `${SOLID} fa-chevron-right`, { smallChrome: true, sizeHint: 16 }),
+  row("ui.search.glass", "UI", "Search", `${SOLID} fa-magnifying-glass`, { smallChrome: true, sizeHint: 16 }),
+  row("ui.search.clear", "UI", "Clear search", `${SOLID} fa-delete-left`, { smallChrome: true, sizeHint: 16 }),
+  row("ui.search.history", "UI", "Search history", `${SOLID} fa-angle-down`, { smallChrome: true, sizeHint: 16 }),
+  row("ui.search.options", "UI", "Search options", `${SOLID} fa-sliders`, { smallChrome: true, sizeHint: 16 }),
+  row("ui.search.pin", "UI", "Pin search", `${SOLID} fa-thumbtack`, { smallChrome: true, sizeHint: 16 }),
   row("log.settings", "Logs", "Log settings", `${SOLID} fa-gear`, { smallChrome: true, sizeHint: 16 }),
 
   row("activity.mail", "Activity", "Mail", `${SOLID} fa-paper-plane fa-rotate-270`, { smallChrome: true, sizeHint: 16 }),
@@ -200,6 +212,7 @@ export const REGISTRY = [
   { key: "tree.collapse", alias: "ui.disclosure" },
   { key: "help.chevron", alias: "ui.disclosure" },
   { key: "help.chevron.left", alias: "ui.disclosure" },
+  { key: "mail.filter.chevron", alias: "ui.disclosure" },
 ];
 
 const BY_KEY = new Map(REGISTRY.map((entry) => [entry.key, entry]));

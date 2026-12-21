@@ -28,6 +28,7 @@ export function textFromNames(names) {
 
 export function createMailSettings(api, root, options = {}) {
   const field = root.querySelector("#mail-css-extra");
+  const rebuild = root.querySelector("#mail-rebuild");
   if (!field) {
     return {
       refresh: () => Promise.resolve(),
@@ -84,6 +85,17 @@ export function createMailSettings(api, root, options = {}) {
         report(err);
       }
       return null;
+    });
+  }
+
+  if (rebuild) {
+    rebuild.addEventListener("click", () => {
+      rebuild.disabled = true;
+      api.index.rebuild().catch((err) => {
+        report(err);
+      }).finally(() => {
+        rebuild.disabled = false;
+      });
     });
   }
 

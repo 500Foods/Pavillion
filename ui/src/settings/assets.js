@@ -1,5 +1,6 @@
 /* Settings → Assets. Icon assets in an Accounts-style table. */
 import { iconClass } from "../common/icons/registry.js";
+import { keepSelected } from "../common/row-select.js";
 import { ensureSplit, mountModuleTable } from "./split-table.js";
 
 const CHOOSER = [
@@ -118,6 +119,8 @@ export function mountAssetsPanel(root, ctx) {
       return;
     }
     try {
+      const previous = assets.map((asset) => asset.id);
+      const gone = selectedId;
       const listed = await ctx.api.asset.list();
       assets = listed && Array.isArray(listed.assets) ? listed.assets : [];
       warn = Boolean(listed && listed.warn);
@@ -130,6 +133,9 @@ export function mountAssetsPanel(root, ctx) {
         if (savedId && assets.some((asset) => asset.id === savedId)) {
           selectedId = savedId;
         }
+      }
+      if (!selectedId && assets.length > 0) {
+        selectedId = keepSelected(assets.map((asset) => asset.id), gone || "", previous) || assets[0].id;
       }
     } catch (err) {
       assets = [];

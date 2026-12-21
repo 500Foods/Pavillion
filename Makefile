@@ -60,6 +60,7 @@ $(LIB): core/CMakeLists.txt core/include/pavillion.h core/include/pav_config.h \
 		core/src/migrations/001_accounts.sql core/src/migrations/002_mail.sql \
 		core/embed_sql.cmake \
 		core/src/blobs.c core/src/cache_usage.c core/include/pav_blob.h \
+		core/src/undo.c core/include/pav_undo.h \
 		core/src/logdb.c core/include/pav_logdb.h core/src/migrations/log/001_log.sql \
 		core/include/pav_db.h \
 		core/src/activity.c core/include/pav_activity.h \
@@ -73,7 +74,7 @@ $(LIB): core/CMakeLists.txt core/include/pavillion.h core/include/pav_config.h \
 	core/src/jmap.c core/include/pav_jmap.h \
 	core/src/fts.c core/include/pav_fts.h \
 	core/src/query.c core/include/pav_query.h \
-	core/src/search.c core/include/pav_search.h \
+	core/src/search.c core/src/search_server.c core/include/pav_search.h \
 	core/src/sync.c core/src/sync_email.c core/src/sync_delta.c core/include/pav_sync.h \
 	core/src/message_list.c \
 	core/src/mime.c core/include/pav_mime.h \
@@ -81,6 +82,7 @@ $(LIB): core/CMakeLists.txt core/include/pavillion.h core/include/pav_config.h \
 	core/src/migrations/003_headers.sql \
 	core/src/migrations/004_icons.sql \
 	core/src/migrations/005_icon_family.sql \
+	core/src/migrations/006_store_version.sql \
 	core/include/pav_icon.h core/src/icon_hosts.c core/src/icon_asset.c \
 	core/src/icon_mark.h core/embed_bytes.cmake ui/public/mark.png \
 	core/src/account_test.c \

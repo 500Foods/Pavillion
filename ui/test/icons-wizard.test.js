@@ -22,6 +22,7 @@ import { sanitizeIconHtml } from "../src/common/iconsan.js";
 import { PNG_RENDER, assetId, bakeSvg, dragOffset, faCatalog, faChoiceFromHtml, faFamilyList, faIconKnown, faIconPlace, faKitNames, floodClear, floodFill, iconFormat, iconFormatLabel, iconOverrideDocument, iconOverridesFromText, iconPackFromText, paintRender, scaleFromNotches, sourcePixel, stampDisc, stampSegment, toleranceFromPercent } from "../src/common/icons/snippet.js";
 import { bytesToBase64, saveIconFile } from "../src/common/icons/bytes.js";
 import { applyIconWizardZoom, openIconWizard } from "../src/common/icons/wizard.js";
+import { createUndo } from "../src/common/undo.js";
 
 const src = join(dirname(fileURLToPath(import.meta.url)), "../src");
 
@@ -491,8 +492,8 @@ test("the preview stack is the theme, then dark and light", async () => {
   buttonNamed(dialog, "PNG").click();
   const erase = buttonNamed(dialog, "Erase");
   expect(erase.closest("[hidden]")).toBeNull();
-  expect(visibleButton(dialog, "Undo").disabled).toBe(true);
-  expect(visibleButton(dialog, "Redo").disabled).toBe(true);
+  expect(visibleButton(dialog, "Undo")).toBeUndefined();
+  expect(visibleButton(dialog, "Redo")).toBeUndefined();
   erase.click();
   expect(erase.getAttribute("aria-pressed")).toBe("true");
   const pngCanvas = [...dialog.querySelectorAll(".pav-icon-canvas")].find((node) => !node.closest("[hidden]"));
@@ -535,8 +536,7 @@ test("the preview stack is the theme, then dark and light", async () => {
   expect(bench.lastElementChild).toBe(pngCanvas);
   const fileRow = visibleButton(dialog, "Load").closest(".pav-icon-bench-actions");
   expect(fileRow.contains(visibleButton(dialog, "Save"))).toBe(true);
-  expect(fileRow.contains(visibleButton(dialog, "Undo"))).toBe(true);
-  expect(fileRow.contains(visibleButton(dialog, "Redo"))).toBe(true);
+  expect([...fileRow.querySelectorAll("button")].map((node) => node.textContent)).toEqual(["Load", "Save"]);
   expect(fileRow.parentElement.classList.contains("pav-icon-bench-section")).toBe(true);
   expect(dialog.querySelector(".pav-icon-toolsbar").hidden).toBe(true);
   const scale = [...dialog.querySelectorAll('[aria-label="Scale"]')].find((node) => !node.closest("[hidden]"));
@@ -1646,9 +1646,26 @@ test("pen, undo, and redo step through PNG pixels", async () => {
   HTMLCanvasElement.prototype.toBlob = function toBlob(callback) {
     callback(new Blob([png], { type: "image/png" }));
   };
+  const files = new Map();
+  const history = createUndo({
+    async put(id, bytes) {
+      files.set(id, bytes.slice());
+    },
+    async get(id) {
+      return files.get(id).slice();
+    },
+    async drop(ids) {
+      for (const id of ids) {
+        files.delete(id);
+      }
+    },
+    save() {},
+  });
   const pending = openIconWizard(parent, {
     title: "Mail",
+    key: "nav.mail",
     current: '<i class="fa-solid fa-star"></i>',
+    history,
     pickFile: async () => ({ bytes: png, id: "cd".repeat(32) }),
     confirm: async () => true,
   });
@@ -1657,25 +1674,25 @@ test("pen, undo, and redo step through PNG pixels", async () => {
     buttonNamed(dialog, "PNG").click();
     visibleButton(dialog, "Load").click();
     await flush();
-    const undo = visibleButton(dialog, "Undo");
-    const redo = visibleButton(dialog, "Redo");
-    expect(undo.disabled).toBe(true);
-    expect(redo.disabled).toBe(true);
+    expect(visibleButton(dialog, "Undo")).toBeUndefined();
+    expect(visibleButton(dialog, "Redo")).toBeUndefined();
+    expect(history.view().canUndo).toBe(false);
     visibleButton(dialog, "Pen").click();
     const canvas = [...dialog.querySelectorAll(".pav-icon-canvas")].find((node) => !node.closest("[hidden]"));
     canvas.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: 64, clientY: 64, pointerId: 1, bubbles: true }));
     canvas.dispatchEvent(new PointerEvent("pointerup", { button: 0, clientX: 64, clientY: 64, pointerId: 1, bubbles: true }));
     await flush();
     expect(pixels[(64 * 128 + 64) * 4 + 3]).toBe(255);
-    expect(undo.disabled).toBe(false);
-    undo.click();
+    expect(history.view().canUndo).toBe(true);
+    expect(history.view().undoLabel).toBe("Pen");
+    await history.undo();
+    expect(history.view().canUndo).toBe(false);
+    expect(history.view().canRedo).toBe(true);
+    expect(history.view().redoLabel).toBe("Pen");
+    canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Z", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
     await flush();
-    expect(undo.disabled).toBe(true);
-    expect(redo.disabled).toBe(false);
-    redo.click();
-    await flush();
-    expect(undo.disabled).toBe(false);
-    expect(redo.disabled).toBe(true);
+    expect(history.view().canUndo).toBe(true);
+    expect(history.view().canRedo).toBe(false);
     dialog.querySelector(".pav-icon-close").click();
     await expect(pending).resolves.toBeNull();
   } finally {

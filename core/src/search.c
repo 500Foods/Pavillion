@@ -235,7 +235,104 @@ static int add_filters(char *sql, size_t cap, size_t *n, Bind *binds, int *bn, i
             return -1;
         }
     }
+    if (!in->include_archive) {
+        if (sql_add(sql, cap, n,
+                    " AND NOT EXISTS (SELECT 1 FROM email_mailbox em "
+                    "JOIN mailbox m ON m.ra_id = em.ra_id AND m.id = em.mailbox_id "
+                    "WHERE em.email_rowid = e.rowid AND m.role = 'archive')") != 0) {
+            return -1;
+        }
+    }
+    if (!in->include_junk) {
+        if (sql_add(sql, cap, n,
+                    " AND NOT EXISTS (SELECT 1 FROM email_mailbox em "
+                    "JOIN mailbox m ON m.ra_id = em.ra_id AND m.id = em.mailbox_id "
+                    "WHERE em.email_rowid = e.rowid AND (m.role = 'junk' OR m.role = 'trash'))") != 0) {
+            return -1;
+        }
+    }
     return 0;
+}
+
+void pav_search_in_defaults(PavSearchIn *in) {
+    if (in == NULL) {
+        return;
+    }
+    in->case_sensitive = 0;
+    in->include_archive = 1;
+    in->include_junk = 1;
+}
+
+static int field_has(const char *hay, const char *needle) {
+    return hay != NULL && needle != NULL && strstr(hay, needle) != NULL;
+}
+
+static int term_hits(const PavFtsDoc *doc, int kind, const char *text) {
+    if (doc == NULL || text == NULL) {
+        return 0;
+    }
+    if (kind == PAV_Q_FROM) {
+        return field_has(doc->from_text, text);
+    }
+    if (kind == PAV_Q_TO || kind == PAV_Q_CC) {
+        return field_has(doc->to_text, text);
+    }
+    if (kind == PAV_Q_SUBJECT) {
+        return field_has(doc->subject, text);
+    }
+    return field_has(doc->subject, text) || field_has(doc->from_text, text) || field_has(doc->to_text, text) ||
+           field_has(doc->body, text);
+}
+
+static int case_row_ok(sqlite3 *db, const PavQuery *query, int64_t rowid) {
+    PavFtsDoc doc;
+    int groups;
+    int g;
+    int any = 0;
+
+    memset(&doc, 0, sizeof(doc));
+    if (pav_fts_capture(db, rowid, &doc) != 0) {
+        return 0;
+    }
+    groups = pav_query_groups(query);
+    if (groups <= 0) {
+        pav_fts_doc_free(&doc);
+        return 1;
+    }
+    for (g = 0; g < groups; g++) {
+        int terms = pav_query_terms(query, g);
+        int i;
+        int group_ok = 1;
+
+        for (i = 0; i < terms; i++) {
+            int kind = 0;
+            int neg = 0;
+            const char *text = NULL;
+            int hit;
+
+            if (pav_query_term(query, g, i, &kind, &neg, &text) != 0) {
+                continue;
+            }
+            if (kind != PAV_Q_WORD && kind != PAV_Q_PHRASE && kind != PAV_Q_FROM && kind != PAV_Q_TO &&
+                kind != PAV_Q_CC && kind != PAV_Q_SUBJECT) {
+                continue;
+            }
+            hit = term_hits(&doc, kind, text);
+            if (neg) {
+                hit = !hit;
+            }
+            if (!hit) {
+                group_ok = 0;
+                break;
+            }
+        }
+        if (group_ok) {
+            any = 1;
+            break;
+        }
+    }
+    pav_fts_doc_free(&doc);
+    return any;
 }
 
 static int bind_all(sqlite3_stmt *stmt, const Bind *binds, int n) {
@@ -431,41 +528,43 @@ int pav_search_exec(sqlite3 *db, const PavQuery *query, const PavSearchIn *in, j
         memcpy(binds + bind_n, filters, (size_t)filter_n * sizeof(filters[0]));
     }
     bind_n += filter_n;
-    wrote = snprintf(sql, sizeof(sql), "SELECT COUNT(*) %s%s%s", from, where, filter);
-    if (wrote < 0 || (size_t)wrote >= sizeof(sql) || sqlite3_prepare_v2(db, sql, -1, &count_stmt, NULL) != SQLITE_OK ||
-        bind_all(count_stmt, binds, bind_n) != 0) {
+    if (!in->case_sensitive) {
+        wrote = snprintf(sql, sizeof(sql), "SELECT COUNT(*) %s%s%s", from, where, filter);
+        if (wrote < 0 || (size_t)wrote >= sizeof(sql) || sqlite3_prepare_v2(db, sql, -1, &count_stmt, NULL) != SQLITE_OK ||
+            bind_all(count_stmt, binds, bind_n) != 0) {
+            sqlite3_finalize(count_stmt);
+            free(match);
+            free(only_not);
+            pav_error_set(err, "internal", "cannot search", 0);
+            return -1;
+        }
+        rc = sqlite3_step(count_stmt);
+        if (rc != SQLITE_ROW) {
+            sqlite3_finalize(count_stmt);
+            free(match);
+            free(only_not);
+            pav_error_set(err, "internal", "cannot search", 0);
+            return -1;
+        }
+        total = sqlite3_column_int64(count_stmt, 0);
         sqlite3_finalize(count_stmt);
-        free(match);
-        free(only_not);
-        pav_error_set(err, "internal", "cannot search", 0);
-        return -1;
+        count_stmt = NULL;
+        if (bind_n >= (int)(sizeof(binds) / sizeof(binds[0]))) {
+            free(match);
+            free(only_not);
+            pav_error_set(err, "internal", "cannot search", 0);
+            return -1;
+        }
+        binds[bind_n].kind = BIND_INT;
+        binds[bind_n].i = limit;
+        bind_n++;
     }
-    rc = sqlite3_step(count_stmt);
-    if (rc != SQLITE_ROW) {
-        sqlite3_finalize(count_stmt);
-        free(match);
-        free(only_not);
-        pav_error_set(err, "internal", "cannot search", 0);
-        return -1;
-    }
-    total = sqlite3_column_int64(count_stmt, 0);
-    sqlite3_finalize(count_stmt);
-    count_stmt = NULL;
-    if (bind_n >= (int)(sizeof(binds) / sizeof(binds[0]))) {
-        free(match);
-        free(only_not);
-        pav_error_set(err, "internal", "cannot search", 0);
-        return -1;
-    }
-    binds[bind_n].kind = BIND_INT;
-    binds[bind_n].i = limit;
-    bind_n++;
     wrote = snprintf(sql, sizeof(sql),
                      "SELECT e.id, IFNULL(e.subject, ''), IFNULL(e.from_json, ''), IFNULL(e.to_json, ''), "
                      "IFNULL(e.preview, ''), IFNULL(e.received_at, 0), IFNULL(e.seen, 0), IFNULL(e.flagged, 0), "
                      "IFNULL(e.answered, 0), IFNULL(e.forwarded, 0), IFNULL(e.has_attachment, 0), "
-                     "IFNULL(r.account_id, ''), IFNULL(e.ra_id, '') %s%s%s %sLIMIT ?",
-                     from, where, filter, order);
+                     "IFNULL(r.account_id, ''), IFNULL(e.ra_id, ''), e.rowid %s%s%s %s%s",
+                     from, where, filter, order, in->case_sensitive ? "" : "LIMIT ?");
     if (wrote < 0 || (size_t)wrote >= sizeof(sql) || sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK ||
         bind_all(stmt, binds, bind_n) != 0) {
         sqlite3_finalize(stmt);
@@ -491,7 +590,48 @@ int pav_search_exec(sqlite3 *db, const PavQuery *query, const PavSearchIn *in, j
     }
     messages = json_object_get(root, "messages");
     used = 48 + (account_id != NULL ? json_string_bytes(account_id) : 4) + 24;
-    if (fill_page(stmt, messages, &used, limit) != 0) {
+    if (in->case_sensitive) {
+        while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+            int64_t rowid = sqlite3_column_int64(stmt, 13);
+            int added;
+
+            if (!case_row_ok(db, query, rowid)) {
+                continue;
+            }
+            total++;
+            if (json_array_size(messages) >= (size_t)limit) {
+                continue;
+            }
+            added = pav_list_append_row(messages, &used, LIST_REPLY_MAX, stmt);
+            if (added < 0) {
+                json_decref(root);
+                sqlite3_finalize(stmt);
+                free(match);
+                free(only_not);
+                pav_error_set(err, "internal", "cannot search", 0);
+                return -1;
+            }
+            if (added == 0) {
+                break;
+            }
+        }
+        if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
+            json_decref(root);
+            sqlite3_finalize(stmt);
+            free(match);
+            free(only_not);
+            pav_error_set(err, "internal", "cannot search", 0);
+            return -1;
+        }
+        if (json_object_set(root, "total", json_integer(total)) != 0) {
+            json_decref(root);
+            sqlite3_finalize(stmt);
+            free(match);
+            free(only_not);
+            pav_error_set(err, "internal", "out of memory", 0);
+            return -1;
+        }
+    } else if (fill_page(stmt, messages, &used, limit) != 0) {
         json_decref(root);
         sqlite3_finalize(stmt);
         free(match);
@@ -507,6 +647,106 @@ int pav_search_exec(sqlite3 *db, const PavQuery *query, const PavSearchIn *in, j
         return -1;
     }
     *data = root;
+    return 0;
+}
+
+static int mailbox_role_hit(sqlite3 *db, int64_t rowid, const char *roles) {
+    sqlite3_stmt *stmt = NULL;
+    int hit = 0;
+    char sql[256];
+    int wrote;
+
+    wrote = snprintf(sql, sizeof(sql),
+                     "SELECT 1 FROM email_mailbox em JOIN mailbox m ON m.ra_id = em.ra_id AND m.id = em.mailbox_id "
+                     "WHERE em.email_rowid = ? AND m.role IN (%s) LIMIT 1",
+                     roles);
+    if (wrote < 0 || (size_t)wrote >= sizeof(sql) || sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK ||
+        sqlite3_bind_int64(stmt, 1, (sqlite3_int64)rowid) != SQLITE_OK) {
+        sqlite3_finalize(stmt);
+        return -1;
+    }
+    hit = sqlite3_step(stmt) == SQLITE_ROW;
+    sqlite3_finalize(stmt);
+    return hit;
+}
+
+int pav_search_trim_flags(sqlite3 *db, const PavQuery *query, const PavSearchIn *in, json_t *data) {
+    json_t *messages;
+    size_t i = 0;
+    int dropped = 0;
+
+    if (db == NULL || query == NULL || in == NULL || data == NULL) {
+        return -1;
+    }
+    if (!in->case_sensitive && in->include_archive && in->include_junk) {
+        return 0;
+    }
+    messages = json_object_get(data, "messages");
+    if (!json_is_array(messages)) {
+        return -1;
+    }
+    while (i < json_array_size(messages)) {
+        json_t *row = json_array_get(messages, i);
+        const char *id = json_string_value(json_object_get(row, "id"));
+        const char *ra = json_string_value(json_object_get(row, "raId"));
+        sqlite3_stmt *stmt = NULL;
+        int64_t rowid = 0;
+        int keep = 1;
+
+        if (id == NULL || ra == NULL ||
+            sqlite3_prepare_v2(db, "SELECT rowid FROM email WHERE ra_id = ? AND id = ?", -1, &stmt, NULL) != SQLITE_OK ||
+            sqlite3_bind_text(stmt, 1, ra, -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+            sqlite3_bind_text(stmt, 2, id, -1, SQLITE_TRANSIENT) != SQLITE_OK) {
+            sqlite3_finalize(stmt);
+            return -1;
+        }
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            rowid = sqlite3_column_int64(stmt, 0);
+        }
+        sqlite3_finalize(stmt);
+        if (rowid <= 0) {
+            keep = 0;
+        } else {
+            if (in->case_sensitive && !case_row_ok(db, query, rowid)) {
+                keep = 0;
+            }
+            if (keep && !in->include_archive) {
+                int hit = mailbox_role_hit(db, rowid, "'archive'");
+
+                if (hit < 0) {
+                    return -1;
+                }
+                if (hit) {
+                    keep = 0;
+                }
+            }
+            if (keep && !in->include_junk) {
+                int hit = mailbox_role_hit(db, rowid, "'junk','trash'");
+
+                if (hit < 0) {
+                    return -1;
+                }
+                if (hit) {
+                    keep = 0;
+                }
+            }
+        }
+        if (!keep) {
+            json_array_remove(messages, i);
+            dropped++;
+            continue;
+        }
+        i++;
+    }
+    if (dropped > 0) {
+        json_t *total = json_object_get(data, "total");
+        int64_t n = json_is_integer(total) ? json_integer_value(total) : 0;
+
+        if (n < dropped) {
+            n = dropped;
+        }
+        json_object_set_new(data, "total", json_integer(n - dropped));
+    }
     return 0;
 }
 
@@ -743,7 +983,8 @@ static int apply_account_query(const PavQuery *query, const char **scope_ids, in
     return 0;
 }
 
-int pav_cmd_message_search(const char *query, json_t **data, PavError *err) {
+int pav_cmd_message_search(const char *query, int case_sensitive, int include_archive, int include_junk,
+                          json_t **data, PavError *err) {
     PavDbRead *read = NULL;
     PavSearchIn in;
     char zone_buf[64];
@@ -768,6 +1009,10 @@ int pav_cmd_message_search(const char *query, json_t **data, PavError *err) {
         return -1;
     }
     memset(&in, 0, sizeof(in));
+    pav_search_in_defaults(&in);
+    in.case_sensitive = case_sensitive ? 1 : 0;
+    in.include_archive = include_archive ? 1 : 0;
+    in.include_junk = include_junk ? 1 : 0;
     if (apply_account_query(parsed, NULL, 0, 0, pin, sizeof(pin), use, &use_n, &in, err) != 0) {
         pav_query_free(parsed);
         return -1;
@@ -795,6 +1040,9 @@ int pav_cmd_search_run(json_t *args, json_t **data, PavError *err) {
     int saw_query = 0;
     int saw_server = 0;
     int limit = 100;
+    int case_sensitive = 0;
+    int include_archive = 1;
+    int include_junk = 1;
     int have_scope_accounts = 0;
     const char *scope_ids[SEARCH_ACCOUNT_MAX];
     int scope_n = 0;
@@ -809,6 +1057,7 @@ int pav_cmd_search_run(json_t *args, json_t **data, PavError *err) {
     PavDbRead *read = NULL;
     int rc;
     int i;
+    int want_server = 0;
 
     if (data == NULL) {
         pav_error_set(err, "internal", "missing data", 0);
@@ -842,10 +1091,7 @@ int pav_cmd_search_run(json_t *args, json_t **data, PavError *err) {
                 pav_error_set(err, "bad_args", "server must be a boolean", 0);
                 return -1;
             }
-            if (json_is_true(value)) {
-                pav_error_set(err, "bad_args", "server search is not available", 0);
-                return -1;
-            }
+            want_server = json_is_true(value);
             saw_server = 1;
         } else if (strcmp(key, "limit") == 0) {
             json_int_t n;
@@ -866,6 +1112,24 @@ int pav_cmd_search_run(json_t *args, json_t **data, PavError *err) {
                 return -1;
             }
             scope = value;
+        } else if (strcmp(key, "caseSensitive") == 0) {
+            if (!json_is_boolean(value)) {
+                pav_error_set(err, "bad_args", "caseSensitive must be a boolean", 0);
+                return -1;
+            }
+            case_sensitive = json_is_true(value);
+        } else if (strcmp(key, "includeArchive") == 0) {
+            if (!json_is_boolean(value)) {
+                pav_error_set(err, "bad_args", "includeArchive must be a boolean", 0);
+                return -1;
+            }
+            include_archive = json_is_true(value);
+        } else if (strcmp(key, "includeJunk") == 0) {
+            if (!json_is_boolean(value)) {
+                pav_error_set(err, "bad_args", "includeJunk must be a boolean", 0);
+                return -1;
+            }
+            include_junk = json_is_true(value);
         } else {
             char buf[128];
 
@@ -920,6 +1184,10 @@ int pav_cmd_search_run(json_t *args, json_t **data, PavError *err) {
         return -1;
     }
     memset(&in, 0, sizeof(in));
+    pav_search_in_defaults(&in);
+    in.case_sensitive = case_sensitive;
+    in.include_archive = include_archive;
+    in.include_junk = include_junk;
     if (apply_account_query(parsed, scope_ids, scope_n, have_scope_accounts, pin, sizeof(pin), use, &use_n, &in,
                             err) != 0) {
         pav_query_free(parsed);
@@ -967,6 +1235,29 @@ int pav_cmd_search_run(json_t *args, json_t **data, PavError *err) {
     }
     rc = pav_search_exec(pav_db_read_handle(read), parsed, &in, data, err);
     pav_db_read_end(read);
+    if (rc == 0 && want_server) {
+        rc = pav_search_server_merge(query, parsed, &in, data, err);
+        if (rc != 0) {
+            json_decref(*data);
+            *data = NULL;
+        }
+    }
+    if (rc == 0 && *data != NULL && (in.case_sensitive || !in.include_archive || !in.include_junk)) {
+        PavDbRead *trim = NULL;
+
+        if (pav_db_read_begin(&trim) != 0 ||
+            pav_search_trim_flags(pav_db_read_handle(trim), parsed, &in, *data) != 0) {
+            if (trim != NULL) {
+                pav_db_read_end(trim);
+            }
+            json_decref(*data);
+            *data = NULL;
+            pav_query_free(parsed);
+            pav_error_set(err, "internal", "cannot search", 0);
+            return -1;
+        }
+        pav_db_read_end(trim);
+    }
     pav_query_free(parsed);
     return rc;
 }

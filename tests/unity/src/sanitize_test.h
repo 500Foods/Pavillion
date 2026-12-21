@@ -17,5 +17,6 @@ void test_sanitize_trusted_checkbox(void);
 void test_sanitize_url_space(void);
 void test_sanitize_selectors(void);
 void test_remote_substitute_embeds_images(void);
+void test_remote_substitute_limits(void);
 
 #endif

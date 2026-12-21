@@ -49,11 +49,22 @@ test("Settings → Mail saves extra properties and drops an unsaved edit on Refr
   expect(transport.seen.filter((item) => item.cmd === "prefs.set").pop().args).toEqual({
     mail: { cssExtra: ["gap", "color"] },
   });
-  expect((await api.prefs.get()).mail).toEqual({ cssExtra: ["gap", "color"], messageTheme: null });
+  expect((await api.prefs.get()).mail).toEqual({
+    cssExtra: ["gap", "color"],
+    messageTheme: null,
+    remoteImageMb: 10,
+    remoteImageCount: 500,
+    remoteImagesMb: 50,
+    remoteImageSec: 8,
+    remoteImagesSec: 20,
+  });
   field.value = "position";
   pane.querySelector('[data-module-action="refresh"]').click();
   await flush();
   expect(field.value).toBe("gap\ncolor");
+  pane.querySelector("#mail-rebuild").click();
+  await flush();
+  expect(transport.seen.filter((item) => item.cmd === "index.rebuild").pop().args).toEqual({});
 });
 
 test("Apply reports a refused property and leaves the field", async () => {

@@ -13,7 +13,7 @@ same way.
 
 ## Status
 
-Partly in place (2026-10-27). The Accounts search field follows the pattern. The vertical filter panel (below) exists in Help only (e27292b, 2026-10-24, "just the UI bits"). The Accounts module does not have one yet. Mail and Files will pick up both when they get a search field.
+Partly in place (2026-12-21). The Accounts search field follows the pattern. The vertical filter panel (below) exists in Help. Mail has a Help-style placeholder strip on the workspace toolbar; the chips do not filter yet. The Accounts module does not have a strip yet. Files will pick up both when it gets a search field.
 
 ## The pattern
 
@@ -32,8 +32,10 @@ field removes the filter. Escape clears it.
 - On a plain-DOM tree, the filter buttons (Star, Heart, Ghost) sit in the
   `.tree-toolbar` above the tree, as in E-TREE.md. A future text filter joins
   them on the left of that bar.
-- The keyboard focus matters: `/` focuses the search field of the active module
-  (Q-2), Escape clears it, and Enter is not swallowed.
+- The keyboard focus matters: `/` focuses Mail search. Ctrl+K focuses the
+  search of the active section. On Mail and Help that field is the shared
+  search control. Typing searches. Escape clears it. On the other modules
+  Escape clears the substring filter, and Enter is not swallowed.
 
 ### What is filtered
 
@@ -98,12 +100,36 @@ state, and `visibleNodes` checks visibility before it pushes a child.
 
 ## Vertical filter panel (2026-10-24, Help)
 
-This is the reusable left-edge filter bar. Help is the only module that has it so far: `ui/src/help/view.js` (`createHelpView`), markup in `ui/src/shell/template.js` (`#help-filter-panel`), and CSS in `ui/public/styles/theme.css` (`.help-filter-*`).
+Help has the working strip: `ui/src/help/view.js` (`createHelpView`), markup in `ui/src/shell/template.js` (`#help-filter-panel`), and CSS in `ui/public/styles/theme.css` (`.help-filter-*`). Mail has a placeholder copy (`ui/src/mail/toolbar.js`, `#mail-filter-panel`, `.mail-filter-*`) whose chips do not filter yet. Help's chips are one category at a time (All, Pages, Dev, Settings, Mail). Those chips stay until the shared strip below replaces them.
 
-- **Toggle:** a chevron button (`fa-chevron-right`, `aria-pressed`, label "Toggle filter panel") is inserted before the module toolbar's `.pav-module-title`, followed by a 1px separator that matches the search field border.
+- **Toggle:** a chevron button (`fa-chevron-right`, `aria-pressed`, label "Toggle filter panel") is inserted before the module toolbar's `.pav-module-title`, followed by a 1px separator that matches the search field border. Closed, the glyph points right. Help and Mail currently rotate it 90° when open, so it points down. The shared strip rotates it 180° so it points left. See the D Lock.
 - **Panel:** a full-height column, inserted as the first child of the module's content flex row, before the index. Closed, it is `width: 0; opacity: 0` with `aria-hidden="true"`. Open, it is `width: var(--pav-help-filter-width)` with a right border, and width and opacity animate over `--pav-help-transition`. That width is the chevron's box times Filters zoom. The panel's right border lines up with the chevron separator when Filters and Button bars are the same scale.
-- **Chips:** an icon-only vertical strip (`.help-filter-icon-strip`) of `.help-filter-chip` buttons, one active at a time (`aria-pressed`), each with an `aria-label` and a fancy tooltip from the shell tooltip host (`options.tooltips.bind`). Help's chips are All, Pages, Dev, Settings and Mail. They combine with the toolbar search: search first, then the category set.
-- **Zoom:** `shell.js` maps `#help-filter-panel` to `filters` (`preferences.ui.zoom.filters`, labeled Filters, 5%–500%, Shell multiplies it). Later strips use the same key. The chevron stays on `navButtons`. Each chip keeps a 1em square in the line under the glyph.
-- **State:** the chosen chip lives in memory only and is not persisted.
+- **Zoom:** `shell.js` maps `#help-filter-panel` and `#mail-filter-panel` to `filters` (`preferences.ui.zoom.filters`, labeled Filters, 5%–500%, Shell multiplies it). Later strips use the same key. The chevron stays on `navButtons`. Each chip keeps a 1em square in the line under the glyph.
+- **State:** Help's chosen chip lives in memory only and is not persisted.
 
-**To reuse it:** the classes and the theme variables are still named `help-*`. Before a second module (Accounts first) adopts it, lift it into `ui/src/common/` as a helper next to `module-bar.js` with neutral `pav-filter-*` classes and `--pav-filter-*` variables in all four theme files. The module passes a chip list `{id, tip, icon, cat}` and an `onChange(cat)` callback, and keeps its own predicate (Help: page-id sets; a Tabulator module: `table.setFilter`). This lift is not done yet and needs a Lock entry in D-UI.md first.
+## Shared strip and radial menu (2026-12-21)
+
+Andrew, 2026-12-21. Recorded in the D Lock. Not built.
+
+The strip filters rows that already carry a mark. It does not write a mark.
+
+Top to bottom:
+
+1. **All** clears every filter on the attached view.
+2. **Expand all** and **Collapse all** open or close the attached tree, or the groups of an attached table. A flat list has nothing to open, and those two do nothing there.
+3. A thin horizontal line.
+4. **Heart, Star, Bookmark, Tag, Clock, Briefcase.** Each icon is a Settings → Icons key. A pressed tag shows rows that already carry that mark. The tags combine. All clears them.
+
+The chevron points right when the strip is closed and left when it is open, turning 180° between those. Icons: `filter.all`, `filter.expand`, `filter.collapse`, `filter.heart`, `filter.star`, `filter.bookmark`, `filter.tag`, `filter.clock`, `filter.briefcase`.
+
+Applying a mark is a radial menu on the row, two clicks, with no mode to remember.
+
+- Hovering a tree row or a table row shows an icon at the far right (`row.menu`).
+- Clicking that icon, right-clicking the row, or the Menu key opens the radial menu.
+- The left half is those six marks, laid out in a circle. Each one toggles. The row shows the marks that are on.
+- The right half is six actions, also in a circle. The placeholders are Move, Copy, Reply, Forward, Delete, and Reload (`row.move`, `row.copy`, `row.reply`, `row.forward`, `row.delete`, `row.reload`). A screen may put Export in one of those slots when that screen is built. The placeholders have no commands yet.
+- A tab view or a tree view that shows at least one row always has a selected row. The Menu key opens the radial menu on that row. An empty view has no selection. When the view first has rows and none is stored, the first shown row is selected. When the selected row is filtered out or removed, the next shown row is selected, or the previous shown row when the missing row was last. A collapsed tree row is not shown: if the selected node is inside a closed branch, the nearest shown ancestor is selected. On the Mail list, that selection opens the message. Selecting the message already open in the reading pane does not load it again.
+
+The mailbox tree's Star, Heart, and Ghost toolbar buttons move into this strip when the strip is on that nav. Until then they stay on the toolbar. E-5 still owns named presets.
+
+**To build it:** lift the strip into `ui/src/common/` with neutral `pav-filter-*` classes and `--pav-filter-*` variables in all four theme files. The radial menu is its own widget in that same directory. The D Lock is written. The widget is not.
