@@ -123,18 +123,18 @@ The license is [MIT](LICENSE.md). Third-party notices (including LGPL runtimes i
 
 <!--CLOC-START -->
 ```cloc
-Last updated at 2026-12-21 00:11:23 UTC
+Last updated at 2026-12-21 11:51:44 UTC
 -------------------------------------------------------------------------------
 Language                     files          blank        comment           code
 -------------------------------------------------------------------------------
-C                              269          22519           4657         429394
-C/C++ Header                   286           6330           6925         241308
-JavaScript                     146           2881           1277          48048
-Markdown                        42           3294              2           7567
-CSS                              7            734             96           5248
-JSON                            15              0              0           2731
-Bourne Shell                    15            129            227           1853
-Rust                             6            133            134           1818
+C                              269          22782           4699         432849
+C/C++ Header                   286           6336           6960         241336
+JavaScript                     148           2935           1277          48855
+Markdown                        42           3299              2           7631
+CSS                              7            737             94           5278
+JSON                            15              0              0           2767
+Bourne Shell                    15            135            238           2003
+Rust                             7            147            137           1996
 CMake                           23            386            184           1433
 HTML                            26              8              0            492
 YAML                             6             41             66            408
@@ -144,7 +144,7 @@ TOML                             2             11              9             64
 Text                             2              9              0             61
 Linker Script                    1              0              6              9
 -------------------------------------------------------------------------------
-SUM:                           853          36499          13605         740744
+SUM:                           856          36850          13694         745492
 -------------------------------------------------------------------------------
 52 Files were skipped (duplicate, binary, or without source code):
   png: 21
