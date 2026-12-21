@@ -40,7 +40,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 | Shell | The process, the WebView, argv | JSON, SQLite, curl, the keyring |
 | Core | The profile, the store, the command queue | The WebView |
 | Log | The log queue, the ring, and from H-4 the profile's `log.db` connection ([H-LOGGING.md](H-LOGGING.md) Lock) | The profile store, and anything but the log queue |
-| Worker | The work pool, net threads, and script worker added later (M, R) | SQLite. A worker posts a result back to the core |
+| Worker | The two command workers, the work pool of 2, net threads, and script worker (M, R). A net completion posts MIME and sanitize to the work pool (Andrew, 2026-12-20) | SQLite. A worker posts a result back to the core |
 | Store writer | From L-1: the only read-write connection to the profile store and the write queue ([L-STORE.md](L-STORE.md) Lock). `log.db` is the log thread's, not this thread's | The profile, curl, `log.db` |
 
 Hello world starts the shell, the core thread, and the log thread. No workers. The core thread is the only thread that writes a profile. Until L-1 it is also the only thread that opens the database. From L-1, the store writer owns the only write connection to the profile store and the core thread uses the read pool. From H-4, the log thread owns `log.db`, the one exception ([L-STORE.md](L-STORE.md) Lock). A worker never holds a `sqlite3 *`.

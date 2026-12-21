@@ -377,7 +377,7 @@ export function createMailReader(pane, options = {}) {
     remoteRow.hidden = !showRemote;
     banner.hidden = !showRemote;
     if (html) {
-      paneWidget.openUrl(current.htmlUrl);
+      paneWidget.openUrl(current.htmlUrl, { htmlBytes: current.htmlBytes });
       return;
     }
     paneWidget.clear();
@@ -425,6 +425,7 @@ export function createMailReader(pane, options = {}) {
     dropPlain();
     current = {
       htmlUrl,
+      htmlBytes: typeof record.htmlBytes === "number" && Number.isFinite(record.htmlBytes) ? record.htmlBytes : 0,
       paneId: paneIdFromHtmlUrl(htmlUrl),
       links,
       plain,
@@ -493,6 +494,9 @@ export function createMailReader(pane, options = {}) {
           current.htmlUrl = data.htmlUrl;
           current.paneId = paneIdFromHtmlUrl(data.htmlUrl);
         }
+        if (typeof data.htmlBytes === "number" && Number.isFinite(data.htmlBytes)) {
+          current.htmlBytes = data.htmlBytes;
+        }
         if (Array.isArray(data.links)) {
           current.links = data.links.filter((item) => typeof item === "string");
         }
@@ -539,6 +543,9 @@ export function createMailReader(pane, options = {}) {
         if (typeof data.htmlUrl === "string" && data.htmlUrl.startsWith("pav-html:")) {
           current.htmlUrl = data.htmlUrl;
           current.paneId = paneIdFromHtmlUrl(data.htmlUrl);
+        }
+        if (typeof data.htmlBytes === "number" && Number.isFinite(data.htmlBytes)) {
+          current.htmlBytes = data.htmlBytes;
         }
         if (Array.isArray(data.links)) {
           current.links = data.links.filter((item) => typeof item === "string");
@@ -623,6 +630,14 @@ export function createMailReader(pane, options = {}) {
         fail(mine);
         return Promise.resolve();
       }
+      /* The cover is the first thing the pane shows. The letter waits on get. */
+      empty.hidden = true;
+      status.hidden = true;
+      status.textContent = "";
+      body.hidden = false;
+      text.hidden = true;
+      frameHost.hidden = false;
+      paneWidget.prepare();
       return Promise.resolve()
         .then(() => api.message.get({ id: next, allowRemote: false }))
         .then((data) => {

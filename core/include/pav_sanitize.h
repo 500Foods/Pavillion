@@ -9,7 +9,7 @@
    4 keeps fill, stroke, and aspect-ratio in CSS.
    5 keeps text-anchor in CSS. The SVG attribute was already kept.
    A cached file from an older version is written again on the next open. */
-#define PAV_SANITIZER_VERSION 5
+#define PAV_SANITIZER_VERSION 6
 /* Cached HTML is sanitized with this pane id. pav-html rewrites it on serve.
    The home reader asks for PAV_HTML_HOME_PANE. Neither id is an email rowid. */
 #define PAV_HTML_SENTINEL "pav-sentinel"

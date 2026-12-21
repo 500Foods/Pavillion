@@ -11614,6 +11614,7 @@ void test_message_get_html_pane(void) {
     assert_ok(root);
     data = json_object_get(root, "data");
     TEST_ASSERT_EQUAL_STRING("pav-html://mail/1", json_string_value(json_object_get(data, "htmlUrl")));
+    TEST_ASSERT_TRUE(json_integer_value(json_object_get(data, "htmlBytes")) > 0);
     TEST_ASSERT_TRUE(json_is_true(json_object_get(data, "hasRemote")));
     TEST_ASSERT_NULL(json_object_get(data, "htmlSanitized"));
     links = json_object_get(data, "links");

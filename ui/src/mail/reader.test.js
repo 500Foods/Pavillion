@@ -147,7 +147,10 @@ test("a selected message is text plus the sandboxed html url", async () => {
   expect(trust.getAttribute("aria-pressed")).toBe("false");
   expect(trust.querySelector("[data-icon-key]").getAttribute("data-icon-key")).toBe("mail.trust");
   expect(trust.nextElementSibling).toBe(zoom);
-  const frame = pane.querySelector("iframe.html-pane");
+  const frame = [...pane.querySelectorAll("iframe.html-pane")].find((node) =>
+    (node.getAttribute("src") || "").startsWith("pav-html://mail/3"),
+  );
+  expect(frame).toBeTruthy();
   expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
   expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
   expect(frame.getAttribute("src")).toMatch(/pav-html:\/\/mail\/3\?s=[0-9a-f]{32}$/);
@@ -203,6 +206,25 @@ test("a selected message is text plus the sandboxed html url", async () => {
 
   await reader.open("");
   expect(pane.querySelector(".mail-reader-empty").textContent).toBe("Select a message.");
+  reader.stop();
+  pane.remove();
+});
+
+test("choosing a message shows the loading panel before message.get returns", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  api.hold("msg:foods/a1:e1");
+  const reader = createMailReader(pane, { api, confirm: () => Promise.resolve(false) });
+  const pending = reader.open("msg:foods/a1:e1");
+  expect(pane.querySelector(".mail-reader-load").textContent).toBe("Loading message");
+  expect(pane.querySelector(".mail-reader-body").hidden).toBe(false);
+  expect(pane.querySelector(".mail-reader-frame-host").hidden).toBe(false);
+  await Promise.resolve();
+  expect(api.calls).toEqual([{ id: "msg:foods/a1:e1", allowRemote: false }]);
+  expect(pane.querySelector(".mail-reader-load").textContent).toBe("Loading message");
+  api.release("msg:foods/a1:e1");
+  await pending;
   reader.stop();
   pane.remove();
 });

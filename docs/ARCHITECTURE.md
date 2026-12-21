@@ -36,6 +36,7 @@ flowchart LR
     N1["Net thread: server A<br/>own curl multi"]
     N2["Net thread: server B<br/>own curl multi"]
     WP["Work pool (2)<br/>MIME, sanitize, FTS text"]
+    CW["Command workers (2)<br/>message.get and the other worker commands"]
     ST["Script worker<br/>Lua 5.5, P API"]
     EV["Event thread<br/>pav_on_event to host"]
   end

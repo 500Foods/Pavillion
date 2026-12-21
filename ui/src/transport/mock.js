@@ -305,6 +305,7 @@ export function mockTransport() {
         text: "",
         textOmitted: false,
         htmlUrl: null,
+        htmlBytes: 0,
         links: [],
         hasRemote: false,
         attachments: [],

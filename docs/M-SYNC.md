@@ -48,7 +48,8 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 | Sync | One thread. Account supervisors, applying a net completion, and `pav_db_call` for those pages. Started in `pav_sync_boot` and joined at the start of `pav_sync_shutdown`, before the supervisors are freed | The command queue, curl |
 | Store writer | The only write connection; every mutation through the write queue ([L-STORE.md](L-STORE.md) Lock) | curl |
 | Net (one per server endpoint) | Its own `CURLM` multi handle, the transfers of every account on that server, that server's EventSource streams and timers | SQLite, other servers' handles |
-| Work pool (2) | CPU work: MIME parse, sanitize, FTS text, rule evaluation hand-off | SQLite, curl |
+| Work pool (2) | CPU work: MIME parse, sanitize, FTS text, rule evaluation hand-off. A net completion posts that work here and returns (Andrew, 2026-12-20) | SQLite, curl |
+| Command workers (2) | `PAV_CMD_WORKER` commands, including `message.get` | The core queue |
 | Script | Lua ([R-RULES.md](R-RULES.md)) | SQLite, curl |
 | Log, Event | as in H and G | |
 

@@ -19,6 +19,7 @@
 #include "pav_platform.h"
 #include "pav_store.h"
 #include "pav_sync.h"
+#include "pav_work.h"
 #include "pavillion.h"
 #include "window_state.h"
 
@@ -610,6 +611,7 @@ static void *core_thread_main(void *arg) {
        and pav_net_stop does not run until this thread has returned. */
     pav_net_cancel_all();
     worker_drain();
+    pav_work_stop();
     pav_remote_view_clear();
     pthread_mutex_lock(&g_core_mu);
     g_core_alive = 0;
@@ -644,10 +646,10 @@ static void *core_thread_main(void *arg) {
 
 static pthread_mutex_t g_worker_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_worker_cv = PTHREAD_COND_INITIALIZER;
-static void *g_worker_thread;
+#define WORKER_THREADS 2
+static void *g_worker_threads[WORKER_THREADS];
 static int g_worker_alive;
 static int g_worker_stop;
-static int g_worker_busy;
 static PavCall *g_worker_q[WORKER_CAP];
 static int g_worker_n;
 
@@ -670,7 +672,7 @@ static void *worker_main(void *arg) {
             pthread_cond_wait(&g_worker_cv, &g_worker_mu);
         }
         if (g_worker_n == 0 && g_worker_stop) {
-            g_worker_alive = 0;
+            g_worker_alive--;
             pthread_cond_broadcast(&g_worker_cv);
             pthread_mutex_unlock(&g_worker_mu);
             break;
@@ -680,16 +682,11 @@ static void *worker_main(void *arg) {
             memmove(&g_worker_q[0], &g_worker_q[1], (size_t)(g_worker_n - 1) * sizeof(g_worker_q[0]));
         }
         g_worker_n--;
-        g_worker_busy = 1;
         pthread_mutex_unlock(&g_worker_mu);
         reply = pav_dispatch_reply(call->name, call->args);
         json_decref(call->args);
         call->args = NULL;
         worker_finish_call(call, reply);
-        pthread_mutex_lock(&g_worker_mu);
-        g_worker_busy = 0;
-        pthread_cond_broadcast(&g_worker_cv);
-        pthread_mutex_unlock(&g_worker_mu);
     }
     return NULL;
 }
@@ -697,15 +694,21 @@ static void *worker_main(void *arg) {
 /* The caller does not hold g_core_mu. The worker publishes call->done. */
 static int worker_submit(PavCall *call) {
     pthread_mutex_lock(&g_worker_mu);
-    if (!g_worker_alive) {
+    if (g_worker_alive == 0) {
+        int i;
+
         g_worker_stop = 0;
         g_worker_n = 0;
-        g_worker_busy = 0;
-        if (pav_thread_create(&g_worker_thread, worker_main, NULL) != 0) {
-            pthread_mutex_unlock(&g_worker_mu);
-            return -1;
+        for (i = 0; i < WORKER_THREADS; i++) {
+            if (pav_thread_create(&g_worker_threads[i], worker_main, NULL) != 0) {
+                g_worker_stop = 1;
+                pthread_cond_broadcast(&g_worker_cv);
+                pthread_mutex_unlock(&g_worker_mu);
+                worker_drain();
+                return -1;
+            }
+            g_worker_alive++;
         }
-        g_worker_alive = 1;
     }
     if (g_worker_stop || g_worker_n >= WORKER_CAP) {
         pthread_mutex_unlock(&g_worker_mu);
@@ -719,23 +722,28 @@ static int worker_submit(PavCall *call) {
 
 /* Joins the worker after the calls it already took have published done. */
 static void worker_drain(void) {
-    void *thread = NULL;
+    void *threads[WORKER_THREADS];
+    int i;
 
     pthread_mutex_lock(&g_worker_mu);
-    if (!g_worker_alive) {
+    if (g_worker_alive == 0) {
         pthread_mutex_unlock(&g_worker_mu);
         return;
     }
     g_worker_stop = 1;
     pthread_cond_broadcast(&g_worker_cv);
-    while (g_worker_alive) {
+    while (g_worker_alive > 0) {
         pthread_cond_wait(&g_worker_cv, &g_worker_mu);
     }
-    thread = g_worker_thread;
-    g_worker_thread = NULL;
+    for (i = 0; i < WORKER_THREADS; i++) {
+        threads[i] = g_worker_threads[i];
+        g_worker_threads[i] = NULL;
+    }
     pthread_mutex_unlock(&g_worker_mu);
-    if (thread != NULL) {
-        pav_thread_join(thread);
+    for (i = 0; i < WORKER_THREADS; i++) {
+        if (threads[i] != NULL) {
+            pav_thread_join(threads[i]);
+        }
     }
 }
 
@@ -910,9 +918,19 @@ int pavillion_start(const char *workdir, char *err, size_t err_len) {
         }
         started_log = 1;
     }
+    if (pav_work_start() != 0) {
+        pthread_mutex_unlock(&g_core_mu);
+        pav_event_thread_stop();
+        if (started_log) {
+            pav_log_thread_shutdown();
+        }
+        set_start_err(err, err_len, "cannot start work pool");
+        return -1;
+    }
     rc = pthread_create(&g_core_thread, NULL, core_thread_main, NULL);
     if (rc != 0) {
         pthread_mutex_unlock(&g_core_mu);
+        pav_work_stop();
         pav_event_thread_stop();
         if (started_log) {
             pav_log_thread_shutdown();
@@ -939,6 +957,7 @@ void pavillion_stop(void) {
     pthread_mutex_lock(&g_core_mu);
     if (!g_core_alive) {
         pthread_mutex_unlock(&g_core_mu);
+        pav_work_stop();
         pav_event_thread_stop();
         pav_log_thread_shutdown();
         return;

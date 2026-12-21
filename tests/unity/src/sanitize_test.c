@@ -158,6 +158,11 @@ static const char *const k_props[] = {
     "text-transform",
     "transform",
     "transform-origin",
+    "transition",
+    "transition-delay",
+    "transition-duration",
+    "transition-property",
+    "transition-timing-function",
     "unicode-bidi",
     "vertical-align",
     "visibility",
@@ -781,7 +786,7 @@ void test_sanitize_dashboard(void) {
         "<image xlink:href=\"data:image/png;base64,aaaa\" width=\"10\" height=\"10\"></image>"
         "<image href=\"https://evil.test/a.png\"></image>"
         "<use href=\"#plot\"></use>"
-        "<path style=\"fill:#51a2da;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.24;text-anchor:end\"></path>"
+        "<path style=\"fill:#51a2da;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.24;text-anchor:end;transition:max-height 0.4s ease\"></path>"
         "</svg><a xlink:href=\"https://example.test/z\">z</a></header>"
         "<p style=\"aspect-ratio:1 / 1;aspect-ratio:expression(alert(1));fill:expression(alert(1));"
         "fill:url(javascript:alert(1));text-anchor:expression(alert(1))\">sq</p>";
@@ -824,6 +829,7 @@ void test_sanitize_dashboard(void) {
     TEST_ASSERT_NOT_NULL(strstr(out, "stroke:none"));
     TEST_ASSERT_NOT_NULL(strstr(out, "aspect-ratio:1 / 1"));
     TEST_ASSERT_NOT_NULL(strstr(out, "text-anchor:end"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "transition:max-height 0.4s ease"));
     TEST_ASSERT_NULL(strstr(out, "expression"));
     TEST_ASSERT_EQUAL_INT(0, output_ok(out));
     pav_sanitize_result_free(out, links, n);

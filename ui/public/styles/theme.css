@@ -710,6 +710,7 @@
   min-height: 0;
   min-width: 0;
   overflow: auto;
+  background: var(--pav-surface-detail);
 }
 
 /* Parent text over the reading frame while a message is swapped. The message

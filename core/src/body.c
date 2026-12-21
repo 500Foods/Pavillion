@@ -18,6 +18,7 @@
 #include "pav_sanitize.h"
 #include "pav_platform.h"
 #include "pav_sync.h"
+#include "pav_work.h"
 #include "pavillion.h"
 
 #include <jansson.h>
@@ -88,7 +89,25 @@ static struct {
 static PavReq *g_open_req;
 static int g_open_stop;
 
+/* The viewing pav-html serves. Trusted reads body-trusted:<rowid>. */
+static pthread_mutex_t g_view_mu = PTHREAD_MUTEX_INITIALIZER;
+static int64_t g_view_rowid;
+static int g_view_trusted;
+
+/* Stamped fragment for the open viewing. The nonce wrap is rebuilt each serve. */
+static pthread_mutex_t g_serve_mu = PTHREAD_MUTEX_INITIALIZER;
+static int64_t g_serve_rowid;
+static int g_serve_trusted;
+static int g_serve_slot;
+static char g_serve_pane[65];
+static char *g_serve_html;
+static size_t g_serve_n;
+
 #define PAV_BODY_GET_TIMEOUT_MS 10000
+
+static int sanitize_stored(int64_t rowid, const char *ra, const char *html_path);
+static void serve_cache_drop(void);
+static void view_set(int64_t rowid, int trusted);
 
 static char *dup_text(const char *text) {
     size_t n;
@@ -835,6 +854,9 @@ static int store_doc(int64_t rowid, const char *ra, const PavMimeDoc *doc, int h
     free(old_body);
     free(list_id);
     free(auth);
+    if (rc == 0 && !headers_only) {
+        (void)sanitize_stored(rowid, ra, html_path[0] != '\0' ? html_path : NULL);
+    }
     return rc;
 }
 
@@ -1447,6 +1469,7 @@ typedef struct HtmlReady {
     json_t *links;
     int has_remote;
     int remote_loaded;
+    int64_t bytes;
 } HtmlReady;
 
 static void html_ready_clear(HtmlReady *ready) {
@@ -1661,60 +1684,160 @@ static int html_url_for(int64_t rowid, char **out) {
     return *out != NULL ? 0 : -1;
 }
 
-/* Sanitized HTML for this viewing. Not written to the cache.
-   The caller frees *out. 0, and *out NULL when there is nothing to show. */
-static int open_view_html(const MailRow *row, int allow_remote, int trusted, char **out) {
+static void serve_cache_drop(void) {
+    pthread_mutex_lock(&g_serve_mu);
+    free(g_serve_html);
+    g_serve_html = NULL;
+    g_serve_n = 0;
+    g_serve_rowid = 0;
+    g_serve_trusted = 0;
+    g_serve_slot = 0;
+    g_serve_pane[0] = '\0';
+    pthread_mutex_unlock(&g_serve_mu);
+}
+
+static void view_set(int64_t rowid, int trusted) {
+    pthread_mutex_lock(&g_view_mu);
+    g_view_rowid = rowid;
+    g_view_trusted = trusted ? 1 : 0;
+    pthread_mutex_unlock(&g_view_mu);
+    serve_cache_drop();
+}
+
+static int trusted_file_path(const char *ra, int64_t rowid, char *out, size_t out_n) {
+    char id[64];
+    int n;
+
+    n = snprintf(id, sizeof(id), "body-trusted:%lld", (long long)rowid);
+    if (n < 0 || (size_t)n >= sizeof(id)) {
+        return -1;
+    }
+    return pav_blob_path(ra, id, out, out_n);
+}
+
+static int sanitize_kind(const char *raw, int64_t rowid, int trusted, char **safe, char ***links, size_t *nlinks,
+                         int *remote, int *version) {
     char extra_store[PAV_CSS_EXTRA_MAX][64];
     const char *extra[PAV_CSS_EXTRA_MAX + 1];
-    char *raw;
-    char *safe = NULL;
-    char **links = NULL;
-    size_t nlinks = 0;
-    int remote = 0;
-    int version = 0;
     PavSanitizeOpts opts;
 
-    *out = NULL;
-    if (row == NULL || row->html_path == NULL || row->html_path[0] == '\0') {
-        return 0;
-    }
-    raw = read_file_all(row->html_path, NULL);
-    if (raw == NULL || raw[0] == '\0') {
-        free(raw);
-        return 0;
-    }
     css_extra_fill(extra_store, extra, sizeof(extra) / sizeof(extra[0]));
     memset(&opts, 0, sizeof(opts));
-    opts.allow_remote = allow_remote ? 1 : 0;
+    opts.allow_remote = 0;
     opts.trusted = trusted ? 1 : 0;
-    opts.email_rowid = row->rowid;
+    opts.email_rowid = rowid;
     opts.pane_id = PAV_HTML_SENTINEL;
     opts.extra_properties = extra[0] != NULL ? extra : NULL;
-    if (pav_sanitize(raw, strlen(raw), &opts, &safe, &links, &nlinks, &remote, &version) != 0 || safe == NULL) {
-        free(raw);
-        pav_sanitize_result_free(safe, links, nlinks);
+    return pav_sanitize(raw, strlen(raw), &opts, safe, links, nlinks, remote, version);
+}
+
+/* Writes both sanitized files. A failure leaves the plain-text reply usable. */
+static int sanitize_stored(int64_t rowid, const char *ra, const char *html_path) {
+    char path[4096];
+    char trusted_path[4096];
+    char *raw = NULL;
+    char *safe = NULL;
+    char *trusted = NULL;
+    char **links = NULL;
+    char **trusted_links = NULL;
+    size_t nlinks = 0;
+    size_t trusted_nlinks = 0;
+    int remote = 0;
+    int trusted_remote = 0;
+    int version = 0;
+    int trusted_version = 0;
+    SanSave save;
+
+    serve_cache_drop();
+    if (ra == NULL || ra[0] == '\0' || rowid <= 0) {
+        return -1;
+    }
+    if (html_path == NULL || html_path[0] == '\0' || !pav_exists(html_path)) {
+        (void)write_body_file(ra, rowid, "san", NULL, NULL, 0);
+        (void)write_body_file(ra, rowid, "trusted", NULL, NULL, 0);
         return 0;
     }
+    raw = read_file_all(html_path, NULL);
+    if (raw == NULL) {
+        pav_log("mail", PAV_WARN, 1, "html not shown row %lld", (long long)rowid);
+        return -1;
+    }
+    if (raw[0] == '\0') {
+        free(raw);
+        (void)write_body_file(ra, rowid, "san", NULL, NULL, 0);
+        (void)write_body_file(ra, rowid, "trusted", NULL, NULL, 0);
+        return 0;
+    }
+    if (sanitize_kind(raw, rowid, 0, &safe, &links, &nlinks, &remote, &version) != 0 || safe == NULL ||
+        sanitize_kind(raw, rowid, 1, &trusted, &trusted_links, &trusted_nlinks, &trusted_remote, &trusted_version) !=
+            0 ||
+        trusted == NULL) {
+        free(raw);
+        pav_sanitize_result_free(safe, links, nlinks);
+        pav_sanitize_result_free(trusted, trusted_links, trusted_nlinks);
+        pav_log("mail", PAV_WARN, 1, "sanitize failed row %lld", (long long)rowid);
+        return -1;
+    }
     free(raw);
-    pav_sanitize_result_free(NULL, links, nlinks);
-    *out = safe;
+    path[0] = '\0';
+    trusted_path[0] = '\0';
+    if (safe[0] == '\0' || write_body_file(ra, rowid, "san", safe, path, sizeof(path)) != 0 || path[0] == '\0' ||
+        links_save(ra, rowid, links, nlinks) != 0 || trusted[0] == '\0' ||
+        write_body_file(ra, rowid, "trusted", trusted, trusted_path, sizeof(trusted_path)) != 0 ||
+        trusted_path[0] == '\0') {
+        pav_sanitize_result_free(safe, links, nlinks);
+        pav_sanitize_result_free(trusted, trusted_links, trusted_nlinks);
+        pav_log("mail", PAV_WARN, 1, "sanitize failed row %lld", (long long)rowid);
+        return -1;
+    }
+    pav_sanitize_result_free(safe, links, nlinks);
+    pav_sanitize_result_free(trusted, trusted_links, trusted_nlinks);
+    memset(&save, 0, sizeof(save));
+    save.rowid = rowid;
+    save.path = path;
+    save.has_remote = remote ? 1 : 0;
+    save.version = version > 0 ? version : PAV_SANITIZER_VERSION;
+    if (pav_db_call(san_save_job, &save) != 0) {
+        pav_log("mail", PAV_WARN, 1, "sanitize failed row %lld", (long long)rowid);
+        return -1;
+    }
+    (void)trusted_remote;
+    (void)trusted_version;
     return 0;
 }
 
-/* Writes the sanitized file when the raw HTML is present. A failure leaves
-   the plain-text reply usable and logs the row id, not the body. */
-static int prepare_html(MailRow *row, HtmlReady *ready) {
-    char extra_store[PAV_CSS_EXTRA_MAX][64];
-    const char *extra[PAV_CSS_EXTRA_MAX + 1];
+/* Cached sanitized HTML for this viewing. The caller frees *out.
+   0, and *out NULL when there is nothing to show. */
+static int open_view_html(const MailRow *row, int allow_remote, int trusted, char **out) {
     char path[4096];
-    char *raw = NULL;
-    char *safe = NULL;
-    char **links = NULL;
-    size_t nlinks = 0;
-    int remote = 0;
-    int version = 0;
+
+    (void)allow_remote;
+    *out = NULL;
+    if (row == NULL) {
+        return 0;
+    }
+    path[0] = '\0';
+    if (trusted) {
+        if (trusted_file_path(row->ra, row->rowid, path, sizeof(path)) != 0 || path[0] == '\0' || !pav_exists(path)) {
+            return 0;
+        }
+    } else if (row->san_path == NULL || row->san_path[0] == '\0' || !pav_exists(row->san_path)) {
+        return 0;
+    } else if (snprintf(path, sizeof(path), "%s", row->san_path) < 0) {
+        return 0;
+    }
+    *out = read_file_all(path, NULL);
+    return 0;
+}
+
+/* Uses the sanitized files written at store. A missing or stale file is
+   written again. A failure leaves the plain-text reply usable. */
+static int prepare_html(MailRow *row, HtmlReady *ready) {
+    char trusted_path[4096];
+    char san_id[64];
+    char san_path[4096];
     int cache_hit;
-    SanSave save;
+    json_t *cached;
 
     memset(ready, 0, sizeof(*ready));
     ready->links = json_array();
@@ -1724,76 +1847,55 @@ static int prepare_html(MailRow *row, HtmlReady *ready) {
     if (row->html_path == NULL || row->html_path[0] == '\0' || !pav_exists(row->html_path)) {
         return 0;
     }
+    trusted_path[0] = '\0';
     cache_hit = row->san_version == PAV_SANITIZER_VERSION && row->san_path != NULL && row->san_path[0] != '\0' &&
-                pav_exists(row->san_path);
-    if (cache_hit) {
-        json_t *cached = links_from_file(row->ra, row->rowid);
-
-        if (cached != NULL) {
-            json_decref(ready->links);
-            ready->links = cached;
-            ready->has_remote = row->has_remote ? 1 : 0;
-            return html_url_for(row->rowid, &ready->url);
-        }
-    }
-    raw = read_file_all(row->html_path, NULL);
-    if (raw == NULL) {
-        pav_log("mail", PAV_WARN, 1, "html not shown row %lld", (long long)row->rowid);
-        return 0;
-    }
-    if (raw[0] == '\0') {
-        free(raw);
-        return 0;
-    }
-    css_extra_fill(extra_store, extra, sizeof(extra) / sizeof(extra[0]));
-    {
-        PavSanitizeOpts opts;
-
-        memset(&opts, 0, sizeof(opts));
-        opts.allow_remote = 0;
-        opts.email_rowid = row->rowid;
-        opts.pane_id = PAV_HTML_SENTINEL;
-        opts.extra_properties = extra[0] != NULL ? extra : NULL;
-        if (pav_sanitize(raw, strlen(raw), &opts, &safe, &links, &nlinks, &remote, &version) != 0 || safe == NULL) {
-            free(raw);
-            pav_sanitize_result_free(safe, links, nlinks);
-            pav_log("mail", PAV_WARN, 1, "sanitize failed row %lld", (long long)row->rowid);
+                pav_exists(row->san_path) &&
+                trusted_file_path(row->ra, row->rowid, trusted_path, sizeof(trusted_path)) == 0 &&
+                trusted_path[0] != '\0' && pav_exists(trusted_path);
+    if (!cache_hit) {
+        if (sanitize_stored(row->rowid, row->ra, row->html_path) != 0) {
             return 0;
         }
+        free(row->san_path);
+        row->san_path = NULL;
+        snprintf(san_id, sizeof(san_id), "body-san:%lld", (long long)row->rowid);
+        if (pav_blob_path(row->ra, san_id, san_path, sizeof(san_path)) == 0) {
+            row->san_path = dup_text(san_path);
+        }
+        row->san_version = PAV_SANITIZER_VERSION;
+        {
+            PavDbRead *read = NULL;
+            sqlite3_stmt *stmt = NULL;
+
+            if (pav_db_read_begin(&read) == 0 &&
+                pav_db_prepare(pav_db_read_handle(read), "body.san.flag",
+                               "SELECT has_remote FROM body_cache WHERE email_rowid = ?", &stmt) == 0 &&
+                pav_db_bind_int64(stmt, 1, row->rowid) == 0 && pav_db_step(stmt) == SQLITE_ROW) {
+                row->has_remote = sqlite3_column_int(stmt, 0) ? 1 : 0;
+            }
+            if (read != NULL) {
+                pav_db_read_end(read);
+            }
+        }
+        if (trusted_file_path(row->ra, row->rowid, trusted_path, sizeof(trusted_path)) != 0) {
+            trusted_path[0] = '\0';
+        }
     }
-    free(raw);
-    path[0] = '\0';
-    if (safe[0] == '\0' || write_body_file(row->ra, row->rowid, "san", safe, path, sizeof(path)) != 0 ||
-        path[0] == '\0' || links_save(row->ra, row->rowid, links, nlinks) != 0) {
-        pav_sanitize_result_free(safe, links, nlinks);
-        pav_log("mail", PAV_WARN, 1, "sanitize failed row %lld", (long long)row->rowid);
+    cached = links_from_file(row->ra, row->rowid);
+    if (cached != NULL) {
+        json_decref(ready->links);
+        ready->links = cached;
+    }
+    ready->has_remote = row->has_remote ? 1 : 0;
+    if (row->san_path == NULL || row->san_path[0] == '\0' || !pav_exists(row->san_path) || trusted_path[0] == '\0' ||
+        !pav_exists(trusted_path)) {
         return 0;
     }
-    {
-        json_t *fresh = links_json(links, nlinks);
-
-        pav_sanitize_result_free(safe, links, nlinks);
-        safe = NULL;
-        links = NULL;
-        if (fresh == NULL) {
-            return -1;
-        }
-        json_decref(ready->links);
-        ready->links = fresh;
+    ready->bytes = pav_file_size(row->san_path);
+    if (ready->bytes < 0) {
+        ready->bytes = 0;
     }
-    memset(&save, 0, sizeof(save));
-    save.rowid = row->rowid;
-    save.path = path;
-    save.has_remote = remote ? 1 : 0;
-    save.version = version > 0 ? version : PAV_SANITIZER_VERSION;
-    if (pav_db_call(san_save_job, &save) != 0 || html_url_for(row->rowid, &ready->url) != 0) {
-        html_ready_clear(ready);
-        ready->links = json_array();
-        pav_log("mail", PAV_WARN, 1, "sanitize failed row %lld", (long long)row->rowid);
-        return ready->links != NULL ? 0 : -1;
-    }
-    ready->has_remote = remote ? 1 : 0;
-    return 0;
+    return html_url_for(row->rowid, &ready->url);
 }
 
 static char *stamp_pane(const char *html, size_t n, const char *pane, size_t *out_n) {
@@ -1916,7 +2018,10 @@ static const char k_nav_script_fmt[] =
     "}"
     "consider(root);consider(body);"
     "var list=body?body.getElementsByTagName(\"*\"):[];"
-    "for(var i=0;i<list.length;i++)consider(list[i]);"
+    "for(var i=0;i<list.length;i++){"
+    "var el=list[i];if(!el)continue;"
+    "var sh=el.scrollHeight,sw=el.scrollWidth,ch=el.clientHeight,cw=el.clientWidth;"
+    "if(sh>ch||sw>cw)consider(el);}"
     "if(edge){var st=getComputedStyle(edge);var m=parseFloat(st.marginBottom);"
     "if(m>0&&m<1e6)h+=m;}"
     "if(!(h>=0))h=0;if(!(w>=0))w=0;if(h>1e7)h=1e7;if(w>1e7)w=1e7;"
@@ -1959,7 +2064,7 @@ static const char k_nav_script_fmt[] =
     "pending=0;clearSeal();var saved=openBox();var box=extent();closeBox(saved);reading=0;"
     "if(!box)return;var h=box.h,w=box.w;if(!(h>0||w>0))return;"
     "if(!force&&h===lastH&&w===lastW)return;lastH=h;lastW=w;"
-    "parent.postMessage({pav:\"fit\",kind:\"size\",h:h,w:w,n:token},\"*\");"
+    "parent.postMessage({pav:\"fit\",kind:\"size\",h:h,w:w,n:token,cw:document.documentElement.clientWidth||0,rw:(document.documentElement.getBoundingClientRect&&document.documentElement.getBoundingClientRect().width)||0},\"*\");"
     "if(dirty){dirty=0;parent.postMessage({pav:\"fit\",kind:\"again\"},\"*\");}"
     "});});}"
     "function note(){if(reading){dirty=1;return;}parent.postMessage({pav:\"fit\",kind:\"again\"},\"*\");}"
@@ -2013,7 +2118,12 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
     size_t stamped_n = 0;
     size_t doc_n;
     int script_n = 0;
-    static const char sql[] = "SELECT html_sanitized_path FROM body_cache WHERE email_rowid = ?";
+    static const char sql[] =
+        "SELECT b.html_sanitized_path, e.ra_id FROM body_cache b "
+        "JOIN email e ON e.rowid = b.email_rowid WHERE b.email_rowid = ?";
+    int view_trusted = 0;
+    int slot = 0;
+    char *ra = NULL;
 
     if (out == NULL || out_n == NULL) {
         return -1;
@@ -2043,10 +2153,14 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
         free(script);
         return 1;
     }
+    pthread_mutex_lock(&g_view_mu);
+    view_trusted = g_view_trusted && g_view_rowid == email_rowid;
+    pthread_mutex_unlock(&g_view_mu);
     /* A viewing slot is the fragment for this row. The blocked file is the
        fallback, and a copy failure falls through to that file. */
     if (pav_remote_view_copy(email_rowid, &file) == 0 && file != NULL) {
         file_n = strlen(file);
+        slot = 1;
     } else {
         if (pav_db_read_begin(&read) != 0) {
             free(script);
@@ -2058,10 +2172,24 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
             free(script);
             return -1;
         }
-        if (pav_db_step(stmt) == SQLITE_ROW && sqlite3_column_type(stmt, 0) != SQLITE_NULL) {
-            path = col_dup(stmt, 0);
+        if (pav_db_step(stmt) == SQLITE_ROW) {
+            if (sqlite3_column_type(stmt, 0) != SQLITE_NULL) {
+                path = col_dup(stmt, 0);
+            }
+            ra = col_dup(stmt, 1);
         }
         pav_db_read_end(read);
+        if (view_trusted && ra != NULL) {
+            char trusted_path[4096];
+
+            trusted_path[0] = '\0';
+            if (trusted_file_path(ra, email_rowid, trusted_path, sizeof(trusted_path)) == 0 &&
+                trusted_path[0] != '\0' && pav_exists(trusted_path)) {
+                free(path);
+                path = dup_text(trusted_path);
+            }
+        }
+        free(ra);
         if (path == NULL || path[0] == '\0' || !pav_exists(path)) {
             free(path);
             free(script);
@@ -2074,8 +2202,39 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
             return -1;
         }
     }
-    stamped = stamp_pane(file, file_n, pane, &stamped_n);
-    free(file);
+    pthread_mutex_lock(&g_serve_mu);
+    if (g_serve_html != NULL && g_serve_rowid == email_rowid && g_serve_trusted == view_trusted &&
+        g_serve_slot == slot && strcmp(g_serve_pane, pane) == 0) {
+        stamped = malloc(g_serve_n + 1);
+        if (stamped != NULL) {
+            memcpy(stamped, g_serve_html, g_serve_n + 1);
+            stamped_n = g_serve_n;
+        }
+        pthread_mutex_unlock(&g_serve_mu);
+        free(file);
+        file = NULL;
+    } else {
+        pthread_mutex_unlock(&g_serve_mu);
+        stamped = stamp_pane(file, file_n, pane, &stamped_n);
+        free(file);
+        file = NULL;
+        if (stamped != NULL) {
+            char *keep = malloc(stamped_n + 1);
+
+            if (keep != NULL) {
+                memcpy(keep, stamped, stamped_n + 1);
+                pthread_mutex_lock(&g_serve_mu);
+                free(g_serve_html);
+                g_serve_html = keep;
+                g_serve_n = stamped_n;
+                g_serve_rowid = email_rowid;
+                g_serve_trusted = view_trusted;
+                g_serve_slot = slot;
+                snprintf(g_serve_pane, sizeof(g_serve_pane), "%s", pane);
+                pthread_mutex_unlock(&g_serve_mu);
+            }
+        }
+    }
     if (stamped == NULL) {
         free(script);
         return -1;
@@ -2193,7 +2352,8 @@ static int build_reply(const char *wire_id, MailRow *row, const HtmlReady *html,
     }
     if (json_object_set_new(obj, "links", links) != 0 ||
         json_object_set_new(obj, "hasRemote", remote ? json_true() : json_false()) != 0 ||
-        json_object_set_new(obj, "remoteLoaded", html != NULL && html->remote_loaded ? json_true() : json_false()) != 0) {
+        json_object_set_new(obj, "remoteLoaded", html != NULL && html->remote_loaded ? json_true() : json_false()) != 0 ||
+        json_object_set_new(obj, "htmlBytes", json_integer(html != NULL && html->bytes > 0 ? html->bytes : 0)) != 0) {
         free(text);
         free(hint);
         json_decref(from);
@@ -2554,6 +2714,10 @@ static int store_path(BodyJob *job) {
     return rc;
 }
 
+static int store_path_job(void *ctx) {
+    return store_path(ctx);
+}
+
 static void map_status(BodyJob *job, int missing, PavError *err) {
     if (job->cancelled || pav_activity_cancelled(job->activity)) {
         pav_error_set(err, "internal", "cancelled", 0);
@@ -2651,7 +2815,7 @@ static int run_fetch(BodyJob *job, PavError *err) {
         map_status(job, 0, err);
         goto done;
     }
-    if (finish_download_file(job) != 0 || store_path(job) != 0) {
+    if (finish_download_file(job) != 0 || pav_work_call(store_path_job, job) != 0) {
         if (err->code[0] == '\0') {
             map_status(job, 0, err);
         }
@@ -3026,14 +3190,13 @@ static void prefetch_after_json(BodyJob *job) {
     }
 }
 
-static void prefetch_on_net(PavReq *req, void *user) {
-    BodyJob *job = user;
+static void prefetch_after_json_job(void *ctx) {
+    prefetch_after_json(ctx);
+}
 
-    on_net(req, job);
-    if (job->stage == 0) {
-        prefetch_after_json(job);
-        return;
-    }
+static void prefetch_store_job(void *ctx) {
+    BodyJob *job = ctx;
+
     if (job->cancelled || pav_activity_cancelled(job->activity)) {
         prefetch_done(job, 0, 1);
         return;
@@ -3043,6 +3206,25 @@ static void prefetch_on_net(PavReq *req, void *user) {
         return;
     }
     prefetch_done(job, 1, 0);
+}
+
+static void prefetch_on_net(PavReq *req, void *user) {
+    BodyJob *job = user;
+
+    on_net(req, job);
+    if (job->stage == 0) {
+        if (pav_work_submit(prefetch_after_json_job, job) != 0) {
+            prefetch_after_json(job);
+        }
+        return;
+    }
+    if (job->cancelled || pav_activity_cancelled(job->activity)) {
+        prefetch_done(job, 0, 1);
+        return;
+    }
+    if (pav_work_submit(prefetch_store_job, job) != 0) {
+        prefetch_store_job(job);
+    }
 }
 
 static void body_continue(BodyJob *job) {
@@ -3269,15 +3451,27 @@ int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {
             pav_error_set(err, "internal", "out of memory", 0);
             return -1;
         }
-        if (!allow_remote && !trusted) {
+        view_set(row.rowid, trusted);
+        if (!allow_remote) {
             pav_remote_view_clear();
+            if (trusted) {
+                char trusted_path[4096];
+
+                trusted_path[0] = '\0';
+                if (trusted_file_path(row.ra, row.rowid, trusted_path, sizeof(trusted_path)) == 0) {
+                    ready.bytes = pav_file_size(trusted_path);
+                    if (ready.bytes < 0) {
+                        ready.bytes = 0;
+                    }
+                }
+            }
         } else {
             char *opened = NULL;
             int installed = 0;
             int gen = pav_remote_view_generation();
 
             if (open_view_html(&row, allow_remote, trusted, &opened) == 0 && opened != NULL) {
-                if (allow_remote && ready.has_remote) {
+                if (ready.has_remote) {
                     int embedded = 0;
 
                     if (pav_remote_view_load(row.rowid, opened, gen, &embedded) == 0 && embedded > 0) {
@@ -3285,10 +3479,8 @@ int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {
                         installed = 1;
                     }
                 }
-                /* Trusted HTML with no embedded image still has to be served.
-                   The cached file stays the untrusted copy. */
-                if (!installed && trusted && pav_remote_view_store(row.rowid, opened, gen) == 0) {
-                    installed = 1;
+                if (installed) {
+                    ready.bytes = (int64_t)strlen(opened);
                 }
                 free(opened);
             }

@@ -688,6 +688,16 @@ static int delta_destroy_one_full(DeltaDestroy *job, sqlite3 *db, const char *id
         return -1;
     }
     {
+        char trusted_id[64];
+        char trusted_path[4096];
+
+        snprintf(trusted_id, sizeof(trusted_id), "body-trusted:%lld", (long long)rowid);
+        if (pav_blob_path(job->ra_id, trusted_id, trusted_path, sizeof(trusted_path)) == 0 &&
+            delta_note_path(job, trusted_path) != 0) {
+            return -1;
+        }
+    }
+    {
         char id[64];
         char index_path[4096];
 

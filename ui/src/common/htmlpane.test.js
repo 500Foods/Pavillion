@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, vi } from "vitest";
-import { centerScrollLeft, createHtmlPane, fitContentExtent, fitFrameBox, htmlPaneAfterLoad, htmlPaneInjectFit, htmlPaneSrcdoc } from "./htmlpane.js";
+import { centerScrollLeft, createHtmlPane, fitContentExtent, fitCssWidth, fitFrameBox, htmlPaneAfterLoad, htmlPaneInjectFit, htmlPaneSrcdoc } from "./htmlpane.js";
 
 const BLOCKED =
   "default-src 'none'; img-src pav-cid: data:; style-src 'unsafe-inline'; font-src data:; frame-src pav-link:";
@@ -66,6 +66,11 @@ test("fit style lays the document out in the host and sizes the frame from that"
   /* hostWidth here is the visual pane, clientWidth times zoom. */
   expect(fitFrameBox(1000, 800, 200, 800)).toEqual({ height: "1000px", width: "100%" });
   expect(fitFrameBox(1000, 1000, 200, 800)).toEqual({ height: "1000px", width: "1000px" });
+  /* Zoom 1.6: a fitting visual width comes back as the CSS pane. A width
+     that carried the zoom twice comes back as the letter's CSS width. */
+  expect(fitCssWidth(640, 400, 640, 400, 1.6)).toBe(400);
+  expect(fitCssWidth(1920, 0, 0, 1200, 1.6)).toBe(1200);
+  expect(fitCssWidth(3072, 0, 0, 1200, 1.6)).toBeCloseTo(1200);
   /* A wide frame is left-aligned. The host scroll starts at half the extra. */
   expect(centerScrollLeft(1200, 400)).toBe(400);
   expect(centerScrollLeft(800, 800)).toBeNull();
@@ -125,9 +130,19 @@ test("the content box is the element edge when the frame scroll height is the vi
     offsetHeight: 400,
     offsetWidth: 300,
   });
-  const tall = laid({ top: 0, left: 0, bottom: 2400, right: 280 });
+  const tall = laid({ top: 0, left: 0, bottom: 2400, right: 280 }, {
+    scrollHeight: 2400,
+    clientHeight: 400,
+    scrollWidth: 280,
+    clientWidth: 280,
+  });
   expect(fitContentExtent(extentDoc(root, body, [tall]))).toEqual({ h: 2400, w: 300 });
-  const wide = laid({ top: 0, left: 0, bottom: 80, right: 1800 });
+  const wide = laid({ top: 0, left: 0, bottom: 80, right: 1800 }, {
+    scrollHeight: 80,
+    clientHeight: 80,
+    scrollWidth: 1800,
+    clientWidth: 300,
+  });
   const shortRoot = laid({ top: 0, left: 0, bottom: 100, right: 300 }, {
     scrollHeight: 100,
     clientHeight: 100,
@@ -142,7 +157,11 @@ test("the content box is the element edge when the frame scroll height is the vi
     clientHeight: 100,
   });
   expect(fitContentExtent(extentDoc(shortRoot, shortRoot, [nested])).h).toBe(940);
-  const margined = laid({ top: 0, left: 0, bottom: 500, right: 200 }, { marginBottom: 16 });
+  const margined = laid({ top: 0, left: 0, bottom: 500, right: 200 }, {
+    marginBottom: 16,
+    scrollHeight: 500,
+    clientHeight: 400,
+  });
   expect(fitContentExtent(extentDoc(shortRoot, shortRoot, [margined]))).toEqual({ h: 516, w: 300 });
   expect(fitContentExtent(null)).toEqual({ h: 0, w: 0 });
   expect(fitContentExtent({})).toEqual({ h: 0, w: 0 });
@@ -236,9 +255,9 @@ test("a fitted frame sizes from a null-origin fit message and a stale width does
     expect(frame.classList.contains("is-measuring")).toBe(true);
     expect(frame.style.visibility).toBe("hidden");
     expect(frame.style.position).toBe("absolute");
-    const srcdoc = frame.getAttribute("srcdoc");
-    expect(srcdoc).toContain("secret");
-    expect(srcdoc).toContain("script-src 'nonce-");
+    expect(frame.getAttribute("src")).toMatch(/^pav-html:\/\/mail\/4\?s=[0-9a-f]{32}$/);
+    expect(frame.getAttribute("srcdoc")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(el.querySelector("#secret")).toBeNull();
     fitMessage(frame, { pav: "fit", kind: "size", h: 800, w: 300, n: 1 }, "https://evil.test");
     expect(frame.style.height).toBe("1px");
@@ -321,9 +340,9 @@ test("mail detail zoom does not widen a message that already fits", async () => 
     expect(frame.style.height).toBe("1000px");
     frame.style.height = "1px";
     frame.style.width = "100%";
-    /* Wider than the visual pane. The frame grows to that edge. */
+    /* Wider than the visual pane. The frame grows to that edge in CSS pixels. */
     fitMessage(frame, { pav: "fit", kind: "size", h: 200, w: 1000, n: 1 });
-    expect(frame.style.width).toBe("1000px");
+    expect(frame.style.width).toBe("500px");
     expect(frame.style.height).toBe("100%");
   } finally {
     layoutSpy.mockRestore();
@@ -368,15 +387,15 @@ test("switching messages mounts a new frame and a late load cannot restore the p
     expect(frames.length).toBe(1);
     const frame = frames[0];
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
-    expect(frame.getAttribute("srcdoc")).toContain("id='two'");
-    expect(frame.getAttribute("srcdoc")).not.toContain("id='one'");
+    expect(frame.getAttribute("src")).toMatch(/^pav-html:\/\/mail\/2\?s=[0-9a-f]{32}$/);
+    expect(frame.getAttribute("srcdoc")).toBeNull();
     frame.dispatchEvent(new Event("load"));
     frame.dispatchEvent(new Event("load"));
     const current = el.querySelector("iframe.html-pane");
-    expect(current.getAttribute("srcdoc")).toContain("id='two'");
-    expect(current.getAttribute("srcdoc")).not.toContain("id='one'");
+    expect(current.getAttribute("src")).toMatch(/^pav-html:\/\/mail\/2\?s=[0-9a-f]{32}$/);
+    expect(current.getAttribute("srcdoc")).toBeNull();
     expect(current.getAttribute("sandbox")).toBe("allow-scripts");
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).not.toHaveBeenCalled();
   } finally {
     vi.unstubAllGlobals();
     pane.clear();
@@ -473,7 +492,7 @@ test("a fitted frame that never reports a size keeps one navigation script", asy
     await Promise.resolve();
     const frame = el.querySelector("iframe.html-pane");
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
-    await vi.advanceTimersByTimeAsync(4000);
+    await vi.advanceTimersByTimeAsync(12000);
     const fallen = el.querySelector("iframe.html-pane");
     expect(fallen.getAttribute("sandbox")).toBe("allow-scripts");
     expect(fallen.getAttribute("sandbox")).not.toContain("allow-same-origin");
@@ -550,7 +569,7 @@ test("a refused read keeps the wait, and no later size shows the original frame"
     fitMessage(frame, { pav: "fit", kind: "size", h: 1, w: 300, n: 1 });
     expect(frame.classList.contains("is-measuring")).toBe(true);
     expect(el.querySelector(".mail-reader-load").textContent).toBe("Loading message");
-    await vi.advanceTimersByTimeAsync(4000);
+    await vi.advanceTimersByTimeAsync(12000);
     const fallen = el.querySelector("iframe.html-pane");
     expect(fallen.getAttribute("sandbox")).toBe("allow-scripts");
     expect(fallen.getAttribute("sandbox")).not.toContain("allow-same-origin");
@@ -558,6 +577,88 @@ test("a refused read keeps the wait, and no later size shows the original frame"
     expect(fallen.getAttribute("srcdoc")).toBeNull();
   } finally {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+    pane.clear();
+    el.remove();
+  }
+});
+
+test("prepare shows the loading panel and openUrl leaves that fade in place", async () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const pane = createHtmlPane(el);
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, text: async () => SERVED })));
+  try {
+    pane.prepare();
+    const first = el.querySelector(".mail-reader-load");
+    expect(first).not.toBeNull();
+    expect(first.textContent).toBe("Loading message");
+    pane.openUrl("pav-html://mail/14");
+    expect(el.querySelector(".mail-reader-load")).toBe(first);
+    expect(first.textContent).toBe("Loading message");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(el.querySelector("iframe.html-pane")).not.toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+    pane.clear();
+    el.remove();
+  }
+});
+
+test("prepare keeps the loading panel on the visible host and a later fit resize does not throw", async () => {
+  const el = document.createElement("div");
+  Object.defineProperty(el, "clientHeight", { configurable: true, get: () => 180 });
+  Object.defineProperty(el, "clientWidth", { configurable: true, get: () => 320 });
+  let left = 40;
+  let top = 12;
+  Object.defineProperty(el, "scrollLeft", {
+    configurable: true,
+    get: () => left,
+    set: (value) => {
+      left = value;
+    },
+  });
+  Object.defineProperty(el, "scrollTop", {
+    configurable: true,
+    get: () => top,
+    set: (value) => {
+      top = value;
+    },
+  });
+  document.body.append(el);
+  const observers = [];
+  const Original = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    constructor(fn) {
+      this.fn = fn;
+      observers.push(this);
+    }
+    observe() {}
+    disconnect() {}
+  };
+  const pane = createHtmlPane(el);
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, text: async () => SERVED })));
+  try {
+    pane.openUrl("pav-html://mail/15");
+    await Promise.resolve();
+    await Promise.resolve();
+    const frame = el.querySelector("iframe.html-pane");
+    fitMessage(frame, { pav: "fit", kind: "size", h: 400, w: 320, n: 1 });
+    pane.prepare();
+    const cover = el.querySelector(".mail-reader-load");
+    expect(cover.style.left).toBe("40px");
+    expect(cover.style.top).toBe("12px");
+    expect(cover.style.width).toBe("320px");
+    expect(cover.style.height).toBe("180px");
+    frame.remove();
+    expect(() => {
+      for (const observer of observers) {
+        observer.fn();
+      }
+    }).not.toThrow();
+  } finally {
+    globalThis.ResizeObserver = Original;
     vi.unstubAllGlobals();
     pane.clear();
     el.remove();
@@ -650,7 +751,8 @@ test("a checkbox change remasures the frame on screen", async () => {
     fitMessage(frame, { pav: "fit", kind: "again", live: 1 });
     await vi.advanceTimersByTimeAsync(80);
     expect(el.querySelectorAll("iframe.html-pane").length).toBe(1);
-    expect(frame.style.height).toBe("1px");
+    expect(frame.style.visibility).not.toBe("hidden");
+    expect(frame.classList.contains("is-measuring")).toBe(false);
     fitMessage(frame, { pav: "fit", kind: "size", h: 920, w: 300, n: 2 });
     expect(frame.style.height).toBe("920px");
   } finally {
@@ -766,25 +868,20 @@ test("switching messages keeps the one on screen until the next height arrives",
     expect(first.classList.contains("is-measuring")).toBe(false);
     pane.openUrl("pav-html://mail/b");
     expect(el.querySelector(".mail-reader-load").textContent).toBe("Loading message");
-    expect(el.querySelectorAll("iframe.html-pane").length).toBe(1);
-    expect(first.isConnected).toBe(true);
-    expect(first.style.height).toBe("400px");
-    releaseNext();
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
     const frames = [...el.querySelectorAll("iframe.html-pane")];
     expect(frames.length).toBe(2);
     expect(frames[0]).toBe(first);
+    expect(first.isConnected).toBe(true);
     expect(first.style.height).toBe("400px");
     expect(first.classList.contains("is-measuring")).toBe(false);
-    expect(first.getAttribute("srcdoc")).toContain("id='one'");
+    expect(first.getAttribute("src")).toMatch(/^pav-html:\/\/mail\/a\?s=[0-9a-f]{32}$/);
     const next = frames[1];
     expect(next.classList.contains("is-measuring")).toBe(true);
     expect(next.style.visibility).toBe("hidden");
     expect(next.style.position).toBe("absolute");
     expect(next.style.height).toBe("1px");
-    expect(next.getAttribute("srcdoc")).toContain("id='two'");
+    expect(next.getAttribute("src")).toMatch(/^pav-html:\/\/mail\/b\?s=[0-9a-f]{32}$/);
+    expect(next.getAttribute("srcdoc")).toBeNull();
     fitMessage(first, { pav: "fit", kind: "size", h: 50, w: 300, n: 1 });
     expect(first.style.height).toBe("400px");
     expect(next.style.height).toBe("1px");
@@ -809,6 +906,29 @@ test("switching messages keeps the one on screen until the next height arrives",
     const stayed = el.querySelector(".mail-reader-load");
     expect(stayed).not.toBeNull();
     expect(stayed.textContent).toBe("Loading message");
+  } finally {
+    vi.unstubAllGlobals();
+    pane.clear();
+    el.remove();
+  }
+});
+
+test("every mail letter loads src and does not fetch the document", async () => {
+  const el = document.createElement("div");
+  Object.defineProperty(el, "clientHeight", { configurable: true, get: () => 100 });
+  Object.defineProperty(el, "clientWidth", { configurable: true, get: () => 300 });
+  document.body.append(el);
+  const pane = createHtmlPane(el);
+  const fetchMock = vi.fn(async () => ({ ok: true, text: async () => SERVED }));
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    pane.openUrl("pav-html://mail/16", { htmlBytes: 1024 });
+    await Promise.resolve();
+    expect(fetchMock).not.toHaveBeenCalled();
+    const frame = el.querySelector("iframe.html-pane");
+    expect(frame).not.toBeNull();
+    expect(frame.getAttribute("src")).toMatch(/^pav-html:\/\/mail\/16\?s=[0-9a-f]{32}$/);
+    expect(frame.getAttribute("srcdoc")).toBeNull();
   } finally {
     vi.unstubAllGlobals();
     pane.clear();

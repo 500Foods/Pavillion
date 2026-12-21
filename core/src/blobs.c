@@ -205,7 +205,7 @@ typedef struct BodyCand {
     int64_t opened;
     int protect;
     int64_t bytes;
-    char *paths[4];
+    char *paths[5];
 } BodyCand;
 
 typedef struct BlobCand {
@@ -248,7 +248,7 @@ static int cmp_blob(const void *left, const void *right) {
 static void free_body_paths(BodyCand *row) {
     int p;
 
-    for (p = 0; p < 4; p++) {
+    for (p = 0; p < 5; p++) {
         free(row->paths[p]);
         row->paths[p] = NULL;
     }
@@ -348,6 +348,16 @@ static int load_bodies(BodyCand **out, size_t *out_n, int64_t *total) {
                 pav_blob_path(ra, id, index_path, sizeof(index_path)) == 0) {
                 row.paths[3] = dup_text((const unsigned char *)index_path);
                 row.bytes += file_bytes(row.paths[3]);
+            }
+            if (ra != NULL && ra[0] != '\0') {
+                char trusted_id[64];
+                char trusted_path[4096];
+
+                snprintf(trusted_id, sizeof(trusted_id), "body-trusted:%lld", (long long)row.rowid);
+                if (pav_blob_path(ra, trusted_id, trusted_path, sizeof(trusted_path)) == 0) {
+                    row.paths[4] = dup_text((const unsigned char *)trusted_path);
+                    row.bytes += file_bytes(row.paths[4]);
+                }
             }
         }
         if (grow_ptr((void **)&rows, &cap, n + 1, sizeof(*rows)) != 0) {
@@ -607,7 +617,7 @@ static int evict_bodies(int64_t limit, int *removed) {
         int p;
         int failed = 0;
 
-        for (p = 0; p < 4; p++) {
+        for (p = 0; p < 5; p++) {
             if (row->paths[p] != NULL && remove(row->paths[p]) != 0 && errno != ENOENT) {
                 failed = 1;
             }
@@ -913,6 +923,16 @@ int pav_cache_local_usage(PavCacheUse **out, size_t *n) {
             if (ra != NULL && pav_fts_index_id(sqlite3_column_int64(stmt, 4), blob_id, sizeof(blob_id)) == 0 &&
                 pav_blob_path(ra, blob_id, index_path, sizeof(index_path)) == 0) {
                 bytes += file_bytes(index_path);
+            }
+            if (ra != NULL) {
+                char trusted_id[64];
+                char trusted_path[4096];
+
+                snprintf(trusted_id, sizeof(trusted_id), "body-trusted:%lld",
+                         (long long)sqlite3_column_int64(stmt, 4));
+                if (pav_blob_path(ra, trusted_id, trusted_path, sizeof(trusted_path)) == 0) {
+                    bytes += file_bytes(trusted_path);
+                }
             }
         }
         if (use_add(&rows, &count, &cap, id, bytes, 0) != 0) {
