@@ -502,11 +502,11 @@
 .pav-root .mail-reader-top,
 .pav-root .mail-reader-tabs,
 .pav-root .mail-reader-remote-row,
-.pav-root .mail-reader-files,
 .pav-root .mail-reader-status,
 .pav-root .mail-reader-empty,
 .pav-root .mail-reader-shell,
 .pav-root .mail-reader-nohtml,
+.pav-root .mail-reader-noplain,
 .pav-root .mail-reader-nofiles {
   flex: none;
 }
@@ -520,19 +520,32 @@
   border-top: 1px solid var(--pav-border);
 }
 
-.pav-root .mail-reader-tools {
+.pav-root .mail-reader-tools,
+.pav-root .mail-reader-side {
   display: flex;
   flex: none;
   flex-direction: column;
   align-self: stretch;
-  gap: 0.1rem;
+  justify-content: space-evenly;
+  gap: 0;
   padding: 0.35rem 0.35rem 0.35rem 0.45rem;
+}
+
+.pav-root .mail-reader-tools {
   border-right: 1px solid var(--pav-border);
+}
+
+.pav-root .mail-reader-side {
+  padding: 0.35rem 0.45rem 0.35rem 0.35rem;
+  border-left: 1px solid var(--pav-border);
 }
 
 .pav-root .mail-reader-reveal,
 .pav-root .mail-reader-own-tab,
-.pav-root .mail-reader-palette {
+.pav-root .mail-reader-palette,
+.pav-root .mail-reader-theme,
+.pav-root .mail-reader-trust,
+.pav-root .mail-reader-print {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -543,9 +556,12 @@
   border: 0;
   background: transparent;
   color: var(--pav-text);
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.pav-root .mail-reader-tools .icon {
+.pav-root .mail-reader-tools .icon,
+.pav-root .mail-reader-side .icon {
   pointer-events: none;
 }
 
@@ -597,20 +613,6 @@
   border-bottom: 1px solid var(--pav-border);
 }
 
-.pav-root .mail-reader-trust {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0 0 0 auto;
-  padding: 0.3rem 0.55rem;
-  border: 0;
-  border-left: 1px solid var(--pav-border);
-  background: transparent;
-  color: var(--pav-text);
-  user-select: none;
-  -webkit-user-select: none;
-}
-
 .pav-root .mail-reader-trust[aria-pressed="true"] {
   background: var(--pav-surface-button-active);
 }
@@ -619,7 +621,7 @@
   display: flex;
   align-items: center;
   gap: 0.35rem;
-  margin-left: 0;
+  margin-left: auto;
   padding: 0 0.45rem;
   user-select: none;
   -webkit-user-select: none;
@@ -685,9 +687,19 @@
 }
 
 .pav-root .mail-reader-files {
-  margin: 0.35rem 0 0;
-  padding: 0 0.8rem;
-  list-style: none;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.pav-root .mail-reader-preview img,
+.pav-root .mail-reader-preview .icon {
+  width: 2rem;
+  height: 2rem;
+  object-fit: contain;
 }
 
 .pav-root .mail-reader-body {
@@ -700,16 +712,14 @@
   flex-direction: column;
 }
 
-/* Width stays 100%. This WebKit lays the child out in the zoomed body's
-   pre-zoom box and paints it at the zoom, so the letter fills the pane.
-   Dividing by the zoom again leaves the letter short of the pane. */
+/* The iframe fills this host. The document inside the frame scrolls. */
 .pav-root .mail-reader-frame-host {
   position: relative;
   flex: 1;
   width: 100%;
   min-height: 0;
   min-width: 0;
-  overflow: auto;
+  overflow: hidden;
   background: var(--pav-surface-detail);
 }
 
@@ -747,7 +757,9 @@
   }
 }
 
-.pav-root .mail-reader-text {
+.pav-root .mail-reader-text,
+.pav-root .mail-reader-header,
+.pav-root .mail-reader-source {
   flex: 1;
   width: 100%;
   min-height: 0;
@@ -758,7 +770,9 @@
   overflow: hidden;
 }
 
-.pav-root .mail-reader-text .cm-editor {
+.pav-root .mail-reader-text .cm-editor,
+.pav-root .mail-reader-header .cm-editor,
+.pav-root .mail-reader-source .cm-editor {
   flex: 1;
   min-height: 0;
   height: 100%;
@@ -766,7 +780,9 @@
   color: var(--pav-text);
 }
 
-.pav-root .mail-reader-text .cm-scroller {
+.pav-root .mail-reader-text .cm-scroller,
+.pav-root .mail-reader-header .cm-scroller,
+.pav-root .mail-reader-source .cm-scroller {
   font-family: var(--pav-font-mono);
 }
 
@@ -3642,6 +3658,8 @@
   .nav-body,
   .pane,
   .mail-reader-text,
+  .mail-reader-header,
+  .mail-reader-source,
   .mail-reader-frame-host,
   .settings-body,
   .theme-list,
@@ -3665,6 +3683,8 @@
   .nav-body,
   .pane,
   .mail-reader-text,
+  .mail-reader-header,
+  .mail-reader-source,
   .mail-reader-frame-host,
   .settings-body,
   .theme-list,
@@ -3782,4 +3802,15 @@
 .pav-root .pav-scroll-thumb:active,
 .pav-root .pav-scroll.is-dragging .pav-scroll-thumb {
   background: color-mix(in srgb, var(--pav-scroll-thumb) 62%, var(--pav-text));
+}
+
+@media print {
+  .pav-root.mail-print .nav,
+  .pav-root.mail-print .mail-reader-top,
+  .pav-root.mail-print .mail-reader-tabs,
+  .pav-root.mail-print .mail-reader-remote-row,
+  .pav-root.mail-print .rail,
+  .pav-root.mail-print .status-bar {
+    display: none !important;
+  }
 }

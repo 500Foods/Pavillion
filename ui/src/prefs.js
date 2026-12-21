@@ -55,6 +55,10 @@ export const DEFAULT_UI = {
     navBody: 1,
     mailList: 1,
     mailDetail: 1,
+    mailPlain: 1,
+    mailAttachments: 1,
+    mailHeader: 1,
+    mailSource: 1,
     log: 1,
     helpIndex: 1,
     helpContent: 1,
@@ -90,6 +94,10 @@ export const ZOOM_KEYS = [
   "navBody",
   "mailList",
   "mailDetail",
+  "mailPlain",
+  "mailAttachments",
+  "mailHeader",
+  "mailSource",
   "log",
   "helpIndex",
   "helpContent",
@@ -459,6 +467,13 @@ function zoomOf(raw) {
   delete src.accountsTable;
   delete src.accountsForm;
   delete src.helpFilter;
+  /* A profile that only stored Mail detail copies that row onto the other
+     viewer tabs once. After that those keys stand on their own. */
+  for (const key of ["mailPlain", "mailAttachments", "mailHeader", "mailSource"]) {
+    if (src[key] === undefined && src.mailDetail !== undefined) {
+      src[key] = src.mailDetail;
+    }
+  }
   const zoom = {};
   for (const key of ZOOM_KEYS) {
     zoom[key] = snapZoom(src[key] === undefined ? DEFAULT_UI.zoom[key] : src[key], key);

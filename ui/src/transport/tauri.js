@@ -55,6 +55,12 @@ export function tauriHost() {
     splashClosed() {
       return splashClosedPromise;
     },
+    printUrl(url) {
+      if (typeof url !== "string" || !url.startsWith("pav-html:")) {
+        return;
+      }
+      emit("pav-print", { url }).catch(() => {});
+    },
     setRootFontSize(scale) {
       const value = Number(scale);
       if (!Number.isFinite(value)) {

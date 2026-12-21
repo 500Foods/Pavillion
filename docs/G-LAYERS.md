@@ -142,6 +142,7 @@ int pav_protocol(const char *req_json, PavBytes *out);
 
 - Rust and Tauri do only what needs Tauri, because Pavillion will later be built into Hydrogen, which is C. Any logic written in Rust would have to be rewritten for Hydrogen. Rust owns:
   - the window and the webview
+  - a print webview, a PDF of that print, and opening that PDF in the system document viewer (N-4, Andrew, 2026-12-21). The print webview is not shown.
   - native dialogs and the opener
   - the deep-link, single-instance, and notification plugins (just the plugin calls)
   - one generic command, `core(cmd, args)`, which forwards to `pavillion_call` on `spawn_blocking`
@@ -387,3 +388,5 @@ G-2 writes `docs/API.md` from this list. The planned header line is `API version
 - 2026-10-19 G-Q4 resolved: MinGW (MSYS2 UCRT64) for the core, Tauri shell on `x86_64-pc-windows-gnu`, no Microsoft toolchain except WebView2. Small `_WIN32` guards so `make test` builds on the fake platform in `windows-core`.
 - 2026-10-20 Policy (Andrew): `macos-core` and `windows-core` are required CI jobs (no `continue-on-error`); a platform break is fixed in the same round. G-6 keeps the second-platform backend work only.
 - 2026-12-03 Not a phase. `pav-html://<paneId>/<emailRowid>` is the sanitized message document. The handler stamps the pane id as it serves. N-4 was not started. D-9 stays in progress.
+- 2026-12-21 N-4 still in progress. L3 owns a hidden print webview, a PDF of that print, and opening that PDF in the system document viewer. The window is not accepted. The agent does not commit.
+- 2026-12-21 N-4 complete. Andrew accepted the window. L3 still owns the hidden print webview, the PDF, and opening that PDF in the system document viewer. The agent does not commit.

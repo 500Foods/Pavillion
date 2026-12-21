@@ -1,5 +1,6 @@
 use std::ffi::{CStr, CString, c_char, c_void};
 mod capture;
+mod print;
 mod splash;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
@@ -626,6 +627,7 @@ fn build_app(workdir: &str, single_instance: bool) -> Result<tauri::App, tauri::
         });
         let painted = window.clone();
         app.listen("pav-app-ready", move |_| note_app_ready(&painted));
+        print::listen(app.handle());
         arm_reveal_timeout(window.clone());
         apply_initial(&window);
         #[cfg(target_os = "linux")]

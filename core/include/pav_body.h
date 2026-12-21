@@ -57,7 +57,19 @@ void pav_body_cancel_all(void);
    the blocked file. script_nonce is NULL, or 32 lowercase hex. With a nonce
    the wrapper CSP names that nonce and one script is written at the start
    of the body. A bad nonce is nothing to serve. */
-int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_nonce, char **out, size_t *out_n);
+int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_nonce, int print, char **out,
+                  size_t *out_n);
+
+/* The held print document. 0 served, 1 nothing held, -1 on failure. */
+int pav_print_serve(char **out, size_t *out_n);
+void pav_print_clear(void);
+
+/* Serve one Content-ID leaf for this email. The cid is the decoded path
+   segment. 0 found, 1 missing or not this email, -1 on failure. *out is
+   malloc'd and owned by the caller. mime is the stored type, or
+   application/octet-stream. */
+int pav_cid_read(int64_t email_rowid, const char *cid, unsigned char **out, size_t *out_n, char *mime,
+                 size_t mime_n);
 
 /* One in-memory HTML document with remote images embedded for this viewing.
    Not the shared blob store and not the cached sanitized file. */
@@ -85,7 +97,8 @@ int pav_remote_view_copy(int64_t email_rowid, char **out);
 /* Fetch remote images in sanitized HTML that still names them, and install
    the result when at least one image was embedded and gen is still current.
    *embedded is that count. 0, or -1. Does not log the URL or the body. */
-int pav_remote_view_load(int64_t email_rowid, const char *html, int gen, int *embedded);
+int pav_remote_view_load(int64_t email_rowid, const char *html, int gen, int *embedded, const char *ca_file,
+                         const char *mail_origin);
 
 /* Install sanitized HTML for this viewing without fetching images. Used when
    trusted viewing has nothing to embed. 0, or -1. */

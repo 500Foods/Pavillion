@@ -260,8 +260,11 @@ static void remove_cfg_dir(void) {
 }
 
 void tearDown(void) {
-    /* test_prefetch_ends_body_fetch stores one secret. The fake keyring is process-wide and capped. */
+    /* These tests store a secret. The fake keyring is process-wide and capped. */
     pav_secret_delete("pavillion", "default/bpre");
+    pav_secret_delete("pavillion", "default/bcid");
+    pav_secret_delete("pavillion", "default/bload");
+    pav_secret_delete("pavillion", "default/bhop");
     clear_email_overlay();
     if (g_email_hold) {
         g_email_hold = 0;
@@ -776,7 +779,11 @@ static const char k_default_profile[] =
     "        \"navButtons\": 1,\n"
     "        \"navBody\": 1,\n"
     "        \"mailList\": 1,\n"
-    "        \"mailDetail\": 1\n"
+    "        \"mailDetail\": 1,\n"
+    "        \"mailPlain\": 1,\n"
+    "        \"mailAttachments\": 1,\n"
+    "        \"mailHeader\": 1,\n"
+    "        \"mailSource\": 1\n"
     "      },\n"
     "      \"nav\": { \"width\": 320, \"min\": 200, \"max\": 500 },\n"
     "      \"mail\": { \"split\": 0.5, \"min\": 0.25, \"max\": 0.75 },\n"
@@ -6443,6 +6450,22 @@ void test_prefs_mail_css_extra(void) {
     extra = json_object_get(json_object_get(json_object_get(root, "data"), "mail"), "cssExtra");
     TEST_ASSERT_TRUE(json_is_array(extra));
     TEST_ASSERT_EQUAL_UINT(0, (unsigned)json_array_size(extra));
+    TEST_ASSERT_TRUE(json_is_null(json_object_get(json_object_get(json_object_get(root, "data"), "mail"), "messageTheme")));
+    json_decref(root);
+
+    root = call_reply("prefs.set", "{\"mail\":{\"messageTheme\":\"light\"}}");
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(root, "ok")));
+    TEST_ASSERT_EQUAL_STRING("light", json_string_value(json_object_get(json_object_get(json_object_get(root, "data"), "mail"), "messageTheme")));
+    json_decref(root);
+    root = call_reply("prefs.set", "{\"mail\":{\"cssExtra\":[\"gap\"]}}");
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(root, "ok")));
+    TEST_ASSERT_EQUAL_STRING("light", json_string_value(json_object_get(json_object_get(json_object_get(root, "data"), "mail"), "messageTheme")));
+    json_decref(root);
+    root = call_reply("prefs.set", "{\"mail\":{\"messageTheme\":\"sepia\"}}");
+    assert_call_error(root, "bad_args", "light or dark");
+    json_decref(root);
+    root = call_reply("prefs.set", "{\"mail\":{\"cssExtra\":[]}}");
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(root, "ok")));
     json_decref(root);
 
     root = call_reply("prefs.set", "{\"mail\":{\"cssExtra\":[\"gap\",\"color\",\"gap\"]}}");
@@ -6462,6 +6485,7 @@ void test_prefs_mail_css_extra(void) {
     TEST_ASSERT_EQUAL_STRING("gap", json_string_value(json_array_get(extra, 0)));
     TEST_ASSERT_EQUAL_STRING("color", json_string_value(json_array_get(extra, 1)));
     TEST_ASSERT_EQUAL_STRING("gap", json_string_value(json_array_get(extra, 2)));
+    TEST_ASSERT_EQUAL_STRING("light", json_string_value(json_object_get(json_object_get(json_object_get(root, "data"), "mail"), "messageTheme")));
     json_decref(root);
 
     root = call_reply("prefs.set", "{\"mail\":{\"cssExtra\":[]}}");
@@ -11395,6 +11419,10 @@ void test_mime_cid_signature(void) {
     TEST_ASSERT_EQUAL_STRING("logo@pavillion.test", doc.parts[0].cid);
     TEST_ASSERT_EQUAL_STRING("inline", doc.parts[0].disposition);
     TEST_ASSERT_TRUE(doc.parts[0].size > 0);
+    TEST_ASSERT_NOT_NULL(doc.parts[0].bytes);
+    TEST_ASSERT_TRUE(doc.parts[0].bytes_n > 8);
+    TEST_ASSERT_EQUAL_UINT8(0x89, doc.parts[0].bytes[0]);
+    TEST_ASSERT_EQUAL_UINT8('P', doc.parts[0].bytes[1]);
     pav_mime_free(&doc);
 }
 
@@ -11552,6 +11580,8 @@ void test_message_get_cached(void) {
     TEST_ASSERT_NOT_NULL(strstr(json_string_value(json_object_get(data, "authenticationResults")), "dkim=pass"));
     TEST_ASSERT_NULL(json_object_get(data, "htmlSanitized"));
     TEST_ASSERT_TRUE(json_is_null(json_object_get(data, "htmlUrl")));
+    TEST_ASSERT_EQUAL_STRING("pav-html://header/1", json_string_value(json_object_get(data, "headerUrl")));
+    TEST_ASSERT_TRUE(json_is_null(json_object_get(data, "sourceUrl")));
     TEST_ASSERT_EQUAL_INT(0, (int)json_array_size(json_object_get(data, "links")));
     TEST_ASSERT_TRUE(json_is_false(json_object_get(data, "hasRemote")));
     TEST_ASSERT_TRUE(json_is_false(json_object_get(data, "isDraft")));
@@ -11614,12 +11644,15 @@ void test_message_get_html_pane(void) {
     assert_ok(root);
     data = json_object_get(root, "data");
     TEST_ASSERT_EQUAL_STRING("pav-html://mail/1", json_string_value(json_object_get(data, "htmlUrl")));
+    TEST_ASSERT_EQUAL_STRING("pav-html://header/1", json_string_value(json_object_get(data, "headerUrl")));
+    TEST_ASSERT_EQUAL_STRING("pav-html://source/1", json_string_value(json_object_get(data, "sourceUrl")));
     TEST_ASSERT_TRUE(json_integer_value(json_object_get(data, "htmlBytes")) > 0);
     TEST_ASSERT_TRUE(json_is_true(json_object_get(data, "hasRemote")));
     TEST_ASSERT_NULL(json_object_get(data, "htmlSanitized"));
     links = json_object_get(data, "links");
     TEST_ASSERT_EQUAL_INT(1, (int)json_array_size(links));
     TEST_ASSERT_EQUAL_STRING("https://example.test/a", json_string_value(json_array_get(links, 0)));
+    TEST_ASSERT_EQUAL_STRING("Go", json_string_value(json_array_get(json_object_get(data, "linkText"), 0)));
     reply = json_dumps(data, JSON_COMPACT);
     TEST_ASSERT_NOT_NULL(reply);
     TEST_ASSERT_NULL(strstr(reply, "SCRIPTSECRET"));
@@ -11656,6 +11689,39 @@ void test_message_get_html_pane(void) {
     pavillion_free(page.body);
 
     memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol("{\"scheme\":\"pav-html\",\"url\":\"pav-html://header/1\",\"method\":\"GET\"}",
+                                          &page));
+    TEST_ASSERT_EQUAL_INT(200, page.status);
+    TEST_ASSERT_NOT_NULL(page.body);
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "Subject: Html"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "["));
+    TEST_ASSERT_NOT_NULL(strstr(page.headers_json, "text/plain"));
+    TEST_ASSERT_NOT_NULL(strstr(page.headers_json, "Access-Control-Allow-Origin"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "<script"));
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol("{\"scheme\":\"pav-html\",\"url\":\"pav-html://source/1\",\"method\":\"GET\"}",
+                                          &page));
+    TEST_ASSERT_EQUAL_INT(200, page.status);
+    TEST_ASSERT_NOT_NULL(page.body);
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "Visible hello"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "SCRIPTSECRET"));
+    TEST_ASSERT_NOT_NULL(strstr(page.headers_json, "text/plain"));
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol(
+                                 "{\"scheme\":\"pav-html\",\"url\":\"pav-html://header/1?s=0123456789abcdef0123456789abcdef\","
+                                 "\"method\":\"GET\"}",
+                                 &page));
+    TEST_ASSERT_EQUAL_INT(404, page.status);
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    memset(&page, 0, sizeof(page));
     TEST_ASSERT_EQUAL_INT(0, pav_protocol(
                               "{\"scheme\":\"pav-html\",\"url\":\"pav-html://mail/1?s=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\","
                               "\"method\":\"GET\"}",
@@ -11674,11 +11740,29 @@ void test_message_get_html_pane(void) {
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "Visible hello"));
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "nonce=\"0123456789abcdef0123456789abcdef\""));
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "scrollIntoView"));
-    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "kind:\"size\""));
-    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "pav-fit-seal"));
-    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "live:1"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "kind:\"ready\""));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "data.kind!==\"view\""));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "paintBars"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "document.documentElement.style.overflow"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "html.style.overflow"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "body.style.zoom"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "DOMContentLoaded"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "addEventListener(\"load\",ready)"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "14*num(view.scrollbars,1)/z"));
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "script-src 'nonce-0123456789abcdef0123456789abcdef'"));
     TEST_ASSERT_NOT_NULL(strstr(page.headers_json, "script-src 'nonce-0123456789abcdef0123456789abcdef'"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "data-pav-tip"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "tipOf"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "leftAlign"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "pav-fit-seal"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "kind:\"size\""));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "Vanadium Sans"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "insetSides"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "topGap"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "pav-msg-theme"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "applyTheme"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "window.print"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "CanvasText"));
     TEST_ASSERT_NULL(strstr((char *)page.body, "SCRIPTSECRET"));
     pavillion_free(page.headers_json);
     pavillion_free(page.body);
@@ -11702,6 +11786,239 @@ void test_message_get_html_pane(void) {
     TEST_ASSERT_EQUAL_STRING("https://example.test/a", pav_platform_fake_opened_url());
 }
 
+void test_message_print(void) {
+    static const char mime[] =
+        "From: Ann <a@b>\r\n"
+        "Subject: Html\r\n"
+        "MIME-Version: 1.0\r\n"
+        "Content-Type: multipart/alternative; boundary=bnd\r\n"
+        "\r\n"
+        "--bnd\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n"
+        "\r\n"
+        "Plain hello\r\n"
+        "--bnd\r\n"
+        "Content-Type: text/html; charset=utf-8\r\n"
+        "\r\n"
+        "<p>Visible hello</p>\r\n"
+        "--bnd--\r\n";
+    json_t *root;
+    json_t *data;
+    PavBytes page;
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    seed_body_account();
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol("{\"scheme\":\"pav-html\",\"url\":\"pav-html://print/1\",\"method\":\"GET\"}",
+                                          &page));
+    TEST_ASSERT_EQUAL_INT(404, page.status);
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    TEST_ASSERT_EQUAL_INT(0, pav_body_store_bytes(1, "foods/a1", mime, strlen(mime)));
+    root = call_reply("message.get", "{\"id\":\"msg:foods/a1:e1\",\"allowRemote\":false}");
+    assert_ok(root);
+    json_decref(root);
+
+    root = call_reply("message.print", "{\"id\":\"msg:foods/a1:e1\",\"tab\":\"plain\"}");
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    TEST_ASSERT_EQUAL_STRING("pav-html://print/1", json_string_value(json_object_get(data, "url")));
+    json_decref(root);
+
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol("{\"scheme\":\"pav-html\",\"url\":\"pav-html://print/1\",\"method\":\"GET\"}",
+                                          &page));
+    TEST_ASSERT_EQUAL_INT(200, page.status);
+    TEST_ASSERT_NOT_NULL(page.body);
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "Plain hello"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "background:#fff"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "color:#000"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "<script"));
+    TEST_ASSERT_NOT_NULL(strstr(page.headers_json, "text/html"));
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol("{\"scheme\":\"pav-html\",\"url\":\"pav-html://mail/1\",\"method\":\"GET\"}",
+                                          &page));
+    TEST_ASSERT_EQUAL_INT(200, page.status);
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "Visible hello"));
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol(
+                              "{\"scheme\":\"pav-html\",\"url\":\"pav-html://mail/1?s=0123456789abcdef0123456789abcdef&print=1\","
+                              "\"method\":\"GET\"}",
+                              &page));
+    TEST_ASSERT_EQUAL_INT(200, page.status);
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "fg:\"#000000\",bg:\"#ffffff\""));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "fg:\"#ffffff\",bg:\"#000000\""));
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol(
+                              "{\"scheme\":\"pav-html\",\"url\":\"pav-html://mail/1?s=0123456789abcdef0123456789abcdef\","
+                              "\"method\":\"GET\"}",
+                              &page));
+    TEST_ASSERT_EQUAL_INT(200, page.status);
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "fg:\"#ffffff\",bg:\"#000000\""));
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol("{\"scheme\":\"pav-html\",\"url\":\"pav-html://mail/1?print=1\",\"method\":\"GET\"}",
+                                          &page));
+    TEST_ASSERT_EQUAL_INT(404, page.status);
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0,
+                          pav_protocol("{\"scheme\":\"pav-html\",\"url\":\"pav-html://print/1?s=0123456789abcdef0123456789abcdef\","
+                                       "\"method\":\"GET\"}",
+                                       &page));
+    TEST_ASSERT_EQUAL_INT(404, page.status);
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    root = call_reply("message.print", "{\"id\":\"msg:foods/a1:e1\",\"tab\":\"source\"}");
+    assert_ok(root);
+    json_decref(root);
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol("{\"scheme\":\"pav-html\",\"url\":\"pav-html://print/1\",\"method\":\"GET\"}",
+                                          &page));
+    TEST_ASSERT_EQUAL_INT(200, page.status);
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "&lt;p&gt;Visible hello&lt;/p&gt;"));
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    root = call_reply("message.print", "{\"id\":\"msg:foods/a1:e1\",\"tab\":\"message\"}");
+    assert_call_error(root, "bad_args", "tab");
+    json_decref(root);
+    root = call_reply("message.print", "{\"id\":\"e1\",\"tab\":\"plain\"}");
+    assert_call_error(root, "bad_args", "id");
+    json_decref(root);
+    root = call_reply("message.print", "{\"id\":\"msg:foods/a1:missing\",\"tab\":\"plain\"}");
+    assert_call_error(root, "not_found", "unknown");
+    json_decref(root);
+
+    pavillion_stop();
+}
+
+void test_print_pdf_path(void) {
+    char path[4096];
+    char again[4096];
+    struct stat st;
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    TEST_ASSERT_EQUAL_INT(0, pav_print_pdf_path(path, sizeof(path)));
+    TEST_ASSERT_NOT_NULL(strstr(path, "print-"));
+    TEST_ASSERT_NOT_NULL(strstr(path, ".pdf"));
+    TEST_ASSERT_EQUAL_INT(0, stat(path, &st));
+    ASSERT_MODE(0600, st);
+    TEST_ASSERT_EQUAL_INT(0, pav_open_path(path));
+    TEST_ASSERT_NOT_NULL(strstr(pav_platform_fake_opened_url(), "file://"));
+    TEST_ASSERT_NOT_NULL(strstr(pav_platform_fake_opened_url(), ".pdf"));
+    TEST_ASSERT_EQUAL_INT(0, pav_print_pdf_path(again, sizeof(again)));
+    TEST_ASSERT_TRUE(strcmp(path, again) != 0);
+    TEST_ASSERT_EQUAL_INT(-1, pav_open_path("print.pdf"));
+    TEST_ASSERT_EQUAL_INT(-1, pav_open_path(NULL));
+    pavillion_stop();
+    TEST_ASSERT_EQUAL_INT(-1, stat(path, &st));
+}
+
+void test_message_get_cid_pane(void) {
+    char *raw = slurp("tests/corpus/cid-signature.eml");
+    json_t *root;
+    json_t *data;
+    char *cached = NULL;
+    char path[4096];
+    PavBytes page;
+    PavBytes image;
+    unsigned char *bytes = NULL;
+    size_t n = 0;
+    char mime[64];
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    seed_body_account();
+    TEST_ASSERT_EQUAL_INT(0, pav_body_store_bytes(1, "foods/a1", raw, strlen(raw)));
+    free(raw);
+
+    root = call_reply("message.get", "{\"id\":\"msg:foods/a1:e1\"}");
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    TEST_ASSERT_EQUAL_STRING("pav-html://mail/1", json_string_value(json_object_get(data, "htmlUrl")));
+    TEST_ASSERT_EQUAL_INT(1, (int)json_array_size(json_object_get(data, "attachments")));
+    json_decref(root);
+
+    TEST_ASSERT_EQUAL_INT(0, pav_blob_path("foods/a1", "body-san:1", path, sizeof(path)));
+    cached = slurp(path);
+    TEST_ASSERT_NOT_NULL(cached);
+    TEST_ASSERT_NOT_NULL(strstr(cached, "pav-cid://1/logo%40pavillion.test"));
+    TEST_ASSERT_NULL(strstr(cached, "cid:logo@pavillion.test"));
+    free(cached);
+
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol("{\"scheme\":\"pav-html\",\"url\":\"pav-html://mail/1\",\"method\":\"GET\"}",
+                                          &page));
+    TEST_ASSERT_EQUAL_INT(200, page.status);
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "pav-cid://1/logo%40pavillion.test"));
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    TEST_ASSERT_EQUAL_INT(0, pav_cid_read(1, "logo@pavillion.test", &bytes, &n, mime, sizeof(mime)));
+    TEST_ASSERT_TRUE(n > 8);
+    TEST_ASSERT_EQUAL_UINT8(0x89, bytes[0]);
+    TEST_ASSERT_EQUAL_STRING("image/png", mime);
+    free(bytes);
+
+    memset(&image, 0, sizeof(image));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol(
+                              "{\"scheme\":\"pav-cid\",\"url\":\"pav-cid://1/logo%40pavillion.test\",\"method\":\"GET\"}",
+                              &image));
+    TEST_ASSERT_EQUAL_INT(200, image.status);
+    TEST_ASSERT_TRUE(image.body_len > 8);
+    TEST_ASSERT_EQUAL_UINT8(0x89, ((unsigned char *)image.body)[0]);
+    TEST_ASSERT_NOT_NULL(strstr(image.headers_json, "image/png"));
+    pavillion_free(image.headers_json);
+    pavillion_free(image.body);
+
+    memset(&image, 0, sizeof(image));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol(
+                              "{\"scheme\":\"pav-cid\",\"url\":\"pav-cid://1/other%40pavillion.test\",\"method\":\"GET\"}",
+                              &image));
+    TEST_ASSERT_EQUAL_INT(404, image.status);
+    pavillion_free(image.headers_json);
+    pavillion_free(image.body);
+
+    memset(&image, 0, sizeof(image));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol(
+                              "{\"scheme\":\"pav-cid\",\"url\":\"pav-cid://2/logo%40pavillion.test\",\"method\":\"GET\"}",
+                              &image));
+    TEST_ASSERT_EQUAL_INT(404, image.status);
+    pavillion_free(image.headers_json);
+    pavillion_free(image.body);
+
+    memset(&image, 0, sizeof(image));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol("{\"scheme\":\"pav-blob\",\"url\":\"pav-blob://a/b\",\"method\":\"GET\"}",
+                                          &image));
+    TEST_ASSERT_EQUAL_INT(404, image.status);
+    pavillion_free(image.headers_json);
+    pavillion_free(image.body);
+
+    TEST_ASSERT_EQUAL_INT(0, pav_blob_path("foods/a1", "body-skel:1", path, sizeof(path)));
+    cached = slurp(path);
+    TEST_ASSERT_NOT_NULL(cached);
+    TEST_ASSERT_NOT_NULL(strstr(cached, "logo@pavillion.test"));
+    free(cached);
+}
+
 void test_message_get_args(void) {
     json_t *root;
 
@@ -11719,6 +12036,9 @@ void test_message_get_args(void) {
     json_decref(root);
     root = call_reply("message.get", "{\"id\":\"msg:foods/a1:e1\",\"trusted\":1}");
     assert_call_error(root, "bad_args", "trusted");
+    json_decref(root);
+    root = call_reply("message.get", "{\"id\":\"msg:foods/a1:e1\",\"headers\":1}");
+    assert_call_error(root, "bad_args", "headers");
     json_decref(root);
     root = call_reply("message.get", "{\"id\":\"msg:foods/a1:e1\",\"extra\":true}");
     assert_call_error(root, "bad_args", "extra");
@@ -12005,6 +12325,211 @@ void test_message_get_from_fixture(void) {
         pavillion_free(page.body);
     }
     json_decref(root);
+}
+
+void test_message_get_cid_from_fixture(void) {
+    char path[160];
+    char got[192];
+    char sql[192];
+    json_t *root;
+    json_t *data;
+    PavBytes image;
+    int rowid;
+    FILE *blob;
+
+    start_email_account("bcid", "?emails=1&cid=1", path, sizeof(path));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(
+        0, wait_count(path, "SELECT count(*) FROM account_state WHERE account_id='bcid' AND state='idle'", 1, "bcid",
+                      got, sizeof(got)),
+        got);
+    TEST_ASSERT_EQUAL_INT(0, scalar_int(path, "SELECT count(*) FROM attachment WHERE cid IS NOT NULL AND cid != ''"));
+    root = call_reply("message.get", "{\"id\":\"msg:bcid/a1:e0\",\"allowRemote\":false}");
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    TEST_ASSERT_EQUAL_INT(1, (int)json_array_size(json_object_get(data, "attachments")));
+    json_decref(root);
+
+    rowid = scalar_int(path, "SELECT rowid FROM email WHERE id='e0'");
+    TEST_ASSERT_TRUE(rowid > 0);
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM attachment WHERE cid='logo@pavillion.test' AND "
+                                              "blob_id IS NOT NULL AND blob_id != ''"));
+    snprintf(sql, sizeof(sql),
+             "{\"scheme\":\"pav-cid\",\"url\":\"pav-cid://%d/logo%%40pavillion.test\",\"method\":\"GET\"}", rowid);
+    memset(&image, 0, sizeof(image));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol(sql, &image));
+    TEST_ASSERT_EQUAL_INT(200, image.status);
+    TEST_ASSERT_TRUE(image.body_len > 8);
+    TEST_ASSERT_EQUAL_UINT8(0x89, ((unsigned char *)image.body)[0]);
+    pavillion_free(image.headers_json);
+    pavillion_free(image.body);
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_db_call(exec_sql_job, (void *)"UPDATE body_cache SET sanitizer_version = 9;"),
+                                  g_sql_err);
+    blob = fopen("build/fixture-run/blobs/b0", "wb");
+    TEST_ASSERT_NOT_NULL(blob);
+    fputs("From: Ann <ann@example.com>\r\n"
+          "To: Andrew <andrew@test-a.local>\r\n"
+          "Subject: Hello 0\r\n"
+          "MIME-Version: 1.0\r\n"
+          "Content-Type: multipart/related; boundary=\"rel\"\r\n"
+          "\r\n"
+          "--rel\r\n"
+          "Content-Type: multipart/alternative; boundary=\"alt\"\r\n"
+          "\r\n"
+          "--alt\r\n"
+          "Content-Type: text/plain; charset=utf-8\r\n"
+          "\r\n"
+          "Sign off\r\n"
+          "--alt\r\n"
+          "Content-Type: text/html; charset=utf-8\r\n"
+          "\r\n"
+          "<p>Sign off <img src=\"cid:logo@pavillion.test\"></p>\r\n"
+          "--alt--\r\n"
+          "--rel\r\n"
+          "Content-Type: image/gif; name=\"logo.gif\"\r\n"
+          "Content-Transfer-Encoding: base64\r\n"
+          "Content-Disposition: inline; filename=\"logo.gif\"\r\n"
+          "Content-ID: <logo@pavillion.test>\r\n"
+          "\r\n"
+          "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\r\n"
+          "--rel--\r\n",
+          blob);
+    fclose(blob);
+
+    root = call_reply("message.get", "{\"id\":\"msg:bcid/a1:e0\",\"allowRemote\":false}");
+    assert_ok(root);
+    json_decref(root);
+    snprintf(sql, sizeof(sql),
+             "{\"scheme\":\"pav-cid\",\"url\":\"pav-cid://%d/logo%%40pavillion.test\",\"method\":\"GET\"}", rowid);
+    memset(&image, 0, sizeof(image));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol(sql, &image));
+    TEST_ASSERT_EQUAL_INT(200, image.status);
+    TEST_ASSERT_TRUE(image.body_len > 6);
+    TEST_ASSERT_EQUAL_UINT8('G', ((unsigned char *)image.body)[0]);
+    TEST_ASSERT_EQUAL_UINT8('I', ((unsigned char *)image.body)[1]);
+    TEST_ASSERT_EQUAL_UINT8('F', ((unsigned char *)image.body)[2]);
+    pavillion_free(image.headers_json);
+    pavillion_free(image.body);
+}
+
+void test_message_get_load_from_fixture(void) {
+    char path[160];
+    char got[192];
+    char san[4096];
+    char *cached = NULL;
+    json_t *root;
+    json_t *data;
+    PavBytes page;
+    int rowid;
+
+    start_email_account("bload", "?emails=1&remote=1", path, sizeof(path));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(
+        0, wait_count(path, "SELECT count(*) FROM account_state WHERE account_id='bload' AND state='idle'", 1, "bload",
+                      got, sizeof(got)),
+        got);
+    root = call_reply("message.get", "{\"id\":\"msg:bload/a1:e0\",\"allowRemote\":false}");
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(data, "hasRemote")));
+    TEST_ASSERT_TRUE(json_is_false(json_object_get(data, "remoteLoaded")));
+    json_decref(root);
+
+    rowid = scalar_int(path, "SELECT rowid FROM email WHERE id='e0'");
+    TEST_ASSERT_TRUE(rowid > 0);
+    snprintf(san, sizeof(san), "body-san:%d", rowid);
+    TEST_ASSERT_EQUAL_INT(0, pav_blob_path("bload/a1", san, path, sizeof(path)));
+    cached = slurp(path);
+    TEST_ASSERT_NOT_NULL(cached);
+    TEST_ASSERT_NULL(strstr(cached, "/img/pixel.png"));
+    TEST_ASSERT_NOT_NULL(strstr(cached, "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"));
+    free(cached);
+
+    root = call_reply("message.get", "{\"id\":\"msg:bload/a1:e0\",\"allowRemote\":true}");
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(data, "remoteLoaded")));
+    TEST_ASSERT_TRUE(json_integer_value(json_object_get(data, "htmlBytes")) > 0);
+    json_decref(root);
+
+    memset(&page, 0, sizeof(page));
+    snprintf(san, sizeof(san), "{\"scheme\":\"pav-html\",\"url\":\"pav-html://mail/%d\",\"method\":\"GET\"}", rowid);
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol(san, &page));
+    TEST_ASSERT_EQUAL_INT(200, page.status);
+    TEST_ASSERT_NOT_NULL(page.body);
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "data:image/png;base64,"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "/img/pixel.png"));
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    db_path_for_cfg(path, sizeof(path));
+    snprintf(san, sizeof(san), "body-san:%d", rowid);
+    TEST_ASSERT_EQUAL_INT(0, pav_blob_path("bload/a1", san, path, sizeof(path)));
+    cached = slurp(path);
+    TEST_ASSERT_NOT_NULL(cached);
+    TEST_ASSERT_NULL(strstr(cached, "/img/pixel.png"));
+    TEST_ASSERT_NULL(strstr(cached, "data:image/png;base64,"));
+    free(cached);
+}
+
+void test_message_get_load_redirect_from_fixture(void) {
+    const char *http = getenv("PAV_FIXTURE_HTTP");
+    char path[160];
+    char got[192];
+    char san[4096];
+    char *cached = NULL;
+    json_t *root;
+    json_t *data;
+    PavBytes page;
+    int rowid;
+
+    TEST_ASSERT_NOT_NULL_MESSAGE(http, "PAV_FIXTURE_HTTP must be set by make test");
+    start_email_account("bhop", "?emails=1&redirect=1", path, sizeof(path));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(
+        0, wait_count(path, "SELECT count(*) FROM account_state WHERE account_id='bhop' AND state='idle'", 1, "bhop",
+                      got, sizeof(got)),
+        got);
+    root = call_reply("message.get", "{\"id\":\"msg:bhop/a1:e0\",\"allowRemote\":false}");
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(data, "hasRemote")));
+    TEST_ASSERT_TRUE(json_is_false(json_object_get(data, "remoteLoaded")));
+    json_decref(root);
+
+    rowid = scalar_int(path, "SELECT rowid FROM email WHERE id='e0'");
+    TEST_ASSERT_TRUE(rowid > 0);
+    snprintf(san, sizeof(san), "body-san:%d", rowid);
+    TEST_ASSERT_EQUAL_INT(0, pav_blob_path("bhop/a1", san, path, sizeof(path)));
+    cached = slurp(path);
+    TEST_ASSERT_NOT_NULL(cached);
+    TEST_ASSERT_NULL(strstr(cached, "/img/moved.png"));
+    TEST_ASSERT_NOT_NULL(strstr(cached, "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"));
+    free(cached);
+
+    root = call_reply("message.get", "{\"id\":\"msg:bhop/a1:e0\",\"allowRemote\":true}");
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(data, "remoteLoaded")));
+    json_decref(root);
+
+    memset(&page, 0, sizeof(page));
+    snprintf(san, sizeof(san), "{\"scheme\":\"pav-html\",\"url\":\"pav-html://mail/%d\",\"method\":\"GET\"}", rowid);
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol(san, &page));
+    TEST_ASSERT_EQUAL_INT(200, page.status);
+    TEST_ASSERT_NOT_NULL(page.body);
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "data:image/png;base64,"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "/img/moved.png"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "/img/pixel.png"));
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    db_path_for_cfg(path, sizeof(path));
+    snprintf(san, sizeof(san), "body-san:%d", rowid);
+    TEST_ASSERT_EQUAL_INT(0, pav_blob_path("bhop/a1", san, path, sizeof(path)));
+    cached = slurp(path);
+    TEST_ASSERT_NOT_NULL(cached);
+    TEST_ASSERT_NULL(strstr(cached, "/img/moved.png"));
+    TEST_ASSERT_NULL(strstr(cached, "data:image/png;base64,"));
+    free(cached);
 }
 
 static void assert_term(const PavQuery *query, int index, int kind, int neg, const char *text) {
@@ -12990,12 +13515,18 @@ int main(void) {
     RUN_TEST(test_body_after_email_get_skips_download);
     RUN_TEST(test_message_get_cached);
     RUN_TEST(test_message_get_html_pane);
+    RUN_TEST(test_message_print);
+    RUN_TEST(test_print_pdf_path);
+    RUN_TEST(test_message_get_cid_pane);
     RUN_TEST(test_message_get_args);
     RUN_TEST(test_message_get_trusted);
     RUN_TEST(test_body_apply_jmap);
     RUN_TEST(test_body_select_prefetch_window);
     RUN_TEST(test_prefetch_ends_body_fetch);
     RUN_TEST(test_message_get_from_fixture);
+    RUN_TEST(test_message_get_cid_from_fixture);
+    RUN_TEST(test_message_get_load_from_fixture);
+    RUN_TEST(test_message_get_load_redirect_from_fixture);
     RUN_TEST(test_sync_mailboxes_cannot_calculate);
     RUN_TEST(test_sync_mailboxes_delta_rename);
     RUN_TEST(test_email_backfill_pages);
@@ -13112,8 +13643,14 @@ int main(void) {
     RUN_TEST(test_sanitize_huge);
     RUN_TEST(test_sanitize_extra_property);
     RUN_TEST(test_sanitize_dashboard);
+    RUN_TEST(test_sanitize_svg_href_and_tip);
+    RUN_TEST(test_sanitize_font_face);
+    RUN_TEST(test_sanitize_css_filter);
+    RUN_TEST(test_sanitize_lazy_paint);
+    RUN_TEST(test_sanitize_anchor_text);
     RUN_TEST(test_sanitize_bad_pane);
     RUN_TEST(test_sanitize_trusted_checkbox);
+    RUN_TEST(test_sanitize_url_space);
     RUN_TEST(test_sanitize_selectors);
     RUN_TEST(test_remote_substitute_embeds_images);
     RUN_TEST(test_query_parse_all_keys);

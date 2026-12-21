@@ -159,6 +159,80 @@ int pav_blob_exists(const char *ra, const char *blob_id) {
     return pav_exists(path) && !pav_is_dir(path);
 }
 
+static int hash_ok(const char *hash) {
+    size_t i;
+
+    if (hash == NULL) {
+        return 0;
+    }
+    for (i = 0; i < 64; i++) {
+        char c = hash[i];
+
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+            return 0;
+        }
+    }
+    return hash[64] == '\0';
+}
+
+int pav_blob_shared_path(const char *hash, char *out, size_t len) {
+    char dir_shared[4096];
+    char dir_shard[4096];
+    char enc[1400];
+    char shard[3];
+    int n_id;
+
+    if (g_root[0] == '\0' || out == NULL || !hash_ok(hash)) {
+        return -1;
+    }
+    n_id = b64url(hash, enc, sizeof(enc));
+    if (n_id < 2) {
+        return -1;
+    }
+    shard[0] = enc[0];
+    shard[1] = enc[1];
+    shard[2] = '\0';
+    if (pav_path_join(dir_shared, sizeof(dir_shared), g_root, "sha256") != 0 ||
+        pav_path_join(dir_shard, sizeof(dir_shard), dir_shared, shard) != 0 ||
+        pav_path_join(out, len, dir_shard, enc) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+int pav_blob_shared_write(const char *hash, const void *buf, size_t n) {
+    const PavPlatform *platform = pav_platform();
+    char path[4096];
+    char parent[4096];
+
+    if (n > 0 && buf == NULL) {
+        return -1;
+    }
+    if (platform == NULL || platform->mkdir_private == NULL || platform->write_private == NULL) {
+        return -1;
+    }
+    if (pav_blob_shared_path(hash, path, sizeof(path)) != 0 ||
+        pav_path_parent(parent, sizeof(parent), path) != 0) {
+        return -1;
+    }
+    if (pav_blob_shared_exists(hash)) {
+        return 0;
+    }
+    if (platform->mkdir_private(parent) != 0) {
+        return -1;
+    }
+    return platform->write_private(path, buf, n);
+}
+
+int pav_blob_shared_exists(const char *hash) {
+    char path[4096];
+
+    if (pav_blob_shared_path(hash, path, sizeof(path)) != 0) {
+        return 0;
+    }
+    return pav_exists(path) && !pav_is_dir(path);
+}
+
 int pav_blob_remove(const char *ra, const char *blob_id) {
     char path[4096];
 
@@ -474,8 +548,12 @@ static int load_blobs(BlobCand **out, size_t *out_n, int64_t *total) {
         row.ra = dup_text(sqlite3_column_text(stmt, 3));
         row.blob_id = dup_text(sqlite3_column_text(stmt, 4));
         row.part_id = dup_text(sqlite3_column_text(stmt, 5));
-        if (row.ra != NULL && row.blob_id != NULL &&
-            pav_blob_path(row.ra, row.blob_id, path, sizeof(path)) == 0) {
+        if (row.blob_id != NULL && hash_ok(row.blob_id)) {
+            if (pav_blob_shared_path(row.blob_id, path, sizeof(path)) == 0) {
+                row.bytes = file_bytes(path);
+            }
+        } else if (row.ra != NULL && row.blob_id != NULL &&
+                   pav_blob_path(row.ra, row.blob_id, path, sizeof(path)) == 0) {
             row.bytes = file_bytes(path);
         }
         if (push_blob(&rows, &n, &cap, row, total) != 0) {
@@ -958,7 +1036,11 @@ int pav_cache_local_usage(PavCacheUse **out, size_t *n) {
         char path[4096];
         int64_t bytes = 0;
 
-        if (ra != NULL && blob != NULL && pav_blob_path(ra, blob, path, sizeof(path)) == 0) {
+        if (blob != NULL && hash_ok(blob)) {
+            if (pav_blob_shared_path(blob, path, sizeof(path)) == 0) {
+                bytes = file_bytes(path);
+            }
+        } else if (ra != NULL && blob != NULL && pav_blob_path(ra, blob, path, sizeof(path)) == 0) {
             bytes = file_bytes(path);
         }
         if (use_add(&rows, &count, &cap, id, 0, bytes) != 0) {
@@ -992,4 +1074,117 @@ void pav_runtime_open_remove(void) {
         return;
     }
     (void)rm_tree(open_dir);
+}
+
+static unsigned g_print_seq;
+
+static int print_dir(char *out, size_t len) {
+    const PavPlatform *platform = pav_platform();
+    char root[4096];
+
+    if (platform == NULL || platform->dir == NULL || platform->mkdir_private == NULL) {
+        return -1;
+    }
+    if (platform->dir(PAV_DIR_RUNTIME, root, sizeof(root)) != 0) {
+        return -1;
+    }
+    if (pav_path_join(out, len, root, "print") != 0) {
+        return -1;
+    }
+    return platform->mkdir_private(out);
+}
+
+int pav_print_pdf_path(char *out, size_t len) {
+    char dir[4096];
+    char name[32];
+    FILE *fp;
+
+    if (out == NULL || len == 0) {
+        return -1;
+    }
+    if (print_dir(dir, sizeof(dir)) != 0) {
+        return -1;
+    }
+    g_print_seq++;
+    if (snprintf(name, sizeof(name), "print-%u.pdf", g_print_seq) < 0) {
+        return -1;
+    }
+    if (pav_path_join(out, len, dir, name) != 0) {
+        return -1;
+    }
+    fp = fopen(out, "wb");
+    if (fp == NULL) {
+        return -1;
+    }
+    if (fclose(fp) != 0) {
+        return -1;
+    }
+    return pav_file_private(out);
+}
+
+static int file_uri(const char *path, char *out, size_t len) {
+    static const char hex[] = "0123456789ABCDEF";
+    size_t n = 0;
+    size_t i;
+
+    if (path == NULL || out == NULL || len < 8) {
+        return -1;
+    }
+    memcpy(out, "file://", 7);
+    n = 7;
+    for (i = 0; path[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)path[i];
+        int keep = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                   (c >= '0' && c <= '9') || c == '/' || c == '-' || c == '_' ||
+                   c == '.' || c == '~';
+
+        if (keep) {
+            if (n + 1 >= len) {
+                return -1;
+            }
+            out[n++] = (char)c;
+        } else {
+            if (n + 3 >= len) {
+                return -1;
+            }
+            out[n++] = '%';
+            out[n++] = hex[c >> 4];
+            out[n++] = hex[c & 0x0f];
+        }
+    }
+    out[n] = '\0';
+    return 0;
+}
+
+int pav_open_path(const char *path) {
+    const PavPlatform *platform = pav_platform();
+    char uri[8192];
+
+    if (path == NULL || !pav_path_is_absolute(path) || !pav_exists(path) || pav_is_dir(path)) {
+        return -1;
+    }
+    if (platform == NULL || platform->open_url == NULL) {
+        return -1;
+    }
+    if (file_uri(path, uri, sizeof(uri)) != 0) {
+        return -1;
+    }
+    return platform->open_url(uri);
+}
+
+void pav_print_pdf_remove(void) {
+    char dir[4096];
+    const PavPlatform *platform = pav_platform();
+    char root[4096];
+
+    if (platform == NULL || platform->dir == NULL) {
+        return;
+    }
+    if (platform->dir(PAV_DIR_RUNTIME, root, sizeof(root)) != 0) {
+        return;
+    }
+    if (pav_path_join(dir, sizeof(dir), root, "print") != 0) {
+        return;
+    }
+    (void)rm_tree(dir);
 }

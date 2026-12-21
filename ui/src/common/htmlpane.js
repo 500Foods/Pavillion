@@ -12,43 +12,129 @@
    stripped sender scripts. pav-html serves one script of its own, with a
    nonce the letter cannot know. The sandbox for that path is exactly
    allow-scripts, and it never includes allow-same-origin. The origin is
-   null. The parent does not read contentDocument. The script reports the
-   content box, the furthest edge of the document, not the frame height, and
-   it reports wheel deltas. The measure reads the document element and the
-   body first, and walks a descendant only when that element's scroll size
-   exceeds its client box.
-   A click on an in-document # link reports that target's offset, and the
-   host scrolls. Ctrl+wheel is posted as pav-zoom-wheel. A made-up wheel
-   event does not keep ctrlKey on this WebKit, so the shell would treat it
-   as a scroll whenever the host can scroll.
-   The parent sizes the frame. It sets the iframe to 1px tall before the
-   script reads, because WebKit reports the pane height when the iframe is
-   already that tall. That iframe stays hidden. Opening a pav-html message
-   fades a panel over the host. The panel reads Loading message. Once it is
-   opaque the previous iframe is removed and the next frame is created under
-   it. Choosing a message can start that panel before message.get returns.
-   A later openUrl for that same open leaves the panel up. A trusted height lays out the host bar, the panel reads Loaded
-   message, and the panel fades out. A picture load or a host resize
-   measures a second hidden frame, so the one on screen does not shrink to
-   1px. After a trusted size the parent posts seal. The parent posts measure
-   and seal with target *, because a target of null throws on this WebKit.
-   The frame origin is still null on the way back. The script then locks the
-   document element and the body so the email sheet cannot keep a scrollbar.
-   scrolling=no does not hide that bar. A refused size is not sealed. A
-   message with no picture uses that same report. Picture bytes do not ride
-   on it. show() stays an empty sandbox. A missing nonce, or no size
-   report, leaves the src frame and the document inside it scrolls. A
-   fragment load does not put the message back at the top. The panel fades
-   out. Mail detail zoom paints at once. The hidden copy is measured 300 ms
-   after the last change. The page keeps the last trusted size for that
-   htmlUrl, host width, and zoom.
-   The 12 second wait stays armed until the new frame is shown. Changing
-   sandbox on an iframe that still holds the last document reloads that
-   message, and this WebKit then keeps it. The load from our write is the
-   one pending expects. A later load puts the current message back and does
-   not fetch again. F Lock, fitted reading frame. */
+   null. The parent does not read contentDocument. The iframe fills the
+   Message panel. The document inside the frame scrolls. The parent posts
+   {pav:"view", kind:"view", zoom, shell, scrollbars, track, thumb, arrow,
+   radius, up, down, left, right, fg, bg} with target *. Print of this letter
+   uses the viewing pav-html URL with print=1. The viewing frame is not printed.
+   The parent scales the
+   iframe by shell times the Message zoom, origin left top, and sizes it to
+   100 / that scale percent so the scaled box still fills the panel. The
+   script does not zoom the letter. It posts ready when the document is
+   parsed, and does not wait for images. It also posts zoom steps.
+   Ctrl+wheel is posted as pav-zoom-wheel. A made-up wheel event does not
+   keep ctrlKey on this WebKit, so the shell would treat it as a scroll
+   whenever the host can scroll.
+   Opening a pav-html message fades a panel over the host. The panel reads
+   Loading message. Once it is opaque the previous iframe is removed and the
+   next frame is created under it. Choosing a message can start that panel
+   before message.get returns. A later openUrl for that same open leaves the
+   panel up. When the script posts ready, the panel reads Loaded message and
+   fades out. show() stays an empty sandbox. A missing nonce, or no ready
+   within 12 seconds, leaves the src frame and the document inside it
+   scrolls. A fragment load does not put the message back at the top.
+   Changing sandbox on an iframe that still holds the last document reloads
+   that message, and this WebKit then keeps it. The load from our write is
+   the one pending expects. A later load puts the current message back and
+   does not fetch again. F Lock, reading frame. */
 
 import { ancestorZoom, cssPx, relayoutScrollbars } from "./scrollbar.js";
+import { appliedIcons, iconNode } from "./icons/registry.js";
+
+let mailScales = { zoom: 1, shell: 1, scrollbars: 1 };
+let mailPaint = { fg: "#ffffff", bg: "#000000" };
+
+export function setMailViewScales(next) {
+  const src = next && typeof next === "object" ? next : {};
+  mailScales = {
+    zoom: Number(src.zoom) > 0 ? Number(src.zoom) : 1,
+    shell: Number(src.shell) > 0 ? Number(src.shell) : 1,
+    scrollbars: Number(src.scrollbars) > 0 ? Number(src.scrollbars) : 1,
+  };
+}
+
+export function setMailMessagePaint(next) {
+  const src = next && typeof next === "object" ? next : {};
+  const fg = typeof src.fg === "string" && src.fg !== "" ? src.fg : mailPaint.fg;
+  const bg = typeof src.bg === "string" && src.bg !== "" ? src.bg : mailPaint.bg;
+  mailPaint = { fg, bg };
+}
+
+function themeValue(name, fallback) {
+  try {
+    const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return value || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/* The reading frame cannot load the icon kit or the Font Awesome sheet.
+   Defaults are the shipped chevron paths. An override that is already SVG
+   is posted as that markup. */
+const SCROLL_SVG = {
+  up: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512" width="70%" height="70%" aria-hidden="true"><path fill="currentColor" d="M201.4 105.4c12.5-12.5 32.8-12.5 45.3 0l192 192c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L224 173.3 54.6 342.6c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3l192-192z"/></svg>',
+  down: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512" width="70%" height="70%" aria-hidden="true"><path fill="currentColor" d="M201.4 406.6c12.5 12.5 32.8 12.5 45.3 0l192-192c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L224 338.7 54.6 169.4c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3l192 192z"/></svg>',
+  left: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512" width="70%" height="70%" aria-hidden="true"><path fill="currentColor" d="M9.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l192 192c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L77.3 256 246.6 86.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-192 192z"/></svg>',
+  right: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512" width="70%" height="70%" aria-hidden="true"><path fill="currentColor" d="M311.1 233.4c12.5 12.5 12.5 32.8 0 45.3l-192 192c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L243.2 256 73.9 86.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l192 192z"/></svg>',
+};
+
+function arrowMarkup(key, dir) {
+  const fallback = SCROLL_SVG[dir] || "";
+  try {
+    const painted = document.querySelector(`.pav-scroll-arrow[data-dir="${dir}"] svg`);
+    if (painted && painted.outerHTML) {
+      return painted.outerHTML;
+    }
+    const node = iconNode(key, { icons: appliedIcons() });
+    if (node && node.tagName && node.tagName.toLowerCase() === "svg" && node.outerHTML) {
+      return node.outerHTML;
+    }
+  } catch {
+    return fallback;
+  }
+  return fallback;
+}
+
+export function mailFrameScale() {
+  const zoom = mailScales.zoom > 0 ? mailScales.zoom : 1;
+  const shell = mailScales.shell > 0 ? mailScales.shell : 1;
+  return zoom * shell;
+}
+
+/* The letter stays in layout pixels. The iframe element carries the zoom,
+   and the enlarged box is scaled back so it still fills the host. */
+export function paintMailFrameZoom(node) {
+  if (!node || !node.style) {
+    return;
+  }
+  const scale = mailFrameScale();
+  node.style.transformOrigin = "left top";
+  node.style.transform = `scale(${scale})`;
+  const pct = `${100 / scale}%`;
+  node.style.width = pct;
+  node.style.height = pct;
+}
+
+export function mailViewMessage() {
+  return {
+    pav: "view",
+    kind: "view",
+    zoom: mailScales.zoom,
+    shell: mailScales.shell,
+    scrollbars: mailScales.scrollbars,
+    track: themeValue("--pav-scroll-track", "#140a0a"),
+    thumb: themeValue("--pav-scroll-thumb", "#6a3030"),
+    arrow: themeValue("--pav-scroll-arrow", "#c8a0a0"),
+    radius: themeValue("--pav-scroll-radius", "4px"),
+    up: arrowMarkup("ui.scroll.up", "up"),
+    down: arrowMarkup("ui.scroll.down", "down"),
+    left: arrowMarkup("ui.scroll.left", "left"),
+    right: arrowMarkup("ui.scroll.right", "right"),
+    fg: mailPaint.fg,
+    bg: mailPaint.bg,
+  };
+}
 
 /* pending is 1 after this pane sets srcdoc. The matching load clears it.
    A later load is a navigation, and the caller writes the srcdoc again. */
@@ -127,20 +213,36 @@ export function fitContentExtent(doc) {
     };
     consider(root);
     consider(body);
-    const list = body && typeof body.getElementsByTagName === "function" ? body.getElementsByTagName("*") : [];
-    const count = list && typeof list.length === "number" ? list.length : 0;
-    for (let i = 0; i < count; i += 1) {
-      const el = list[i];
-      if (!el) {
-        continue;
-      }
-      const sh = el.scrollHeight;
-      const sw = el.scrollWidth;
-      const ch = el.clientHeight;
-      const cw = el.clientWidth;
-      if ((typeof sh === "number" && typeof ch === "number" && sh > ch) ||
-          (typeof sw === "number" && typeof cw === "number" && sw > cw)) {
-        consider(el);
+    const rootH = typeof root.scrollHeight === "number" ? root.scrollHeight : 0;
+    const rootCH = typeof root.clientHeight === "number" ? root.clientHeight : 0;
+    const bodyH = body && typeof body.scrollHeight === "number" ? body.scrollHeight : 0;
+    const bodyCH = body && typeof body.clientHeight === "number" ? body.clientHeight : 0;
+    const rootW = typeof root.scrollWidth === "number" ? root.scrollWidth : 0;
+    const rootCW = typeof root.clientWidth === "number" ? root.clientWidth : 0;
+    const bodyW = body && typeof body.scrollWidth === "number" ? body.scrollWidth : 0;
+    const bodyCW = body && typeof body.clientWidth === "number" ? body.clientWidth : 0;
+    const rootOverflow = view && typeof view.getComputedStyle === "function" ? view.getComputedStyle(root) : null;
+    const bodyOverflow = body && view && typeof view.getComputedStyle === "function" ? view.getComputedStyle(body) : null;
+    const overflowOpen =
+      (rootOverflow && (rootOverflow.overflow === "visible" || rootOverflow.overflowY === "visible")) ||
+      (bodyOverflow && (bodyOverflow.overflow === "visible" || bodyOverflow.overflowY === "visible"));
+    const clipped = (rootH <= rootCH + 1 && bodyH <= bodyCH + 1) || (rootW <= rootCW + 1 && bodyW <= bodyCW + 1);
+    if (!overflowOpen && clipped) {
+      const list = body && typeof body.getElementsByTagName === "function" ? body.getElementsByTagName("*") : [];
+      const count = list && typeof list.length === "number" ? list.length : 0;
+      for (let i = 0; i < count; i += 1) {
+        const el = list[i];
+        if (!el) {
+          continue;
+        }
+        const sh = el.scrollHeight;
+        const sw = el.scrollWidth;
+        const ch = el.clientHeight;
+        const cw = el.clientWidth;
+        if ((typeof sh === "number" && typeof ch === "number" && sh > ch) ||
+            (typeof sw === "number" && typeof cw === "number" && sw > cw)) {
+          consider(el);
+        }
       }
     }
     if (edge && view && typeof view.getComputedStyle === "function") {
@@ -224,6 +326,27 @@ const FIT_SCRIPT =
   "style.textContent=\"html,body{scrollbar-width:none!important}html::-webkit-scrollbar,body::-webkit-scrollbar{width:0!important;height:0!important;display:none!important}\";" +
   "document.documentElement.appendChild(style);" +
   "}" +
+  "function leftAlign(){" +
+  "var body=document.body;if(!body)return;" +
+  "var bw=body.clientWidth||0;" +
+  "function walk(el){" +
+  "if(!el||el.nodeType!==1||!el.getBoundingClientRect)return;" +
+  "var st=document.defaultView&&document.defaultView.getComputedStyle?document.defaultView.getComputedStyle(el):null;" +
+  "if(!st)return;" +
+  "var ml=parseFloat(st.marginLeft)||0,mr=parseFloat(st.marginRight)||0;" +
+  "var r=el.getBoundingClientRect();" +
+  "if(ml>1&&mr>1&&Math.abs(ml-mr)<3&&r.width+1<bw){" +
+  "if(el.style&&el.style.setProperty){el.style.setProperty(\"margin-left\",\"0\",\"important\");el.style.setProperty(\"margin-right\",\"auto\",\"important\");}" +
+  "return;}" +
+  "var kids=el.children;if(!kids)return;" +
+  "for(var i=0;i<kids.length;i++)walk(kids[i]);" +
+  "}" +
+  "var kids=body.children;if(kids){for(var i=0;i<kids.length;i++)walk(kids[i]);}" +
+  "var centers=body.getElementsByTagName?body.getElementsByTagName(\"center\"):[];" +
+  "for(var j=0;j<centers.length;j++){" +
+  "if(centers[j].style&&centers[j].style.setProperty)centers[j].style.setProperty(\"text-align\",\"left\",\"important\");" +
+  "}" +
+  "}" +
   "function measure(force){" +
   "if(pending)cancelAnimationFrame(pending);" +
   "reading=1;" +
@@ -232,6 +355,7 @@ const FIT_SCRIPT =
   "pending=0;" +
   "clearSeal();" +
   "var saved=openBox();" +
+  "leftAlign();" +
   "var box=extent(document);" +
   "closeBox(saved);" +
   "reading=0;" +
@@ -468,6 +592,7 @@ function fitDelta(value) {
 }
 
 export function createHtmlPane(el) {
+  fitSizeCache.clear();
   el.addEventListener("scroll", placeCover);
   let frame = null;
   let shownFrame = null;
@@ -517,9 +642,84 @@ export function createHtmlPane(el) {
   let openBytes = 0;
   let lastCw = 0;
   let lastRw = 0;
-
   function fitMode() {
-    return mode === "fit" || mode === "src";
+    return mode === "fit";
+  }
+
+  function viewMode() {
+    return mode === "src";
+  }
+
+  function postView() {
+    if (frame) {
+      paintMailFrameZoom(frame);
+    }
+    if (!frame || !frame.contentWindow) {
+      return;
+    }
+    try {
+      frame.contentWindow.postMessage(mailViewMessage(), "*");
+    } catch {
+      /* The frame may already be gone. */
+    }
+  }
+
+  function armView(generation) {
+    clearFitWatch();
+    const onMessage = (event) => onViewMessage(event, generation);
+    window.addEventListener("message", onMessage);
+    fitListener = onMessage;
+    fitTimer = setTimeout(() => {
+      if (generation !== fitGen) {
+        return;
+      }
+      if (!frame || !frame.isConnected) {
+        stopFit();
+        return;
+      }
+      giveUp();
+    }, FIT_WAIT_MS);
+  }
+
+  function onViewMessage(event, generation) {
+    if (generation !== fitGen || !viewMode()) {
+      return;
+    }
+    if (!frame || !frame.isConnected) {
+      stopFit();
+      return;
+    }
+    if (event.source !== frame.contentWindow || event.origin !== "null") {
+      return;
+    }
+    const data = event.data;
+    if (!data || typeof data !== "object" || Array.isArray(data) || data.pav !== "view") {
+      return;
+    }
+    if (data.kind === "ready") {
+      fitReady = true;
+      disarmFitWait();
+      showOpenFrame();
+      postView();
+      settleCover();
+      return;
+    }
+    if (data.kind !== "zoom") {
+      return;
+    }
+    const steps = data.steps;
+    if (typeof steps !== "number" || !Number.isInteger(steps) || steps === 0 || Math.abs(steps) > 20) {
+      return;
+    }
+    const host = frame.parentElement;
+    if (!host) {
+      return;
+    }
+    host.dispatchEvent(new CustomEvent("pav-zoom-wheel", {
+      bubbles: true,
+      cancelable: true,
+      detail: { deltaY: steps, deltaMode: 1, steps },
+    }));
   }
 
   /* The scrollbar watches child changes, not the frame's style. A taller
@@ -532,9 +732,9 @@ export function createHtmlPane(el) {
     relayoutScrollbars((candidate) => candidate === host);
   }
 
-  /* Once for this document, after layout. Zoom passes force so a wider frame
-     is centered again. A later measure leaves the scroll where the user put it.
-     A read that still fits leaves the flag clear so a later wider read can center. */
+  /* Once for this document, after layout. The host starts at the left so the
+     letter's left edge is in view. A later measure leaves the scroll where
+     the user put it. Zoom passes force so a new size starts at the left again. */
   function centerHost(force) {
     const host = frame && frame.parentElement;
     if (!host || (centered && !force)) {
@@ -549,18 +749,7 @@ export function createHtmlPane(el) {
       if (centered && !force) {
         return;
       }
-      const zoom = ancestorZoom(host);
-      const rect = typeof host.getBoundingClientRect === "function" ? host.getBoundingClientRect() : null;
-      const visual = rect && typeof rect.width === "number" ? rect.width : 0;
-      const client = cssPx(host.clientWidth, visual, zoom);
-      const scroll = host.scrollWidth > host.clientWidth * zoom * 0.9 && zoom > 1.01
-        ? host.scrollWidth / zoom
-        : host.scrollWidth;
-      const left = centerScrollLeft(scroll, client > 0 ? client : host.clientWidth);
-      if (left == null) {
-        return;
-      }
-      host.scrollLeft = left;
+      host.scrollLeft = 0;
       centered = true;
     };
     if (typeof view.requestAnimationFrame === "function") {
@@ -568,6 +757,40 @@ export function createHtmlPane(el) {
     } else {
       apply();
     }
+  }
+
+  function cachedFit() {
+    const host = frame && frame.parentElement;
+    if (!host || !pageUrl) {
+      return null;
+    }
+    return fitSizeCache.get(fitCacheKey(pageUrl, host.clientWidth, ancestorZoom(host))) || null;
+  }
+
+  function dropFitCache() {
+    const base = typeof pageUrl === "string" ? pageUrl.replace(/[?&]s=[0-9a-f]{32}$/, "") : "";
+    if (!base) {
+      return;
+    }
+    for (const key of [...fitSizeCache.keys()]) {
+      if (key.startsWith(`${base}|`)) {
+        fitSizeCache.delete(key);
+      }
+    }
+  }
+
+  function applyCachedSize() {
+    const hit = cachedFit();
+    const measured = probe || frame;
+    if (!hit || !measured) {
+      return false;
+    }
+    lastCw = typeof hit.cw === "number" ? hit.cw : 0;
+    lastRw = typeof hit.rw === "number" ? hit.rw : 0;
+    if (measured.style.height !== FIT_COLLAPSE) {
+      return false;
+    }
+    return applySize(hit.height, hit.width);
   }
 
   function viewOfPane() {
@@ -643,7 +866,13 @@ export function createHtmlPane(el) {
     }
     coverTimer = 0;
     coverHold = false;
-    retireShown(retiring);
+    /* A later openUrl while Loading leaves the first fade in place. Retire
+       whichever frame is still the one on screen if a newer frame exists. */
+    if (shownFrame && frame && shownFrame !== frame) {
+      retireShown(shownFrame);
+    } else {
+      retireShown(retiring);
+    }
     placeCover();
     const pendingSize = held;
     const again = heldAgain;
@@ -797,7 +1026,8 @@ export function createHtmlPane(el) {
     });
   }
 
-  /* Hidden and out of flow, so the 1px read does not paint or move the host. */
+  /* Hidden until ready, so a switch does not flash the next letter. Mail sets
+     the iframe size itself. This only takes it out of the hit path. */
   function conceal(node) {
     node.classList.add("is-measuring");
     node.style.position = "absolute";
@@ -825,6 +1055,17 @@ export function createHtmlPane(el) {
       }
     }
     shownFrame = node;
+  }
+
+  /* A switched letter is mounted hidden so the cover can retire the one on
+     screen. Ready, or the 12 s give-up, has to put that frame back in the
+     panel and give it the pointer again. */
+  function showOpenFrame() {
+    if (!frame || !frame.isConnected) {
+      return;
+    }
+    paintMailFrameZoom(frame);
+    reveal(frame);
   }
 
   function dropProbe() {
@@ -955,6 +1196,11 @@ export function createHtmlPane(el) {
   }
 
   function giveUp() {
+    if (viewMode()) {
+      showOpenFrame();
+      settleCover();
+      return;
+    }
     const url = typeof pageUrl === "string" ? pageUrl.replace(/[?&]s=[0-9a-f]{32}$/, "") : "";
     if (!fitMode() || !url.startsWith("pav-html:")) {
       return;
@@ -1234,7 +1480,12 @@ export function createHtmlPane(el) {
     noteHost();
     centerHost(false);
     settleCover();
-    fitSizeCache.set(fitCacheKey(pageUrl, host.clientWidth, ancestorZoom(host)), { height, width });
+    fitSizeCache.set(fitCacheKey(pageUrl, host.clientWidth, ancestorZoom(host)), {
+      height,
+      width,
+      cw: lastCw,
+      rw: lastRw,
+    });
     return true;
   }
 
@@ -1287,6 +1538,7 @@ export function createHtmlPane(el) {
         heldAgain = true;
         return;
       }
+      dropFitCache();
       scheduleMeasure();
       return;
     }
@@ -1458,7 +1710,14 @@ export function createHtmlPane(el) {
     const next = htmlPaneAfterLoad(pending);
     if (!next.restore) {
       pending = next.pending;
+      if (viewMode()) {
+        postView();
+        return;
+      }
       if (fitMode()) {
+        if (!fitReady && applyCachedSize()) {
+          return;
+        }
         beginFreshMeasure();
       }
       return;
@@ -1470,15 +1729,15 @@ export function createHtmlPane(el) {
     if (mode === "src" && pageUrl) {
       pending = 1;
       const url = pageUrl;
+      const keep = shownFrame && shownFrame.isConnected;
       mountFrame((next) => {
         next.setAttribute("sandbox", "allow-scripts");
         next.style.width = "100%";
-        next.style.height = FIT_COLLAPSE;
+        next.style.height = "100%";
         frameScroll(next, "auto");
         next.src = url;
-      }, "measure");
-      armFit(fitGen);
-      beginFreshMeasure();
+      }, keep ? "measure" : undefined);
+      armView(fitGen);
       return;
     }
     if (mode === "fit" && shown) {
@@ -1518,6 +1777,17 @@ export function createHtmlPane(el) {
       next.setAttribute("sandbox", "");
       next.srcdoc = doc;
     });
+  }
+
+  function printUrl() {
+    const shown = frame && frame.getAttribute("src") ? frame.getAttribute("src") : pageUrl;
+    if (!shown || !String(shown).startsWith("pav-html:")) {
+      return "";
+    }
+    if (shown.includes("print=1")) {
+      return shown;
+    }
+    return shown.includes("?") ? `${shown}&print=1` : `${shown}?print=1`;
   }
 
   function paint(nextHtml, nextOptions) {
@@ -1586,15 +1856,15 @@ export function createHtmlPane(el) {
     html = "";
     shown = "";
     pageUrl = shownUrl;
+    fitReady = false;
+    const keep = shownFrame && shownFrame.isConnected;
     mountFrame((next) => {
       next.setAttribute("sandbox", "allow-scripts");
-      next.style.width = "100%";
-      next.style.height = FIT_COLLAPSE;
+      paintMailFrameZoom(next);
       frameScroll(next, "auto");
       next.src = shownUrl;
-    }, "measure");
-    armFit(generation);
-    beginFreshMeasure();
+    }, keep ? "measure" : undefined);
+    armView(generation);
   }
 
   function showOriginal(url) {
@@ -1636,39 +1906,10 @@ export function createHtmlPane(el) {
     tryFit(url, generation);
   }
 
-  /* A new iframe picks up the body zoom. The one already on screen does not. */
-  function runZoom() {
-    const srcReady = mode === "src" && pageUrl;
-    const fitReadyDoc = mode === "fit" && shown;
-    if ((!srcReady && !fitReadyDoc) || !shownFrame || !shownFrame.isConnected || frame !== shownFrame) {
-      zoomSwap = false;
-      return;
-    }
-    if (coverHold) {
-      zoomQueued = true;
-      return;
-    }
-    zoomSwap = true;
-    beginProbe();
-    if (!probe) {
-      zoomSwap = false;
-    }
-  }
-
   function repaintZoom() {
-    const delay = coverWaits(el.ownerDocument) ? ZOOM_MS : 0;
-    if (zoomTimer) {
-      clearTimeout(zoomTimer);
-      zoomTimer = 0;
+    if (viewMode()) {
+      postView();
     }
-    if (delay === 0) {
-      runZoom();
-      return;
-    }
-    zoomTimer = setTimeout(() => {
-      zoomTimer = 0;
-      runZoom();
-    }, delay);
   }
 
   return {
@@ -1676,12 +1917,14 @@ export function createHtmlPane(el) {
       paint(nextHtml, nextOptions);
     },
     repaintZoom,
+    postView,
     openUrl(url, opts) {
       if (typeof url !== "string" || !url.startsWith("pav-html:")) {
         return;
       }
       paintUrl(url, opts && typeof opts === "object" ? opts : {});
     },
+    printUrl,
     prepare() {
       /* Drop the previous fit before the cover retires that frame. */
       stopFit();

@@ -6,7 +6,8 @@
 
 /* Email/get asks the server to keep a body value under this. A larger part is
    downloaded as the raw message. The stored text and HTML files are the full
-   decoded parts. Attachment bytes are not kept. */
+   decoded parts. A part with a Content-ID keeps its decoded bytes so N-4 can
+   write the shared leaf. Other attachment bytes are not kept. */
 #define PAV_MIME_BODY_MAX (2u * 1024u * 1024u)
 
 typedef struct PavMimePart {
@@ -16,6 +17,8 @@ typedef struct PavMimePart {
     int64_t size;
     char *cid;
     char *disposition;
+    unsigned char *bytes;
+    size_t bytes_n;
 } PavMimePart;
 
 typedef struct PavMimeDoc {
@@ -23,6 +26,7 @@ typedef struct PavMimeDoc {
     char *html;
     char *list_id;
     char *auth_summary;
+    char *headers;
     PavMimePart *parts;
     int part_n;
     int truncated;

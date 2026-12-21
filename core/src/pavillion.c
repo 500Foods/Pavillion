@@ -613,6 +613,7 @@ static void *core_thread_main(void *arg) {
     worker_drain();
     pav_work_stop();
     pav_remote_view_clear();
+    pav_print_clear();
     pthread_mutex_lock(&g_core_mu);
     g_core_alive = 0;
     core_fail_prefs_unlocked("core stopped");
@@ -980,6 +981,7 @@ void pavillion_stop(void) {
     pav_event_thread_stop();
     pav_log("core", PAV_INFO, 0, "stopped");
     pav_runtime_open_remove();
+    pav_print_pdf_remove();
     pav_log_thread_shutdown();
 }
 
@@ -1588,6 +1590,27 @@ int pav_core_prefs_get_data(json_t **data, PavError *err) {
             pav_error_set(err, "internal", "out of memory", 0);
             return -1;
         }
+        {
+            json_t *prefs = json_object_get((json_t *)profile->doc, "preferences");
+            json_t *stored = json_is_object(prefs) ? json_object_get(prefs, "mail") : NULL;
+            json_t *theme = json_is_object(stored) ? json_object_get(stored, "messageTheme") : NULL;
+            const char *name = json_string_value(theme);
+            json_t *out_theme = json_null();
+
+            if (json_is_string(theme) && name != NULL &&
+                (strcmp(name, "light") == 0 || strcmp(name, "dark") == 0)) {
+                json_decref(out_theme);
+                out_theme = json_string(name);
+            }
+            if (out_theme == NULL || json_object_set_new(mail, "messageTheme", out_theme) != 0) {
+                json_decref(out_theme);
+                json_decref(cache);
+                json_decref(mail);
+                json_decref(obj);
+                pav_error_set(err, "internal", "out of memory", 0);
+                return -1;
+            }
+        }
         if (json_set_or_oom(obj, "cache", cache, err) != 0) {
             json_decref(mail);
             return -1;
@@ -1714,6 +1737,26 @@ static int write_css_extra(PavProfile *profile, json_t *names, char *err, size_t
     }
     copy = json_deep_copy(names);
     if (copy == NULL || json_object_set_new(mail, "cssExtra", copy) != 0) {
+        snprintf(err, err_len, "%s", "out of memory");
+        return -1;
+    }
+    return 0;
+}
+
+static int write_message_theme(PavProfile *profile, const char *theme, char *err, size_t err_len) {
+    json_t *prefs = cfg_obj(profile->doc, "preferences", 0);
+    json_t *mail;
+
+    if (prefs == NULL) {
+        snprintf(err, err_len, "%s", "missing profile fields");
+        return -1;
+    }
+    mail = cfg_obj(prefs, "mail", 1);
+    if (mail == NULL) {
+        snprintf(err, err_len, "%s", "preferences.mail is not an object");
+        return -1;
+    }
+    if (json_object_set_new(mail, "messageTheme", json_string(theme)) != 0) {
         snprintf(err, err_len, "%s", "out of memory");
         return -1;
     }
@@ -1914,6 +1957,8 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
     int blobs_set = 0;
     int css_extra_set = 0;
     json_t *css_extra_in = NULL;
+    int message_theme_set = 0;
+    const char *message_theme = NULL;
     int sync_set = 0;
     int flight_server = PAV_NET_PER_SERVER_CAP;
     int flight_account = PAV_NET_PER_ACCOUNT_CAP;
@@ -2055,6 +2100,16 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
                     }
                     css_extra_in = mail_value;
                     css_extra_set = 1;
+                } else if (strcmp(mail_key, "messageTheme") == 0) {
+                    const char *name = json_string_value(mail_value);
+
+                    if (!json_is_string(mail_value) || name == NULL ||
+                        (strcmp(name, "light") != 0 && strcmp(name, "dark") != 0)) {
+                        pav_error_set(err, "bad_args", "messageTheme must be light or dark", 0);
+                        return -1;
+                    }
+                    message_theme = name;
+                    message_theme_set = 1;
                 } else {
                     snprintf(buf, sizeof(buf), "unknown preference mail.%s", mail_key);
                     pav_error_set(err, "bad_args", buf, 0);
@@ -2116,7 +2171,7 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
     }
     profile_touched = window_touched || timezone != NULL || week_start != NULL || time_format != NULL ||
                       theme != NULL || density != NULL || bodies_set || blobs_set || list_set || inline_set ||
-                      css_extra_set || sync_set;
+                      css_extra_set || message_theme_set || sync_set;
     if (profile_touched && window_touched &&
         pav_profile_write_shell(profile, &shell, PAV_PREFS_WINDOW, errbuf, sizeof(errbuf)) != 0) {
         return fail_profile(err, errbuf);
@@ -2141,6 +2196,7 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
         (list_set && write_cache_mb(profile, "listRows", list_rows, errbuf, sizeof(errbuf)) != 0) ||
         (inline_set && write_cache_mb(profile, "inlineMb", inline_mb, errbuf, sizeof(errbuf)) != 0) ||
         (css_extra_set && write_css_extra(profile, css_extra_in, errbuf, sizeof(errbuf)) != 0) ||
+        (message_theme_set && write_message_theme(profile, message_theme, errbuf, sizeof(errbuf)) != 0) ||
         (sync_set &&
          (write_sync_int(profile, "maxInFlightPerServer", flight_server, errbuf, sizeof(errbuf)) != 0 ||
           write_sync_int(profile, "maxInFlightPerAccount", flight_account, errbuf, sizeof(errbuf)) != 0))) {

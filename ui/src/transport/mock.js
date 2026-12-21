@@ -43,7 +43,7 @@ function defaultPrefs() {
     chrome: "system",
     logLevel: "info",
     cache: { bodiesMb: 2048, blobsMb: 4096, listRows: 10000, inlineMb: 2 },
-    mail: { cssExtra: [] },
+    mail: { cssExtra: [], messageTheme: null },
     sync: { maxInFlightPerServer: 6, maxInFlightPerAccount: 2 },
   };
 }
@@ -79,7 +79,7 @@ function takeSync(value, current) {
 const CSS_EXTRA_MAX = 32;
 const CSS_EXTRA_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 
-function takeMail(value) {
+function takeMail(value, current) {
   if (!isObject(value)) {
     throw fail("bad_args", "mail must be an object");
   }
@@ -87,27 +87,42 @@ function takeMail(value) {
   if (keys.length === 0) {
     throw fail("bad_args", "mail is empty");
   }
+  const next = {
+    cssExtra: Array.isArray(current && current.cssExtra) ? current.cssExtra.slice() : [],
+    messageTheme: current && (current.messageTheme === "light" || current.messageTheme === "dark")
+      ? current.messageTheme
+      : null,
+  };
   for (const key of keys) {
-    if (key !== "cssExtra") {
+    if (key !== "cssExtra" && key !== "messageTheme") {
       throw fail("bad_args", `unknown preference mail.${key}`);
     }
   }
-  const names = value.cssExtra;
-  if (!Array.isArray(names)) {
-    throw fail("bad_args", "cssExtra must be an array");
-  }
-  if (names.length > CSS_EXTRA_MAX) {
-    throw fail("bad_args", "cssExtra has too many names");
-  }
-  for (const name of names) {
-    if (typeof name !== "string") {
-      throw fail("bad_args", "cssExtra names must be strings");
+  if (Object.prototype.hasOwnProperty.call(value, "cssExtra")) {
+    const names = value.cssExtra;
+    if (!Array.isArray(names)) {
+      throw fail("bad_args", "cssExtra must be an array");
     }
-    if (!CSS_EXTRA_NAME.test(name) || name === "position" || name === "behavior") {
-      throw fail("bad_args", "cssExtra has a name outside the rule");
+    if (names.length > CSS_EXTRA_MAX) {
+      throw fail("bad_args", "cssExtra has too many names");
     }
+    for (const name of names) {
+      if (typeof name !== "string") {
+        throw fail("bad_args", "cssExtra names must be strings");
+      }
+      if (!CSS_EXTRA_NAME.test(name) || name === "position" || name === "behavior") {
+        throw fail("bad_args", "cssExtra has a name outside the rule");
+      }
+    }
+    next.cssExtra = names.slice();
   }
-  return { cssExtra: names.slice() };
+  if (Object.prototype.hasOwnProperty.call(value, "messageTheme")) {
+    if (value.messageTheme !== "light" && value.messageTheme !== "dark") {
+      throw fail("bad_args", "messageTheme must be light or dark");
+    }
+    next.messageTheme = value.messageTheme;
+  }
+  return next;
 }
 
 function defaultUi() {
@@ -195,7 +210,7 @@ export function mockTransport() {
       const next = {};
       for (const key of keys) {
         if (key === "mail") {
-          next.mail = takeMail(input.mail);
+          next.mail = takeMail(input.mail, prefs.mail);
           continue;
         }
         if (key === "sync") {
@@ -277,7 +292,7 @@ export function mockTransport() {
       return { nodes: structuredClone(SAMPLE_MAILBOXES) };
     }
     if (cmd === "message.get") {
-      const extra = Object.keys(input).filter((key) => key !== "id" && key !== "allowRemote" && key !== "trusted");
+      const extra = Object.keys(input).filter((key) => key !== "id" && key !== "allowRemote" && key !== "trusted" && key !== "headers");
       if (extra.length > 0) {
         throw fail("bad_args", `unknown argument ${extra[0]}`);
       }
@@ -289,6 +304,9 @@ export function mockTransport() {
       }
       if (input.trusted !== undefined && typeof input.trusted !== "boolean") {
         throw fail("bad_args", "trusted must be a boolean");
+      }
+      if (input.headers !== undefined && typeof input.headers !== "boolean") {
+        throw fail("bad_args", "headers must be a boolean");
       }
       return {
         id: input.id,
@@ -306,12 +324,27 @@ export function mockTransport() {
         textOmitted: false,
         htmlUrl: null,
         htmlBytes: 0,
+        headerUrl: null,
+        sourceUrl: null,
         links: [],
         hasRemote: false,
         attachments: [],
         isDraft: false,
         identityHint: null,
       };
+    }
+    if (cmd === "message.print") {
+      const extra = Object.keys(input).filter((key) => key !== "id" && key !== "tab");
+      if (extra.length > 0) {
+        throw fail("bad_args", `unknown argument ${extra[0]}`);
+      }
+      if (typeof input.id !== "string" || !input.id.startsWith("msg:")) {
+        throw fail("bad_args", "id is required");
+      }
+      if (input.tab !== "plain" && input.tab !== "attachments" && input.tab !== "header" && input.tab !== "source") {
+        throw fail("bad_args", "tab is required");
+      }
+      return { url: "pav-html://print/1" };
     }
     if (cmd === "link.open") {
       const extra = Object.keys(input).filter((key) => key !== "url");

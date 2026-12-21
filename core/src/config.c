@@ -267,6 +267,19 @@ static int fill_mail(json_t *prefs, PavProfile *profile, char *err, size_t err_l
         } else if (css_extra_names_ok(extra, err, err_len) != 0) {
             return -1;
         }
+        {
+            json_t *theme = json_object_get(mail, "messageTheme");
+
+            if (theme != NULL) {
+                const char *name = json_string_value(theme);
+
+                if (!json_is_string(theme) || name == NULL ||
+                    (strcmp(name, "light") != 0 && strcmp(name, "dark") != 0)) {
+                    cfg_err(err, err_len, "preferences.mail.messageTheme is not light or dark");
+                    return -1;
+                }
+            }
+        }
     }
     if (filled) {
         profile->cache_filled = 1;

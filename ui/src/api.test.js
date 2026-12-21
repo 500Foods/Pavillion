@@ -93,6 +93,13 @@ describe("createApi over the mock transport", () => {
       cmd: "message.get",
       args: { id: "msg:foods/a1:e1", allowRemote: false },
     });
+    await expect(api.message.print({ id: "msg:foods/a1:e1", tab: "plain" })).resolves.toEqual({
+      url: "pav-html://print/1",
+    });
+    expect(transport.seen.at(-1)).toEqual({
+      cmd: "message.print",
+      args: { id: "msg:foods/a1:e1", tab: "plain" },
+    });
     await expect(api.link.open({ url: "https://example.test/a" })).resolves.toEqual({});
     expect(transport.seen.at(-1)).toEqual({
       cmd: "link.open",

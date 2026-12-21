@@ -120,6 +120,16 @@ export function createApi(transport) {
         }
         return call("message.get", args);
       },
+      print(body) {
+        const args = {};
+        if (body && typeof body.id === "string") {
+          args.id = body.id;
+        }
+        if (body && typeof body.tab === "string") {
+          args.tab = body.tab;
+        }
+        return call("message.print", args);
+      },
     },
     link: {
       open(body) {

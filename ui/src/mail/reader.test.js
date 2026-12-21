@@ -4,7 +4,7 @@
 import { expect, test, vi } from "vitest";
 import { formatInstant } from "../formats.js";
 import { setAppliedIcons } from "../common/icons/registry.js";
-import { createMailReader, paneIdFromHtmlUrl } from "./reader.js";
+import { createMailReader, formatAttachSize, paneIdFromHtmlUrl } from "./reader.js";
 
 function fakeApi(messages) {
   const calls = [];
@@ -79,16 +79,28 @@ const htmlMessage = {
   text: "Plain hello",
   textOmitted: false,
   htmlUrl: "pav-html://mail/3",
+  headerUrl: "pav-html://header/3",
+  sourceUrl: "pav-html://source/3",
   links: ["https://example.test/a", "mailto:ann@example.test"],
+  linkText: ["https://other.test/login", "Ann"],
   hasRemote: true,
   attachments: [
     { name: "note.txt", mime: "text/plain", size: 12, disposition: "inline" },
     { name: "page.html", mime: "text/html", size: 40, disposition: "" },
     { name: "saved.txt", mime: "text/plain", size: 4, disposition: "attachment" },
-    { name: "pic.png", mime: "image/png", size: 68, disposition: "inline" },
+    { partId: "4", name: "pic.png", mime: "image/png", size: 68, cid: "logo@pavillion.test", disposition: "inline" },
     { name: "wrap", mime: "multipart/mixed", size: 0, disposition: "" },
   ],
 };
+
+test("formatAttachSize uses b, kb, and mb with thousands separators", () => {
+  expect(formatAttachSize(4)).toBe("4 b");
+  expect(formatAttachSize(1023)).toBe("1,023 b");
+  expect(formatAttachSize(1024)).toBe("1 kb");
+  expect(formatAttachSize(1536)).toBe("1.5 kb");
+  expect(formatAttachSize(1024 * 1024)).toBe("1 mb");
+  expect(formatAttachSize(1024 * 1024 * 12 + 512 * 1024)).toBe("12.50 mb");
+});
 
 test("paneIdFromHtmlUrl reads the host and rejects a bad URL", () => {
   expect(paneIdFromHtmlUrl("pav-html://mail/3")).toBe("mail");
@@ -130,7 +142,7 @@ test("a selected message is text plus the sandboxed html url", async () => {
   expect(zoomInput.min).toBe("0.05");
   expect(zoomInput.max).toBe("5");
   expect(zoomInput.step).toBe("0.05");
-  expect(zoomInput.getAttribute("aria-label")).toBe("Mail detail zoom");
+  expect(zoomInput.getAttribute("aria-label")).toBe("Message zoom");
   expect(zoom.querySelector(".zoom-value").textContent).toBe("100%");
   zoomInput.click();
   expect(pane.querySelector(".mail-reader-tab[data-view='message']").getAttribute("aria-selected")).toBe("true");
@@ -142,11 +154,21 @@ test("a selected message is text plus the sandboxed html url", async () => {
   );
   expect(pane.querySelector(".mail-reader-own-tab").getAttribute("aria-label")).toBe("Open in a tab");
   expect(pane.querySelector(".mail-reader-palette").getAttribute("aria-label")).toBe("Palette");
+  const side = pane.querySelector(".mail-reader-side");
+  expect([...side.children].map((node) => node.className)).toEqual([
+    "mail-reader-theme",
+    "mail-reader-trust",
+    "mail-reader-print",
+  ]);
+  expect(pane.querySelector(".mail-reader-theme").getAttribute("aria-label")).toBe("Light message");
+  expect(pane.querySelector(".mail-reader-theme [data-icon-key]").getAttribute("data-icon-key")).toBe("mail.theme.sun");
+  expect(pane.querySelector(".mail-reader-print").getAttribute("aria-label")).toBe("Print");
+  expect(pane.querySelector(".mail-reader-print [data-icon-key]").getAttribute("data-icon-key")).toBe("mail.print");
   const trust = pane.querySelector(".mail-reader-trust");
   expect(trust.getAttribute("aria-label")).toBe("Trust this message");
   expect(trust.getAttribute("aria-pressed")).toBe("false");
   expect(trust.querySelector("[data-icon-key]").getAttribute("data-icon-key")).toBe("mail.trust");
-  expect(trust.nextElementSibling).toBe(zoom);
+  expect(zoom.previousElementSibling.classList.contains("mail-reader-tab")).toBe(true);
   const frame = [...pane.querySelectorAll("iframe.html-pane")].find((node) =>
     (node.getAttribute("src") || "").startsWith("pav-html://mail/3"),
   );
@@ -155,9 +177,11 @@ test("a selected message is text plus the sandboxed html url", async () => {
   expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
   expect(frame.getAttribute("src")).toMatch(/pav-html:\/\/mail\/3\?s=[0-9a-f]{32}$/);
   expect(frame.getAttribute("srcdoc")).toBeNull();
-  const names = [...pane.querySelectorAll(".mail-reader-files li")].map((item) => item.textContent);
-  expect(names).toEqual(["saved.txt · text/plain · 4 B", "pic.png · image/png · 68 B"]);
   expect(pane.querySelector(".mail-reader-files").hidden).toBe(true);
+  expect(pane.querySelector(".mail-reader-files table")).toBeNull();
+  expect(pane.querySelector(".mail-reader-text").textContent).toBe("");
+  expect(pane.querySelector(".mail-reader-header").textContent).toBe("");
+  expect(pane.querySelector(".mail-reader-source").textContent).toBe("");
 
   pane.querySelector(".mail-reader-reveal").click();
   expect(pane.querySelector(".mail-reader-reveal").getAttribute("aria-expanded")).toBe("true");
@@ -186,13 +210,30 @@ test("a selected message is text plus the sandboxed html url", async () => {
   });
 
   pane.querySelector(".mail-reader-tab[data-view='translate']").click();
-  expect(pane.querySelector(".mail-reader-shell").textContent).toBe("This view is not built yet.");
-  expect(pane.querySelector(".mail-reader-shell").hidden).toBe(false);
-  expect(pane.querySelector(".mail-reader-body").hidden).toBe(true);
+  expect(pane.querySelector(".mail-reader-frame-host").hidden).toBe(false);
+  expect(pane.querySelector(".mail-reader-body").hidden).toBe(false);
+  expect(pane.querySelector(".mail-reader-remote").hidden).toBe(true);
+  const translated = [...pane.querySelectorAll("iframe.html-pane")].find((node) =>
+    (node.getAttribute("src") || "").startsWith("pav-html://mail/3"),
+  );
+  expect(translated).toBeTruthy();
 
   pane.querySelector(".mail-reader-tab[data-view='attachments']").click();
   expect(pane.querySelector(".mail-reader-files").hidden).toBe(false);
+  const attachRows = [...pane.querySelectorAll(".mail-reader-files tr")].slice(1).map((row) =>
+    [...row.querySelectorAll("td")].map((cell) => cell.textContent),
+  );
+  expect(attachRows).toEqual([
+    ["icon", "saved.txt", "text/plain", "4 b"],
+    ["preview", "pic.png", "image/png", "68 b"],
+  ]);
+  expect(pane.querySelector(".mail-reader-zoom").dataset.zoom).toBe("mailAttachments");
+  pane.querySelector(".mail-reader-tab[data-view='plain']").click();
+  expect(pane.querySelector(".mail-reader-zoom").dataset.zoom).toBe("mailPlain");
+  pane.querySelector(".mail-reader-tab[data-view='translate']").click();
+  expect(pane.querySelector(".mail-reader-zoom").dataset.zoom).toBe("mailDetail");
   pane.querySelector(".mail-reader-tab[data-view='message']").click();
+  expect(pane.querySelector(".mail-reader-zoom").dataset.zoom).toBe("mailDetail");
 
   api.emit("link.clicked", { paneId: "isolation", n: 0 });
   expect(confirms).toEqual([]);
@@ -202,6 +243,7 @@ test("a selected message is text plus the sandboxed html url", async () => {
   expect(confirms.at(-1).okLabel).toBe("Close");
   expect(api.opened).toEqual([]);
   api.emit("link.clicked", { paneId: "mail", n: 0 });
+  await vi.waitFor(() => expect(confirms.at(-1) && confirms.at(-1).text).toContain("This link says it goes to https://other.test/login"));
   await vi.waitFor(() => expect(api.opened).toEqual([{ url: "https://example.test/a" }]));
 
   await reader.open("");
@@ -302,6 +344,131 @@ test("a failed open and a refused link stay on the pane", async () => {
   expect(api.opened).toEqual([]);
   reader.stop();
   pane.remove();
+});
+
+test("header and source fill only after those tabs open", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const fetched = [];
+  const previous = globalThis.fetch;
+  globalThis.fetch = (url) => {
+    fetched.push(String(url));
+    if (String(url).includes("/header/")) {
+      return Promise.resolve({ ok: true, text: () => Promise.resolve("Subject: Html\n\n[]") });
+    }
+    if (String(url).includes("/source/")) {
+      return Promise.resolve({ ok: true, text: () => Promise.resolve("<p>Visible hello</p>") });
+    }
+    return Promise.resolve({ ok: false, text: () => Promise.resolve("") });
+  };
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  const reader = createMailReader(pane, { api, confirm: () => Promise.resolve(false) });
+  try {
+    await reader.open("msg:foods/a1:e1");
+    expect(fetched).toEqual([]);
+    pane.querySelector(".mail-reader-tab[data-view='header']").click();
+    await vi.waitFor(() => {
+      expect(pane.querySelector(".mail-reader-header").textContent).toBe("Subject: Html\n\n[]");
+    });
+    expect(fetched).toEqual(["pav-html://header/3"]);
+    expect(pane.querySelector(".mail-reader-zoom").dataset.zoom).toBe("mailHeader");
+    pane.querySelector(".mail-reader-tab[data-view='source']").click();
+    await vi.waitFor(() => {
+      expect(pane.querySelector(".mail-reader-source").textContent).toBe("<p>Visible hello</p>");
+    });
+    expect(fetched).toEqual(["pav-html://header/3", "pav-html://source/3"]);
+    expect(pane.querySelector(".mail-reader-zoom").dataset.zoom).toBe("mailSource");
+    expect(pane.querySelector(".mail-reader-source").textContent).not.toContain("javascript");
+  } finally {
+    globalThis.fetch = previous;
+    reader.stop();
+    pane.remove();
+  }
+});
+
+test("the message theme toggle stores light or dark", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const sets = [];
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  api.prefs = {
+    get: () => Promise.resolve({ mail: { cssExtra: [], messageTheme: null } }),
+    set(body) {
+      sets.push(body);
+      return Promise.resolve({ mail: { cssExtra: [], messageTheme: body.mail.messageTheme } });
+    },
+  };
+  const reader = createMailReader(pane, { api, confirm: () => Promise.resolve(false) });
+  await reader.open("msg:foods/a1:e1");
+  await Promise.resolve();
+  pane.querySelector(".mail-reader-theme").click();
+  await vi.waitFor(() => {
+    expect(sets).toEqual([{ mail: { messageTheme: "light" } }]);
+    expect(pane.querySelector(".mail-reader-theme").getAttribute("aria-label")).toBe("Dark message");
+    expect(pane.querySelector(".mail-reader-theme [data-icon-key]").getAttribute("data-icon-key")).toBe("mail.theme.moon");
+  });
+  reader.stop();
+  pane.remove();
+});
+
+test("print uses the tab on screen and a print webview url", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const previous = globalThis.fetch;
+  globalThis.fetch = (url) => {
+    if (String(url).includes("/header/")) {
+      return Promise.resolve({ ok: true, text: () => Promise.resolve("Subject: Html\n\n[]") });
+    }
+    return Promise.resolve({ ok: false, text: () => Promise.resolve("") });
+  };
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  const printed = [];
+  api.message.print = (body) => {
+    api.calls.push(body);
+    return Promise.resolve({ url: "pav-html://print/1" });
+  };
+  const reader = createMailReader(pane, {
+    api,
+    confirm: () => Promise.resolve(false),
+    hostServices: {
+      printUrl(url) {
+        printed.push(url);
+      },
+    },
+  });
+  try {
+    await reader.open("msg:foods/a1:e1");
+    const viewing = [...pane.querySelectorAll("iframe.html-pane")].find((node) =>
+      (node.getAttribute("src") || "").startsWith("pav-html://mail/3"),
+    );
+    const posted = [];
+    viewing.contentWindow.postMessage = (data) => {
+      posted.push(data);
+    };
+    pane.querySelector(".mail-reader-print").click();
+    expect(printed[0]).toMatch(/^pav-html:\/\/mail\/3\?s=[0-9a-f]{32}&print=1$/);
+    expect(posted.some((item) => item && item.kind === "print")).toBe(false);
+    expect(document.body.querySelector("iframe.mail-print-frame")).toBeNull();
+    pane.querySelector(".mail-reader-tab[data-view='plain']").click();
+    pane.querySelector(".mail-reader-print").click();
+    await vi.waitFor(() => {
+      expect(printed.at(-1)).toBe("pav-html://print/1");
+    });
+    expect(api.calls.at(-1)).toEqual({ id: "msg:foods/a1:e1", tab: "plain" });
+    pane.querySelector(".mail-reader-tab[data-view='header']").click();
+    await vi.waitFor(() => {
+      expect(pane.querySelector(".mail-reader-header").textContent).toBe("Subject: Html\n\n[]");
+    });
+    pane.querySelector(".mail-reader-print").click();
+    await vi.waitFor(() => {
+      expect(api.calls.at(-1)).toEqual({ id: "msg:foods/a1:e1", tab: "header" });
+      expect(printed.at(-1)).toBe("pav-html://print/1");
+    });
+  } finally {
+    globalThis.fetch = previous;
+    reader.stop();
+    pane.remove();
+  }
 });
 
 test("a saved icon override paints on the reader tabs", () => {

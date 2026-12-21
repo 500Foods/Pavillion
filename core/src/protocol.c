@@ -12,7 +12,7 @@
 #include <string.h>
 
 static int fill_bytes(PavBytes *out, int status, const char *content_type, const void *body, size_t n) {
-    char headers[160];
+    char headers[256];
     int wrote;
 
     wrote = snprintf(headers, sizeof(headers), "{\"Content-Type\":\"%s\",\"Cache-Control\":\"no-store\"}",
@@ -35,6 +35,37 @@ static int fill_bytes(PavBytes *out, int status, const char *content_type, const
     if (n > 0) {
         memcpy(out->body, body, n);
     }
+    out->body_len = n;
+    return 0;
+}
+
+static int fill_text(PavBytes *out, const void *body, size_t n) {
+    char headers[256];
+    int wrote;
+
+    wrote = snprintf(headers, sizeof(headers),
+                     "{\"Content-Type\":\"text/plain; charset=utf-8\",\"Cache-Control\":\"no-store\","
+                     "\"Content-Length\":\"%zu\",\"Access-Control-Allow-Origin\":\"*\"}",
+                     n);
+    if (wrote < 0 || (size_t)wrote >= sizeof(headers)) {
+        return -1;
+    }
+    out->status = 200;
+    out->headers_json = malloc((size_t)wrote + 1);
+    out->body = malloc(n + 1);
+    if (out->headers_json == NULL || out->body == NULL) {
+        free(out->headers_json);
+        free(out->body);
+        out->headers_json = NULL;
+        out->body = NULL;
+        out->body_len = 0;
+        return -1;
+    }
+    memcpy(out->headers_json, headers, (size_t)wrote + 1);
+    if (n > 0 && body != NULL) {
+        memcpy(out->body, body, n);
+    }
+    ((char *)out->body)[n] = '\0';
     out->body_len = n;
     return 0;
 }
@@ -110,6 +141,109 @@ static int fill_status(PavBytes *out, int status, const char *body) {
 static int handle_pav_blob(json_t *root, PavBytes *out) {
     (void)root;
     return fill_status(out, 404, "not found");
+}
+
+static int hex_val(char c) {
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+/* pav-cid://<rowid>/<cid>. The cid is one percent-encoded path segment. */
+static int parse_pav_cid(const char *url, int64_t *rowid_out, char *cid, size_t cid_cap) {
+    static const char prefix[] = "pav-cid://";
+    const char *rest;
+    const char *slash;
+    const char *digits;
+    int64_t rowid = 0;
+    size_t o = 0;
+
+    if (url == NULL || cid == NULL || cid_cap < 2 || strncmp(url, prefix, sizeof(prefix) - 1) != 0) {
+        return -1;
+    }
+    rest = url + (sizeof(prefix) - 1);
+    slash = strchr(rest, '/');
+    if (slash == NULL || slash == rest || slash[1] == '\0' || strchr(slash + 1, '/') != NULL) {
+        return -1;
+    }
+    digits = rest;
+    if (digits[0] < '1' || digits[0] > '9') {
+        return -1;
+    }
+    for (; digits < slash; digits++) {
+        int digit;
+
+        if (*digits < '0' || *digits > '9') {
+            return -1;
+        }
+        digit = *digits - '0';
+        if (rowid > (INT64_MAX - digit) / 10) {
+            return -1;
+        }
+        rowid = rowid * 10 + digit;
+    }
+    rest = slash + 1;
+    while (*rest != '\0') {
+        unsigned char c = (unsigned char)*rest;
+
+        if (c == '%') {
+            int hi;
+            int lo;
+
+            if (rest[1] == '\0' || rest[2] == '\0') {
+                return -1;
+            }
+            hi = hex_val(rest[1]);
+            lo = hex_val(rest[2]);
+            if (hi < 0 || lo < 0) {
+                return -1;
+            }
+            c = (unsigned char)((hi << 4) | lo);
+            rest += 3;
+        } else {
+            rest++;
+        }
+        if (c == 0 || o + 1 >= cid_cap) {
+            return -1;
+        }
+        cid[o++] = (char)c;
+    }
+    if (o == 0) {
+        return -1;
+    }
+    cid[o] = '\0';
+    *rowid_out = rowid;
+    return 0;
+}
+
+static int handle_pav_cid(json_t *root, PavBytes *out) {
+    const char *url = json_string_value(json_object_get(root, "url"));
+    int64_t rowid = 0;
+    char cid[512];
+    char mime[128];
+    unsigned char *bytes = NULL;
+    size_t n = 0;
+    int got;
+    int rc;
+
+    if (parse_pav_cid(url, &rowid, cid, sizeof(cid)) != 0) {
+        return fill_status(out, 404, "not found");
+    }
+    got = pav_cid_read(rowid, cid, &bytes, &n, mime, sizeof(mime));
+    if (got != 0 || bytes == NULL) {
+        free(bytes);
+        return fill_status(out, got < 0 ? 500 : 404, got < 0 ? "error" : "not found");
+    }
+    rc = fill_bytes(out, 200, mime[0] != '\0' ? mime : "application/octet-stream", bytes, n);
+    free(bytes);
+    return rc;
 }
 
 /* pav-link://<paneId>/<n>. paneId is 1..64 of [A-Za-z0-9_-]. n is a decimal
@@ -210,11 +344,12 @@ static int handle_pav_system(json_t *root, PavBytes *out) {
     return fill_bytes(out, 200, type, body, len);
 }
 
-/* pav-html://<paneId>/<rowid> with an optional ?s= and 32 lowercase hex.
-   paneId matches pav-link. rowid is a positive decimal int64 with no leading
-   zero. Anything else in the query is refused. nonce is cleared when absent. */
+/* pav-html://<paneId>/<rowid> with an optional ?s= and 32 lowercase hex,
+   and an optional &print=1 after that nonce. paneId matches pav-link. rowid
+   is a positive decimal int64 with no leading zero. Anything else in the
+   query is refused. nonce is cleared when absent. print is 0 or 1. */
 static int parse_pav_html(const char *url, char *pane, size_t pane_cap, int64_t *rowid_out, char *nonce,
-                          size_t nonce_cap) {
+                          size_t nonce_cap, int *print_out) {
     static const char prefix[] = "pav-html://";
     const char *rest;
     const char *slash;
@@ -223,10 +358,11 @@ static int parse_pav_html(const char *url, char *pane, size_t pane_cap, int64_t 
     size_t i;
     int64_t rowid = 0;
 
-    if (nonce == NULL || nonce_cap < 33) {
+    if (nonce == NULL || nonce_cap < 33 || print_out == NULL) {
         return -1;
     }
     nonce[0] = '\0';
+    *print_out = 0;
     if (url == NULL || strncmp(url, prefix, sizeof(prefix) - 1) != 0) {
         return -1;
     }
@@ -274,10 +410,14 @@ static int parse_pav_html(const char *url, char *pane, size_t pane_cap, int64_t 
             }
             nonce[k] = c;
         }
-        if (digits[35] != '\0') {
+        if (digits[35] == '\0') {
+            nonce[32] = '\0';
+        } else if (strcmp(digits + 35, "&print=1") == 0) {
+            nonce[32] = '\0';
+            *print_out = 1;
+        } else {
             return -1;
         }
-        nonce[32] = '\0';
     }
     memcpy(pane, rest, pane_len);
     pane[pane_len] = '\0';
@@ -294,13 +434,34 @@ static int handle_pav_html(json_t *root, PavBytes *out) {
     size_t n = 0;
     int served;
     int rc;
+    int print = 0;
     const char *script_nonce;
 
-    if (parse_pav_html(url, pane, sizeof(pane), &rowid, nonce, sizeof(nonce)) != 0) {
+    if (parse_pav_html(url, pane, sizeof(pane), &rowid, nonce, sizeof(nonce), &print) != 0) {
+        return fill_status(out, 404, "not found");
+    }
+    if (strcmp(pane, "print") == 0) {
+        if (rowid != 1 || nonce[0] != '\0' || print) {
+            return fill_status(out, 404, "not found");
+        }
+        served = pav_print_serve(&body, &n);
+        if (served == 1) {
+            free(body);
+            return fill_status(out, 404, "not found");
+        }
+        if (served != 0 || body == NULL) {
+            free(body);
+            return fill_status(out, 500, "error");
+        }
+        rc = fill_html(out, body, n, NULL);
+        free(body);
+        return rc;
+    }
+    if (print && nonce[0] == '\0') {
         return fill_status(out, 404, "not found");
     }
     script_nonce = nonce[0] != '\0' ? nonce : NULL;
-    served = pav_html_serve(rowid, pane, script_nonce, &body, &n);
+    served = pav_html_serve(rowid, pane, script_nonce, print, &body, &n);
     if (served == 1) {
         free(body);
         return fill_status(out, 404, "not found");
@@ -309,7 +470,11 @@ static int handle_pav_html(json_t *root, PavBytes *out) {
         free(body);
         return fill_status(out, 500, "error");
     }
-    rc = fill_html(out, body, n, script_nonce);
+    if (strcmp(pane, "header") == 0 || strcmp(pane, "source") == 0) {
+        rc = fill_text(out, body, n);
+    } else {
+        rc = fill_html(out, body, n, script_nonce);
+    }
     free(body);
     return rc;
 }
@@ -350,6 +515,8 @@ int pav_protocol(const char *req_json, PavBytes *out) {
     scheme = json_string_value(json_object_get(root, "scheme"));
     if (scheme != NULL && strcmp(scheme, "pav-blob") == 0) {
         rc = handle_pav_blob(root, out);
+    } else if (scheme != NULL && strcmp(scheme, "pav-cid") == 0) {
+        rc = handle_pav_cid(root, out);
     } else if (scheme != NULL && strcmp(scheme, "pav-link") == 0) {
         rc = handle_pav_link(root, out);
     } else if (scheme != NULL && strcmp(scheme, "pav-html") == 0) {

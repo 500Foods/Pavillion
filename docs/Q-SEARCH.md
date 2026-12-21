@@ -1,6 +1,6 @@
 # Q — SEARCH
 
-**Status:** Q-1 complete (2026-10-23). The index names D-9, then N-4, then Q-2 (Andrew, 2026-12-03). Scoped 2026-10-16 from old plan §4, §6.6, §13.
+**Status:** Q-1 complete (2026-10-23). N-4 complete (2026-12-21). The index names Q-2 next. Q-2 is not started. Scoped 2026-10-16 from old plan §4, §6.6, §13.
 **Resume:** The index ([PAVILLION_PLAN.md](../PAVILLION_PLAN.md)) names the one phase that may be worked. If that id is not in this file, do not start here.
 
 Local full-text search over mail with FTS5, the query syntax, and a server search that widens the result. Contacts search reuses the index pattern in [S-CONTACTS.md](S-CONTACTS.md). (There is no letter P, so the docs never collide with the Lua `P` table or the old roadmap's P0–P6.)
@@ -118,3 +118,4 @@ Help → Developer → Local search describes the command, the syntax, and that 
 - 2026-10-23 Q-1 complete, step 60. Local `search.run`, the `search` view, and `index.rebuild` are real. A header row calls `pav_fts_index_headers` directly. Stamp `0.67.0`. `make test`: 247 Unity, 2 Rust, 384 Vitest, exit 0. `test_search_200k_under_100ms` passed. CI on `8a64fef` is green: fedora, macos-core, windows-core. The index names N-3 next. N-3 was not started. Q-2 was not started. This close-out is not in `8a64fef`. The agent does not commit.
 - 2026-10-24 N-3 complete, step 61. `make test`: 248 Unity, 2 Rust, 395 Vitest, exit 0. CI on `28ec6a9` is green: fedora, macos-core, windows-core. The index names Q-2 next. Q-2's entry gate (Q-1 and N-3) is met.
 - 2026-12-03 Not a phase. Andrew: the indexed body is the lexbor extract written once at fetch to `body-index:<rowid>`. Rebuild reads that file and does not open the HTML. Stamp `0.71.0`. Q-2 was not started.
+- 2026-12-21 N-4 complete, step 63. Andrew accepted the window. The index names Q-2 next. Q-2's entry gate (Q-1 and N-3) is met. Q-2 was not started. Stamp `0.73.0`. The agent does not commit.

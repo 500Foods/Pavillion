@@ -7,6 +7,7 @@
 #include <lexbor/ns/const.h>
 #include <lexbor/html/serialize.h>
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +27,7 @@ typedef struct San {
     const char *pane_id;
     const char *const *extra;
     char **links;
+    char **texts;
     size_t nlinks;
     size_t cap_links;
     int has_remote;
@@ -42,7 +44,8 @@ static const char *const k_keep[] = {
     "i",        "image",    "img",       "ins",        "label",    "li",         "line",      "lineargradient",
     "main",     "mask",     "nav",       "ol",         "p",        "path",       "pattern",   "polygon",
     "polyline", "pre",      "q",         "rect",       "s",        "section",    "small",     "span",
-    "stop",     "strike",   "strong",    "sub",        "sup",      "svg",        "switch",    "table",
+    "stop",     "strike",   "strong",    "sub",        "sup",      "svg",        "switch",    "symbol",
+    "table",
     "tbody",    "td",       "text",      "textpath",   "tfoot",    "th",         "thead",     "tr",
     "tspan",    "tt",       "u",         "ul",         "use",
 };
@@ -55,15 +58,16 @@ static const char *const k_drop[] = {
 
 static const char *const k_svg[] = {
     "circle", "clippath", "defs", "ellipse", "foreignobject", "g", "image", "line", "lineargradient", "mask",
-    "path",   "pattern",  "polygon", "polyline", "rect", "stop", "svg", "switch", "text", "textpath", "tspan", "use",
+    "path",   "pattern",  "polygon", "polyline", "rect", "stop", "svg", "switch", "symbol", "text", "textpath",
+    "tspan",  "use",
 };
 
 static const char *const k_svg_attr[] = {
     "aria-hidden",     "clip-path",         "cx",           "cy",           "d",
     "dominant-baseline", "dx",              "dy",           "fill",         "fill-opacity",
     "focusable",       "font-family",       "font-size",    "font-weight",  "height",
-    "mask",            "offset",            "opacity",      "patterntransform", "patternunits", "preserveaspectratio",
-    "r",               "role",              "rx",           "ry",           "stop-color",
+    "mask",            "offset",            "opacity",      "patterntransform", "patternunits", "pointer-events",
+    "preserveaspectratio", "r",            "role",          "rx",           "ry",           "stop-color",
     "stroke",          "stroke-dasharray",  "stroke-miterlimit", "stroke-width", "text-anchor",
     "transform",       "viewbox",           "width",        "x",            "x1",
     "x2",              "y",                 "y1",           "y2",
@@ -74,7 +78,7 @@ static const char *const k_table_tag[] = {"body", "caption", "col", "colgroup", 
                                           "tfoot", "th", "thead", "tr"};
 static const char *const k_table_attr[] = {"align", "bgcolor", "border", "cellpadding", "cellspacing", "colspan",
                                            "height", "rowspan", "valign", "width"};
-static const char *const k_img_attr[] = {"alt", "height", "width"};
+static const char *const k_img_attr[] = {"alt", "decoding", "height", "loading", "width"};
 static const char *const k_font_attr[] = {"color", "face", "size"};
 
 static int cmp_str(const void *key, const void *elem) {
@@ -153,10 +157,53 @@ static int url_forbidden(const char *s, size_t n) {
     for (i = 0; i < n; i++) {
         unsigned char c = (unsigned char)s[i];
 
-        if (c <= 0x20 || c == 0x7f || c == '\\') {
+        if (c < 0x20 || c == 0x7f || c == '\\') {
             return 1;
         }
     }
+    return 0;
+}
+
+/* 0 and *out NULL when there is no space. 0 and *out malloc'd when spaces
+   were written as %20. 1 when the URL is refused. -1 out of memory. */
+static int url_encode_spaces(const char *s, size_t n, char **out, size_t *out_n) {
+    size_t i;
+    size_t spaces = 0;
+    size_t w = 0;
+    char *buf;
+
+    *out = NULL;
+    *out_n = n;
+    if (s == NULL || url_forbidden(s, n)) {
+        return 1;
+    }
+    for (i = 0; i < n; i++) {
+        if (s[i] == ' ') {
+            spaces++;
+        }
+    }
+    if (spaces == 0) {
+        return 0;
+    }
+    if (spaces > (SIZE_MAX - n - 1) / 2) {
+        return -1;
+    }
+    buf = malloc(n + spaces * 2 + 1);
+    if (buf == NULL) {
+        return -1;
+    }
+    for (i = 0; i < n; i++) {
+        if (s[i] == ' ') {
+            buf[w++] = '%';
+            buf[w++] = '2';
+            buf[w++] = '0';
+        } else {
+            buf[w++] = s[i];
+        }
+    }
+    buf[w] = '\0';
+    *out = buf;
+    *out_n = w;
     return 0;
 }
 
@@ -261,6 +308,15 @@ static void drop_attr(lxb_dom_attr_t *attr) {
     }
 }
 
+static char *empty_text(void) {
+    char *out = malloc(1);
+
+    if (out != NULL) {
+        out[0] = '\0';
+    }
+    return out;
+}
+
 static int add_link(San *s, const char *url, size_t n) {
     char *copy;
     char **next;
@@ -278,6 +334,8 @@ static int add_link(San *s, const char *url, size_t n) {
     }
     copy[n] = '\0';
     if (s->nlinks == s->cap_links) {
+        char **grown_texts;
+
         cap = s->cap_links ? s->cap_links * 2 : 8;
         next = realloc(s->links, cap * sizeof(*next));
         if (next == NULL) {
@@ -285,7 +343,18 @@ static int add_link(San *s, const char *url, size_t n) {
             return -1;
         }
         s->links = next;
+        grown_texts = realloc(s->texts, cap * sizeof(*grown_texts));
+        if (grown_texts == NULL) {
+            free(copy);
+            return -1;
+        }
+        s->texts = grown_texts;
         s->cap_links = cap;
+    }
+    s->texts[s->nlinks] = empty_text();
+    if (s->texts[s->nlinks] == NULL) {
+        free(copy);
+        return -1;
     }
     s->links[s->nlinks++] = copy;
     return 0;
@@ -320,6 +389,26 @@ static int apply_href(lxb_dom_attr_t *attr, San *s) {
     if (rc <= 0) {
         free(url);
         return rc;
+    }
+    {
+        char *enc = NULL;
+        size_t enc_n = 0;
+        int enc_rc = url_encode_spaces(url, n, &enc, &enc_n);
+
+        if (enc_rc < 0) {
+            free(url);
+            return -1;
+        }
+        if (enc_rc > 0) {
+            free(url);
+            drop_attr(attr);
+            return 0;
+        }
+        if (enc != NULL) {
+            free(url);
+            url = enc;
+            n = enc_n;
+        }
     }
     if (!href_ok(url, n)) {
         free(url);
@@ -387,6 +476,26 @@ static int apply_image(lxb_dom_attr_t *attr, San *s) {
     if (attr_dup(attr, &url, &n) != 0) {
         return -1;
     }
+    if (!(n >= 4 && scheme_is(url, n, "cid:"))) {
+        char *enc = NULL;
+        size_t enc_n = 0;
+        int enc_rc = url_encode_spaces(url, n, &enc, &enc_n);
+
+        if (enc_rc < 0) {
+            free(url);
+            return -1;
+        }
+        if (enc_rc > 0) {
+            free(url);
+            drop_attr(attr);
+            return 0;
+        }
+        if (enc != NULL) {
+            free(url);
+            url = enc;
+            n = enc_n;
+        }
+    }
     kind = classify_img(url, n);
     if (kind == URL_REMOTE) {
         s->has_remote = 1;
@@ -396,12 +505,14 @@ static int apply_image(lxb_dom_attr_t *attr, San *s) {
             free(url);
             return rc;
         }
+        wrote = set_val(attr, url, n);
         free(url);
-        return 0;
+        return wrote;
     }
     if (kind == URL_DATA) {
+        wrote = set_val(attr, url, n);
         free(url);
-        return 0;
+        return wrote;
     }
     if (kind == URL_CID) {
         int rc;
@@ -604,6 +715,78 @@ static int ci_has(const char *s, size_t n, const char *lit) {
     return 0;
 }
 
+/* 1 when s is one token from a sorted list. Writes that token into out. */
+static int enum_token(const char *s, size_t n, const char *const *list, size_t nlist, char *out, size_t out_n) {
+    char buf[16];
+    size_t i;
+    size_t a = 0;
+    size_t b = n;
+
+    if (s == NULL || out == NULL || out_n == 0) {
+        return 0;
+    }
+    while (a < b && (s[a] == ' ' || s[a] == '\t')) {
+        a++;
+    }
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t')) {
+        b--;
+    }
+    if (b <= a || b - a >= sizeof(buf) || b - a + 1 > out_n) {
+        return 0;
+    }
+    for (i = a; i < b; i++) {
+        unsigned char c = (unsigned char)s[i];
+
+        if (c >= 'A' && c <= 'Z') {
+            c = (unsigned char)(c - 'A' + 'a');
+        }
+        if (c < 'a' || c > 'z') {
+            return 0;
+        }
+        buf[i - a] = (char)c;
+    }
+    buf[b - a] = '\0';
+    if (!listed(buf, list, nlist)) {
+        return 0;
+    }
+    memcpy(out, buf, b - a + 1);
+    return 1;
+}
+
+/* 1 when the value is one of the SVG pointer-events tokens. */
+static int pointer_events_ok(const char *s, size_t n) {
+    static const char *const k_pe[] = {"all",           "bounding-box", "fill",           "none",
+                                       "painted",       "stroke",       "visible",        "visiblefill",
+                                       "visiblepainted", "visiblestroke"};
+    char buf[16];
+    size_t i;
+    size_t a = 0;
+    size_t b = n;
+
+    if (s == NULL) {
+        return 0;
+    }
+    while (a < b && (s[a] == ' ' || s[a] == '\t')) {
+        a++;
+    }
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t')) {
+        b--;
+    }
+    if (b - a == 0 || b - a >= sizeof(buf)) {
+        return 0;
+    }
+    for (i = a; i < b; i++) {
+        unsigned char c = (unsigned char)s[i];
+
+        if (c >= 'A' && c <= 'Z') {
+            c = (unsigned char)(c - 'A' + 'a');
+        }
+        buf[i - a] = (char)c;
+    }
+    buf[b - a] = '\0';
+    return listed(buf, k_pe, sizeof(k_pe) / sizeof(k_pe[0]));
+}
+
 /* 1 when a paint or geometry value cannot carry a script or a remote fetch. */
 static int svg_value_ok(const char *s, size_t n) {
     size_t i;
@@ -647,7 +830,7 @@ static int svg_value_ok(const char *s, size_t n) {
 static int svg_ref_ok(const char *s, size_t n) {
     size_t i;
 
-    if (s == NULL || n < 2 || n > 2048) {
+    if (s == NULL || n < 2) {
         return 0;
     }
     if (s[0] == '#') {
@@ -823,9 +1006,223 @@ static int apply_svg_href(lxb_dom_element_t *el, lxb_dom_attr_t *attr, int renam
     return 0;
 }
 
-static int filter_attrs(lxb_dom_element_t *el, const char *tag, San *s) {
-    lxb_dom_attr_t *attr = el->first_attr;
+static size_t skip_ws(const char *s, size_t n, size_t i) {
+    while (i < n && is_ws((unsigned char)s[i])) {
+        i++;
+    }
+    return i;
+}
 
+/* A matching showTooltip call becomes data-pav-tip. The handler itself stays out. */
+static int take_chart_tip(lxb_dom_element_t *el, lxb_dom_attr_t *attr) {
+    char *raw = NULL;
+    size_t n = 0;
+    size_t i;
+    char quote;
+    char title[256];
+    char content[256];
+    size_t title_n = 0;
+    size_t content_n = 0;
+    char tip[520];
+    size_t tip_n;
+    int wrote;
+
+    if (el == NULL || attr == NULL) {
+        return 0;
+    }
+    if (attr_dup(attr, &raw, &n) != 0) {
+        return -1;
+    }
+    if (raw == NULL) {
+        return 0;
+    }
+    i = skip_ws(raw, n, 0);
+    if (n - i < 11 || memcmp(raw + i, "showTooltip", 11) != 0) {
+        free(raw);
+        return 0;
+    }
+    i = skip_ws(raw, n, i + 11);
+    if (i >= n || raw[i] != '(') {
+        free(raw);
+        return 0;
+    }
+    i = skip_ws(raw, n, i + 1);
+    if (n - i < 4 || memcmp(raw + i, "this", 4) != 0) {
+        free(raw);
+        return 0;
+    }
+    i = skip_ws(raw, n, i + 4);
+    if (i >= n || raw[i] != ',') {
+        free(raw);
+        return 0;
+    }
+    i = skip_ws(raw, n, i + 1);
+    if (i >= n || (raw[i] != '\'' && raw[i] != '"')) {
+        free(raw);
+        return 0;
+    }
+    quote = raw[i++];
+    while (i < n && raw[i] != quote) {
+        if (raw[i] == '\\' || title_n + 1 >= sizeof(title)) {
+            free(raw);
+            return 0;
+        }
+        title[title_n++] = raw[i++];
+    }
+    if (i >= n || raw[i] != quote) {
+        free(raw);
+        return 0;
+    }
+    i = skip_ws(raw, n, i + 1);
+    if (i >= n || raw[i] != ',') {
+        free(raw);
+        return 0;
+    }
+    i = skip_ws(raw, n, i + 1);
+    if (i >= n || (raw[i] != '\'' && raw[i] != '"')) {
+        free(raw);
+        return 0;
+    }
+    quote = raw[i++];
+    while (i < n && raw[i] != quote) {
+        if (raw[i] == '\\' || content_n + 1 >= sizeof(content)) {
+            free(raw);
+            return 0;
+        }
+        content[content_n++] = raw[i++];
+    }
+    if (i >= n || raw[i] != quote) {
+        free(raw);
+        return 0;
+    }
+    i = skip_ws(raw, n, i + 1);
+    if (i >= n || raw[i] != ')') {
+        free(raw);
+        return 0;
+    }
+    i = skip_ws(raw, n, i + 1);
+    if (i != n) {
+        free(raw);
+        return 0;
+    }
+    free(raw);
+    title[title_n] = '\0';
+    content[content_n] = '\0';
+    if (title_n == 0 && content_n == 0) {
+        return 0;
+    }
+    if (title_n > 0 && content_n > 0) {
+        wrote = snprintf(tip, sizeof(tip), "%s\n%s", title, content);
+    } else if (title_n > 0) {
+        wrote = snprintf(tip, sizeof(tip), "%s", title);
+    } else {
+        wrote = snprintf(tip, sizeof(tip), "%s", content);
+    }
+    if (wrote < 0 || (size_t)wrote >= sizeof(tip)) {
+        return 0;
+    }
+    tip_n = (size_t)wrote;
+    if (lxb_dom_element_set_attribute(el, (const lxb_char_t *)"data-pav-tip", 12, (const lxb_char_t *)tip, tip_n) ==
+        NULL) {
+        return -1;
+    }
+    return 0;
+}
+
+static int attr_text(lxb_dom_element_t *el, const char *name, char *out, size_t cap, size_t *out_n) {
+    lxb_dom_attr_t *attr;
+    char *raw = NULL;
+    size_t n = 0;
+
+    *out_n = 0;
+    attr = lxb_dom_element_attr_by_name(el, (const lxb_char_t *)name, strlen(name));
+    if (attr == NULL) {
+        return 0;
+    }
+    if (attr_dup(attr, &raw, &n) != 0) {
+        return -1;
+    }
+    if (raw == NULL || n == 0 || n >= cap) {
+        free(raw);
+        return 0;
+    }
+    memcpy(out, raw, n);
+    out[n] = '\0';
+    *out_n = n;
+    free(raw);
+    return 0;
+}
+
+/* A trusted viewing writes data-pav-tip from data-t/data-v, or from the
+   tooltip-title/content pair. The sender attributes are dropped later. */
+static int take_data_tip(lxb_dom_element_t *el) {
+    char title[256];
+    char content[256];
+    size_t title_n = 0;
+    size_t content_n = 0;
+    char tip[520];
+    size_t tip_n;
+    int wrote;
+
+    if (el == NULL) {
+        return 0;
+    }
+    if (lxb_dom_element_attr_by_name(el, (const lxb_char_t *)"data-pav-tip", 12) != NULL) {
+        return 0;
+    }
+    if (attr_text(el, "data-t", title, sizeof(title), &title_n) != 0 ||
+        attr_text(el, "data-v", content, sizeof(content), &content_n) != 0) {
+        return -1;
+    }
+    if (title_n == 0 && content_n == 0) {
+        if (attr_text(el, "data-tooltip-title", title, sizeof(title), &title_n) != 0 ||
+            attr_text(el, "data-tooltip-content", content, sizeof(content), &content_n) != 0) {
+            return -1;
+        }
+    }
+    if (title_n == 0 && content_n == 0) {
+        return 0;
+    }
+    if (title_n > 0 && content_n > 0) {
+        wrote = snprintf(tip, sizeof(tip), "%s\n%s", title, content);
+    } else if (title_n > 0) {
+        wrote = snprintf(tip, sizeof(tip), "%s", title);
+    } else {
+        wrote = snprintf(tip, sizeof(tip), "%s", content);
+    }
+    if (wrote < 0 || (size_t)wrote >= sizeof(tip)) {
+        return 0;
+    }
+    tip_n = (size_t)wrote;
+    if (lxb_dom_element_set_attribute(el, (const lxb_char_t *)"data-pav-tip", 12, (const lxb_char_t *)tip, tip_n) ==
+        NULL) {
+        return -1;
+    }
+    return 0;
+}
+
+static int filter_attrs(lxb_dom_element_t *el, const char *tag, San *s) {
+    lxb_dom_attr_t *attr;
+
+    /* A letter cannot supply data-pav-tip. A trusted viewing writes it from a
+       matching showTooltip handler later in this walk, or from the chart
+       data attributes. An untrusted viewing writes no chart tip. */
+    attr = el->first_attr;
+    while (attr != NULL) {
+        lxb_dom_attr_t *next = attr->next;
+        size_t nlen = 0;
+        const lxb_char_t *qname = lxb_dom_attr_qualified_name(attr, &nlen);
+        char name[64];
+
+        if (fold_copy(qname, nlen, name, sizeof(name)) == 0 && strcmp(name, "data-pav-tip") == 0) {
+            drop_attr(attr);
+        }
+        attr = next;
+    }
+    if (s->trusted && take_data_tip(el) != 0) {
+        return -1;
+    }
+    attr = el->first_attr;
     while (attr != NULL) {
         lxb_dom_attr_t *next = attr->next;
         size_t nlen = 0;
@@ -862,11 +1259,16 @@ static int filter_attrs(lxb_dom_element_t *el, const char *tag, San *s) {
             continue;
         }
         if (memchr(name, ':', nlen) != NULL || (name[0] == 'o' && name[1] == 'n')) {
+            if (s->trusted && strcmp(name, "onmouseover") == 0 && take_chart_tip(el, attr) != 0) {
+                return -1;
+            }
             drop_attr(attr);
             attr = next;
             continue;
         }
         if (listed(name, k_global, sizeof(k_global) / sizeof(k_global[0]))) {
+            drop = 0;
+        } else if (strcmp(name, "data-pav-tip") == 0) {
             drop = 0;
         } else if (strcmp(name, "class") == 0) {
             char *url = NULL;
@@ -945,6 +1347,22 @@ static int filter_attrs(lxb_dom_element_t *el, const char *tag, San *s) {
             }
             attr = next;
             continue;
+        } else if (strcmp(tag, "img") == 0 && (strcmp(name, "loading") == 0 || strcmp(name, "decoding") == 0)) {
+            static const char *const k_loading[] = {"auto", "eager", "lazy"};
+            static const char *const k_decoding[] = {"async", "auto", "sync"};
+            size_t vn = 0;
+            const lxb_char_t *val = lxb_dom_attr_value(attr, &vn);
+            char canon[8];
+            const char *const *list = strcmp(name, "loading") == 0 ? k_loading : k_decoding;
+            size_t nlist = 3;
+
+            if (val == NULL || !enum_token((const char *)val, vn, list, nlist, canon, sizeof(canon))) {
+                drop_attr(attr);
+            } else if (set_val(attr, canon, strlen(canon)) != 0) {
+                return -1;
+            }
+            attr = next;
+            continue;
         } else if (strcmp(tag, "img") == 0 && listed(name, k_img_attr, sizeof(k_img_attr) / sizeof(k_img_attr[0]))) {
             drop = 0;
         } else if (strcmp(tag, "font") == 0 && listed(name, k_font_attr, sizeof(k_font_attr) / sizeof(k_font_attr[0]))) {
@@ -972,6 +1390,9 @@ static int filter_attrs(lxb_dom_element_t *el, const char *tag, San *s) {
             size_t rn = 0;
 
             if (val != NULL && !svg_value_ok((const char *)val, vn)) {
+                drop_attr(attr);
+            } else if (strcmp(name, "pointer-events") == 0 &&
+                       (val == NULL || !pointer_events_ok((const char *)val, vn))) {
                 drop_attr(attr);
             } else if (val != NULL && rewrite_svg_fragments((const char *)val, vn, &rewritten, &rn) != 0) {
                 return -1;
@@ -1129,6 +1550,95 @@ static void unwrap(lxb_dom_node_t *node) {
     lxb_dom_node_remove_wo_events(node);
 }
 
+static int append_capped(char **buf, size_t *len, size_t cap, const char *s, size_t n);
+
+static int append_anchor(lxb_dom_node_t *node, char **buf, size_t *len, size_t cap) {
+    for (; node != NULL; node = node->next) {
+        if (*len >= cap) {
+            return 0;
+        }
+        if (node->type == LXB_DOM_NODE_TYPE_TEXT || node->type == LXB_DOM_NODE_TYPE_CDATA_SECTION) {
+            lxb_dom_character_data_t *cd = lxb_dom_interface_character_data(node);
+            size_t i;
+
+            if (cd->data.data == NULL) {
+                continue;
+            }
+            for (i = 0; i < cd->data.length && *len < cap; i++) {
+                unsigned char c = (unsigned char)cd->data.data[i];
+                char out;
+
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+                    if (*len == 0 || (*buf)[*len - 1] == ' ') {
+                        continue;
+                    }
+                    out = ' ';
+                } else {
+                    out = (char)c;
+                }
+                if (append_capped(buf, len, cap, &out, 1) != 0) {
+                    return -1;
+                }
+            }
+            continue;
+        }
+        if (node->type == LXB_DOM_NODE_TYPE_ELEMENT && append_anchor(node->first_child, buf, len, cap) != 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int set_anchor_text(lxb_dom_element_t *el, San *s) {
+    lxb_dom_attr_t *attr;
+    const lxb_char_t *val;
+    size_t n = 0;
+    const char *href;
+    const char *slash;
+    unsigned long long idx = 0;
+    char *text = NULL;
+    size_t len = 0;
+
+    attr = lxb_dom_element_attr_by_name(el, (const lxb_char_t *)"href", 4);
+    if (attr == NULL) {
+        return 0;
+    }
+    val = lxb_dom_attr_value(attr, &n);
+    if (val == NULL || n < 12 || memcmp(val, "pav-link://", 11) != 0) {
+        return 0;
+    }
+    href = (const char *)val;
+    slash = strrchr(href, '/');
+    if (slash == NULL || slash[1] == '\0') {
+        return 0;
+    }
+    for (slash++; *slash != '\0'; slash++) {
+        if (*slash < '0' || *slash > '9') {
+            return 0;
+        }
+        idx = idx * 10 + (unsigned long long)(*slash - '0');
+        if (idx >= s->nlinks) {
+            return 0;
+        }
+    }
+    if (append_anchor(lxb_dom_node_first_child(lxb_dom_interface_node(el)), &text, &len, 512) != 0) {
+        free(text);
+        return -1;
+    }
+    if (text != NULL && len > 0 && text[len - 1] == ' ') {
+        text[--len] = '\0';
+    }
+    if (text == NULL) {
+        text = empty_text();
+        if (text == NULL) {
+            return -1;
+        }
+    }
+    free(s->texts[idx]);
+    s->texts[idx] = text;
+    return 0;
+}
+
 static int finish_element(lxb_dom_node_t *node, San *s) {
     lxb_dom_element_t *el = lxb_dom_interface_element(node);
     size_t nlen = 0;
@@ -1156,6 +1666,9 @@ static int finish_element(lxb_dom_node_t *node, San *s) {
        are filtered, so a missing or other type cannot stay. */
     if (s->trusted && strcmp(tag, "input") == 0 && !input_is_checkbox(el)) {
         lxb_dom_node_remove_wo_events(node);
+    }
+    if (strcmp(tag, "a") == 0 && set_anchor_text(el, s) != 0) {
+        return -1;
     }
     return 0;
 }
@@ -1239,10 +1752,13 @@ static void san_clear(San *s) {
 
     for (i = 0; i < s->nlinks; i++) {
         free(s->links[i]);
+        free(s->texts[i]);
     }
     free(s->links);
+    free(s->texts);
     free(s->jobs);
     s->links = NULL;
+    s->texts = NULL;
     s->jobs = NULL;
     s->nlinks = 0;
     s->njobs = 0;
@@ -1269,8 +1785,27 @@ void pav_sanitize_result_free(char *html, char **links, size_t nlinks) {
     free(links);
 }
 
+void pav_sanitize_texts_free(char **texts, size_t nlinks) {
+    size_t i;
+
+    if (texts == NULL) {
+        return;
+    }
+    for (i = 0; i < nlinks; i++) {
+        free(texts[i]);
+    }
+    free(texts);
+}
+
 int pav_sanitize(const char *html, size_t html_len, const PavSanitizeOpts *opts, char **out_html, char ***out_links,
                  size_t *out_nlinks, int *out_has_remote, int *out_version) {
+    return pav_sanitize_with_text(html, html_len, opts, out_html, out_links, NULL, out_nlinks, out_has_remote,
+                                  out_version);
+}
+
+int pav_sanitize_with_text(const char *html, size_t html_len, const PavSanitizeOpts *opts, char **out_html,
+                           char ***out_links, char ***out_texts, size_t *out_nlinks, int *out_has_remote,
+                           int *out_version) {
     lxb_html_document_t *doc = NULL;
     lexbor_str_t str;
     San san;
@@ -1281,6 +1816,9 @@ int pav_sanitize(const char *html, size_t html_len, const PavSanitizeOpts *opts,
         return -1;
     }
     outs_clear(out_html, out_links, out_nlinks, out_has_remote, out_version);
+    if (out_texts != NULL) {
+        *out_texts = NULL;
+    }
     if (opts == NULL || !pane_ok(opts->pane_id) || opts->email_rowid < 0) {
         return -1;
     }
@@ -1343,6 +1881,11 @@ int pav_sanitize(const char *html, size_t html_len, const PavSanitizeOpts *opts,
     free(san.jobs);
     if (san.nlinks == 0) {
         free(san.links);
+        free(san.texts);
+    } else if (out_texts != NULL) {
+        *out_texts = san.texts;
+    } else {
+        pav_sanitize_texts_free(san.texts, san.nlinks);
     }
     return 0;
 }

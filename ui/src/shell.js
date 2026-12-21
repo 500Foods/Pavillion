@@ -38,6 +38,7 @@ import { bindColorPicker, colorZoomOf } from "./common/coloris.js";
 import { setStatusPoster, shortDuration, STATUS_FADE_MS, STATUS_HOLD_MS, zoomStatus } from "./common/status.js";
 import { DEFAULT_UI, FEATURE_KEYS, RAIL_KEYS, chordsOf, clampUi, railOf, snapZoom } from "./prefs.js";
 import { installScrollbars, refreshScrollbarIcons, relayoutScrollbars, scrollbarZoomTarget, setScrollbarScale } from "./common/scrollbar.js";
+import { setMailViewScales } from "./common/htmlpane.js";
 import { cleanPlace, cleanScroll, cleanSelected } from "./common/table-place.js";
 import {
   THEME_TEMPLATES,
@@ -81,11 +82,12 @@ const SPLIT_SETTINGS = new Set(["accounts", "icons", "libraries", "assets"]);
 const zoomPanes = {
   navButtons: ".button-bar",
   navBody: ".nav-body",
-  mailDetail: "#panel-mail .mail-reader-body",
   helpIndex: "#help-index",
   helpContent: "#help-article",
   details: ".accounts-form-pane, #libraries-form, #assets-form",
 };
+
+const MAIL_ZOOM_KEYS = new Set(["mailDetail", "mailPlain", "mailAttachments", "mailHeader", "mailSource"]);
 
 function zoomClamp(key, value) {
   return snapZoom(value, key);
@@ -211,14 +213,41 @@ function refreshScrollbars() {
   setScrollbarScale(ui.zoom.shell, zoom);
 }
 
-/* Mail detail zoom is the message body. The header stays at the shell size.
-   An open HTML frame was painted at the previous scale, so tell it to rebuild. */
+function mailZoomKey() {
+  const slider = mountRoot && mountRoot.querySelector("#panel-mail .mail-reader-zoom");
+  const key = slider && slider.dataset.zoom;
+  return MAIL_ZOOM_KEYS.has(key) ? key : "mailDetail";
+}
+
+/* Message zoom scales the iframe. The other viewer tabs keep CSS zoom
+   on their own view. The header stays at the shell size. */
 function paintMailDetailZoom() {
   if (!mountRoot) {
     return;
   }
-  for (const pane of mountRoot.querySelectorAll("#panel-mail .pane-detail")) {
+  for (const pane of mountRoot.querySelectorAll("#panel-mail .pane-detail, #panel-mail .mail-reader-body")) {
     pane.style.removeProperty("zoom");
+  }
+  setMailViewScales({
+    zoom: ui.zoom.mailDetail,
+    shell: ui.zoom.shell,
+    scrollbars: ui.zoom.scrollbars,
+  });
+  const plain = ui.zoom.shell * ui.zoom.mailPlain;
+  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-text, #panel-mail .mail-reader-noplain")) {
+    paintCssZoom(element, plain);
+  }
+  const files = ui.zoom.shell * ui.zoom.mailAttachments;
+  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-files, #panel-mail .mail-reader-nofiles")) {
+    paintCssZoom(element, files);
+  }
+  const header = ui.zoom.shell * ui.zoom.mailHeader;
+  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-header")) {
+    paintCssZoom(element, header);
+  }
+  const source = ui.zoom.shell * ui.zoom.mailSource;
+  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-source")) {
+    paintCssZoom(element, source);
   }
   if (mailReader && typeof mailReader.noteZoom === "function") {
     mailReader.noteZoom();
@@ -230,6 +259,15 @@ function applyZoomKey(key) {
     return;
   }
   const scale = ui.zoom.shell * ui.zoom[key];
+  if (MAIL_ZOOM_KEYS.has(key) || key === "shell") {
+    if (key === "shell") {
+      applyZoom();
+      return;
+    }
+    paintMailDetailZoom();
+    refreshScrollbars();
+    return;
+  }
   if (key === "navButtons") {
     mountRoot.style.setProperty("--pav-bar-zoom", String(scale));
   }
@@ -247,9 +285,6 @@ function applyZoomKey(key) {
         continue;
       }
       paintCssZoom(element, scale);
-    }
-    if (key === "mailDetail") {
-      paintMailDetailZoom();
     }
     /* The bar scale did not change the scrollbar row. Measure the bars that
        zoomed so their thickness stays put, and leave every other scroller. */
@@ -290,6 +325,9 @@ function applyZoomKey(key) {
     }
   }
   refreshScrollbars();
+  if (key === "scrollbars") {
+    paintMailDetailZoom();
+  }
 }
 
 function settingsZoomElements() {
@@ -425,7 +463,7 @@ function zoomKeyAt(target) {
     return "mailList";
   }
   if (target.closest("#panel-mail .pane-detail")) {
-    return "mailDetail";
+    return mailZoomKey();
   }
   if (target.closest("[data-activity-pane='log']")) {
     return "log";
@@ -562,7 +600,7 @@ function stepMailFromWheel(deltaY, deltaMode) {
   }
   mailWheelKey = key;
   mailWheelAt = now;
-  stepZoom("mailDetail", wheelSteps({ deltaY, deltaMode }));
+  stepZoom(mailZoomKey(), wheelSteps({ deltaY, deltaMode }));
 }
 
 function onMailZoomWheel(event) {
@@ -598,7 +636,7 @@ function onWheelZoom(event) {
   if (!key) {
     return;
   }
-  if (key === "mailDetail") {
+  if (MAIL_ZOOM_KEYS.has(key)) {
     stepMailFromWheel(event.deltaY, event.deltaMode);
     return;
   }
@@ -769,6 +807,9 @@ function applyIcons() {
   }
   /* The kit may already have replaced the arrow node and dropped its key. */
   refreshScrollbarIcons(mountRoot);
+  if (mailReader && typeof mailReader.noteZoom === "function") {
+    mailReader.noteZoom();
+  }
 }
 
 function applyThemeKit() {
@@ -1013,6 +1054,9 @@ function paintThemeBody() {
   if (host && typeof host.onTheme === "function" && hostThemeSent !== hostTheme) {
     hostThemeSent = hostTheme;
     host.onTheme(hostTheme);
+  }
+  if (mailReader && typeof mailReader.noteTheme === "function") {
+    mailReader.noteTheme();
   }
 }
 
@@ -2202,13 +2246,14 @@ function bindOneZoom(label) {
   if (!label || label.dataset.zoomBound === "1") {
     return;
   }
-  const key = label.dataset.zoom;
   const input = label.querySelector("input");
   if (!input) {
     return;
   }
   label.dataset.zoomBound = "1";
-  if (key === "colorPickerZoom" || key === "iconWizardZoom" || key === "iconResultZoom" || key === "iconBenchZoom" || key === "iconEditorZoom") {
+  const boundKey = label.dataset.zoom;
+  if (boundKey === "colorPickerZoom" || boundKey === "iconWizardZoom" || boundKey === "iconResultZoom" || boundKey === "iconBenchZoom" || boundKey === "iconEditorZoom") {
+    const key = boundKey;
     const showOwn = () => {
       const next = colorZoomOf(input.value);
       if (key === "colorPickerZoom") {
@@ -2236,11 +2281,15 @@ function bindOneZoom(label) {
     });
     return;
   }
-  if (!(key in ui.zoom)) {
+  if (!(boundKey in ui.zoom) && !MAIL_ZOOM_KEYS.has(boundKey)) {
     return;
   }
   const value = label.querySelector(".zoom-value");
   const show = () => {
+    const key = label.dataset.zoom;
+    if (!(key in ui.zoom)) {
+      return;
+    }
     ui.zoom[key] = zoomClamp(key, input.value);
     for (const other of mountRoot.querySelectorAll(`[data-zoom="${key}"]`)) {
       const field = other.querySelector("input");
@@ -3813,11 +3862,16 @@ export async function startShell(surface, nextApi, nextHost, result) {
   if (mailDetail) {
     mailReader = createMailReader(mailDetail, {
       api,
+      hostServices: host,
       confirm(spec) {
         if (!widgets || !widgets.dialogs) {
           return Promise.resolve(false);
         }
         return widgets.dialogs.confirm(spec);
+      },
+      onTab() {
+        paintZoomSliders();
+        paintMailDetailZoom();
       },
     });
     /* Prefs applied zoom before this body existed. Paint it now. */

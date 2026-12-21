@@ -72,6 +72,7 @@ static void mime_free_parts(PavMimeDoc *doc) {
         free(doc->parts[i].mime);
         free(doc->parts[i].cid);
         free(doc->parts[i].disposition);
+        free(doc->parts[i].bytes);
     }
     free(doc->parts);
     doc->parts = NULL;
@@ -86,6 +87,7 @@ void pav_mime_free(PavMimeDoc *doc) {
     free(doc->html);
     free(doc->list_id);
     free(doc->auth_summary);
+    free(doc->headers);
     mime_free_parts(doc);
     memset(doc, 0, sizeof(*doc));
 }
@@ -455,6 +457,17 @@ static int walk_object(PavMimeDoc *doc, GMimeObject *object, const char *id) {
     }
     rc = add_part(doc, id != NULL ? id : "1", part_name(object), mime, part_size(GMIME_PART(object)),
                   g_mime_object_get_content_id(object), disp);
+    if (rc == 0 && doc->part_n > 0 && doc->parts[doc->part_n - 1].cid != NULL) {
+        unsigned char *raw = NULL;
+        size_t raw_n = 0;
+
+        if (part_bytes(GMIME_PART(object), &raw, &raw_n) != 0) {
+            g_free(owned_mime);
+            return -1;
+        }
+        doc->parts[doc->part_n - 1].bytes = raw;
+        doc->parts[doc->part_n - 1].bytes_n = raw_n;
+    }
     g_free(owned_mime);
     return rc;
 }
@@ -473,11 +486,88 @@ static int empty_doc(PavMimeDoc *out) {
     out->text = dup_text("");
     out->list_id = dup_text("");
     out->auth_summary = dup_text("");
-    if (out->text == NULL || out->list_id == NULL || out->auth_summary == NULL) {
+    out->headers = dup_text("");
+    if (out->text == NULL || out->list_id == NULL || out->auth_summary == NULL || out->headers == NULL) {
         pav_mime_free(out);
         return -1;
     }
     return 0;
+}
+
+/* Bytes before the first blank line. A message with no blank line is all
+   headers. The blank line itself is not kept. */
+static char *header_from_mem(const unsigned char *bytes, size_t len) {
+    size_t i;
+    size_t end = len;
+
+    if (bytes == NULL && len > 0) {
+        return NULL;
+    }
+    for (i = 0; i < len; i++) {
+        if (bytes[i] == '\n' && i + 1 < len && bytes[i + 1] == '\n') {
+            end = i;
+            if (end > 0 && bytes[end - 1] == '\r') {
+                end -= 1;
+            }
+            break;
+        }
+        if (bytes[i] == '\n' && i + 2 < len && bytes[i + 1] == '\r' && bytes[i + 2] == '\n') {
+            end = i;
+            if (end > 0 && bytes[end - 1] == '\r') {
+                end -= 1;
+            }
+            break;
+        }
+    }
+    return dup_n(bytes != NULL ? (const char *)bytes : "", end);
+}
+
+static char *header_from_path(const char *path) {
+    FILE *fp;
+    unsigned char *buf = NULL;
+    size_t n = 0;
+    size_t cap = 0;
+    char *out;
+    int c;
+    int prev = 0;
+    int prev2 = 0;
+
+    fp = fopen(path, "rb");
+    if (fp == NULL) {
+        return dup_text("");
+    }
+    while ((c = fgetc(fp)) != EOF) {
+        if (n + 1 > cap) {
+            size_t next = cap == 0 ? 4096 : cap * 2;
+            unsigned char *grown;
+
+            if (next > 4u * 1024u * 1024u) {
+                break;
+            }
+            grown = realloc(buf, next);
+            if (grown == NULL) {
+                free(buf);
+                fclose(fp);
+                return NULL;
+            }
+            buf = grown;
+            cap = next;
+        }
+        buf[n++] = (unsigned char)c;
+        if (c == '\n' && (prev == '\n' || (prev == '\r' && prev2 == '\n'))) {
+            n -= (prev == '\n') ? 2 : 3;
+            if (n > 0 && buf[n - 1] == '\r') {
+                n -= 1;
+            }
+            break;
+        }
+        prev2 = prev;
+        prev = c;
+    }
+    fclose(fp);
+    out = dup_n(buf != NULL ? (const char *)buf : "", n);
+    free(buf);
+    return out;
 }
 
 /* Takes the stream reference and releases it. */
@@ -542,7 +632,16 @@ int pav_mime_parse(const void *bytes, size_t len, PavMimeDoc *out) {
     if (stream == NULL) {
         return -1;
     }
-    return parse_stream(stream, out);
+    if (parse_stream(stream, out) != 0) {
+        return -1;
+    }
+    free(out->headers);
+    out->headers = header_from_mem((const unsigned char *)bytes, len);
+    if (out->headers == NULL) {
+        pav_mime_free(out);
+        return -1;
+    }
+    return 0;
 }
 
 int pav_mime_parse_path(const char *path, PavMimeDoc *out) {
@@ -564,5 +663,14 @@ int pav_mime_parse_path(const char *path, PavMimeDoc *out) {
         return -1;
     }
     g_mime_stream_file_set_owner(GMIME_STREAM_FILE(stream), TRUE);
-    return parse_stream(stream, out);
+    if (parse_stream(stream, out) != 0) {
+        return -1;
+    }
+    free(out->headers);
+    out->headers = header_from_path(path);
+    if (out->headers == NULL) {
+        pav_mime_free(out);
+        return -1;
+    }
+    return 0;
 }

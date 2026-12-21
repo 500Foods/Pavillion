@@ -22,20 +22,20 @@ static const char *const k_elem[] = {
     "image",    "img",     "ins",      "label",      "li",     "line",    "lineargradient", "main", "mask",
     "nav",      "ol",      "p",        "path",       "pattern","polygon", "polyline","pre",     "q",
     "rect",     "s",       "section",  "small",      "span",   "stop",    "strike",  "strong", "style",
-    "sub",      "sup",     "svg",      "switch",     "table",  "tbody",   "td",      "text",
+    "sub",      "sup",     "svg",      "switch",     "symbol", "table",  "tbody",   "td",      "text",
     "textpath", "tfoot",   "th",       "thead",      "title",  "tr",      "tspan",   "tt",     "u",
     "ul",       "use",
 };
 
 static const char *const k_svg[] = {
     "circle", "clippath", "defs", "ellipse", "foreignobject", "g", "image", "line", "lineargradient", "mask",
-    "path", "pattern", "polygon", "polyline", "rect", "stop", "svg", "switch", "text", "textpath", "tspan", "use",
+    "path", "pattern", "polygon", "polyline", "rect", "stop", "svg", "switch", "symbol", "text", "textpath", "tspan", "use",
 };
 
 static const char *const k_svg_attr[] = {
     "aria-hidden", "clip-path", "cx", "cy", "d", "dominant-baseline", "dx", "dy", "fill", "fill-opacity",
     "focusable", "font-family", "font-size", "font-weight", "height", "mask", "offset", "opacity", "patterntransform",
-    "patternunits", "preserveaspectratio", "r", "role", "rx", "ry", "stop-color", "stroke", "stroke-dasharray",
+    "patternunits", "pointer-events", "preserveaspectratio", "r", "role", "rx", "ry", "stop-color", "stroke", "stroke-dasharray",
     "stroke-miterlimit", "stroke-width", "text-anchor", "transform", "viewbox", "width", "x", "x1", "x2", "y",
     "y1", "y2",
 };
@@ -86,12 +86,15 @@ static const char *const k_props[] = {
     "clear",
     "color",
     "column-gap",
+    "contain-intrinsic-size",
+    "content-visibility",
     "direction",
     "display",
     "empty-cells",
     "fill",
     "fill-opacity",
     "fill-rule",
+    "filter",
     "flex",
     "flex-basis",
     "flex-direction",
@@ -178,7 +181,7 @@ static const char *const k_table_tag[] = {"body", "caption", "col", "colgroup", 
                                           "tfoot", "th", "thead", "tr"};
 static const char *const k_table_attr[] = {"align", "bgcolor", "border", "cellpadding", "cellspacing", "colspan",
                                            "height", "rowspan", "valign", "width"};
-static const char *const k_img_attr[] = {"alt", "height", "width"};
+static const char *const k_img_attr[] = {"alt", "decoding", "height", "loading", "width"};
 static const char *const k_font_attr[] = {"color", "face", "size"};
 
 static const char *const k_forbid[] = {
@@ -319,6 +322,73 @@ static int scan_decls(const char *s, size_t n, size_t *i) {
     return 0;
 }
 
+static int scan_font_face(const char *s, size_t n, size_t *i) {
+    static const char *const props[] = {"font-family", "font-weight", "font-style", "font-stretch", "font-display",
+                                        "src"};
+
+    while (*i < n) {
+        char name[64];
+        size_t k = 0;
+        int quote = 0;
+        int paren = 0;
+
+        skip_ws(s, n, i);
+        if (*i >= n || s[*i] == '}') {
+            if (*i < n && s[*i] == '}') {
+                (*i)++;
+            }
+            return 0;
+        }
+        while (*i < n && s[*i] != ':' && s[*i] != ';' && s[*i] != '}' && s[*i] != ' ') {
+            if (k + 1 >= sizeof(name)) {
+                return -1;
+            }
+            name[k++] = s[*i];
+            (*i)++;
+        }
+        name[k] = '\0';
+        skip_ws(s, n, i);
+        if (k == 0 || *i >= n || s[*i] != ':' || !listed(name, props, sizeof(props) / sizeof(props[0]))) {
+            return -1;
+        }
+        (*i)++;
+        while (*i < n) {
+            char c = s[*i];
+
+            if (quote != 0) {
+                if (c == quote) {
+                    quote = 0;
+                }
+                (*i)++;
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                quote = c;
+                (*i)++;
+                continue;
+            }
+            if (c == '(') {
+                paren++;
+                (*i)++;
+                continue;
+            }
+            if (c == ')' && paren > 0) {
+                paren--;
+                (*i)++;
+                continue;
+            }
+            if (paren == 0 && (c == ';' || c == '}')) {
+                break;
+            }
+            (*i)++;
+        }
+        if (*i < n && s[*i] == ';') {
+            (*i)++;
+        }
+    }
+    return 0;
+}
+
 static int scan_sheet(const char *s, size_t n) {
     size_t i = 0;
 
@@ -332,11 +402,24 @@ static int scan_sheet(const char *s, size_t n) {
             continue;
         }
         if (s[i] == '@') {
+            size_t name_at = i + 1;
+            int face = 0;
+
             while (i < n && s[i] != '{' && s[i] != ';') {
                 i++;
             }
+            if (i - name_at >= 9 && (s[name_at] == 'f' || s[name_at] == 'F') &&
+                (s[name_at + 1] == 'o' || s[name_at + 1] == 'O') && (s[name_at + 2] == 'n' || s[name_at + 2] == 'N') &&
+                (s[name_at + 3] == 't' || s[name_at + 3] == 'T') && s[name_at + 4] == '-' &&
+                (s[name_at + 5] == 'f' || s[name_at + 5] == 'F') && (s[name_at + 6] == 'a' || s[name_at + 6] == 'A') &&
+                (s[name_at + 7] == 'c' || s[name_at + 7] == 'C') && (s[name_at + 8] == 'e' || s[name_at + 8] == 'E')) {
+                face = i < n && s[i] == '{';
+            }
             if (i < n) {
                 i++;
+            }
+            if (face && scan_font_face(s, n, &i) != 0) {
+                return -1;
             }
             continue;
         }
@@ -368,7 +451,7 @@ static int attr_ok(const char *tag, const char *name, const char *value, size_t 
         return 0;
     }
     if (listed(name, k_global, sizeof(k_global) / sizeof(k_global[0])) || strcmp(name, "class") == 0 ||
-        strcmp(name, "id") == 0) {
+        strcmp(name, "id") == 0 || strcmp(name, "data-pav-tip") == 0) {
         return 1;
     }
     if (strcmp(name, "style") == 0) {
@@ -786,10 +869,10 @@ void test_sanitize_dashboard(void) {
         "<image xlink:href=\"data:image/png;base64,aaaa\" width=\"10\" height=\"10\"></image>"
         "<image href=\"https://evil.test/a.png\"></image>"
         "<use href=\"#plot\"></use>"
-        "<path style=\"fill:#51a2da;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.24;text-anchor:end;transition:max-height 0.4s ease\"></path>"
+        "<path style=\"fill:#51a2da;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.24;text-anchor:end;transition:max-height 0.4s ease;filter:drop-shadow(0 1px 2px #000)\"></path>"
         "</svg><a xlink:href=\"https://example.test/z\">z</a></header>"
         "<p style=\"aspect-ratio:1 / 1;aspect-ratio:expression(alert(1));fill:expression(alert(1));"
-        "fill:url(javascript:alert(1));text-anchor:expression(alert(1))\">sq</p>";
+        "fill:url(javascript:alert(1));text-anchor:expression(alert(1));filter:expression(alert(1))\">sq</p>";
 
     TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
     TEST_ASSERT_EQUAL_INT(PAV_SANITIZER_VERSION, ver);
@@ -830,7 +913,203 @@ void test_sanitize_dashboard(void) {
     TEST_ASSERT_NOT_NULL(strstr(out, "aspect-ratio:1 / 1"));
     TEST_ASSERT_NOT_NULL(strstr(out, "text-anchor:end"));
     TEST_ASSERT_NOT_NULL(strstr(out, "transition:max-height 0.4s ease"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "filter:drop-shadow(0 1px 2px #000)"));
     TEST_ASSERT_NULL(strstr(out, "expression"));
+    TEST_ASSERT_EQUAL_INT(0, output_ok(out));
+    pav_sanitize_result_free(out, links, n);
+}
+
+void test_sanitize_font_face(void) {
+    PavSanitizeOpts opts = base_opts(0, NULL);
+    char *out = NULL;
+    char **links = NULL;
+    size_t n = 0;
+    int remote = 0;
+    int ver = 0;
+    const char *html =
+        "<style>"
+        "@font-face{font-family:'Vanadium Sans Semi-Extended';src:local('Vanadium Sans Semi-Extended'),"
+        "url('https://fonts.example.test/a.woff2') format('woff2')}"
+        "@font-face{font-family:Embed;src:url('data:font/woff2;base64,AAAA') format('woff2')}"
+        "@font-face{font-family:Gone;src:url('https://fonts.example.test/b.woff2')}"
+        "body{font-family:'Vanadium Sans Semi-Extended',sans-serif;color:#333;background:#fff}"
+        "</style><p>face</p>";
+
+    TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
+    TEST_ASSERT_EQUAL_INT(PAV_SANITIZER_VERSION, ver);
+    TEST_ASSERT_EQUAL_INT(0, remote);
+    TEST_ASSERT_NOT_NULL(strstr(out, "@font-face"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "local("));
+    TEST_ASSERT_NOT_NULL(strstr(out, "Vanadium Sans Semi-Extended"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "data:font/woff2"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "color:#333"));
+    TEST_ASSERT_NULL(strstr(out, "fonts.example.test"));
+    TEST_ASSERT_NULL(strstr(out, "font-family:Gone"));
+    TEST_ASSERT_EQUAL_INT(0, output_ok(out));
+    pav_sanitize_result_free(out, links, n);
+}
+
+void test_sanitize_css_filter(void) {
+    PavSanitizeOpts opts = base_opts(0, NULL);
+    char *out = NULL;
+    char **links = NULL;
+    size_t n = 0;
+    int remote = 0;
+    int ver = 0;
+    const char *html =
+        "<p style=\"filter:drop-shadow(0 2px 4px rgba(0,0,0,.3));color:#111\">shadow</p>"
+        "<style>.icon{filter:drop-shadow(0 0 0.28rem #800000)}.bad{filter:url(https://evil.test/f.svg)}</style>";
+
+    TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
+    TEST_ASSERT_EQUAL_INT(PAV_SANITIZER_VERSION, ver);
+    TEST_ASSERT_NOT_NULL(strstr(out, "filter:drop-shadow(0 2px 4px rgba(0,0,0,0.3))"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "filter:drop-shadow(0 0 0.28rem #800000)"));
+    TEST_ASSERT_NULL(strstr(out, "evil.test"));
+    TEST_ASSERT_EQUAL_INT(0, output_ok(out));
+    pav_sanitize_result_free(out, links, n);
+
+    opts.trusted = 1;
+    out = NULL;
+    TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
+    TEST_ASSERT_NOT_NULL(strstr(out, "filter:drop-shadow(0 2px 4px rgba(0,0,0,0.3))"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "filter:drop-shadow(0 0 0.28rem #800000)"));
+    TEST_ASSERT_EQUAL_INT(0, output_ok(out));
+    pav_sanitize_result_free(out, links, n);
+}
+
+void test_sanitize_lazy_paint(void) {
+    PavSanitizeOpts opts = base_opts(0, NULL);
+    char *out = NULL;
+    char **links = NULL;
+    size_t n = 0;
+    int remote = 0;
+    int ver = 0;
+    const char *html =
+        "<img src=\"data:image/png;base64,AA\" alt=\"a\" loading=\"Lazy\" decoding=\"ASYNC\" width=\"10\" height=\"10\">"
+        "<img src=\"data:image/png;base64,BB\" loading=\"evil\" decoding=\"nope\">"
+        "<style>"
+        ".chart{content-visibility:auto;contain-intrinsic-size:auto 320px}"
+        "@media print{.chart{content-visibility:visible}}"
+        ".bad{content-visibility:expression(alert(1))}"
+        "</style>";
+
+    TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
+    TEST_ASSERT_EQUAL_INT(PAV_SANITIZER_VERSION, ver);
+    TEST_ASSERT_NOT_NULL(strstr(out, "loading=\"lazy\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "decoding=\"async\""));
+    TEST_ASSERT_NULL(strstr(out, "Lazy"));
+    TEST_ASSERT_NULL(strstr(out, "evil"));
+    TEST_ASSERT_NULL(strstr(out, "nope"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "content-visibility:auto"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "contain-intrinsic-size:auto 320px"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "content-visibility:visible"));
+    TEST_ASSERT_NULL(strstr(out, "expression"));
+    TEST_ASSERT_EQUAL_INT(0, output_ok(out));
+    pav_sanitize_result_free(out, links, n);
+}
+
+void test_sanitize_anchor_text(void) {
+    PavSanitizeOpts opts = base_opts(0, NULL);
+    char *out = NULL;
+    char **links = NULL;
+    char **texts = NULL;
+    size_t n = 0;
+    int remote = 0;
+    int ver = 0;
+    const char *html = "<a href=\"https://evil.test/x\">https://good.test/login</a>"
+                       "<a href=\"https://example.test/a\">Go <b>now</b></a>";
+
+    TEST_ASSERT_EQUAL_INT(0, pav_sanitize_with_text(html, strlen(html), &opts, &out, &links, &texts, &n, &remote, &ver));
+    TEST_ASSERT_EQUAL_UINT(2, (unsigned)n);
+    TEST_ASSERT_EQUAL_STRING("https://evil.test/x", links[0]);
+    TEST_ASSERT_EQUAL_STRING("https://good.test/login", texts[0]);
+    TEST_ASSERT_EQUAL_STRING("https://example.test/a", links[1]);
+    TEST_ASSERT_EQUAL_STRING("Go now", texts[1]);
+    pav_sanitize_result_free(out, links, n);
+    pav_sanitize_texts_free(texts, n);
+}
+
+void test_sanitize_svg_href_and_tip(void) {
+    PavSanitizeOpts opts = base_opts(0, NULL);
+    char *out = NULL;
+    char **links = NULL;
+    size_t n = 0;
+    int remote = 0;
+    int ver = 0;
+    char html[4096];
+    char href[2200];
+    size_t i;
+
+    memcpy(href, "data:image/png;base64,", 22);
+    for (i = 22; i < 2100; i++) {
+        href[i] = 'A';
+    }
+    href[2100] = '\0';
+    TEST_ASSERT_TRUE(snprintf(html, sizeof(html),
+                              "<svg><image href=\"%s\" width=\"10\" height=\"10\"></image>"
+                              "<circle fill=\"none\" stroke=\"none\" pointer-events=\"all\" "
+                              "onmouseover=\"showTooltip(this, '2026-Nov-25', 'Estimate: $29.72')\" "
+                              "onmousemove=\"moveTooltip(event)\" onmouseout=\"hideTooltip()\" "
+                              "data-pav-tip=\"forged\"></circle>"
+                              "<circle pointer-events=\"url(https://evil.test)\"></circle>"
+                              "<rect onmouseover=\"alert(1)\"></rect></svg>",
+                              href) > 0);
+    TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
+    TEST_ASSERT_EQUAL_INT(PAV_SANITIZER_VERSION, ver);
+    TEST_ASSERT_NOT_NULL(strstr(out, href));
+    TEST_ASSERT_NULL(strstr(out, "data-pav-tip"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "pointer-events=\"all\""));
+    TEST_ASSERT_NULL(strstr(out, "evil.test"));
+    TEST_ASSERT_NULL(strstr(out, "onmouseover"));
+    TEST_ASSERT_NULL(strstr(out, "showTooltip"));
+    TEST_ASSERT_NULL(strstr(out, "forged"));
+    TEST_ASSERT_NULL(strstr(out, "alert(1)"));
+    TEST_ASSERT_EQUAL_INT(0, output_ok(out));
+    pav_sanitize_result_free(out, links, n);
+
+    opts.trusted = 1;
+    out = NULL;
+    links = NULL;
+    n = 0;
+    TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
+    TEST_ASSERT_NOT_NULL(strstr(out, "data-pav-tip=\"2026-Nov-25\nEstimate: $29.72\""));
+    TEST_ASSERT_NULL(strstr(out, "onmouseover"));
+    TEST_ASSERT_NULL(strstr(out, "showTooltip"));
+    TEST_ASSERT_NULL(strstr(out, "forged"));
+    pav_sanitize_result_free(out, links, n);
+
+    opts = base_opts(0, NULL);
+    html[0] = '\0';
+    TEST_ASSERT_TRUE(snprintf(html, sizeof(html),
+                              "<svg><symbol id=\"ccc-dd-s1\"><rect width=\"4\" height=\"4\"></rect></symbol>"
+                              "<use href=\"#ccc-dd-s1\"></use>"
+                              "<circle data-t=\"Nov\" data-v=\"Estimate\"></circle>"
+                              "<circle data-tooltip-title=\"T\" data-tooltip-content=\"C\"></circle></svg>") > 0);
+    out = NULL;
+    links = NULL;
+    n = 0;
+    TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
+    TEST_ASSERT_NOT_NULL(strstr(out, "<symbol"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "id=\"m-ccc-dd-s1\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "href=\"#m-ccc-dd-s1\""));
+    TEST_ASSERT_NULL(strstr(out, "data-pav-tip"));
+    TEST_ASSERT_NULL(strstr(out, "data-t="));
+    TEST_ASSERT_NULL(strstr(out, "data-v="));
+    TEST_ASSERT_NULL(strstr(out, "data-tooltip-title"));
+    TEST_ASSERT_EQUAL_INT(0, output_ok(out));
+    pav_sanitize_result_free(out, links, n);
+
+    opts.trusted = 1;
+    out = NULL;
+    links = NULL;
+    n = 0;
+    TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
+    TEST_ASSERT_NOT_NULL(strstr(out, "<symbol"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "href=\"#m-ccc-dd-s1\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "data-pav-tip=\"Nov\nEstimate\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "data-pav-tip=\"T\nC\""));
+    TEST_ASSERT_NULL(strstr(out, "data-t="));
+    TEST_ASSERT_NULL(strstr(out, "data-tooltip-title"));
     TEST_ASSERT_EQUAL_INT(0, output_ok(out));
     pav_sanitize_result_free(out, links, n);
 }
@@ -952,6 +1231,43 @@ void test_sanitize_trusted_checkbox(void) {
     TEST_ASSERT_NULL(strstr(out, "<form"));
     TEST_ASSERT_NULL(strstr(out, "FORMBODY"));
     TEST_ASSERT_NULL(strstr(out, "m-inside"));
+    pav_sanitize_result_free(out, links, n);
+}
+
+void test_sanitize_url_space(void) {
+    PavSanitizeOpts opts = base_opts(0, NULL);
+    char *out = NULL;
+    char **links = NULL;
+    size_t n = 0;
+    int remote = 0;
+    int ver = 0;
+    const char *html =
+        "<img src=\"https://assets.example.test/Service BC.png\" alt=\"logo\" height=\"108\">"
+        "<a href=\"https://example.test/a b\">Go</a>"
+        "<p style=\"background-image:url('https://assets.example.test/x y.png')\">z</p>"
+        "<img src=\"https://example.test/a\tb.png\" alt=\"tab\">"
+        "<img src=\"https://example.test/a\\b.png\" alt=\"slash\">";
+
+    TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
+    TEST_ASSERT_EQUAL_INT(PAV_SANITIZER_VERSION, ver);
+    TEST_ASSERT_EQUAL_INT(1, remote);
+    TEST_ASSERT_NOT_NULL(strstr(out, PAV_SANITIZE_PIXEL));
+    TEST_ASSERT_EQUAL_UINT(1, (unsigned)n);
+    TEST_ASSERT_EQUAL_STRING("https://example.test/a%20b", links[0]);
+    TEST_ASSERT_NULL(strstr(out, "Service BC.png"));
+    TEST_ASSERT_NULL(strstr(out, "a\tb.png"));
+    TEST_ASSERT_NULL(strstr(out, "a\\b.png"));
+    pav_sanitize_result_free(out, links, n);
+
+    opts.allow_remote = 1;
+    out = NULL;
+    links = NULL;
+    n = 0;
+    remote = 0;
+    TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
+    TEST_ASSERT_NOT_NULL(strstr(out, "https://assets.example.test/Service%20BC.png"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "https://assets.example.test/x%20y.png"));
+    TEST_ASSERT_NULL(strstr(out, "Service BC.png"));
     pav_sanitize_result_free(out, links, n);
 }
 

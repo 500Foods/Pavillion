@@ -33,6 +33,12 @@ int pav_blob_write(const char *ra, const char *blob_id, const void *buf, size_t 
 int pav_blob_exists(const char *ra, const char *blob_id);
 int pav_blob_remove(const char *ra, const char *blob_id);
 
+/* Profile-wide leaf store. blobs/<profile>/sha256/<hh>/<encoded hash>.
+   hash is 64 lowercase hex. Returns 0, or -1. */
+int pav_blob_shared_path(const char *hash, char *out, size_t len);
+int pav_blob_shared_write(const char *hash, const void *buf, size_t n);
+int pav_blob_shared_exists(const char *hash);
+
 /* In-memory limits used by pav_cache_evict. The profile is the stored copy. */
 void pav_cache_set_limits(int bodies_mb, int blobs_mb);
 
@@ -152,5 +158,13 @@ int pav_cache_usage_preempt(const char *name, json_t *args, char **reply);
 /* $XDG_RUNTIME_DIR/pavillion/open, mode 0700. Remove deletes the tree. */
 int pav_runtime_open_prepare(void);
 void pav_runtime_open_remove(void);
+
+/* Next PDF path under $XDG_RUNTIME_DIR/pavillion/print, mode 0600.
+   Creates the directory 0700. Returns 0, or -1. */
+int pav_print_pdf_path(char *out, size_t len);
+/* Opens an absolute file path in the system handler. Returns 0, or -1. */
+int pav_open_path(const char *path);
+/* Deletes the runtime print directory. */
+void pav_print_pdf_remove(void);
 
 #endif

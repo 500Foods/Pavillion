@@ -205,7 +205,23 @@ export const shellMarkup = `<div class="shell">
                 <input type="range" min="0.05" max="5" step="0.05" value="1" />
                 <span class="zoom-value">100%</span>
               </label>
-              <label class="zoom" data-zoom="mailDetail"><span class="zoom-label">Mail detail</span>
+              <label class="zoom" data-zoom="mailDetail"><span class="zoom-label">Message</span>
+                <input type="range" min="0.05" max="5" step="0.05" value="1" />
+                <span class="zoom-value">100%</span>
+              </label>
+              <label class="zoom" data-zoom="mailPlain"><span class="zoom-label">Plain</span>
+                <input type="range" min="0.05" max="5" step="0.05" value="1" />
+                <span class="zoom-value">100%</span>
+              </label>
+              <label class="zoom" data-zoom="mailAttachments"><span class="zoom-label">Attachments</span>
+                <input type="range" min="0.05" max="5" step="0.05" value="1" />
+                <span class="zoom-value">100%</span>
+              </label>
+              <label class="zoom" data-zoom="mailHeader"><span class="zoom-label">Header</span>
+                <input type="range" min="0.05" max="5" step="0.05" value="1" />
+                <span class="zoom-value">100%</span>
+              </label>
+              <label class="zoom" data-zoom="mailSource"><span class="zoom-label">Source</span>
                 <input type="range" min="0.05" max="5" step="0.05" value="1" />
                 <span class="zoom-value">100%</span>
               </label>

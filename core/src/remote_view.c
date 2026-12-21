@@ -45,10 +45,15 @@ typedef struct RemoteBatch RemoteBatch;
 typedef struct ImgFetch {
     PavReq req;
     RemoteBatch *batch;
+    char url[REMOTE_URL_MAX + 1];
+    const char *ca_file;
+    const char *mail_origin;
     char *data_url;
     size_t nbytes;
     int ok;
     int submitted;
+    int hop;
+    int gen;
 } ImgFetch;
 
 struct RemoteBatch {
@@ -63,6 +68,8 @@ static int g_gen;
 static PavReq *g_watch[REMOTE_WATCH_MAX];
 static int64_t g_rowid;
 static char *g_html;
+
+static int same_origin(const char *url, const char *origin);
 
 static int name_char(unsigned char c) {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
@@ -550,34 +557,138 @@ static int apply_plan(const char *html, const RemotePlan *plan, char **repl, cha
     return 0;
 }
 
-static const char *header_type(json_t *headers) {
+static const char *header_named(json_t *headers, const char *want) {
     const char *key;
     json_t *val;
+    size_t want_n;
 
-    if (!json_is_object(headers)) {
+    if (!json_is_object(headers) || want == NULL) {
         return NULL;
     }
+    want_n = strlen(want);
     json_object_foreach(headers, key, val) {
         size_t i;
         int match = 1;
-        static const char lit[] = "content-type";
 
-        for (i = 0; lit[i] != '\0'; i++) {
+        for (i = 0; i < want_n; i++) {
             unsigned char c = (unsigned char)key[i];
 
             if (c >= 'A' && c <= 'Z') {
                 c = (unsigned char)(c - 'A' + 'a');
             }
-            if (c != (unsigned char)lit[i]) {
+            if (c != (unsigned char)want[i]) {
                 match = 0;
                 break;
             }
         }
-        if (match && key[i] == '\0' && json_is_string(val)) {
+        if (match && key[want_n] == '\0' && json_is_string(val)) {
             return json_string_value(val);
         }
     }
     return NULL;
+}
+
+static const char *header_type(json_t *headers) {
+    return header_named(headers, "content-type");
+}
+
+static int host_of(const char *url, char *out, size_t n) {
+    const char *rest;
+    const char *end;
+    size_t len;
+
+    if (url == NULL || out == NULL || n == 0) {
+        return -1;
+    }
+    if (strncmp(url, "https://", 8) == 0) {
+        rest = url + 8;
+    } else if (strncmp(url, "http://", 7) == 0) {
+        rest = url + 7;
+    } else {
+        return -1;
+    }
+    end = rest;
+    while (*end != '\0' && *end != '/' && *end != '?' && *end != '#') {
+        end++;
+    }
+    len = (size_t)(end - rest);
+    if (len == 0 || len >= n || memchr(rest, '@', len) != NULL) {
+        return -1;
+    }
+    memcpy(out, rest, len);
+    out[len] = '\0';
+    /* Compare the host name. The port changes on an http to https upgrade. */
+    if (out[0] != '[') {
+        char *colon = strrchr(out, ':');
+
+        if (colon != NULL) {
+            *colon = '\0';
+        }
+    }
+    return out[0] == '\0' ? -1 : 0;
+}
+
+static int same_host_name(const char *a, const char *b) {
+    size_t i;
+
+    if (a == NULL || b == NULL || strlen(a) != strlen(b)) {
+        return 0;
+    }
+    for (i = 0; a[i] != '\0'; i++) {
+        unsigned char ca = (unsigned char)a[i];
+        unsigned char cb = (unsigned char)b[i];
+
+        if (ca >= 'A' && ca <= 'Z') {
+            ca = (unsigned char)(ca - 'A' + 'a');
+        }
+        if (cb >= 'A' && cb <= 'Z') {
+            cb = (unsigned char)(cb - 'A' + 'a');
+        }
+        if (ca != cb) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* One hop: the request was http, and Location is https on the same host.
+   A relative Location is resolved onto that host as https. */
+static int https_upgrade(const char *from, const char *loc, char *out, size_t n) {
+    char from_host[256];
+    char to_host[256];
+    char built[REMOTE_URL_MAX + 1];
+    const char *target = loc;
+    int wrote;
+
+    if (from == NULL || loc == NULL || out == NULL || strncmp(from, "http://", 7) != 0) {
+        return -1;
+    }
+    if (host_of(from, from_host, sizeof(from_host)) != 0) {
+        return -1;
+    }
+    if (loc[0] == '/' && loc[1] != '/') {
+        const char *rest = from + 7;
+        const char *slash = strchr(rest, '/');
+        size_t host_n = slash != NULL ? (size_t)(slash - rest) : strlen(rest);
+
+        wrote = snprintf(built, sizeof(built), "https://%.*s%s", (int)host_n, rest, loc);
+        if (wrote < 0 || (size_t)wrote >= sizeof(built)) {
+            return -1;
+        }
+        target = built;
+    }
+    if (strncmp(target, "https://", 8) != 0 || url_rejected(target)) {
+        return -1;
+    }
+    if (host_of(target, to_host, sizeof(to_host)) != 0 || !same_host_name(from_host, to_host)) {
+        return -1;
+    }
+    wrote = snprintf(out, n, "%s", target);
+    return (wrote < 0 || (size_t)wrote >= n) ? -1 : 0;
+}
+
+static int redirect_status(int status) {
+    return status == 301 || status == 302 || status == 307 || status == 308;
 }
 
 static void unwatch(PavReq *req) {
@@ -615,13 +726,58 @@ static void watch(PavReq *req, int gen) {
     pthread_mutex_unlock(&g_mu);
 }
 
+static void finish_img(ImgFetch *img, char *data, size_t n) {
+    RemoteBatch *batch = img->batch;
+
+    pthread_mutex_lock(&batch->mu);
+    img->data_url = data;
+    img->nbytes = n;
+    img->ok = data != NULL;
+    if (batch->left > 0) {
+        batch->left--;
+    }
+    pthread_cond_signal(&batch->cv);
+    pthread_mutex_unlock(&batch->mu);
+}
+
 static void on_img(PavReq *req, void *user) {
     ImgFetch *img = user;
-    RemoteBatch *batch = img->batch;
     char *data = NULL;
     size_t n = 0;
+    char next[REMOTE_URL_MAX + 1];
+    const char *loc;
 
     unwatch(req);
+    if (!req->cancelled && img->hop == 0 && redirect_status(req->status_code)) {
+        loc = header_named(req->resp_headers, "location");
+        if (loc != NULL && https_upgrade(img->url, loc, next, sizeof(next)) == 0) {
+            pav_net_free(req->body_out);
+            req->body_out = NULL;
+            req->body_out_len = 0;
+            json_decref(req->resp_headers);
+            req->resp_headers = NULL;
+            memcpy(img->url, next, strlen(next) + 1);
+            img->hop = 1;
+            img->req.url = img->url;
+            img->req.status_code = 0;
+            img->req.cancelled = 0;
+            img->req.body_capped = 0;
+            img->req.body_out = NULL;
+            img->req.body_out_len = 0;
+            img->req.resp_headers = NULL;
+            img->req.ca_file = (img->ca_file != NULL && img->ca_file[0] != '\0' &&
+                                same_origin(img->url, img->mail_origin))
+                                   ? img->ca_file
+                                   : NULL;
+            watch(&img->req, img->gen);
+            if (!img->req.cancelled && pav_net_request(&img->req) == 0) {
+                return;
+            }
+            unwatch(&img->req);
+            finish_img(img, NULL, 0);
+            return;
+        }
+    }
     if (!req->cancelled && req->status_code == 200 && !req->body_capped && req->body_out != NULL && req->body_out_len > 0 &&
         req->body_out_len <= REMOTE_IMAGE_MAX) {
         const char *mime = accept_mime(header_type(req->resp_headers), req->body_out, req->body_out_len);
@@ -636,15 +792,7 @@ static void on_img(PavReq *req, void *user) {
     req->body_out_len = 0;
     json_decref(req->resp_headers);
     req->resp_headers = NULL;
-    pthread_mutex_lock(&batch->mu);
-    img->data_url = data;
-    img->nbytes = n;
-    img->ok = data != NULL;
-    if (batch->left > 0) {
-        batch->left--;
-    }
-    pthread_cond_signal(&batch->cv);
-    pthread_mutex_unlock(&batch->mu);
+    finish_img(img, data, n);
 }
 
 static void wait_batch(RemoteBatch *batch, int gen, int64_t start) {
@@ -830,7 +978,55 @@ int pav_remote_view_store(int64_t email_rowid, const char *html, int gen) {
     return 0;
 }
 
-int pav_remote_view_load(int64_t email_rowid, const char *html, int gen, int *embedded) {
+static int origin_of(const char *url, char *out, size_t n) {
+    const char *slash;
+    size_t len;
+
+    if (url == NULL || out == NULL || n == 0) {
+        return -1;
+    }
+    if (strncmp(url, "https://", 8) != 0 && strncmp(url, "http://", 7) != 0) {
+        return -1;
+    }
+    slash = strchr(url + (url[4] == 's' ? 8 : 7), '/');
+    len = slash != NULL ? (size_t)(slash - url) : strlen(url);
+    if (len == 0 || len >= n) {
+        return -1;
+    }
+    memcpy(out, url, len);
+    out[len] = '\0';
+    return 0;
+}
+
+static int same_origin(const char *url, const char *origin) {
+    char got[2048];
+    size_t i;
+
+    if (origin == NULL || origin[0] == '\0' || origin_of(url, got, sizeof(got)) != 0) {
+        return 0;
+    }
+    if (strlen(got) != strlen(origin)) {
+        return 0;
+    }
+    for (i = 0; got[i] != '\0'; i++) {
+        unsigned char a = (unsigned char)got[i];
+        unsigned char b = (unsigned char)origin[i];
+
+        if (a >= 'A' && a <= 'Z') {
+            a = (unsigned char)(a - 'A' + 'a');
+        }
+        if (b >= 'A' && b <= 'Z') {
+            b = (unsigned char)(b - 'A' + 'a');
+        }
+        if (a != b) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int pav_remote_view_load(int64_t email_rowid, const char *html, int gen, int *embedded, const char *ca_file,
+                         const char *mail_origin) {
     RemotePlan plan;
     RemoteBatch batch;
     char *repl[REMOTE_FETCH_MAX];
@@ -863,12 +1059,23 @@ int pav_remote_view_load(int64_t email_rowid, const char *html, int gen, int *em
         ImgFetch *img = &batch.imgs[i];
 
         img->batch = &batch;
+        img->ca_file = ca_file;
+        img->mail_origin = mail_origin;
+        img->gen = gen;
+        img->hop = 0;
+        if (strlen(plan.urls[i]) > REMOTE_URL_MAX) {
+            continue;
+        }
+        memcpy(img->url, plan.urls[i], strlen(plan.urls[i]) + 1);
         img->req.method = "GET";
-        img->req.url = plan.urls[i];
+        img->req.url = img->url;
         img->req.on_done = on_img;
         img->req.user = img;
         img->req.retry_count = PAV_NET_RETRY_MAX - 1;
         img->req.timeout_ms = REMOTE_TIMEOUT_MS;
+        if (ca_file != NULL && ca_file[0] != '\0' && same_origin(plan.urls[i], mail_origin)) {
+            img->req.ca_file = ca_file;
+        }
         watch(&img->req, gen);
         if (img->req.cancelled) {
             continue;

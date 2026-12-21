@@ -3,8 +3,9 @@
 #
 # Bash, socat, the openssl CLI, and jq. Started and stopped by `make test`
 # through scripts/run-fixture.sh; the URL and test CA reach the Unity runner
-# through PAV_FIXTURE_URL and PAV_FIXTURE_CA (build/fixture-state.txt holds
-# the port on line 1 and the CA path on line 2).
+# through PAV_FIXTURE_URL, PAV_FIXTURE_CA, and PAV_FIXTURE_HTTP
+# (build/fixture-state.txt holds the https port on line 1, the CA path on
+# line 2, and the http port on line 3).
 #
 # socat terminates TLS and forks one `jmapfix.sh --handle` per connection.
 # Each connection carries one request and is closed after the response.
@@ -31,6 +32,12 @@
 #   ?proxy=restore       -> clear the cut, then serve the request
 #   ?emails=N            -> on GET /jmap/session, a1's Inbox then has N generated
 #                           messages (0 clears them). Capped at 5000.
+#   ?cid=1               -> on GET /jmap/session, e0 is a Content-ID letter and
+#                           blob b0 is that raw message.
+#   ?remote=1            -> on GET /jmap/session, e0's HTML names one image on
+#                           this fixture host.
+#   ?redirect=1          -> on GET /jmap/session, e0's HTML names one http
+#                           image that answers 301 to the https pixel.
 #   ?emailHold=1|0       -> on POST /jmap/proxy, hold or release Email/query
 #                           pages whose position is past 0. A held page waits
 #                           up to 15 seconds.
@@ -60,7 +67,11 @@
 #                                 (other methods stay canned)
 #   GET  /jmap/events          -> `event: StateChange` lines with drops
 #   POST /jmap/upload          -> store the body, return a blobId
-#   GET  /jmap/download/<id>   -> the stored blob bytes
+#   GET  /img/pixel.png        -> a 1x1 PNG
+#   GET  /img/moved.png        -> 301 to https://127.0.0.1:<https>/img/pixel.png
+#   GET  /jmap/download/<id>   -> the stored blob bytes, including the
+#                                 /<account>/<blob>/<name> form the client
+#                                 builds when downloadUrl has no placeholders
 #   POST /jmap/proxy?cut=1     -> set the cut; ?restore=1 clears it
 #   OPTIONS *                  -> 204 with CORS headers
 #
@@ -117,6 +128,7 @@ reason() {
     100) echo "Continue" ;;
     200) echo "OK" ;;
     204) echo "No Content" ;;
+    301) echo "Moved Permanently" ;;
     302) echo "Found" ;;
     307) echo "Temporary Redirect" ;;
     400) echo "Bad Request" ;;
@@ -207,9 +219,15 @@ session_json() {
 }
 
 socat_pid=""
+http_pid=""
 
 stop_server() {
   trap - TERM INT HUP EXIT
+  if [ -n "$http_pid" ]; then
+    if command -v pkill >/dev/null 2>&1; then pkill -TERM -P "$http_pid" 2>/dev/null || true; fi
+    kill -TERM "$http_pid" 2>/dev/null || true
+    wait "$http_pid" 2>/dev/null || true
+  fi
   if [ -n "$socat_pid" ]; then
     if command -v pkill >/dev/null 2>&1; then pkill -TERM -P "$socat_pid" 2>/dev/null || true; fi
     kill -TERM "$socat_pid" 2>/dev/null || true
@@ -219,7 +237,7 @@ stop_server() {
 }
 
 serve() {
-  local d i port ready
+  local d i port httpport ready
 
   for tool in socat openssl jq curl; do
     command -v "$tool" >/dev/null 2>&1 || { echo "jmapfix: $tool is required" >&2; exit 1; }
@@ -257,7 +275,31 @@ serve() {
   done
   [ "$ready" = 1 ] || { echo "jmapfix: could not listen on a free port" >&2; exit 1; }
 
-  printf '%s\n%s\n' "$port" "$cert_file" > "$state_file.tmp"
+  printf '%s\n' "$port" > "$run/https-port"
+  ready=0
+  for _ in $(seq 1 50); do
+    httpport=$(( 20000 + RANDOM % 30000 ))
+    [ "$httpport" = "$port" ] && continue
+    socat TCP-LISTEN:"$httpport",bind=127.0.0.1,reuseaddr,fork \
+      EXEC:"$BASH $self --handle" 2>>"$run/socat.log" &
+    http_pid=$!
+    for i in $(seq 1 50); do
+      kill -0 "$http_pid" 2>/dev/null || break
+      if curl -s --max-time 1 -o /dev/null "http://127.0.0.1:$httpport/img/pixel.png"; then
+        ready=1
+        break
+      fi
+      sleep 0.1
+    done
+    [ "$ready" = 1 ] && break
+    kill "$http_pid" 2>/dev/null || true
+    wait "$http_pid" 2>/dev/null || true
+    http_pid=""
+  done
+  [ "$ready" = 1 ] || { echo "jmapfix: could not listen on a free http port" >&2; exit 1; }
+  printf '%s\n' "$httpport" > "$run/mail-http"
+
+  printf '%s\n%s\n%s\n' "$port" "$cert_file" "$httpport" > "$state_file.tmp"
   mv "$state_file.tmp" "$state_file"
   echo "JMAP fixture server listening on https://127.0.0.1:$port"
   wait "$socat_pid"
@@ -304,10 +346,17 @@ serve_events() {
 }
 
 serve_download() {
-  local id=$1 f size
+  local id=$1 blob f size
+  blob=$id
   case "$id" in
+    */*)
+      blob=${id#*/}
+      blob=${blob%%/*}
+      ;;
+  esac
+  case "$blob" in
     ''|*[!A-Za-z0-9_-]*) f="" ;;
-    *) f="$run/blobs/$id" ;;
+    *) f="$run/blobs/$blob" ;;
   esac
   if [ -z "$f" ] || [ ! -f "$f" ]; then
     send_json 404 '{"error": {"code": "notFound", "description": "unknown blob"}}'
@@ -435,7 +484,7 @@ EOF
 }
 
 serve_api() {
-  local tmp out qerr domain d statef rec mbxcap emailn
+  local tmp out qerr domain d statef rec mbxcap emailn mailkind mailhost
   tmp=$(mktemp "$run/api.XXXXXX")
   read_body "$tmp"
   qerr=$(qget error || true)
@@ -491,7 +540,13 @@ serve_api() {
       printf '%s\n' '{}' > "$deltaf"
     fi
   fi
-  out=$(jq -c -s --arg qerr "$qerr" --arg domain "$d" --argjson mbxcap "$mbxcap" --argjson emailn "$emailn" --slurpfile st "$statef" --slurpfile recorded "$rec" --slurpfile delta "$deltaf" "$JQ_LIB"'
+  mailkind=""
+  mailhost="localhost"
+  mailhttp=""
+  if [ -f "$run/mail-kind" ]; then mailkind=$(cat "$run/mail-kind"); fi
+  if [ -f "$run/mail-host" ]; then mailhost=$(cat "$run/mail-host"); fi
+  if [ -f "$run/mail-http" ]; then mailhttp=$(cat "$run/mail-http"); fi
+  out=$(jq -c -s --arg qerr "$qerr" --arg domain "$d" --argjson mbxcap "$mbxcap" --argjson emailn "$emailn" --arg mailkind "$mailkind" --arg mailhost "$mailhost" --arg mailhttp "$mailhttp" --slurpfile st "$statef" --slurpfile recorded "$rec" --slurpfile delta "$deltaf" "$JQ_LIB"'
     def errbody($c):
       if $c == "cannotCalculateChanges" then {code: "cannotCalculateChanges", description: "server cannot calculate changes"}
       else {code: "stateMismatch", description: "state has changed"} end;
@@ -582,21 +637,77 @@ serve_api() {
       or ((($a.properties // []) | index("bodyValues")) != null);
     def with_body($a; $obj):
       if wants_body($a) then
-        $obj + {
-          textBody: [{partId:"1", type:"text/plain"}],
-          htmlBody: [{partId:"2", type:"text/html"}],
-          bodyValues: {
-            "1": {value: ("Hello " + $obj.id), isEncodingProblem:false, isTruncated:false},
-            "2": {value: ("<p>Hello " + $obj.id + "</p>"), isEncodingProblem:false, isTruncated:false}
-          },
-          bodyStructure: {
-            partId:"0", type:"multipart/alternative",
-            subParts: [{partId:"1", type:"text/plain"}, {partId:"2", type:"text/html"}]
-          },
-          attachments: [],
-          "header:List-Id:asText": "list.example",
-          "header:Authentication-Results:asText": "example.com; dkim=pass"
-        }
+        if $mailkind == "cid" and $obj.id == "e0" then
+          $obj + {
+            textBody: [{partId:"1", type:"text/plain"}],
+            htmlBody: [{partId:"2", type:"text/html"}],
+            bodyValues: {
+              "1": {value: "Sign off", isEncodingProblem:false, isTruncated:false},
+              "2": {value: "<p>Sign off <img src=\"cid:logo@pavillion.test\"></p>", isEncodingProblem:false, isTruncated:false}
+            },
+            bodyStructure: {
+              partId:"0", type:"multipart/related",
+              subParts: [
+                {partId:"a", type:"multipart/alternative", subParts: [
+                  {partId:"1", type:"text/plain"},
+                  {partId:"2", type:"text/html"}
+                ]},
+                {partId:"3", type:"image/png", cid:"logo@pavillion.test", name:"logo.png", size:68, disposition:"inline"}
+              ]
+            },
+            attachments: [{partId:"3", type:"image/png", cid:"logo@pavillion.test", name:"logo.png", size:68, disposition:"inline"}],
+            "header:List-Id:asText": "list.example",
+            "header:Authentication-Results:asText": "example.com; dkim=pass"
+          }
+        elif $mailkind == "remote" and $obj.id == "e0" then
+          $obj + {
+            textBody: [{partId:"1", type:"text/plain"}],
+            htmlBody: [{partId:"2", type:"text/html"}],
+            bodyValues: {
+              "1": {value: "Hello e0", isEncodingProblem:false, isTruncated:false},
+              "2": {value: ("<p>Hello e0</p><img src=\"https://" + $mailhost + "/img/pixel.png\">"), isEncodingProblem:false, isTruncated:false}
+            },
+            bodyStructure: {
+              partId:"0", type:"multipart/alternative",
+              subParts: [{partId:"1", type:"text/plain"}, {partId:"2", type:"text/html"}]
+            },
+            attachments: [],
+            "header:List-Id:asText": "list.example",
+            "header:Authentication-Results:asText": "example.com; dkim=pass"
+          }
+        elif $mailkind == "redirect" and $obj.id == "e0" then
+          $obj + {
+            textBody: [{partId:"1", type:"text/plain"}],
+            htmlBody: [{partId:"2", type:"text/html"}],
+            bodyValues: {
+              "1": {value: "Hello e0", isEncodingProblem:false, isTruncated:false},
+              "2": {value: ("<p>Hello e0</p><img src=\"http://127.0.0.1:" + $mailhttp + "/img/moved.png\">"), isEncodingProblem:false, isTruncated:false}
+            },
+            bodyStructure: {
+              partId:"0", type:"multipart/alternative",
+              subParts: [{partId:"1", type:"text/plain"}, {partId:"2", type:"text/html"}]
+            },
+            attachments: [],
+            "header:List-Id:asText": "list.example",
+            "header:Authentication-Results:asText": "example.com; dkim=pass"
+          }
+        else
+          $obj + {
+            textBody: [{partId:"1", type:"text/plain"}],
+            htmlBody: [{partId:"2", type:"text/html"}],
+            bodyValues: {
+              "1": {value: ("Hello " + $obj.id), isEncodingProblem:false, isTruncated:false},
+              "2": {value: ("<p>Hello " + $obj.id + "</p>"), isEncodingProblem:false, isTruncated:false}
+            },
+            bodyStructure: {
+              partId:"0", type:"multipart/alternative",
+              subParts: [{partId:"1", type:"text/plain"}, {partId:"2", type:"text/html"}]
+            },
+            attachments: [],
+            "header:List-Id:asText": "list.example",
+            "header:Authentication-Results:asText": "example.com; dkim=pass"
+          }
+        end
       else $obj end;
     def qids($n; $pos; $lim; $desc):
       if $n <= 0 or $lim <= 0 then []
@@ -949,6 +1060,22 @@ do_get() {
       status_line 200
       printf 'Content-Type: text/html; charset=utf-8\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' "${#body}" "$body"
       ;;
+    /img/pixel.png)
+      png="$run/pixel.png"
+      if [ ! -f "$png" ]; then
+        printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' | openssl base64 -d -A > "$png"
+      fi
+      size=$(wc -c < "$png" | tr -d ' ')
+      status_line 200
+      printf 'Content-Type: image/png\r\nContent-Length: %s\r\nConnection: close\r\n\r\n' "$size"
+      cat "$png"
+      ;;
+    /img/moved.png)
+      httpsport=""
+      if [ -f "$run/https-port" ]; then httpsport=$(cat "$run/https-port"); fi
+      status_line 301
+      printf 'Location: https://127.0.0.1:%s/img/pixel.png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "$httpsport"
+      ;;
     /xhost)
       status_line 302
       printf 'Location: https://localhost:%s/authcheck\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "${host##*:}"
@@ -983,6 +1110,44 @@ do_get() {
       fi
       if [ "$ecn" -gt 5000 ]; then ecn=5000; fi
       printf '%s\n' "$ecn" > "$run/email-count"
+      printf '%s\n' "${host:-localhost}" > "$run/mail-host"
+      rm -f "$run/mail-kind"
+      if [ "$(qget cid || true)" = "1" ]; then
+        printf 'cid\n' > "$run/mail-kind"
+        mkdir -p "$run/blobs"
+        cat > "$run/blobs/b0" <<'EOF'
+From: Ann <ann@example.com>
+To: Andrew <andrew@test-a.local>
+Subject: Hello 0
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary="rel"
+
+--rel
+Content-Type: multipart/alternative; boundary="alt"
+
+--alt
+Content-Type: text/plain; charset=utf-8
+
+Sign off
+--alt
+Content-Type: text/html; charset=utf-8
+
+<p>Sign off <img src="cid:logo@pavillion.test"></p>
+--alt--
+--rel
+Content-Type: image/png; name="logo.png"
+Content-Transfer-Encoding: base64
+Content-Disposition: inline; filename="logo.png"
+Content-ID: <logo@pavillion.test>
+
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==
+--rel--
+EOF
+      elif [ "$(qget remote || true)" = "1" ]; then
+        printf 'remote\n' > "$run/mail-kind"
+      elif [ "$(qget redirect || true)" = "1" ]; then
+        printf 'redirect\n' > "$run/mail-kind"
+      fi
       # The file names apiUrl after the fixture domain. That name does not
       # resolve. Serve the host the client actually connected to, port included.
       # maxObjectsInGet lives on the core capability. A query argument can

@@ -138,4 +138,10 @@ void pav_log_thread_shutdown(void);
    kb is the RSS in kilobytes. Returns 0, or -1 on overflow. */
 int pav_format_usage_mb(char *out, size_t len, int kb);
 
+/* Next print PDF path, mode 0600, under the runtime print directory.
+   The shell writes the PDF there. Returns 0, or -1. */
+int pav_print_pdf_path(char *out, size_t len);
+/* Opens an absolute file path in the system handler. Returns 0, or -1. */
+int pav_open_path(const char *path);
+
 #endif

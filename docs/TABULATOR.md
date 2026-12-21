@@ -264,7 +264,7 @@ This extends Zoom in place. A table still uses `setScale` and never CSS `zoom`.
 
 - **Tables** (`preferences.ui.zoom.tables`, 5%–500%). Width scale = Shell × Tables. Font scale = Tables. The Accounts, Icons, Libraries, and Assets tables. The pane minimum stays at the 100% widths.
 - **Details** (`preferences.ui.zoom.details`, 5%–500%, CSS `zoom`, multiplied by Shell). The Accounts form, the Libraries form, and the Assets form. The Icons right pane is not in this zoom.
-- **Mail list** keeps `mailList` and uses the same `setScale` pair (width = Shell × Mail list, font = Mail list). The list pane does not get CSS `zoom`. Mail detail stays CSS `zoom`.
+- **Mail list** keeps `mailList` and uses the same `setScale` pair (width = Shell × Mail list, font = Mail list). The list pane does not get CSS `zoom`. Message zoom is posted into the reading frame. The other viewer tabs keep CSS `zoom` on their own view. Translate uses the Message row.
 - **Settings** (`preferences.ui.zoom.settings`) is CSS `zoom` on the body of the settings pages that are not those splits, multiplied by Shell. Button bars stay on Button bars.
 - **Color picker** and **Icon Wizard** are `preferences.ui.colorPickerZoom` and `preferences.ui.iconWizardZoom`, beside `zoom`. 100%–300% by 5%. Shell does not multiply them. One value follows that control everywhere.
 - A profile that still has `accountsTable` or `accountsForm` copies that value into `tables` or `details` when the new key is missing, then drops the old key.

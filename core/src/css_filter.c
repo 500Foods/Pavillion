@@ -74,12 +74,15 @@ static const char *const k_props[] = {
     "clear",
     "color",
     "column-gap",
+    "contain-intrinsic-size",
+    "content-visibility",
     "direction",
     "display",
     "empty-cells",
     "fill",
     "fill-opacity",
     "fill-rule",
+    "filter",
     "flex",
     "flex-basis",
     "flex-direction",
@@ -395,6 +398,12 @@ static int display_ok(const char *name) {
     return bsearch(name, k_display, sizeof(k_display) / sizeof(k_display[0]), sizeof(k_display[0]), cmp_cstr) != NULL;
 }
 
+static int content_visibility_ok(const char *name) {
+    static const char *const k_cv[] = {"auto", "hidden", "visible"};
+
+    return bsearch(name, k_cv, sizeof(k_cv) / sizeof(k_cv[0]), sizeof(k_cv[0]), cmp_cstr) != NULL;
+}
+
 static int scheme_is(const char *s, size_t n, const char *scheme) {
     size_t i;
     size_t m = strlen(scheme);
@@ -421,10 +430,48 @@ static int url_forbidden(const char *s, size_t n) {
     for (i = 0; i < n; i++) {
         unsigned char c = (unsigned char)s[i];
 
-        if (c <= 0x20 || c == 0x7f || c == '\\') {
+        if (c < 0x20 || c == 0x7f || c == '\\') {
             return 1;
         }
     }
+    return 0;
+}
+
+static int url_encode_spaces(const char *s, size_t n, char **out, size_t *out_n) {
+    size_t i;
+    size_t spaces = 0;
+    size_t w = 0;
+    char *buf;
+
+    *out = NULL;
+    *out_n = n;
+    if (s == NULL || url_forbidden(s, n)) {
+        return 1;
+    }
+    for (i = 0; i < n; i++) {
+        if (s[i] == ' ') {
+            spaces++;
+        }
+    }
+    if (spaces == 0) {
+        return 0;
+    }
+    buf = malloc(n + spaces * 2 + 1);
+    if (buf == NULL) {
+        return -1;
+    }
+    for (i = 0; i < n; i++) {
+        if (s[i] == ' ') {
+            buf[w++] = '%';
+            buf[w++] = '2';
+            buf[w++] = '0';
+        } else {
+            buf[w++] = s[i];
+        }
+    }
+    buf[w] = '\0';
+    *out = buf;
+    *out_n = w;
     return 0;
 }
 
@@ -519,35 +566,80 @@ static int buf_u64(Buf *b, uint64_t u) {
 }
 
 static void note_url(CssOut *o, const char *url, size_t n) {
-    if (classify_url(url, n) == URL_REMOTE) {
+    char *enc = NULL;
+    size_t enc_n = 0;
+    const char *use = url;
+    size_t use_n = n;
+
+    if (!(n >= 4 && scheme_is(url, n, "cid:"))) {
+        int enc_rc = url_encode_spaces(url, n, &enc, &enc_n);
+
+        if (enc_rc != 0) {
+            free(enc);
+            return;
+        }
+        if (enc != NULL) {
+            use = enc;
+            use_n = enc_n;
+        }
+    }
+    if (classify_url(use, use_n) == URL_REMOTE) {
         o->has_remote = 1;
     }
+    free(enc);
 }
 
 /* 0 kept, 1 reject the declaration, -1 out of memory. */
 static int emit_url(Buf *b, const char *url, size_t n, CssOut *o) {
-    int kind = classify_url(url, n);
+    char *enc = NULL;
+    size_t enc_n = 0;
+    const char *use = url;
+    size_t use_n = n;
+    int kind;
+
+    if (!(n >= 4 && scheme_is(url, n, "cid:"))) {
+        int enc_rc = url_encode_spaces(url, n, &enc, &enc_n);
+
+        if (enc_rc < 0) {
+            return -1;
+        }
+        if (enc_rc > 0) {
+            return 1;
+        }
+        if (enc != NULL) {
+            use = enc;
+            use_n = enc_n;
+        }
+    }
+    kind = classify_url(use, use_n);
 
     if (kind == URL_REMOTE) {
         o->has_remote = 1;
         if (!o->allow_remote) {
+            free(enc);
             return buf_puts(b, "url(\"" PAV_SANITIZE_PIXEL "\")");
         }
-        if (css_url_chars(url, n) != 0) {
+        if (css_url_chars(use, use_n) != 0) {
+            free(enc);
             return 1;
         }
-        if (buf_puts(b, "url(\"") != 0 || buf_add(b, url, n) != 0 || buf_puts(b, "\")") != 0) {
+        if (buf_puts(b, "url(\"") != 0 || buf_add(b, use, use_n) != 0 || buf_puts(b, "\")") != 0) {
+            free(enc);
             return -1;
         }
+        free(enc);
         return 0;
     }
     if (kind == URL_DATA) {
-        if (css_url_chars(url, n) != 0) {
+        if (css_url_chars(use, use_n) != 0) {
+            free(enc);
             return 1;
         }
-        if (buf_puts(b, "url(\"") != 0 || buf_add(b, url, n) != 0 || buf_puts(b, "\")") != 0) {
+        if (buf_puts(b, "url(\"") != 0 || buf_add(b, use, use_n) != 0 || buf_puts(b, "\")") != 0) {
+            free(enc);
             return -1;
         }
+        free(enc);
         return 0;
     }
     if (kind == URL_CID) {
@@ -555,16 +647,20 @@ static int emit_url(Buf *b, const char *url, size_t n, CssOut *o) {
         size_t plen;
 
         if (o->email_rowid < 0 || n < 4) {
+            free(enc);
             return 1;
         }
         payload = url + 4;
         plen = n - 4;
         if (buf_puts(b, "url(\"pav-cid://") != 0 || buf_u64(b, (uint64_t)o->email_rowid) != 0 || buf_puts(b, "/") != 0 ||
             buf_pct(b, payload, plen) != 0 || buf_puts(b, "\")") != 0) {
+            free(enc);
             return -1;
         }
+        free(enc);
         return 0;
     }
+    free(enc);
     return 1;
 }
 
@@ -739,7 +835,7 @@ static int collect_value(Tok *t, size_t n, size_t *i, Buf *val, CssOut *o, int *
                 (*i)++;
                 continue;
             }
-            if (strcmp(prop, "display") == 0) {
+            if (strcmp(prop, "display") == 0 || strcmp(prop, "content-visibility") == 0) {
                 idents++;
                 if (fold_name(tok->raw, tok->raw_n, shown, sizeof(shown)) != 0) {
                     reject = 1;
@@ -786,6 +882,9 @@ static int collect_value(Tok *t, size_t n, size_t *i, Buf *val, CssOut *o, int *
         (*i)++;
     }
     if (strcmp(prop, "display") == 0 && (idents != 1 || others != 0 || !display_ok(shown))) {
+        reject = 1;
+    }
+    if (strcmp(prop, "content-visibility") == 0 && (idents != 1 || others != 0 || !content_visibility_ok(shown))) {
         reject = 1;
     }
     while (val->len > 0 && val->data[val->len - 1] == ' ') {
@@ -1069,6 +1168,225 @@ static int parse_media(Tok *t, size_t n, size_t *i, Buf *out, CssOut *o, int dep
     return 0;
 }
 
+static int data_font_ok(const char *s, size_t n) {
+    static const char *const mimes[] = {"data:font/woff2",
+                                        "data:font/woff",
+                                        "data:font/ttf",
+                                        "data:font/otf",
+                                        "data:application/font-woff2",
+                                        "data:application/font-woff",
+                                        "data:application/x-font-ttf",
+                                        "data:application/vnd.ms-fontobject"};
+    size_t i;
+
+    for (i = 0; i < sizeof(mimes) / sizeof(mimes[0]); i++) {
+        size_t m = strlen(mimes[i]);
+
+        if (scheme_is(s, n, mimes[i]) && (n == m || s[m] == ',' || s[m] == ';')) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int font_face_prop(const char *name) {
+    return strcmp(name, "font-family") == 0 || strcmp(name, "font-weight") == 0 || strcmp(name, "font-style") == 0 ||
+           strcmp(name, "font-stretch") == 0 || strcmp(name, "font-display") == 0 || strcmp(name, "src") == 0;
+}
+
+/* Copy one local() or format() call, including the parentheses. */
+static int copy_fn(Tok *t, size_t n, size_t *i, Buf *out) {
+    int depth = 0;
+
+    if (*i >= n || t[*i].type != LXB_CSS_SYNTAX_TOKEN_FUNCTION) {
+        return -1;
+    }
+    if (buf_add(out, t[*i].raw != NULL ? t[*i].raw : "", t[*i].raw_n) != 0 || buf_puts(out, "(") != 0) {
+        return -1;
+    }
+    (*i)++;
+    depth = 1;
+    while (*i < n && depth > 0) {
+        if (t[*i].type == LXB_CSS_SYNTAX_TOKEN_FUNCTION || t[*i].type == LXB_CSS_SYNTAX_TOKEN_L_PARENTHESIS) {
+            depth++;
+        } else if (t[*i].type == LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
+            depth--;
+        }
+        if (t[*i].type == LXB_CSS_SYNTAX_TOKEN_WHITESPACE) {
+            if (buf_space(out) != 0) {
+                return -1;
+            }
+        } else if (t[*i].ser != NULL) {
+            if (emit_ser(out, &t[*i]) != 0) {
+                return -1;
+            }
+        } else if (t[*i].raw != NULL && buf_add(out, t[*i].raw, t[*i].raw_n) != 0) {
+            return -1;
+        } else if (t[*i].type == LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS && buf_puts(out, ")") != 0) {
+            return -1;
+        } else if (t[*i].type == LXB_CSS_SYNTAX_TOKEN_L_PARENTHESIS && buf_puts(out, "(") != 0) {
+            return -1;
+        } else if (t[*i].type == LXB_CSS_SYNTAX_TOKEN_COMMA && buf_puts(out, ",") != 0) {
+            return -1;
+        }
+        (*i)++;
+    }
+    return depth == 0 ? 0 : -1;
+}
+
+/* 0 keep with bytes in val, 1 drop the src, -1 oom. */
+static int collect_font_src(Tok *t, size_t n, size_t *i, Buf *val) {
+    int kept = 0;
+    int need_comma = 0;
+
+    while (*i < n) {
+        skip_ws(t, n, i);
+        if (*i >= n || t[*i].type == LXB_CSS_SYNTAX_TOKEN_SEMICOLON ||
+            t[*i].type == LXB_CSS_SYNTAX_TOKEN_RC_BRACKET) {
+            break;
+        }
+        if (t[*i].type == LXB_CSS_SYNTAX_TOKEN_COMMA) {
+            (*i)++;
+            if (kept) {
+                need_comma = 1;
+            }
+            continue;
+        }
+        if (t[*i].type == LXB_CSS_SYNTAX_TOKEN_FUNCTION && eq_ci(t[*i].raw, t[*i].raw_n, "local")) {
+            if ((need_comma && buf_puts(val, ",") != 0) || (kept && !need_comma && buf_space(val) != 0) ||
+                copy_fn(t, n, i, val) != 0) {
+                return -1;
+            }
+            kept = 1;
+            need_comma = 0;
+            continue;
+        }
+        if (t[*i].type == LXB_CSS_SYNTAX_TOKEN_FUNCTION && eq_ci(t[*i].raw, t[*i].raw_n, "format")) {
+            if (!kept) {
+                skip_balanced(t, n, i, NULL, 1, 0);
+                continue;
+            }
+            if (buf_space(val) != 0 || copy_fn(t, n, i, val) != 0) {
+                return -1;
+            }
+            continue;
+        }
+        if (t[*i].type == LXB_CSS_SYNTAX_TOKEN_URL ||
+            (t[*i].type == LXB_CSS_SYNTAX_TOKEN_FUNCTION && eq_ci(t[*i].raw, t[*i].raw_n, "url"))) {
+            const char *url = "";
+            size_t ulen = 0;
+
+            if (t[*i].type == LXB_CSS_SYNTAX_TOKEN_URL) {
+                url = t[*i].raw != NULL ? t[*i].raw : "";
+                ulen = t[*i].raw_n;
+                (*i)++;
+            } else if (take_fn_url(t, n, i, &url, &ulen) != 0) {
+                continue;
+            }
+            if (!data_font_ok(url, ulen) || css_url_chars(url, ulen) != 0) {
+                continue;
+            }
+            if ((need_comma && buf_puts(val, ",") != 0) || (kept && !need_comma && buf_space(val) != 0) ||
+                buf_puts(val, "url(\"") != 0 || buf_add(val, url, ulen) != 0 || buf_puts(val, "\")") != 0) {
+                return -1;
+            }
+            kept = 1;
+            need_comma = 0;
+            continue;
+        }
+        (*i)++;
+    }
+    return kept ? 0 : 1;
+}
+
+static int parse_font_face(Tok *t, size_t n, size_t *i, Buf *out) {
+    Buf decls;
+    int any = 0;
+    int have_family = 0;
+    int have_src = 0;
+
+    (*i)++;
+    skip_ws(t, n, i);
+    if (*i >= n || t[*i].type != LXB_CSS_SYNTAX_TOKEN_LC_BRACKET) {
+        skip_balanced(t, n, i, NULL, 1, 0);
+        return 0;
+    }
+    (*i)++;
+    memset(&decls, 0, sizeof(decls));
+    while (*i < n) {
+        char name[64];
+        Buf val;
+        int important = 0;
+        int rc;
+
+        skip_ws(t, n, i);
+        if (*i >= n) {
+            break;
+        }
+        if (t[*i].type == LXB_CSS_SYNTAX_TOKEN_RC_BRACKET) {
+            (*i)++;
+            break;
+        }
+        if (t[*i].type == LXB_CSS_SYNTAX_TOKEN_SEMICOLON) {
+            (*i)++;
+            continue;
+        }
+        if (t[*i].type != LXB_CSS_SYNTAX_TOKEN_IDENT || fold_name(t[*i].raw, t[*i].raw_n, name, sizeof(name)) != 0 ||
+            !font_face_prop(name)) {
+            if (t[*i].type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
+                (*i)++;
+            }
+            skip_balanced(t, n, i, NULL, 1, 0);
+            continue;
+        }
+        (*i)++;
+        skip_ws(t, n, i);
+        if (*i >= n || t[*i].type != LXB_CSS_SYNTAX_TOKEN_COLON) {
+            skip_balanced(t, n, i, NULL, 1, 0);
+            continue;
+        }
+        (*i)++;
+        memset(&val, 0, sizeof(val));
+        if (strcmp(name, "src") == 0) {
+            rc = collect_font_src(t, n, i, &val);
+        } else {
+            rc = collect_value(t, n, i, &val, &(CssOut){0}, &important, name);
+        }
+        if (*i < n && t[*i].type == LXB_CSS_SYNTAX_TOKEN_SEMICOLON) {
+            (*i)++;
+        }
+        if (rc < 0) {
+            buf_free(&val);
+            buf_free(&decls);
+            return -1;
+        }
+        if (rc == 0 && val.len > 0) {
+            if ((any && buf_puts(&decls, ";") != 0) || buf_puts(&decls, name) != 0 || buf_puts(&decls, ":") != 0 ||
+                buf_add(&decls, val.data, val.len) != 0) {
+                buf_free(&val);
+                buf_free(&decls);
+                return -1;
+            }
+            any = 1;
+            if (strcmp(name, "font-family") == 0) {
+                have_family = 1;
+            }
+            if (strcmp(name, "src") == 0) {
+                have_src = 1;
+            }
+        }
+        buf_free(&val);
+    }
+    if (have_family && have_src && decls.len > 0) {
+        if (buf_puts(out, "@font-face{") != 0 || buf_add(out, decls.data, decls.len) != 0 || buf_puts(out, "}") != 0) {
+            buf_free(&decls);
+            return -1;
+        }
+    }
+    buf_free(&decls);
+    return 0;
+}
+
 static int parse_rules(Tok *t, size_t n, size_t *i, Buf *out, CssOut *o, int depth) {
     while (*i < n) {
         Buf sel;
@@ -1095,16 +1413,15 @@ static int parse_rules(Tok *t, size_t n, size_t *i, Buf *out, CssOut *o, int dep
                 if (parse_media(t, n, i, out, o, depth) != 0) {
                     return -1;
                 }
-            } else {
-                int note_urls = 1;
-
-                if (eq_ci(t[*i].raw, t[*i].raw_n, "font-face")) {
-                    note_urls = 0;
+            } else if (eq_ci(t[*i].raw, t[*i].raw_n, "font-face")) {
+                if (parse_font_face(t, n, i, out) != 0) {
+                    return -1;
                 }
+            } else {
                 if (eq_ci(t[*i].raw, t[*i].raw_n, "import")) {
                     note_ahead_url(t, n, *i, o);
                 }
-                skip_balanced(t, n, i, o, 1, note_urls);
+                skip_balanced(t, n, i, o, 1, 1);
             }
             continue;
         }

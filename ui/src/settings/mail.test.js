@@ -49,7 +49,7 @@ test("Settings → Mail saves extra properties and drops an unsaved edit on Refr
   expect(transport.seen.filter((item) => item.cmd === "prefs.set").pop().args).toEqual({
     mail: { cssExtra: ["gap", "color"] },
   });
-  expect((await api.prefs.get()).mail).toEqual({ cssExtra: ["gap", "color"] });
+  expect((await api.prefs.get()).mail).toEqual({ cssExtra: ["gap", "color"], messageTheme: null });
   field.value = "position";
   pane.querySelector('[data-module-action="refresh"]').click();
   await flush();

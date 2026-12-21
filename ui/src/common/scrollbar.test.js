@@ -299,21 +299,9 @@ test("a thumb drag ends when the button is up", () => {
   entry.destroy();
 });
 
-test("the message host grows a bar only while the message overflows", () => {
+test("the message host does not grow a parent bar", () => {
   const host = scroller("mail-reader-frame-host");
-  metrics(host, {
-    clientHeight: 200,
-    clientWidth: 200,
-    scrollHeight: 200,
-    scrollWidth: 200,
-    offsetHeight: 200,
-    offsetWidth: 200,
-  });
-  attachScrollbar(host);
-  expect(host.querySelector(".pav-scroll-y")).toBeNull();
-  expect(host.querySelector(".pav-scroll-x")).toBeNull();
-  expect(host.style.paddingRight).toBe("");
-  expect(host.style.paddingBottom).toBe("");
+  host.style.overflow = "hidden";
   metrics(host, {
     clientHeight: 200,
     clientWidth: 200,
@@ -322,9 +310,12 @@ test("the message host grows a bar only while the message overflows", () => {
     offsetHeight: 200,
     offsetWidth: 200,
   });
-  relayoutScrollbars((element) => element === host);
-  expect(host.querySelector(".pav-scroll-y").hidden).toBe(false);
-  expect(host.querySelector(".pav-scroll-x").hidden).toBe(true);
+  const root = document.createElement("div");
+  root.append(host);
+  document.body.append(root);
+  installScrollbars(root);
+  expect(host.querySelector(".pav-scroll-y")).toBeNull();
+  expect(host.querySelector(".pav-scroll-x")).toBeNull();
 });
 
 test("a button-bar zoom lays out only the scrollbars on those bars", () => {

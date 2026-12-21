@@ -708,9 +708,11 @@ State: planned (M-6)
 
 State: real (N-1)
 
-One stored message. Args: `{id, allowRemote, trusted}`. `id` is `msg:<ra_id>:<emailId>`, the same non-splitting shape as a mailbox id. `allowRemote` is a boolean and defaults to false. `trusted` is a boolean and defaults to false. Any other key, a missing or empty id, an id that does not start with `msg:`, a non-boolean `allowRemote`, or a non-boolean `trusted` is `bad_args`. A well-formed id that is not a stored row is `not_found`. Adding `trusted` does not bump `PAVILLION_API_VERSION`.
+One stored message. Args: `{id, allowRemote, trusted, headers}`. `id` is `msg:<ra_id>:<emailId>`, the same non-splitting shape as a mailbox id. `allowRemote` is a boolean and defaults to false. `trusted` is a boolean and defaults to false. `headers` is a boolean and defaults to false. Any other key, a missing or empty id, an id that does not start with `msg:`, a non-boolean `allowRemote`, a non-boolean `trusted`, or a non-boolean `headers` is `bad_args`. A well-formed id that is not a stored row is `not_found`. Adding `trusted` does not bump `PAVILLION_API_VERSION`. Adding `headers` does not bump it either.
 
-A cached body is returned when `body_state` is `fetched` and every stored body file is still on disk. Anything else fetches. When an HTML file is present, this command uses the sanitized files written when the body was stored, writes them first if they are missing or stale, and returns `htmlUrl`, `htmlBytes`, and `links`. `htmlBytes` is the size of the HTML `pav-html` will serve for this viewing. `hasRemote` is true when that HTML referred to a remote image. `allowRemote` false serves the blocked file for this viewing and drops a loaded viewing. `allowRemote` true fetches those images for this viewing, rewrites them to `data:` URLs, and does not write the cached files or the shared store. `remoteLoaded` is true only when at least one image was embedded. `trusted` true serves the cached trusted file, which keeps a checkbox `input` and a `label` `for`. Scripts stay out. That file is written with the untrusted file. It does not replace the untrusted file. `trusted` false, or the next `message.get` that omits it, serves the untrusted file and drops a loaded slot unless `allowRemote` installed one. Leaving the message, which is the next `message.get` with `allowRemote` false and `trusted` false, drops that copy. A failed image stays the pixel. Attachment rows carry part id, name, mime, size, cid, and disposition. Their bytes are not downloaded.
+A cached body is returned when `body_state` is `fetched` and every stored body file is still on disk. Anything else fetches. When an HTML file is present, this command uses the sanitized files written when the body was stored, writes them first if they are missing or stale, and returns `htmlUrl`, `htmlBytes`, `links`, and `linkText`. `htmlBytes` is the size of the HTML `pav-html` will serve for this viewing. `hasRemote` is true when that HTML referred to a remote image. `allowRemote` false serves the blocked file for this viewing and drops a loaded viewing. `allowRemote` true sanitizes the raw HTML again with those remote addresses kept, fetches the images for this viewing, rewrites them to `data:` URLs, and does not write the cached files or the shared store. A fetch follows one same-host `http` to `https` redirect. `remoteLoaded` is true only when at least one image was embedded.
+
+`trusted` true serves the cached trusted file, which keeps a checkbox `input` and a `label` `for`, and which writes chart tooltips as `data-pav-tip`. Scripts stay out. An untrusted file writes no chart tip. That file is written with the untrusted file. It does not replace the untrusted file. `trusted` false, or the next `message.get` that omits it, serves the untrusted file and drops a loaded slot unless `allowRemote` installed one. Leaving the message, which is the next `message.get` with `allowRemote` false and `trusted` false, drops that copy. A failed image stays the pixel. Attachment rows carry part id, name, mime, size, cid, and disposition. A Content-ID leaf is served on `pav-cid` when that cid belongs to that email. Other attachment bytes are not downloaded. A cached body whose cid leaf is missing downloads the raw message once and splits that leaf into the profile-wide store. When the cached sanitizer version is older, and the letter has Content-ID parts, that open downloads the raw message again and stores those parts again. `headers` true downloads the raw message once when `body-head:<rowid>` is missing, and writes that header block. An ordinary open does not download just for the header block.
 
 Result:
 
@@ -731,7 +733,10 @@ Result:
   "textOmitted": false,
   "htmlUrl": "pav-html://mail/1",
   "htmlBytes": 128,
+  "headerUrl": "pav-html://header/1",
+  "sourceUrl": "pav-html://source/1",
   "links": ["https://example.test/a"],
+  "linkText": ["Go"],
   "hasRemote": false,
   "remoteLoaded": false,
   "attachments": [
@@ -742,9 +747,25 @@ Result:
 }
 ```
 
-`date` is `sent_at`, then `received_at`, then null. Address fields are the stored arrays, or `[]`. `messageId` is the stored array of strings, a bare string wrapped as one entry, or `[]`. `identityHint` is the identity on that remote account whose email equals the first From address, or null. `text` is the whole plain-text file when that file is at most `preferences.cache.inlineMb` megabytes (default 2). A larger file leaves `text` null and sets `textOmitted` true. The reply never contains a prefix of the part. `htmlUrl` is `pav-html://mail/<rowid>` when a sanitized file is ready, and null when the message has no HTML. `htmlBytes` is that document's size in bytes, and 0 when `htmlUrl` is null. Adding `htmlBytes` does not bump `PAVILLION_API_VERSION`. `links` is the real URLs in order, or `[]`. `remoteLoaded` is true only when this call embedded at least one remote image. HTML bytes are not in the reply. The cached file uses the sentinel pane id `pav-sentinel`. `pav-html` rewrites that to the pane id in the URL as it serves. Strings are data.
+`date` is `sent_at`, then `received_at`, then null. Address fields are the stored arrays, or `[]`. `messageId` is the stored array of strings, a bare string wrapped as one entry, or `[]`. `identityHint` is the identity on that remote account whose email equals the first From address, or null. `text` is the whole plain-text file when that file is at most `preferences.cache.inlineMb` megabytes (default 2). A larger file leaves `text` null and sets `textOmitted` true. The reply never contains a prefix of the part. `htmlUrl` is `pav-html://mail/<rowid>` when a sanitized file is ready, and null when the message has no HTML. `htmlBytes` is that document's size in bytes, and 0 when `htmlUrl` is null. Adding `htmlBytes` does not bump `PAVILLION_API_VERSION`. `headerUrl` is `pav-html://header/<rowid>` when the body is stored. That URL serves the RFC header block, a blank line, and the MIME wrapper as `text/plain`. The bytes are not in the reply. `sourceUrl` is `pav-html://source/<rowid>` when the stored HTML file exists, and null otherwise. That URL serves the stored HTML as `text/plain`, not the sanitized letter. Adding `headerUrl` and `sourceUrl` does not bump `PAVILLION_API_VERSION`. `links` is the real URLs in order, or `[]`. `linkText` is the visible text of each of those links, in the same order, or `[]`. Adding `linkText` does not bump `PAVILLION_API_VERSION`. `remoteLoaded` is true only when this call embedded at least one remote image. HTML bytes are not in the reply. The cached file uses the sentinel pane id `pav-sentinel`. `pav-html` rewrites that to the pane id in the URL as it serves. Strings are data.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `auth`, `network`, `server`, `internal`.
+
+### message.print
+
+State: real (N-4)
+
+Hold a light print document for one tab of a stored message. Args: `{id, tab}`. `id` is `msg:<ra_id>:<emailId>`. `tab` is `plain`, `attachments`, `header`, or `source`. Any other key, a missing id, an id that does not start with `msg:`, or a tab outside that list is `bad_args`. A well-formed id that is not a stored row is `not_found`. Message and Translate print the open `pav-html` letter and do not use this command. The held document is black text on white. Plain is the plain body, or a short note when that body is missing or too large to show. Attachments is a table of filename, type, and size. Header is the stored RFC header block, a blank line, and the MIME wrapper. Source is the stored HTML. Those texts are escaped. The command does not change the open viewing. Adding `message.print` does not bump `PAVILLION_API_VERSION`.
+
+Result:
+
+```json
+{"url": "pav-html://print/1"}
+```
+
+`pav-html://print/1` serves that held document as `text/html`. A later `message.print` replaces it. Stop drops it.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### message.list
 
@@ -889,7 +910,7 @@ Result:
   "chrome": "system",
   "logLevel": "info",
   "cache": { "bodiesMb": 2048, "blobsMb": 4096, "listRows": 10000, "inlineMb": 2 },
-  "mail": { "cssExtra": [] },
+  "mail": { "cssExtra": [], "messageTheme": null },
   "sync": { "maxInFlightPerServer": 6, "maxInFlightPerAccount": 2 }
 }
 ```
@@ -904,7 +925,7 @@ State: real (G-2)
 
 Writes the same fields. Keys that are absent stay as stored. `{}` is `bad_args`. An unknown key is `bad_args`. Profile fields are written once. `logLevel` is written on the index and applied to the running process as the view default; it does not change what is captured. A request that only sets `logLevel` does not write the profile.
 
-Args: any subset of the `prefs.get` result. Booleans are JSON booleans. Width, height, and coordinates are integers. `windowX` or `windowY` set to null clears that coordinate. Strings must be non-empty and fit the profile field (`timezone` 63 bytes, `weekStart` 15, `timeFormat` 7, `theme` 15, `density` 15, `chrome` 15). Width and height are 200 to 10000. A set coordinate is -32000 to 32000. `chrome` is `system` or `hidden`. `logLevel` is `error`, `warn`, `info`, or `debug`. `cache` is an object with `bodiesMb`, `blobsMb`, `listRows`, `inlineMb`, or any subset of those. `bodiesMb`, `blobsMb`, and `inlineMb` are integers from 1 to 1048576. `inlineMb` defaults to 2 and is the largest plain-text file `message.get` includes. `listRows` is an integer from 1 to 10000. An empty `cache` object, or any other cache key, is `bad_args`. Absent cache keys stay as stored. `mail` is an object whose only key is `cssExtra`, an array of property names. A name matches `^[a-z][a-z0-9-]{0,39}$`. `position`, `behavior`, and a leading `-` are rejected. At most 32 names. Duplicates are allowed. An empty array clears the extras. An empty `mail` object, a non-string, an unknown mail key, or a name outside that rule is `bad_args`. The built-in CSS list does not change. `sync` is an object with `maxInFlightPerServer`, `maxInFlightPerAccount`, or both. Each is an integer from 1 to 32. The account cap is stored no higher than the server cap. An empty `sync` object, or any other sync key, is `bad_args`. Absent sync keys stay as stored. The running caps change with the write.
+Args: any subset of the `prefs.get` result. Booleans are JSON booleans. Width, height, and coordinates are integers. `windowX` or `windowY` set to null clears that coordinate. Strings must be non-empty and fit the profile field (`timezone` 63 bytes, `weekStart` 15, `timeFormat` 7, `theme` 15, `density` 15, `chrome` 15). Width and height are 200 to 10000. A set coordinate is -32000 to 32000. `chrome` is `system` or `hidden`. `logLevel` is `error`, `warn`, `info`, or `debug`. `cache` is an object with `bodiesMb`, `blobsMb`, `listRows`, `inlineMb`, or any subset of those. `bodiesMb`, `blobsMb`, and `inlineMb` are integers from 1 to 1048576. `inlineMb` defaults to 2 and is the largest plain-text file `message.get` includes. `listRows` is an integer from 1 to 10000. An empty `cache` object, or any other cache key, is `bad_args`. Absent cache keys stay as stored. `mail` is an object with `cssExtra`, `messageTheme`, or both. `cssExtra` is an array of property names. A name matches `^[a-z][a-z0-9-]{0,39}$`. `position`, `behavior`, and a leading `-` are rejected. At most 32 names. Duplicates are allowed. An empty array clears the extras. `messageTheme` is `light` or `dark`. Absent mail keys stay as stored. An empty `mail` object, a non-string, an unknown mail key, a `messageTheme` outside that pair, or a name outside that rule is `bad_args`. The built-in CSS list does not change. `prefs.get` returns `messageTheme` as the stored string, or null when it is unset. `sync` is an object with `maxInFlightPerServer`, `maxInFlightPerAccount`, or both. Each is an integer from 1 to 32. The account cap is stored no higher than the server cap. An empty `sync` object, or any other sync key, is `bad_args`. Absent sync keys stay as stored. The running caps change with the write.
 
 Result: the `prefs.get` object after the write.
 

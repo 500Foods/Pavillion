@@ -1,10 +1,10 @@
 /* Reading pane. The basic header is the subject, the sender, and the date.
    HTML loads from htmlUrl in the sandboxed frame. The core stamps the pane
-   id into that URL. Tabs switch the view. Their contents other than Message,
-   Plain, and Attachments are filled later. */
+   id into that URL. Other tabs fill when they are selected. */
 
-import { createHtmlPane } from "../common/htmlpane.js";
+import { createHtmlPane, setMailMessagePaint } from "../common/htmlpane.js";
 import { appliedIcons, iconNode } from "../common/icons/registry.js";
+import { createTable } from "../common/table.js";
 import { formatInstant } from "../formats.js";
 
 const VIEWS = [
@@ -15,6 +15,23 @@ const VIEWS = [
   ["header", "Header", "mail.tab.header"],
   ["source", "Source", "mail.tab.source"],
 ];
+
+const TAB_ZOOM = {
+  message: "mailDetail",
+  translate: "mailDetail",
+  plain: "mailPlain",
+  attachments: "mailAttachments",
+  header: "mailHeader",
+  source: "mailSource",
+};
+
+const TAB_ZOOM_LABEL = {
+  mailDetail: "Message zoom",
+  mailPlain: "Plain zoom",
+  mailAttachments: "Attachments zoom",
+  mailHeader: "Header zoom",
+  mailSource: "Source zoom",
+};
 
 export function paneIdFromHtmlUrl(url) {
   if (typeof url !== "string" || !url.startsWith("pav-html://")) {
@@ -50,6 +67,31 @@ function addressText(list) {
   return parts.join(", ");
 }
 
+function linkHost(url) {
+  try {
+    return new URL(url).host.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function hostMismatch(url, text) {
+  const shown = typeof text === "string" ? text.trim() : "";
+  if (!/^https?:\/\//i.test(shown) || !/^https?:\/\//i.test(url)) {
+    return false;
+  }
+  const a = linkHost(shown);
+  const b = linkHost(url);
+  return a !== "" && b !== "" && a !== b;
+}
+
+function linkDialogText(url, text) {
+  if (!hostMismatch(url, text)) {
+    return url;
+  }
+  return `${url}\nThis link says it goes to ${text.trim()}`;
+}
+
 function showAttachment(part) {
   if (!part || typeof part !== "object") {
     return false;
@@ -65,11 +107,66 @@ function showAttachment(part) {
   return true;
 }
 
-function sizeText(size) {
+function groupDigits(text) {
+  const [whole, frac] = String(text).split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return frac != null ? `${grouped}.${frac}` : grouped;
+}
+
+export function formatAttachSize(size) {
   if (!Number.isInteger(size) || size < 0) {
     return "";
   }
-  return `${size.toLocaleString("en-US")} B`;
+  if (size < 1024) {
+    return `${groupDigits(size)} b`;
+  }
+  if (size < 1024 * 1024) {
+    const kb = size / 1024;
+    const shown = Number.isInteger(kb) ? String(kb) : kb.toFixed(1);
+    return `${groupDigits(shown)} kb`;
+  }
+  const mb = size / (1024 * 1024);
+  const shown = Number.isInteger(mb) ? String(mb) : mb.toFixed(2);
+  return `${groupDigits(shown)} mb`;
+}
+
+function rowidFromUrl(url) {
+  if (typeof url !== "string") {
+    return "";
+  }
+  const match = /\/(\d+)(?:\?|$)/.exec(url);
+  return match ? match[1] : "";
+}
+
+function cidUrl(rowid, cid) {
+  if (rowid === "" || typeof cid !== "string" || cid === "") {
+    return "";
+  }
+  return `pav-cid://${rowid}/${encodeURIComponent(cid)}`;
+}
+
+function attachRows(parts, rowid) {
+  const rows = [];
+  if (!Array.isArray(parts)) {
+    return rows;
+  }
+  for (const part of parts) {
+    if (!showAttachment(part)) {
+      continue;
+    }
+    const name = typeof part.name === "string" && part.name !== "" ? part.name : "Attachment";
+    const mime = typeof part.mime === "string" ? part.mime : "";
+    const cid = typeof part.cid === "string" ? part.cid : "";
+    rows.push({
+      id: typeof part.partId === "string" && part.partId !== "" ? part.partId : String(rows.length),
+      name,
+      mime,
+      size: Number.isInteger(part.size) ? part.size : 0,
+      sizeText: formatAttachSize(Number.isInteger(part.size) ? part.size : 0),
+      preview: cidUrl(rowid, cid),
+    });
+  }
+  return rows;
 }
 
 function httpUrl(url) {
@@ -94,6 +191,8 @@ export function createMailReader(pane, options = {}) {
   const doc = pane.ownerDocument || globalThis.document;
   const api = options.api || {};
   const confirm = typeof options.confirm === "function" ? options.confirm : () => Promise.resolve(false);
+  const onTab = typeof options.onTab === "function" ? options.onTab : () => {};
+  const hostServices = options.hostServices && typeof options.hostServices === "object" ? options.hostServices : {};
 
   const root = doc.createElement("div");
   root.className = "mail-reader";
@@ -123,7 +222,14 @@ export function createMailReader(pane, options = {}) {
   more.className = "mail-reader-more";
   more.hidden = true;
   head.append(subject, from, date, more);
-  top.append(tools, head);
+  const side = doc.createElement("div");
+  side.className = "mail-reader-side";
+  const themeBtn = toolButton(doc, "mail-reader-theme", "Light message", "mail.theme.sun");
+  const trustBtn = toolButton(doc, "mail-reader-trust", "Trust this message", "mail.trust");
+  trustBtn.setAttribute("aria-pressed", "false");
+  const printBtn = toolButton(doc, "mail-reader-print", "Print", "mail.print");
+  side.append(themeBtn, trustBtn, printBtn);
+  top.append(tools, head, side);
 
   const tabs = doc.createElement("div");
   tabs.className = "mail-reader-tabs";
@@ -148,8 +254,6 @@ export function createMailReader(pane, options = {}) {
     tabs.append(button);
     tabButtons[id] = button;
   }
-  const trustBtn = toolButton(doc, "mail-reader-trust", "Trust this message", "mail.trust");
-  trustBtn.setAttribute("aria-pressed", "false");
   const zoom = doc.createElement("label");
   zoom.className = "mail-reader-zoom";
   zoom.dataset.zoom = "mailDetail";
@@ -159,12 +263,12 @@ export function createMailReader(pane, options = {}) {
   zoomInput.max = "5";
   zoomInput.step = "0.05";
   zoomInput.value = "1";
-  zoomInput.setAttribute("aria-label", "Mail detail zoom");
+  zoomInput.setAttribute("aria-label", "Message zoom");
   const zoomValue = doc.createElement("span");
   zoomValue.className = "zoom-value";
   zoomValue.textContent = "100%";
   zoom.append(zoomInput, zoomValue);
-  tabs.append(trustBtn, zoom);
+  tabs.append(zoom);
 
   const remoteRow = doc.createElement("div");
   remoteRow.className = "mail-reader-remote-row";
@@ -179,7 +283,7 @@ export function createMailReader(pane, options = {}) {
   loadBtn.textContent = "Load";
   remoteRow.append(banner, loadBtn);
 
-  const files = doc.createElement("ul");
+  const files = doc.createElement("div");
   files.className = "mail-reader-files";
   files.setAttribute("role", "tabpanel");
   const noHtml = doc.createElement("p");
@@ -187,11 +291,11 @@ export function createMailReader(pane, options = {}) {
   noHtml.setAttribute("role", "tabpanel");
   noHtml.hidden = true;
   noHtml.textContent = "This message has no HTML.";
-  const shell = doc.createElement("p");
-  shell.className = "mail-reader-shell";
-  shell.setAttribute("role", "tabpanel");
-  shell.hidden = true;
-  shell.textContent = "This view is not built yet.";
+  const noPlain = doc.createElement("p");
+  noPlain.className = "mail-reader-noplain";
+  noPlain.setAttribute("role", "tabpanel");
+  noPlain.hidden = true;
+  noPlain.textContent = "This message has no plain text.";
   const noFiles = doc.createElement("p");
   noFiles.className = "mail-reader-nofiles";
   noFiles.hidden = true;
@@ -208,8 +312,14 @@ export function createMailReader(pane, options = {}) {
   const text = doc.createElement("div");
   text.className = "mail-reader-text";
   text.setAttribute("role", "tabpanel");
-  body.append(frameHost, text);
-  root.append(empty, top, tabs, remoteRow, noHtml, files, noFiles, shell, status, body);
+  const headerHost = doc.createElement("div");
+  headerHost.className = "mail-reader-header";
+  headerHost.setAttribute("role", "tabpanel");
+  const sourceHost = doc.createElement("div");
+  sourceHost.className = "mail-reader-source";
+  sourceHost.setAttribute("role", "tabpanel");
+  body.append(frameHost, text, headerHost, sourceHost);
+  root.append(empty, top, tabs, remoteRow, noHtml, noPlain, files, noFiles, status, body);
 
   const paneWidget = createHtmlPane(frameHost);
   let generation = 0;
@@ -218,77 +328,180 @@ export function createMailReader(pane, options = {}) {
   let messageId = "";
   let loadingRemote = false;
   let trusted = false;
+  let storedTheme = null;
   let stopEvents = null;
-  let plainView = null;
-  let plainToken = 0;
+  const editors = {
+    plain: { host: text, view: null, token: 0, lang: "plain" },
+    header: { host: headerHost, view: null, token: 0, lang: "header" },
+    source: { host: sourceHost, view: null, token: 0, lang: "html" },
+  };
+  let attachTable = null;
+  let openedUrl = "";
 
-  function dropPlain() {
-    plainToken += 1;
-    if (plainView) {
-      plainView.destroy();
-      plainView = null;
+  function dropEditor(slot) {
+    slot.token += 1;
+    if (slot.view) {
+      slot.view.destroy();
+      slot.view = null;
     }
   }
 
+  function dropEditors() {
+    dropEditor(editors.plain);
+    dropEditor(editors.header);
+    dropEditor(editors.source);
+  }
+
+  function dropTable() {
+    if (attachTable) {
+      attachTable.destroy();
+      attachTable = null;
+    }
+    files.replaceChildren();
+  }
+
   /* jsdom has no layout and the reader tests read this node's text. The window
-     mounts a read-only CodeMirror view of the same plain body. */
-  function showPlain(value) {
+     mounts a read-only CodeMirror view of the same text. */
+  function showCode(slot, value) {
     const docText = typeof value === "string" ? value : "";
+    const host = slot.host;
     if (typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent)) {
-      dropPlain();
-      text.textContent = docText;
+      dropEditor(slot);
+      host.textContent = docText;
       return;
     }
-    const token = plainToken + 1;
-    plainToken = token;
-    if (plainView) {
-      const have = plainView.state.doc.toString();
+    const token = slot.token + 1;
+    slot.token = token;
+    if (slot.view) {
+      const have = slot.view.state.doc.toString();
       if (have !== docText) {
-        plainView.dispatch({
-          changes: { from: 0, to: plainView.state.doc.length, insert: docText },
+        slot.view.dispatch({
+          changes: { from: 0, to: slot.view.state.doc.length, insert: docText },
         });
       }
       return;
     }
-    text.replaceChildren();
+    host.replaceChildren();
+    const lang = slot.lang;
     Promise.all([
       import("@codemirror/state"),
       import("@codemirror/view"),
-      import("@codemirror/lang-html"),
-    ]).then(([{ EditorState }, { EditorView }, { html }]) => {
-      if (token !== plainToken || text.hidden || !text.isConnected) {
+      import("@codemirror/language"),
+      lang === "html" ? import("@codemirror/lang-html") : Promise.resolve(null),
+      lang === "header" ? import("./header-lang.js") : Promise.resolve(null),
+    ]).then(([{ EditorState }, { EditorView }, language, htmlMod, headerMod]) => {
+      if (token !== slot.token || host.hidden || !host.isConnected) {
         return;
       }
-      plainView = new EditorView({
-        parent: text,
+      const extensions = [
+        EditorView.lineWrapping,
+        EditorView.editable.of(false),
+        EditorState.readOnly.of(true),
+        EditorView.theme({
+          "&": {
+            height: "100%",
+            backgroundColor: "transparent",
+          },
+          "&.cm-focused": {
+            outline: "none",
+          },
+          ".cm-content": {
+            caretColor: "transparent",
+          },
+        }),
+      ];
+      if (lang === "html" && htmlMod) {
+        extensions.unshift(htmlMod.html());
+      }
+      if (lang === "header" && headerMod) {
+        extensions.unshift(headerMod.headerLanguage());
+      }
+      if (lang === "html" || lang === "header") {
+        extensions.push(language.syntaxHighlighting(language.defaultHighlightStyle, { fallback: true }));
+      }
+      slot.view = new EditorView({
+        parent: host,
         state: EditorState.create({
           doc: docText,
-          extensions: [
-            html(),
-            EditorView.lineWrapping,
-            EditorView.editable.of(false),
-            EditorState.readOnly.of(true),
-            EditorView.theme({
-              "&": {
-                height: "100%",
-                backgroundColor: "transparent",
-              },
-              "&.cm-focused": {
-                outline: "none",
-              },
-              ".cm-content": {
-                caretColor: "transparent",
-              },
-            }),
-          ],
+          extensions,
         }),
       });
     }).catch(() => {
-      if (token !== plainToken) {
+      if (token !== slot.token) {
         return;
       }
-      text.textContent = docText;
+      host.textContent = docText;
     });
+  }
+
+  function previewCell(cell) {
+    const row = cell.getRow().getData();
+    const wrap = doc.createElement("span");
+    wrap.className = "mail-reader-preview";
+    if (row.preview) {
+      const img = doc.createElement("img");
+      img.src = row.preview;
+      img.alt = "";
+      wrap.append(img);
+    } else {
+      const icon = iconNode("tab.file", { documentRef: doc, icons: appliedIcons() });
+      if (icon) {
+        icon.draggable = false;
+        icon.setAttribute("draggable", "false");
+        wrap.append(icon);
+      }
+    }
+    return wrap;
+  }
+
+  function showAttachTable(rows) {
+    dropTable();
+    if (typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent)) {
+      const table = doc.createElement("table");
+      const head = doc.createElement("tr");
+      for (const title of ["Preview", "Filename", "Type", "Size"]) {
+        const th = doc.createElement("th");
+        th.textContent = title;
+        head.append(th);
+      }
+      table.append(head);
+      for (const row of rows) {
+        const tr = doc.createElement("tr");
+        const preview = doc.createElement("td");
+        preview.textContent = row.preview !== "" ? "preview" : "icon";
+        const name = doc.createElement("td");
+        name.textContent = row.name;
+        const mime = doc.createElement("td");
+        mime.textContent = row.mime;
+        const size = doc.createElement("td");
+        size.textContent = row.sizeText;
+        tr.append(preview, name, mime, size);
+        table.append(tr);
+      }
+      files.append(table);
+      return;
+    }
+    attachTable = createTable(files, {
+      columns: [
+        { title: "Preview", field: "preview", headerSort: false, formatter: previewCell, width: 72 },
+        { title: "Filename", field: "name", widthGrow: 2 },
+        { title: "Type", field: "mime", widthGrow: 1 },
+        { title: "Size", field: "sizeText", headerSort: false },
+      ],
+      data: rows,
+      rowId: "id",
+    });
+  }
+
+  function fetchText(url) {
+    return Promise.resolve()
+      .then(() => fetch(url))
+      .then((res) => {
+        if (!res || res.ok !== true) {
+          throw new Error("missing");
+        }
+        return res.text();
+      });
   }
 
   function mount() {
@@ -303,10 +516,133 @@ export function createMailReader(pane, options = {}) {
       button.setAttribute("aria-selected", on ? "true" : "false");
       button.tabIndex = on ? 0 : -1;
     }
+    const key = TAB_ZOOM[name] || "mailDetail";
+    zoom.dataset.zoom = key;
+    zoomInput.setAttribute("aria-label", TAB_ZOOM_LABEL[key] || "Message zoom");
   }
 
   function paintTrust() {
     trustBtn.setAttribute("aria-pressed", trusted ? "true" : "false");
+  }
+
+  function appTheme() {
+    const root = doc.querySelector(".pav-root");
+    if (root && root.dataset.theme === "light") {
+      return "light";
+    }
+    if (doc.documentElement && doc.documentElement.dataset.pavTheme === "light") {
+      return "light";
+    }
+    return "dark";
+  }
+
+  function messageScheme() {
+    return storedTheme === "light" || storedTheme === "dark" ? storedTheme : appTheme();
+  }
+
+  function paintThemeButton() {
+    const dark = messageScheme() === "dark";
+    const key = dark ? "mail.theme.sun" : "mail.theme.moon";
+    themeBtn.setAttribute("aria-label", dark ? "Light message" : "Dark message");
+    themeBtn.replaceChildren();
+    const icon = iconNode(key, { documentRef: doc, icons: appliedIcons() });
+    if (icon) {
+      icon.draggable = false;
+      icon.setAttribute("draggable", "false");
+      themeBtn.append(icon);
+    }
+  }
+
+  function paintMessageTheme() {
+    const light = messageScheme() === "light";
+    setMailMessagePaint(light ? { fg: "#000000", bg: "#ffffff" } : { fg: "#ffffff", bg: "#000000" });
+    paintThemeButton();
+    if (typeof paneWidget.postView === "function") {
+      paneWidget.postView();
+    }
+  }
+
+  function loadMessageTheme() {
+    if (!api.prefs || typeof api.prefs.get !== "function") {
+      paintMessageTheme();
+      return;
+    }
+    Promise.resolve()
+      .then(() => api.prefs.get())
+      .then((prefs) => {
+        const theme = prefs && prefs.mail ? prefs.mail.messageTheme : null;
+        storedTheme = theme === "light" || theme === "dark" ? theme : null;
+        paintMessageTheme();
+      })
+      .catch(() => {
+        paintMessageTheme();
+      });
+  }
+
+  function askPrint(url) {
+    if (typeof url !== "string" || !url.startsWith("pav-html:")) {
+      return;
+    }
+    if (typeof hostServices.printUrl === "function") {
+      hostServices.printUrl(url);
+    }
+  }
+
+  function printTab(tab) {
+    if (!api.message || typeof api.message.print !== "function" || messageId === "") {
+      return;
+    }
+    const mine = generation;
+    Promise.resolve()
+      .then(() => api.message.print({ id: messageId, tab }))
+      .then((data) => {
+        if (mine !== generation || !current) {
+          return;
+        }
+        askPrint(data && typeof data.url === "string" ? data.url : "");
+      })
+      .catch(() => {});
+  }
+
+  function ensureFetched(key, urlKey) {
+    if (typeof current[key] === "string") {
+      return Promise.resolve(current[key]);
+    }
+    const url = current[urlKey];
+    if (typeof url !== "string" || url === "") {
+      return Promise.resolve("");
+    }
+    return fetchText(url).then((value) => {
+      current[key] = value;
+      return value;
+    }).catch(() => {
+      if (key !== "headerText") {
+        return "";
+      }
+      return Promise.resolve()
+        .then(() => api.message.get({ ...getArgs(current.remoteLoaded === true), headers: true }))
+        .then(() => fetchText(url))
+        .then((value) => {
+          current[key] = value;
+          return value;
+        })
+        .catch(() => "");
+    });
+  }
+
+  function printOpen() {
+    if (!current) {
+      return;
+    }
+    if ((view === "message" || view === "translate") && current.htmlUrl !== "" && typeof paneWidget.printUrl === "function") {
+      askPrint(paneWidget.printUrl());
+      return;
+    }
+    if (view === "plain" || view === "attachments" || view === "header" || view === "source") {
+      printTab(view);
+      return;
+    }
+    printTab("plain");
   }
 
   function getArgs(allowRemote) {
@@ -324,23 +660,29 @@ export function createMailReader(pane, options = {}) {
     loadingRemote = false;
     trusted = false;
     paintTrust();
+    selectTab("message");
     empty.hidden = false;
     top.hidden = true;
     tabs.hidden = true;
     remoteRow.hidden = true;
     banner.hidden = true;
-    files.replaceChildren();
+    dropTable();
     files.hidden = true;
     noHtml.hidden = true;
+    noPlain.hidden = true;
     noFiles.hidden = true;
-    shell.hidden = true;
     status.hidden = true;
     status.textContent = "";
-    dropPlain();
+    dropEditors();
     text.textContent = "";
     text.hidden = true;
+    headerHost.textContent = "";
+    headerHost.hidden = true;
+    sourceHost.textContent = "";
+    sourceHost.hidden = true;
     frameHost.hidden = true;
     body.hidden = true;
+    openedUrl = "";
     more.hidden = true;
     revealBtn.setAttribute("aria-expanded", "false");
     loadBtn.disabled = false;
@@ -356,33 +698,136 @@ export function createMailReader(pane, options = {}) {
     more.append(term, desc);
   }
 
+  function fillPlain() {
+    if (current.textOmitted === true) {
+      dropEditor(editors.plain);
+      text.hidden = true;
+      noPlain.hidden = false;
+      noPlain.textContent = "This message is too large to show as plain text.";
+      return;
+    }
+    if (current.plain === "") {
+      dropEditor(editors.plain);
+      text.hidden = true;
+      noPlain.hidden = false;
+      noPlain.textContent = "This message has no plain text.";
+      return;
+    }
+    noPlain.hidden = true;
+    text.hidden = false;
+    showCode(editors.plain, current.plain);
+  }
+
+  function fillAttachments() {
+    if (current.files.length === 0) {
+      dropTable();
+      files.hidden = true;
+      noFiles.hidden = false;
+      return;
+    }
+    noFiles.hidden = true;
+    files.hidden = false;
+    showAttachTable(current.files);
+  }
+
+  function fillFetched(slot, key, urlKey, failText) {
+    const mine = generation;
+    if (typeof current[key] === "string") {
+      showCode(slot, current[key]);
+      return;
+    }
+    const url = current[urlKey];
+    if (typeof url !== "string" || url === "") {
+      showCode(slot, "");
+      return;
+    }
+    slot.host.textContent = "";
+    fetchText(url)
+      .then((value) => {
+        if (mine !== generation || !current) {
+          return;
+        }
+        current[key] = value;
+        if ((key === "headerText" && view === "header") || (key === "sourceText" && view === "source")) {
+          showCode(slot, value);
+        }
+      })
+      .catch(() => {
+        if (key !== "headerText" || mine !== generation || !current) {
+          if (mine === generation) {
+            status.hidden = false;
+            status.textContent = failText;
+          }
+          return;
+        }
+        Promise.resolve()
+          .then(() => api.message.get({ ...getArgs(current.remoteLoaded === true), headers: true }))
+          .then(() => fetchText(url))
+          .then((value) => {
+            if (mine !== generation || !current) {
+              return;
+            }
+            current[key] = value;
+            if (view === "header") {
+              showCode(slot, value);
+            }
+          })
+          .catch(() => {
+            if (mine !== generation) {
+              return;
+            }
+            status.hidden = false;
+            status.textContent = failText;
+          });
+      });
+  }
+
   function applyView() {
     if (!current) {
       return;
     }
-    const html = view === "message" && current.htmlUrl !== "";
+    const letter = (view === "message" || view === "translate") && current.htmlUrl !== "";
     const plain = view === "plain";
     const attachments = view === "attachments";
-    const later = view === "translate" || view === "header" || view === "source";
+    const header = view === "header";
+    const source = view === "source";
     selectTab(view);
-    frameHost.hidden = !html;
+    frameHost.hidden = !letter;
     text.hidden = !plain;
-    body.hidden = !(html || plain);
-    noHtml.hidden = !(view === "message" && current.htmlUrl === "");
-    const fileCount = files.childElementCount;
-    files.hidden = !attachments || fileCount === 0;
-    noFiles.hidden = !(attachments && fileCount === 0);
-    shell.hidden = !later;
-    const showRemote = view === "message" && current.hasRemote === true && current.remoteLoaded !== true;
+    headerHost.hidden = !header;
+    sourceHost.hidden = !source;
+    body.hidden = !(letter || plain || header || source);
+    noHtml.hidden = !((view === "message" || view === "translate") && current.htmlUrl === "");
+    noPlain.hidden = true;
+    files.hidden = true;
+    noFiles.hidden = true;
+    const showRemote = (view === "message" || view === "translate") && current.hasRemote === true && current.remoteLoaded !== true;
     remoteRow.hidden = !showRemote;
     banner.hidden = !showRemote;
-    if (html) {
-      paneWidget.openUrl(current.htmlUrl, { htmlBytes: current.htmlBytes });
+    onTab();
+    if (letter) {
+      if (openedUrl !== current.htmlUrl) {
+        paneWidget.openUrl(current.htmlUrl, { htmlBytes: current.htmlBytes });
+        openedUrl = current.htmlUrl;
+      }
       return;
     }
+    openedUrl = "";
     paneWidget.clear();
     if (plain) {
-      showPlain(current.plain);
+      fillPlain();
+      return;
+    }
+    if (attachments) {
+      fillAttachments();
+      return;
+    }
+    if (header) {
+      fillFetched(editors.header, "headerText", "headerUrl", "Could not open the header.");
+      return;
+    }
+    if (source) {
+      fillFetched(editors.source, "sourceText", "sourceUrl", "Could not open the source.");
     }
   }
 
@@ -390,6 +835,7 @@ export function createMailReader(pane, options = {}) {
     const record = data && typeof data === "object" ? data : {};
     const htmlUrl = typeof record.htmlUrl === "string" && record.htmlUrl.startsWith("pav-html:") ? record.htmlUrl : "";
     const links = Array.isArray(record.links) ? record.links.filter((item) => typeof item === "string") : [];
+    const linkText = Array.isArray(record.linkText) ? record.linkText.map((item) => (typeof item === "string" ? item : "")) : [];
     empty.hidden = true;
     top.hidden = false;
     tabs.hidden = false;
@@ -402,43 +848,35 @@ export function createMailReader(pane, options = {}) {
     addField("Bcc", addressText(record.bcc));
     more.hidden = true;
     revealBtn.setAttribute("aria-expanded", "false");
-    files.replaceChildren();
-    const parts = Array.isArray(record.attachments) ? record.attachments : [];
-    for (const part of parts) {
-      if (!showAttachment(part)) {
-        continue;
-      }
-      const item = doc.createElement("li");
-      const name = typeof part.name === "string" && part.name !== "" ? part.name : "Attachment";
-      const mime = typeof part.mime === "string" ? part.mime : "";
-      const size = sizeText(part.size);
-      item.textContent = [name, mime, size].filter((bit) => bit !== "").join(" · ");
-      files.append(item);
-    }
+    dropTable();
     status.hidden = true;
     status.textContent = "";
     loadingRemote = false;
     loadBtn.disabled = false;
-    const plain = record.textOmitted === true
-      ? "This message is too large to show as plain text."
-      : (typeof record.text === "string" ? record.text : "");
-    dropPlain();
+    const headerUrl = typeof record.headerUrl === "string" && record.headerUrl.startsWith("pav-html:") ? record.headerUrl : "";
+    const sourceUrl = typeof record.sourceUrl === "string" && record.sourceUrl.startsWith("pav-html:") ? record.sourceUrl : "";
+    const rowid = rowidFromUrl(htmlUrl) || rowidFromUrl(headerUrl) || rowidFromUrl(sourceUrl);
+    dropEditors();
+    openedUrl = "";
     current = {
       htmlUrl,
       htmlBytes: typeof record.htmlBytes === "number" && Number.isFinite(record.htmlBytes) ? record.htmlBytes : 0,
       paneId: paneIdFromHtmlUrl(htmlUrl),
       links,
-      plain,
+      linkText,
+      plain: typeof record.text === "string" ? record.text : "",
+      textOmitted: record.textOmitted === true,
+      headerUrl,
+      sourceUrl,
+      files: attachRows(record.attachments, rowid),
       hasRemote: record.hasRemote === true,
       remoteLoaded: record.remoteLoaded === true,
     };
     if (typeof record.id === "string" && record.id !== "") {
       messageId = record.id;
     }
-    /* A new message starts on Message when HTML exists. No HTML opens on
-       Plain, and the plain body is already on the node for that view. */
+    /* A new message starts on Message when HTML exists. No HTML opens on Plain. */
     view = htmlUrl !== "" ? "message" : "plain";
-    text.textContent = plain;
     applyView();
   }
 
@@ -473,6 +911,22 @@ export function createMailReader(pane, options = {}) {
     applyView();
   });
 
+  themeBtn.addEventListener("click", () => {
+    const next = messageScheme() === "dark" ? "light" : "dark";
+    storedTheme = next;
+    paintMessageTheme();
+    if (!api.prefs || typeof api.prefs.set !== "function") {
+      return;
+    }
+    Promise.resolve()
+      .then(() => api.prefs.set({ mail: { messageTheme: next } }))
+      .catch(() => {});
+  });
+
+  printBtn.addEventListener("click", () => {
+    printOpen();
+  });
+
   trustBtn.addEventListener("click", () => {
     const mine = generation;
     if (!current || messageId === "") {
@@ -500,8 +954,12 @@ export function createMailReader(pane, options = {}) {
         if (Array.isArray(data.links)) {
           current.links = data.links.filter((item) => typeof item === "string");
         }
+        if (Array.isArray(data.linkText)) {
+          current.linkText = data.linkText.map((item) => (typeof item === "string" ? item : ""));
+        }
         current.hasRemote = data.hasRemote === true;
         current.remoteLoaded = data.remoteLoaded === true;
+        openedUrl = "";
         applyView();
       })
       .catch(() => {
@@ -550,6 +1008,10 @@ export function createMailReader(pane, options = {}) {
         if (Array.isArray(data.links)) {
           current.links = data.links.filter((item) => typeof item === "string");
         }
+        if (Array.isArray(data.linkText)) {
+          current.linkText = data.linkText.map((item) => (typeof item === "string" ? item : ""));
+        }
+        openedUrl = "";
         applyView();
       })
       .catch(() => {
@@ -574,17 +1036,19 @@ export function createMailReader(pane, options = {}) {
       return;
     }
     const captured = viewed.links[index];
+    const shown = Array.isArray(viewed.linkText) ? viewed.linkText[index] : "";
+    const dialogText = linkDialogText(captured, shown);
     if (!httpUrl(captured)) {
       Promise.resolve(confirm({
         title: "This link is not opened",
-        text: captured,
+        text: dialogText,
         okLabel: "Close",
       })).then(() => {}, () => {});
       return;
     }
     Promise.resolve(confirm({
       title: "Open this link?",
-      text: captured,
+      text: dialogText,
       okLabel: "Open",
     })).then((yes) => {
       if (yes !== true || !api.link || typeof api.link.open !== "function") {
@@ -606,10 +1070,21 @@ export function createMailReader(pane, options = {}) {
 
   mount();
   setEmpty();
+  loadMessageTheme();
 
   return {
+    noteTheme() {
+      paintMessageTheme();
+    },
     noteZoom() {
       if (!current || frameHost.hidden) {
+        return;
+      }
+      if (view !== "message" && view !== "translate") {
+        return;
+      }
+      if (typeof paneWidget.postView === "function") {
+        paneWidget.postView();
         return;
       }
       paneWidget.repaintZoom();
@@ -636,6 +1111,9 @@ export function createMailReader(pane, options = {}) {
       status.textContent = "";
       body.hidden = false;
       text.hidden = true;
+      headerHost.hidden = true;
+      sourceHost.hidden = true;
+      files.hidden = true;
       frameHost.hidden = false;
       paneWidget.prepare();
       return Promise.resolve()

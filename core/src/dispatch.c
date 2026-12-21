@@ -110,6 +110,7 @@ static const PavCommand k_commands[] = {
     {"mailbox.list", pav_cmd_mailbox_list, 0},
     {"message.get", pav_cmd_message_get, PAV_CMD_WORKER | PAV_CMD_NET},
     {"message.list", pav_cmd_message_list, 0},
+    {"message.print", pav_cmd_message_print, PAV_CMD_WORKER},
     {"prefs.get", cmd_prefs_get, 0},
     {"prefs.set", cmd_prefs_set, 0},
     {"prefs.ui.get", cmd_prefs_ui_get, 0},

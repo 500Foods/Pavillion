@@ -99,14 +99,14 @@ test("ctrl wheel steps the pane under the pointer and the switch flips direction
     const mailList = document.querySelector("#panel-mail .pane-list");
     const mailDetail = document.querySelector("#panel-mail .pane-detail");
     const mailBody = document.querySelector("#panel-mail .mail-reader-body");
-    expect(mailBody.style.zoom).toBe("1");
+    expect(mailBody.style.zoom).toBe("");
     expect(mailDetail.style.zoom).toBe("");
     expect(document.querySelector("#panel-mail .mail-reader-head").style.zoom).toBe("");
     wheel(mailList);
     expect(scale("mailList").value).toBe("1.05");
     expect(wheel(mailDetail, { deltaY: 3, deltaMode: 1 }).defaultPrevented).toBe(true);
     expect(scale("mailDetail").value).toBe("0.95");
-    expect(mailBody.style.zoom).toBe("0.95");
+    expect(mailBody.style.zoom).toBe("");
     expect(mailDetail.style.zoom).toBe("");
     wheel(mailDetail, { deltaY: 4, deltaMode: 2 });
     expect(scale("mailDetail").value).toBe("0.9");

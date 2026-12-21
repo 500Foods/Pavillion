@@ -1,6 +1,7 @@
 /* N-1 and N-4. Fetch one message body, cache the render text, sanitize HTML
    into a file, and answer message.get. The reply carries htmlUrl, not HTML
-   bytes. Attachment bytes stay on the server. */
+   bytes. A Content-ID leaf is written to the profile-wide SHA-256 store.
+   Other attachment bytes stay on the server until N-7. */
 
 #define _POSIX_C_SOURCE 200809L
 
@@ -12,6 +13,7 @@
 #include "pav_blob.h"
 #include "pav_db.h"
 #include "pav_fts.h"
+#include "pav_icon.h"
 #include "pav_jmap.h"
 #include "pav_mime.h"
 #include "pav_net.h"
@@ -25,6 +27,7 @@
 #include <sqlite3.h>
 
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -93,6 +96,11 @@ static int g_open_stop;
 static pthread_mutex_t g_view_mu = PTHREAD_MUTEX_INITIALIZER;
 static int64_t g_view_rowid;
 static int g_view_trusted;
+
+/* Held print document for pav-html://print/1. */
+static pthread_mutex_t g_print_mu = PTHREAD_MUTEX_INITIALIZER;
+static char *g_print_html;
+static size_t g_print_n;
 
 /* Stamped fragment for the open viewing. The nonce wrap is rebuilt each serve. */
 static pthread_mutex_t g_serve_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -639,6 +647,7 @@ typedef struct StoreCtx {
     const char *text_path;
     const char *html_path;
     const PavMimeDoc *doc;
+    char **blob_ids;
     int headers_only;
     int64_t now_ms;
     const char *state;
@@ -700,12 +709,13 @@ static int store_job(void *ctx, sqlite3 *db) {
         stmt = NULL;
         if (pav_db_prepare(db, "body.attach.insert",
                            "INSERT INTO attachment (email_rowid, part_id, blob_id, name, mime, size, cid, "
-                           "disposition, local_path) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, NULL)",
+                           "disposition, local_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
                            &stmt) != 0 ||
             pav_db_bind_int64(stmt, 1, s->rowid) != 0 || pav_db_bind_text(stmt, 2, part->part_id) != 0 ||
-            pav_db_bind_text(stmt, 3, part->name) != 0 || pav_db_bind_text(stmt, 4, part->mime) != 0 ||
-            pav_db_bind_int64(stmt, 5, part->size) != 0 || pav_db_bind_text(stmt, 6, part->cid) != 0 ||
-            pav_db_bind_text(stmt, 7, part->disposition) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+            pav_db_bind_text(stmt, 3, s->blob_ids != NULL ? s->blob_ids[i] : NULL) != 0 ||
+            pav_db_bind_text(stmt, 4, part->name) != 0 || pav_db_bind_text(stmt, 5, part->mime) != 0 ||
+            pav_db_bind_int64(stmt, 6, part->size) != 0 || pav_db_bind_text(stmt, 7, part->cid) != 0 ||
+            pav_db_bind_text(stmt, 8, part->disposition) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
             return -1;
         }
     }
@@ -792,6 +802,105 @@ static char *index_once(const PavMimeDoc *doc) {
     return extract;
 }
 
+static void blob_ids_free(char **ids, int n) {
+    int i;
+
+    if (ids == NULL) {
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        free(ids[i]);
+    }
+    free(ids);
+}
+
+/* Hash each Content-ID leaf and write it once. Other parts stay without bytes. */
+static int write_cid_leaves(const PavMimeDoc *doc, char ***out) {
+    char **ids;
+    int i;
+
+    *out = NULL;
+    if (doc == NULL || doc->part_n <= 0) {
+        return 0;
+    }
+    ids = calloc((size_t)doc->part_n, sizeof(*ids));
+    if (ids == NULL) {
+        return -1;
+    }
+    for (i = 0; i < doc->part_n; i++) {
+        const PavMimePart *part = &doc->parts[i];
+        char hash[65];
+
+        if (part->cid == NULL || part->cid[0] == '\0' || part->bytes == NULL) {
+            continue;
+        }
+        if (pav_icon_sha256(part->bytes, part->bytes_n, hash) != 0 ||
+            pav_blob_shared_write(hash, part->bytes, part->bytes_n) != 0) {
+            blob_ids_free(ids, doc->part_n);
+            return -1;
+        }
+        ids[i] = dup_text(hash);
+        if (ids[i] == NULL) {
+            blob_ids_free(ids, doc->part_n);
+            return -1;
+        }
+    }
+    *out = ids;
+    return 0;
+}
+
+static int write_skel(const char *ra, int64_t rowid, const PavMimeDoc *doc, char **ids) {
+    json_t *arr;
+    char *text;
+    char id[64];
+    int i;
+    int wrote;
+    int rc;
+
+    if (doc == NULL) {
+        return 0;
+    }
+    wrote = snprintf(id, sizeof(id), "body-skel:%lld", (long long)rowid);
+    if (wrote < 0 || (size_t)wrote >= sizeof(id)) {
+        return -1;
+    }
+    arr = json_array();
+    if (arr == NULL) {
+        return -1;
+    }
+    for (i = 0; i < doc->part_n; i++) {
+        const PavMimePart *part = &doc->parts[i];
+        json_t *one = json_object();
+
+        if (one == NULL ||
+            json_object_set_new(one, "partId", json_string(part->part_id != NULL ? part->part_id : "")) != 0 ||
+            json_object_set_new(one, "mime", json_string(part->mime != NULL ? part->mime : "")) != 0 ||
+            json_object_set_new(one, "size", json_integer(part->size)) != 0) {
+            json_decref(one);
+            json_decref(arr);
+            return -1;
+        }
+        if (part->cid != NULL) {
+            json_object_set_new(one, "cid", json_string(part->cid));
+        }
+        if (ids != NULL && ids[i] != NULL) {
+            json_object_set_new(one, "blob", json_string(ids[i]));
+        }
+        if (json_array_append_new(arr, one) != 0) {
+            json_decref(arr);
+            return -1;
+        }
+    }
+    text = json_dumps(arr, JSON_COMPACT);
+    json_decref(arr);
+    if (text == NULL) {
+        return -1;
+    }
+    rc = pav_blob_write(ra, id, text, strlen(text));
+    free(text);
+    return rc;
+}
+
 static int store_doc(int64_t rowid, const char *ra, const PavMimeDoc *doc, int headers_only) {
     StoreCtx ctx;
     char text_path[4096];
@@ -800,6 +909,7 @@ static int store_doc(int64_t rowid, const char *ra, const PavMimeDoc *doc, int h
     char *auth;
     char *old_body = NULL;
     char *index_body = NULL;
+    char **blob_ids = NULL;
     int rc;
 
     if (doc == NULL || ra == NULL || ra[0] == '\0' || rowid <= 0) {
@@ -837,7 +947,11 @@ static int store_doc(int64_t rowid, const char *ra, const PavMimeDoc *doc, int h
         if (pav_fts_indexed_body_read(rowid, &old_body) != 0 ||
             write_body_file(ra, rowid, "text", doc->text, text_path, sizeof(text_path)) != 0 ||
             write_body_file(ra, rowid, "html", doc->html, html_path, sizeof(html_path)) != 0 ||
-            write_body_file(ra, rowid, "index", index_body, NULL, 0) != 0) {
+            write_body_file(ra, rowid, "index", index_body, NULL, 0) != 0 ||
+            write_cid_leaves(doc, &blob_ids) != 0 || write_skel(ra, rowid, doc, blob_ids) != 0 ||
+            (doc->headers != NULL && doc->headers[0] != '\0' &&
+             write_body_file(ra, rowid, "head", doc->headers, NULL, 0) != 0)) {
+            blob_ids_free(blob_ids, doc->part_n);
             free(index_body);
             free(old_body);
             free(list_id);
@@ -848,8 +962,10 @@ static int store_doc(int64_t rowid, const char *ra, const PavMimeDoc *doc, int h
         ctx.html_path = html_path[0] != '\0' ? html_path : NULL;
         ctx.old_body = old_body;
         ctx.index_body = index_body;
+        ctx.blob_ids = blob_ids;
     }
     rc = pav_db_call(store_job, &ctx);
+    blob_ids_free(blob_ids, doc->part_n);
     free(index_body);
     free(old_body);
     free(list_id);
@@ -1467,6 +1583,7 @@ static json_t *attachment_json(int64_t rowid) {
 typedef struct HtmlReady {
     char *url;
     json_t *links;
+    json_t *link_texts;
     int has_remote;
     int remote_loaded;
     int64_t bytes;
@@ -1478,6 +1595,7 @@ static void html_ready_clear(HtmlReady *ready) {
     }
     free(ready->url);
     json_decref(ready->links);
+    json_decref(ready->link_texts);
     memset(ready, 0, sizeof(*ready));
 }
 
@@ -1526,58 +1644,226 @@ static char *read_file_all(const char *path, size_t *out_n) {
     return buf;
 }
 
+static int cid_bytes_missing(int64_t rowid) {
+    PavDbRead *read = NULL;
+    sqlite3_stmt *stmt = NULL;
+    int missing = 0;
+    static const char k_sql[] =
+        "SELECT blob_id FROM attachment WHERE email_rowid = ? AND cid IS NOT NULL AND cid != ''";
+
+    if (rowid <= 0 || pav_db_read_begin(&read) != 0) {
+        return 0;
+    }
+    if (pav_db_prepare(pav_db_read_handle(read), "body.cid.missing", k_sql, &stmt) != 0 ||
+        pav_db_bind_int64(stmt, 1, rowid) != 0) {
+        pav_db_read_end(read);
+        return 0;
+    }
+    while (pav_db_step(stmt) == SQLITE_ROW) {
+        const char *hash = (const char *)sqlite3_column_text(stmt, 0);
+
+        if (hash == NULL || hash[0] == '\0' || !pav_blob_shared_exists(hash)) {
+            missing = 1;
+            break;
+        }
+    }
+    pav_db_read_end(read);
+    return missing;
+}
+
+static int cid_parts_present(int64_t rowid) {
+    PavDbRead *read = NULL;
+    sqlite3_stmt *stmt = NULL;
+    int present = 0;
+    static const char k_sql[] =
+        "SELECT 1 FROM attachment WHERE email_rowid = ? AND cid IS NOT NULL AND cid != '' LIMIT 1";
+
+    if (rowid <= 0 || pav_db_read_begin(&read) != 0) {
+        return 0;
+    }
+    if (pav_db_prepare(pav_db_read_handle(read), "body.cid.present", k_sql, &stmt) != 0 ||
+        pav_db_bind_int64(stmt, 1, rowid) != 0) {
+        pav_db_read_end(read);
+        return 0;
+    }
+    present = pav_db_step(stmt) == SQLITE_ROW;
+    pav_db_read_end(read);
+    return present;
+}
+
+int pav_cid_read(int64_t email_rowid, const char *cid, unsigned char **out, size_t *out_n, char *mime,
+                 size_t mime_n) {
+    PavDbRead *read = NULL;
+    sqlite3_stmt *stmt = NULL;
+    const char *hash;
+    const char *type;
+    char path[4096];
+    char *bytes;
+    size_t n = 0;
+    static const char k_sql[] =
+        "SELECT blob_id, mime FROM attachment WHERE email_rowid = ? AND cid = ? LIMIT 1";
+
+    if (out == NULL || out_n == NULL) {
+        return -1;
+    }
+    *out = NULL;
+    *out_n = 0;
+    if (mime != NULL && mime_n > 0) {
+        mime[0] = '\0';
+    }
+    if (email_rowid <= 0 || cid == NULL || cid[0] == '\0') {
+        return 1;
+    }
+    if (pav_db_read_begin(&read) != 0) {
+        return -1;
+    }
+    if (pav_db_prepare(pav_db_read_handle(read), "body.cid.read", k_sql, &stmt) != 0 ||
+        pav_db_bind_int64(stmt, 1, email_rowid) != 0 || pav_db_bind_text(stmt, 2, cid) != 0) {
+        pav_db_read_end(read);
+        return -1;
+    }
+    if (pav_db_step(stmt) != SQLITE_ROW) {
+        pav_db_read_end(read);
+        return 1;
+    }
+    hash = (const char *)sqlite3_column_text(stmt, 0);
+    type = (const char *)sqlite3_column_text(stmt, 1);
+    if (hash == NULL || hash[0] == '\0' || pav_blob_shared_path(hash, path, sizeof(path)) != 0) {
+        pav_db_read_end(read);
+        return 1;
+    }
+    if (mime != NULL && mime_n > 0) {
+        const char *use = type != NULL && type[0] != '\0' ? type : "application/octet-stream";
+        size_t len = strlen(use);
+
+        if (len + 1 > mime_n) {
+            pav_db_read_end(read);
+            return -1;
+        }
+        memcpy(mime, use, len + 1);
+    }
+    pav_db_read_end(read);
+    bytes = read_file_all(path, &n);
+    if (bytes == NULL) {
+        return 1;
+    }
+    *out = (unsigned char *)bytes;
+    *out_n = n;
+    return 0;
+}
+
 static int links_blob_id(int64_t rowid, char *out, size_t n) {
     int wrote = snprintf(out, n, "body-links:%lld", (long long)rowid);
 
     return wrote > 0 && (size_t)wrote < n ? 0 : -1;
 }
 
-static json_t *links_from_file(const char *ra, int64_t rowid) {
-    char id[64];
-    char path[4096];
-    char *text;
-    json_t *arr;
+static int links_array_ok(json_t *arr) {
     size_t i;
 
-    if (links_blob_id(rowid, id, sizeof(id)) != 0 || pav_blob_path(ra, id, path, sizeof(path)) != 0) {
-        return NULL;
-    }
-    text = read_file_all(path, NULL);
-    if (text == NULL) {
-        return NULL;
-    }
-    arr = json_loads(text, 0, NULL);
-    free(text);
     if (!json_is_array(arr)) {
-        json_decref(arr);
-        return NULL;
+        return 0;
     }
     for (i = 0; i < json_array_size(arr); i++) {
         if (!json_is_string(json_array_get(arr, i))) {
-            json_decref(arr);
-            return NULL;
+            return 0;
         }
     }
-    return arr;
+    return 1;
 }
 
-static int links_save(const char *ra, int64_t rowid, char **links, size_t nlinks) {
+/* Old files are an array of URLs. New files are {urls, texts}. */
+static int links_from_file(const char *ra, int64_t rowid, json_t **urls, json_t **texts, int *legacy) {
+    char id[64];
+    char path[4096];
+    char *text;
+    json_t *root;
+    json_t *got_urls;
+    json_t *got_texts;
+    size_t i;
+
+    *urls = NULL;
+    *texts = NULL;
+    if (legacy != NULL) {
+        *legacy = 0;
+    }
+    if (links_blob_id(rowid, id, sizeof(id)) != 0 || pav_blob_path(ra, id, path, sizeof(path)) != 0) {
+        return -1;
+    }
+    text = read_file_all(path, NULL);
+    if (text == NULL) {
+        return -1;
+    }
+    root = json_loads(text, 0, NULL);
+    free(text);
+    if (json_is_array(root)) {
+        if (!links_array_ok(root)) {
+            json_decref(root);
+            return -1;
+        }
+        *urls = root;
+        *texts = json_array();
+        if (*texts == NULL) {
+            json_decref(root);
+            *urls = NULL;
+            return -1;
+        }
+        for (i = 0; i < json_array_size(root); i++) {
+            if (json_array_append_new(*texts, json_string("")) != 0) {
+                json_decref(*urls);
+                json_decref(*texts);
+                *urls = NULL;
+                *texts = NULL;
+                return -1;
+            }
+        }
+        if (legacy != NULL) {
+            *legacy = 1;
+        }
+        return 0;
+    }
+    got_urls = json_object_get(root, "urls");
+    got_texts = json_object_get(root, "texts");
+    if (!json_is_object(root) || !links_array_ok(got_urls) || !links_array_ok(got_texts) ||
+        json_array_size(got_urls) != json_array_size(got_texts)) {
+        json_decref(root);
+        return -1;
+    }
+    *urls = json_incref(got_urls);
+    *texts = json_incref(got_texts);
+    json_decref(root);
+    return 0;
+}
+
+static int links_save(const char *ra, int64_t rowid, char **links, char **texts, size_t nlinks) {
+    json_t *obj = json_object();
+    json_t *urls = json_array();
     json_t *arr = json_array();
     char *text = NULL;
     size_t i;
     int rc;
 
-    if (arr == NULL) {
+    if (obj == NULL || urls == NULL || arr == NULL) {
+        json_decref(obj);
+        json_decref(urls);
+        json_decref(arr);
         return -1;
     }
     for (i = 0; i < nlinks; i++) {
-        if (json_array_append_new(arr, json_string(links[i] != NULL ? links[i] : "")) != 0) {
+        if (json_array_append_new(urls, json_string(links[i] != NULL ? links[i] : "")) != 0 ||
+            json_array_append_new(arr, json_string(texts != NULL && texts[i] != NULL ? texts[i] : "")) != 0) {
+            json_decref(obj);
+            json_decref(urls);
             json_decref(arr);
             return -1;
         }
     }
-    text = json_dumps(arr, JSON_COMPACT);
-    json_decref(arr);
+    if (json_object_set_new(obj, "urls", urls) != 0 || json_object_set_new(obj, "texts", arr) != 0) {
+        json_decref(obj);
+        return -1;
+    }
+    text = json_dumps(obj, JSON_COMPACT);
+    json_decref(obj);
     if (text == NULL) {
         return -1;
     }
@@ -1715,20 +2001,20 @@ static int trusted_file_path(const char *ra, int64_t rowid, char *out, size_t ou
     return pav_blob_path(ra, id, out, out_n);
 }
 
-static int sanitize_kind(const char *raw, int64_t rowid, int trusted, char **safe, char ***links, size_t *nlinks,
-                         int *remote, int *version) {
+static int sanitize_kind(const char *raw, int64_t rowid, int trusted, int allow_remote, char **safe, char ***links,
+                         char ***texts, size_t *nlinks, int *remote, int *version) {
     char extra_store[PAV_CSS_EXTRA_MAX][64];
     const char *extra[PAV_CSS_EXTRA_MAX + 1];
     PavSanitizeOpts opts;
 
     css_extra_fill(extra_store, extra, sizeof(extra) / sizeof(extra[0]));
     memset(&opts, 0, sizeof(opts));
-    opts.allow_remote = 0;
+    opts.allow_remote = allow_remote ? 1 : 0;
     opts.trusted = trusted ? 1 : 0;
     opts.email_rowid = rowid;
     opts.pane_id = PAV_HTML_SENTINEL;
     opts.extra_properties = extra[0] != NULL ? extra : NULL;
-    return pav_sanitize(raw, strlen(raw), &opts, safe, links, nlinks, remote, version);
+    return pav_sanitize_with_text(raw, strlen(raw), &opts, safe, links, texts, nlinks, remote, version);
 }
 
 /* Writes both sanitized files. A failure leaves the plain-text reply usable. */
@@ -1739,7 +2025,9 @@ static int sanitize_stored(int64_t rowid, const char *ra, const char *html_path)
     char *safe = NULL;
     char *trusted = NULL;
     char **links = NULL;
+    char **texts = NULL;
     char **trusted_links = NULL;
+    char **trusted_texts = NULL;
     size_t nlinks = 0;
     size_t trusted_nlinks = 0;
     int remote = 0;
@@ -1768,13 +2056,15 @@ static int sanitize_stored(int64_t rowid, const char *ra, const char *html_path)
         (void)write_body_file(ra, rowid, "trusted", NULL, NULL, 0);
         return 0;
     }
-    if (sanitize_kind(raw, rowid, 0, &safe, &links, &nlinks, &remote, &version) != 0 || safe == NULL ||
-        sanitize_kind(raw, rowid, 1, &trusted, &trusted_links, &trusted_nlinks, &trusted_remote, &trusted_version) !=
-            0 ||
+    if (sanitize_kind(raw, rowid, 0, 0, &safe, &links, &texts, &nlinks, &remote, &version) != 0 || safe == NULL ||
+        sanitize_kind(raw, rowid, 1, 0, &trusted, &trusted_links, &trusted_texts, &trusted_nlinks, &trusted_remote,
+                      &trusted_version) != 0 ||
         trusted == NULL) {
         free(raw);
         pav_sanitize_result_free(safe, links, nlinks);
+        pav_sanitize_texts_free(texts, nlinks);
         pav_sanitize_result_free(trusted, trusted_links, trusted_nlinks);
+        pav_sanitize_texts_free(trusted_texts, trusted_nlinks);
         pav_log("mail", PAV_WARN, 1, "sanitize failed row %lld", (long long)rowid);
         return -1;
     }
@@ -1782,16 +2072,20 @@ static int sanitize_stored(int64_t rowid, const char *ra, const char *html_path)
     path[0] = '\0';
     trusted_path[0] = '\0';
     if (safe[0] == '\0' || write_body_file(ra, rowid, "san", safe, path, sizeof(path)) != 0 || path[0] == '\0' ||
-        links_save(ra, rowid, links, nlinks) != 0 || trusted[0] == '\0' ||
+        links_save(ra, rowid, links, texts, nlinks) != 0 || trusted[0] == '\0' ||
         write_body_file(ra, rowid, "trusted", trusted, trusted_path, sizeof(trusted_path)) != 0 ||
         trusted_path[0] == '\0') {
         pav_sanitize_result_free(safe, links, nlinks);
+        pav_sanitize_texts_free(texts, nlinks);
         pav_sanitize_result_free(trusted, trusted_links, trusted_nlinks);
+        pav_sanitize_texts_free(trusted_texts, trusted_nlinks);
         pav_log("mail", PAV_WARN, 1, "sanitize failed row %lld", (long long)rowid);
         return -1;
     }
     pav_sanitize_result_free(safe, links, nlinks);
+    pav_sanitize_texts_free(texts, nlinks);
     pav_sanitize_result_free(trusted, trusted_links, trusted_nlinks);
+    pav_sanitize_texts_free(trusted_texts, trusted_nlinks);
     memset(&save, 0, sizeof(save));
     save.rowid = rowid;
     save.path = path;
@@ -1806,28 +2100,73 @@ static int sanitize_stored(int64_t rowid, const char *ra, const char *html_path)
     return 0;
 }
 
-/* Cached sanitized HTML for this viewing. The caller frees *out.
-   0, and *out NULL when there is nothing to show. */
-static int open_view_html(const MailRow *row, int allow_remote, int trusted, char **out) {
-    char path[4096];
+/* Load sanitizes the raw HTML again with the remote addresses kept. The
+   blocked file has already replaced those addresses with the pixel. */
+static int open_remote_html(const MailRow *row, int trusted, char **out) {
+    char *raw = NULL;
+    char **links = NULL;
+    char **texts = NULL;
+    size_t nlinks = 0;
+    int remote = 0;
+    int version = 0;
 
-    (void)allow_remote;
     *out = NULL;
-    if (row == NULL) {
+    if (row == NULL || row->html_path == NULL || row->html_path[0] == '\0' || !pav_exists(row->html_path)) {
         return 0;
     }
-    path[0] = '\0';
-    if (trusted) {
-        if (trusted_file_path(row->ra, row->rowid, path, sizeof(path)) != 0 || path[0] == '\0' || !pav_exists(path)) {
-            return 0;
-        }
-    } else if (row->san_path == NULL || row->san_path[0] == '\0' || !pav_exists(row->san_path)) {
-        return 0;
-    } else if (snprintf(path, sizeof(path), "%s", row->san_path) < 0) {
+    raw = read_file_all(row->html_path, NULL);
+    if (raw == NULL) {
         return 0;
     }
-    *out = read_file_all(path, NULL);
+    if (sanitize_kind(raw, row->rowid, trusted, 1, out, &links, &texts, &nlinks, &remote, &version) != 0) {
+        free(*out);
+        *out = NULL;
+    }
+    free(raw);
+    pav_sanitize_result_free(NULL, links, nlinks);
+    pav_sanitize_texts_free(texts, nlinks);
+    (void)remote;
+    (void)version;
     return 0;
+}
+
+static void mail_fetch_trust(const MailRow *row, char *ca, size_t ca_n, char *origin, size_t origin_n) {
+    PavJmapSession session;
+    char parse_err[256];
+    char user[256];
+    char auth[32];
+    char keyring[192];
+    const char *slash;
+    size_t len;
+
+    if (ca_n > 0) {
+        ca[0] = '\0';
+    }
+    if (origin_n > 0) {
+        origin[0] = '\0';
+    }
+    if (row == NULL) {
+        return;
+    }
+    (void)profile_account_copy(row->account_id, user, sizeof(user), auth, sizeof(auth), ca, ca_n, keyring,
+                               sizeof(keyring));
+    if (row->session_json == NULL || row->session_json[0] == '\0') {
+        return;
+    }
+    memset(&session, 0, sizeof(session));
+    if (pav_jmap_parse_session(row->session_json, strlen(row->session_json), &session, parse_err, sizeof(parse_err)) !=
+            0 ||
+        strncmp(session.api_url, "https://", 8) != 0 || session.api_url[8] == '\0') {
+        pav_jmap_session_free(&session);
+        return;
+    }
+    slash = strchr(session.api_url + 8, '/');
+    len = slash != NULL ? (size_t)(slash - session.api_url) : strlen(session.api_url);
+    if (len > 0 && len < origin_n) {
+        memcpy(origin, session.api_url, len);
+        origin[len] = '\0';
+    }
+    pav_jmap_session_free(&session);
 }
 
 /* Uses the sanitized files written at store. A missing or stale file is
@@ -1837,11 +2176,14 @@ static int prepare_html(MailRow *row, HtmlReady *ready) {
     char san_id[64];
     char san_path[4096];
     int cache_hit;
-    json_t *cached;
+    int legacy = 0;
+    json_t *cached = NULL;
+    json_t *cached_texts = NULL;
 
     memset(ready, 0, sizeof(*ready));
     ready->links = json_array();
-    if (ready->links == NULL) {
+    ready->link_texts = json_array();
+    if (ready->links == NULL || ready->link_texts == NULL) {
         return -1;
     }
     if (row->html_path == NULL || row->html_path[0] == '\0' || !pav_exists(row->html_path)) {
@@ -1852,6 +2194,13 @@ static int prepare_html(MailRow *row, HtmlReady *ready) {
                 pav_exists(row->san_path) &&
                 trusted_file_path(row->ra, row->rowid, trusted_path, sizeof(trusted_path)) == 0 &&
                 trusted_path[0] != '\0' && pav_exists(trusted_path);
+    if (cache_hit && (links_from_file(row->ra, row->rowid, &cached, &cached_texts, &legacy) != 0 || legacy)) {
+        cache_hit = 0;
+    }
+    json_decref(cached);
+    json_decref(cached_texts);
+    cached = NULL;
+    cached_texts = NULL;
     if (!cache_hit) {
         if (sanitize_stored(row->rowid, row->ra, row->html_path) != 0) {
             return 0;
@@ -1881,10 +2230,11 @@ static int prepare_html(MailRow *row, HtmlReady *ready) {
             trusted_path[0] = '\0';
         }
     }
-    cached = links_from_file(row->ra, row->rowid);
-    if (cached != NULL) {
+    if (links_from_file(row->ra, row->rowid, &cached, &cached_texts, NULL) == 0) {
         json_decref(ready->links);
+        json_decref(ready->link_texts);
         ready->links = cached;
+        ready->link_texts = cached_texts;
     }
     ready->has_remote = row->has_remote ? 1 : 0;
     if (row->san_path == NULL || row->san_path[0] == '\0' || !pav_exists(row->san_path) || trusted_path[0] == '\0' ||
@@ -1991,84 +2341,40 @@ static int nav_nonce_ok(const char *nonce) {
 }
 
 /* One static script. The letter cannot know the nonce. The JavaScript has
-   no "</", so the element cannot close early. It is the first thing in the
-   wrapper body: the sanitized file is itself a document, and a script after
-   that document's </html> would not run. A letter that was not copied into
-   the page still measures, so the host can scroll it. */
+   no "</", so the element cannot close early. The sanitized file is itself
+   a document, so the CSP and this script are written into that document.
+   The iframe fills the panel. The parent scales the iframe. This script
+   fills the background, centers the page, and draws the bars. Tooltips and
+   bars are spliced in from the strings below. */
 static const char k_nav_script_fmt[] =
     "<script nonce=\"%s\">(function(){"
-    "var token=0,lastH=-1,lastW=-1,pending=0,reading=0,dirty=0;"
-    "function extent(){"
-    "var root=document.documentElement,body=document.body;"
-    "if(!root)return{h:0,w:0};"
-    "var sy=window.scrollY||root.scrollTop||0,sx=window.scrollX||root.scrollLeft||0;"
-    "var h=0,w=0,edge=null;"
-    "function take(el,b,r){if(b>h){h=b;edge=el;}if(r>w)w=r;}"
-    "function consider(el){"
-    "if(!el||!el.getBoundingClientRect)return;"
-    "var rect=el.getBoundingClientRect();"
-    "take(el,rect.bottom+sy,rect.right+sx);"
-    "var sh=el.scrollHeight,sw=el.scrollWidth,ch=el.clientHeight,cw=el.clientWidth;"
-    "if(sh>ch)take(el,rect.top+sy+sh,0);"
-    "if(sw>cw)take(el,0,rect.left+sx+sw);"
-    "if(el===root||el===body){"
-    "if(el.offsetHeight)take(el,el.offsetHeight,0);"
-    "if(el.offsetWidth)take(el,0,el.offsetWidth);"
-    "if(sh)take(el,sh,0);if(sw)take(el,0,sw);}"
-    "}"
-    "consider(root);consider(body);"
-    "var list=body?body.getElementsByTagName(\"*\"):[];"
-    "for(var i=0;i<list.length;i++){"
-    "var el=list[i];if(!el)continue;"
-    "var sh=el.scrollHeight,sw=el.scrollWidth,ch=el.clientHeight,cw=el.clientWidth;"
-    "if(sh>ch||sw>cw)consider(el);}"
-    "if(edge){var st=getComputedStyle(edge);var m=parseFloat(st.marginBottom);"
-    "if(m>0&&m<1e6)h+=m;}"
-    "if(!(h>=0))h=0;if(!(w>=0))w=0;if(h>1e7)h=1e7;if(w>1e7)w=1e7;"
-    "return{h:Math.ceil(h),w:Math.ceil(w)};"
-    "}"
-    "function openBox(){"
-    "var list=[document.documentElement,document.body],saved=[];"
-    "for(var i=0;i<list.length;i++){var el=list[i];if(!el||!el.style)continue;saved.push(el);"
-    "el.style.setProperty(\"height\",\"auto\",\"important\");"
-    "el.style.setProperty(\"min-height\",\"0\",\"important\");"
-    "el.style.setProperty(\"max-height\",\"none\",\"important\");"
-    "el.style.setProperty(\"overflow\",\"visible\",\"important\");}"
-    "return saved;}"
-    "function closeBox(saved){"
-    "for(var i=0;i<saved.length;i++){var el=saved[i];"
-    "el.style.removeProperty(\"height\");el.style.removeProperty(\"min-height\");"
-    "el.style.removeProperty(\"max-height\");el.style.removeProperty(\"overflow\");}}"
-    "function clearSeal(){"
-    "var old=document.getElementById(\"pav-fit-seal\");"
-    "if(old&&old.parentNode)old.parentNode.removeChild(old);"
-    "var list=[document.documentElement,document.body];"
-    "for(var i=0;i<list.length;i++){var el=list[i];if(!el||!el.style)continue;"
-    "el.style.removeProperty(\"scrollbar-width\");}}"
-    "function sealBox(){"
-    "var list=[document.documentElement,document.body];"
-    "for(var i=0;i<list.length;i++){var el=list[i];if(!el||!el.style)continue;"
-    "el.style.setProperty(\"height\",\"auto\",\"important\");"
-    "el.style.setProperty(\"min-height\",\"0\",\"important\");"
-    "el.style.setProperty(\"max-height\",\"none\",\"important\");"
-    "el.style.setProperty(\"overflow\",\"hidden\",\"important\");"
-    "el.style.setProperty(\"scrollbar-width\",\"none\",\"important\");}"
-    "if(document.getElementById(\"pav-fit-seal\"))return;"
-    "var style=document.createElement(\"style\");style.id=\"pav-fit-seal\";"
-    "style.textContent=\"html,body{scrollbar-width:none!important}html::-webkit-scrollbar,body::-webkit-scrollbar{width:0!important;height:0!important;display:none!important}\";"
-    "document.documentElement.appendChild(style);}"
-    "function measure(force){"
-    "if(pending)cancelAnimationFrame(pending);reading=1;"
-    "pending=requestAnimationFrame(function(){"
-    "pending=requestAnimationFrame(function(){"
-    "pending=0;clearSeal();var saved=openBox();var box=extent();closeBox(saved);reading=0;"
-    "if(!box)return;var h=box.h,w=box.w;if(!(h>0||w>0))return;"
-    "if(!force&&h===lastH&&w===lastW)return;lastH=h;lastW=w;"
-    "parent.postMessage({pav:\"fit\",kind:\"size\",h:h,w:w,n:token,cw:document.documentElement.clientWidth||0,rw:(document.documentElement.getBoundingClientRect&&document.documentElement.getBoundingClientRect().width)||0},\"*\");"
-    "if(dirty){dirty=0;parent.postMessage({pav:\"fit\",kind:\"again\"},\"*\");}"
-    "});});}"
-    "function note(){if(reading){dirty=1;return;}parent.postMessage({pav:\"fit\",kind:\"again\"},\"*\");}"
-    "function changed(){if(reading){dirty=1;return;}parent.postMessage({pav:\"fit\",kind:\"again\",live:1},\"*\");}"
+    "var view={zoom:1,shell:1,scrollbars:1,track:\"#140a0a\",thumb:\"#6a3030\",arrow:\"#c8a0a0\",radius:\"4px\",up:\"\",down:\"\",left:\"\",right:\"\",fg:\"#ffffff\",bg:\"#000000\"};"
+    "function num(v,d){v=Number(v);return isFinite(v)&&v>0?v:d;}"
+    "function safeColor(s,d){return typeof s===\"string\"&&s.length>0&&s.length<64&&/^[#a-zA-Z0-9(),.%\\s-]+$/.test(s)?s:d;}"
+    "function safeIcon(s){return typeof s===\"string\"&&s.length>0&&s.length<8000&&s.charAt(0)===\"<\"&&s.toLowerCase().indexOf(\"script\")<0?s:\"\";}"
+    "function thick(){var z=num(view.zoom,1),t=Math.round(14*num(view.scrollbars,1)/z);return t<1?1:t;}"
+    "function hideNative(){"
+    "var st=document.getElementById(\"pav-view-css\");"
+    "if(!st){st=document.createElement(\"style\");st.id=\"pav-view-css\";document.documentElement.appendChild(st);}"
+    "st.textContent=\"html,body{scrollbar-width:none}html::-webkit-scrollbar,body::-webkit-scrollbar{width:0;height:0;display:none}\";document.documentElement.style.overflow=\"auto\";}"
+    "function fillBg(){"
+    "var html=document.documentElement,body=document.body;if(!html||!body)return;"
+    "var bg=getComputedStyle(body).backgroundColor;"
+    "if(!bg||bg===\"transparent\"||bg===\"rgba(0, 0, 0, 0)\")bg=getComputedStyle(html).backgroundColor;"
+    "if(bg&&bg!==\"transparent\"&&bg!==\"rgba(0, 0, 0, 0)\")html.style.background=bg;"
+    "html.style.minHeight=\"100%\";body.style.minHeight=\"100%\";}"
+    "function centerPage(){"
+    "var html=document.documentElement,body=document.body;if(!html||!body||!body.getBoundingClientRect)return;"
+    "body.style.marginLeft=\"0\";body.style.marginRight=\"0\";"
+    "var iw=html.clientWidth||0,bw=body.getBoundingClientRect().width||0;"
+    "if(iw>0&&bw>0&&bw+1<iw){var m=(iw-bw)/2;body.style.marginLeft=m+\"px\";body.style.marginRight=m+\"px\";}}"
+    "function applyView(data){"
+    "view.zoom=num(data.zoom,view.zoom);view.shell=num(data.shell,view.shell);view.scrollbars=num(data.scrollbars,view.scrollbars);"
+    "view.track=safeColor(data.track,view.track);view.thumb=safeColor(data.thumb,view.thumb);"
+    "view.arrow=safeColor(data.arrow,view.arrow);view.radius=safeColor(data.radius,view.radius);"
+    "view.up=safeIcon(data.up);view.down=safeIcon(data.down);view.left=safeIcon(data.left);view.right=safeIcon(data.right);"
+    "view.fg=safeColor(data.fg,view.fg);view.bg=safeColor(data.bg,view.bg);"
+    "try{if(typeof applyTheme===\"function\")applyTheme();hideNative();fillBg();if(typeof insetSides===\"function\")insetSides();else centerPage();if(typeof paintBars===\"function\")paintBars();}catch(e){}}"
     "document.addEventListener(\"click\",function(e){"
     "var n=e.target;"
     "while(n&&!(n.nodeType===1&&n.tagName&&n.tagName.toUpperCase()===\"A\"))n=n.parentNode;"
@@ -2078,34 +2384,495 @@ static const char k_nav_script_fmt[] =
     "e.preventDefault();"
     "var t=document.getElementById(h.slice(1));"
     "if(t&&t.scrollIntoView)t.scrollIntoView();"
-    "var top=0;if(t&&t.getBoundingClientRect){var r=t.getBoundingClientRect();top=r.top+(window.scrollY||0);}"
-    "parent.postMessage({pav:\"fit\",kind:\"anchor\",top:top>=0?top:0},\"*\");"
     "},true);"
     "window.addEventListener(\"wheel\",function(e){"
-    "parent.postMessage({pav:\"fit\",kind:\"wheel\",x:e.deltaX,y:e.deltaY,mode:e.deltaMode,ctrl:e.ctrlKey?1:0},\"*\");"
+    "if(!e.ctrlKey)return;"
     "e.preventDefault();"
+    "var steps=0;"
+    "if(e.deltaMode!==0)steps=e.deltaY>0?1:-1;"
+    "else if(Math.abs(e.deltaY)>=40)steps=e.deltaY>0?1:-1;"
+    "if(!steps)return;"
+    "parent.postMessage({pav:\"view\",kind:\"zoom\",steps:steps},\"*\");"
     "},{capture:true,passive:false});"
-    "document.addEventListener(\"load\",note,true);"
-    "document.addEventListener(\"change\",changed,true);"
     "window.addEventListener(\"message\",function(event){"
     "var data=event.data;"
-    "if(!data||typeof data!==\"object\"||data.pav!==\"fit\")return;"
+    "if(!data||typeof data!==\"object\"||data.pav!==\"view\")return;"
     "if(event.source!==parent)return;"
-    "if(data.kind===\"seal\"){sealBox();return;}"
-    "if(data.kind!==\"measure\")return;"
-    "if(typeof data.n!==\"number\"||data.n<0||data.n>1e9)return;"
-    "token=data.n;measure(true);"
+    "if(data.kind===\"print\"){try{window.print();}catch(e){}return;}"
+    "if(data.kind!==\"view\")return;"
+    "applyView(data);"
     "});"
+    "window.addEventListener(\"resize\",function(){if(typeof insetSides===\"function\")insetSides();else centerPage();if(typeof paintBars===\"function\")paintBars();});"
+    "window.addEventListener(\"scroll\",function(){if(typeof paintBars===\"function\")paintBars();},true);"
+    "function ready(){try{if(typeof applyTheme===\"function\")applyTheme();hideNative();fillBg();if(typeof insetSides===\"function\")insetSides();}catch(e){}"
+    "parent.postMessage({pav:\"view\",kind:\"ready\"},\"*\");}"
     "})();</script>";
 
-int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_nonce, char **out, size_t *out_n) {
+/* Tooltip listeners, kept in a second string so each literal stays under
+   the 4095-byte ISO C99 limit. No "</", so the element cannot close early. */
+static const char k_nav_tip_js[] =
+    "function tipOf(n){while(n&&n.nodeType===1){var t=n.getAttribute&&n.getAttribute(\"data-pav-tip\");"
+    "if(t)return t;n=n.parentNode;}return \"\";}"
+    "var tipBox=null;"
+    "function placeTip(e){var t=tipOf(e.target);if(!t){if(tipBox)tipBox.style.display=\"none\";return;}"
+    "if(!tipBox){tipBox=document.createElement(\"div\");tipBox.setAttribute(\"data-pav-tipbox\",\"1\");"
+    "tipBox.style.cssText=\"position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;"
+    "background:rgba(0,0,0,.82);color:#fff;padding:4px 8px;border-radius:4px;"
+    "font:12px/1.3 system-ui,sans-serif;max-width:320px;white-space:pre-line;"
+    "box-shadow:0 2px 8px rgba(0,0,0,.35)\";document.body.appendChild(tipBox);}"
+    "tipBox.textContent=t;tipBox.style.display=\"block\";"
+    "tipBox.style.left=(e.clientX+12)+\"px\";tipBox.style.top=(e.clientY+16)+\"px\";}"
+    "document.addEventListener(\"mouseover\",placeTip,true);"
+    "document.addEventListener(\"mousemove\",function(e){if(tipBox&&tipBox.style.display!==\"none\")placeTip(e);},true);"
+    "document.addEventListener(\"mouseout\",function(e){if(!tipBox)return;var t=tipOf(e.target);if(!t)return;"
+    "var r=e.relatedTarget;if(r&&tipOf(r))return;tipBox.style.display=\"none\";},true);";
+
+/* Bars stay outside the letter zoom. Each literal stays under 4095 bytes. */
+static const char k_nav_bar_js[] =
+    "var barY=null,barX=null,drag=null;"
+    "function iconHtml(s){return s||\"\";}"
+    "function makeBar(axis){"
+    "var bar=document.createElement(\"div\");bar.setAttribute(\"data-pav-bar\",axis);"
+    "bar.style.cssText=\"position:fixed;z-index:2147483646;display:none;box-sizing:border-box;\";"
+    "var a1=document.createElement(\"button\");a1.type=\"button\";a1.setAttribute(\"data-dir\",axis===\"y\"?\"up\":\"left\");"
+    "var a2=document.createElement(\"button\");a2.type=\"button\";a2.setAttribute(\"data-dir\",axis===\"y\"?\"down\":\"right\");"
+    "var track=document.createElement(\"div\");track.setAttribute(\"data-track\",\"1\");"
+    "var thumb=document.createElement(\"div\");thumb.setAttribute(\"data-thumb\",\"1\");"
+    "track.appendChild(thumb);bar.appendChild(a1);bar.appendChild(track);bar.appendChild(a2);"
+    "document.documentElement.appendChild(bar);return bar;}"
+    "function paintOne(bar,axis){"
+    "if(!bar)return;"
+    "var html=document.documentElement,t=thick();"
+    "var client=axis===\"y\"?(html.clientHeight||0):(html.clientWidth||0);"
+    "var scroll=axis===\"y\"?(html.scrollHeight||0):(html.scrollWidth||0);"
+    "if(!(scroll>client+1)){bar.style.display=\"none\";return;}"
+    "bar.style.display=\"flex\";bar.style.background=view.track;"
+    "if(axis===\"y\"){bar.style.top=\"0\";bar.style.right=\"0\";bar.style.bottom=\"0\";bar.style.width=t+\"px\";bar.style.flexDirection=\"column\";}"
+    "else{bar.style.left=\"0\";bar.style.right=(barY&&barY.style.display!==\"none\"?t:0)+\"px\";bar.style.bottom=\"0\";bar.style.height=t+\"px\";bar.style.flexDirection=\"row\";}"
+    "var a1=bar.children[0],track=bar.children[1],a2=bar.children[2],thumb=track.firstChild;"
+    "a1.style.cssText=a2.style.cssText=\"width:\"+t+\"px;height:\"+t+\"px;padding:0;border:0;background:transparent;color:\"+view.arrow+\";display:flex;align-items:center;justify-content:center;\";"
+    "a1.innerHTML=iconHtml(axis===\"y\"?view.up:view.left);a2.innerHTML=iconHtml(axis===\"y\"?view.down:view.right);"
+    "track.style.cssText=\"flex:1;position:relative;background:\"+view.track+\";\";"
+    "var travel=axis===\"y\"?(track.clientHeight||0):(track.clientWidth||0);"
+    "var size=Math.max(t*1.5,travel*client/scroll);if(size>travel)size=travel;"
+    "var max=scroll-client,pos=axis===\"y\"?(html.scrollTop||window.scrollY||0):(html.scrollLeft||window.scrollX||0);"
+    "var off=max>0?(travel-size)*pos/max:0;"
+    "thumb.style.cssText=\"position:absolute;background:\"+view.thumb+\";border-radius:\"+view.radius+\";\"+"
+    "(axis===\"y\"?(\"left:0;right:0;height:\"+size+\"px;top:\"+off+\"px;\"):(\"top:0;bottom:0;width:\"+size+\"px;left:\"+off+\"px;\"));}"
+    "function paintBars(){"
+    "if(!barY)barY=makeBar(\"y\");if(!barX)barX=makeBar(\"x\");"
+    "paintOne(barY,\"y\");paintOne(barX,\"x\");}"
+    "function stepBar(dir){"
+    "var html=document.documentElement,t=thick();"
+    "if(dir===\"up\")html.scrollTop-=Math.max(16,t*3);"
+    "else if(dir===\"down\")html.scrollTop+=Math.max(16,t*3);"
+    "else if(dir===\"left\")html.scrollLeft-=Math.max(16,Math.round((html.clientWidth||0)/10));"
+    "else if(dir===\"right\")html.scrollLeft+=Math.max(16,Math.round((html.clientWidth||0)/10));"
+    "paintBars();}"
+    "document.addEventListener(\"click\",function(e){"
+    "var n=e.target;while(n&&n.nodeType===1&&!n.getAttribute(\"data-dir\"))n=n.parentNode;"
+    "if(!n||!n.getAttribute)return;var dir=n.getAttribute(\"data-dir\");if(!dir)return;"
+    "e.preventDefault();stepBar(dir);},true);"
+    "document.addEventListener(\"pointerup\",function(){drag=null;},true);";
+
+/* Uncentered letters take the same left and right inset as the top gap. */
+static const char k_nav_inset_js[] =
+    "function topGap(){"
+    "var html=document.documentElement,body=document.body,origin=0,min=null,i,el,r,n,kids;"
+    "if(!html||!body||!body.getBoundingClientRect)return 0;"
+    "origin=html.getBoundingClientRect().top||0;kids=body.children;"
+    "if(kids){for(i=0;i<kids.length;i++){el=kids[i];"
+    "if(!el.getBoundingClientRect)continue;"
+    "if(el.getAttribute&&(el.getAttribute(\"data-pav-bar\")||el.getAttribute(\"data-pav-tipbox\")))continue;"
+    "r=el.getBoundingClientRect();if(!(r.width>0||r.height>0))continue;"
+    "n=r.top-origin;if(n<0)n=0;if(min===null||n<min)min=n;}}"
+    "if(min===null){n=(body.getBoundingClientRect().top||0)-origin;min=n>0?n:0;}"
+    "return min;}"
+    "function clearInset(){"
+    "var body=document.body;if(!body||body.getAttribute(\"data-pav-inset\")!==\"1\")return;"
+    "body.style.paddingLeft=body.getAttribute(\"data-pav-pl\")||\"\";"
+    "body.style.paddingRight=body.getAttribute(\"data-pav-pr\")||\"\";"
+    "body.style.boxSizing=body.getAttribute(\"data-pav-bs\")||\"\";"
+    "body.removeAttribute(\"data-pav-inset\");}"
+    "function insetSides(){"
+    "var html=document.documentElement,body=document.body,gap,cs,pl,pr;"
+    "if(!html||!body)return;clearInset();centerPage();"
+    "if((parseFloat(body.style.marginLeft)||0)>0)return;"
+    "gap=topGap();if(!(gap>0))return;"
+    "cs=getComputedStyle(body);pl=parseFloat(cs.paddingLeft)||0;pr=parseFloat(cs.paddingRight)||0;"
+    "body.setAttribute(\"data-pav-pl\",body.style.paddingLeft||\"\");"
+    "body.setAttribute(\"data-pav-pr\",body.style.paddingRight||\"\");"
+    "body.setAttribute(\"data-pav-bs\",body.style.boxSizing||\"\");"
+    "body.setAttribute(\"data-pav-inset\",\"1\");"
+    "body.style.boxSizing=\"border-box\";"
+    "body.style.paddingLeft=(pl+gap)+\"px\";body.style.paddingRight=(pr+gap)+\"px\";}";
+
+/* Default message color and ground. Written first so a letter that set its
+   own still wins. Print stays inside this script. */
+static const char k_nav_theme_js[] =
+    "function applyTheme(){"
+    "var st=document.getElementById(\"pav-msg-theme\");"
+    "var head=document.head||document.documentElement;"
+    "if(!st){st=document.createElement(\"style\");st.id=\"pav-msg-theme\";"
+    "if(head.firstChild)head.insertBefore(st,head.firstChild);else head.appendChild(st);}"
+    "st.textContent=\"html,body{color:\"+view.fg+\";background:\"+view.bg+\"}\";}"
+    "try{applyTheme();}catch(e){}";
+
+static const char k_nav_drag_js[] =
+    "document.addEventListener(\"pointerdown\",function(e){"
+    "var n=e.target;if(!n||!n.getAttribute||n.getAttribute(\"data-thumb\")!==\"1\")return;"
+    "var bar=n.parentNode&&n.parentNode.parentNode;if(!bar)return;"
+    "drag={axis:bar.getAttribute(\"data-pav-bar\"),start:0,pos:0};"
+    "drag.start=drag.axis===\"x\"?e.clientX:e.clientY;"
+    "var html=document.documentElement;"
+    "drag.pos=drag.axis===\"y\"?(html.scrollTop||0):(html.scrollLeft||0);"
+    "e.preventDefault();},true);"
+    "document.addEventListener(\"pointermove\",function(e){"
+    "if(!drag)return;var html=document.documentElement;"
+    "var bar=drag.axis===\"y\"?barY:barX;if(!bar)return;"
+    "var track=bar.children[1],thumb=track.firstChild;"
+    "var client=drag.axis===\"y\"?(html.clientHeight||0):(html.clientWidth||0);"
+    "var scroll=drag.axis===\"y\"?(html.scrollHeight||0):(html.scrollWidth||0);"
+    "var travel=drag.axis===\"y\"?(track.clientHeight||0):(track.clientWidth||0);"
+    "var size=drag.axis===\"y\"?(thumb.offsetHeight||0):(thumb.offsetWidth||0);"
+    "var delta=(drag.axis===\"y\"?e.clientY:e.clientX)-drag.start;"
+    "var max=scroll-client,span=travel-size;"
+    "var next=drag.pos+(span>0?delta*max/span:0);"
+    "if(drag.axis===\"y\")html.scrollTop=next;else html.scrollLeft=next;"
+    "paintBars();},true);"
+    "document.addEventListener(\"click\",function(e){"
+    "var n=e.target;if(!n||!n.getAttribute||n.getAttribute(\"data-track\")!==\"1\")return;"
+    "var bar=n.parentNode;if(!bar)return;var axis=bar.getAttribute(\"data-pav-bar\");"
+    "var html=document.documentElement,track=n,rect=track.getBoundingClientRect();"
+    "var client=axis===\"y\"?(html.clientHeight||0):(html.clientWidth||0);"
+    "var scroll=axis===\"y\"?(html.scrollHeight||0):(html.scrollWidth||0);"
+    "var frac=axis===\"y\"?((e.clientY-rect.top)/(rect.height||1)):((e.clientX-rect.left)/(rect.width||1));"
+    "if(frac<0)frac=0;if(frac>1)frac=1;"
+    "if(axis===\"y\")html.scrollTop=frac*(scroll-client);else html.scrollLeft=frac*(scroll-client);"
+    "paintBars();},true);";
+
+static const char *find_ci(const char *s, size_t n, const char *needle) {
+    size_t m = strlen(needle);
+    size_t i;
+
+    if (s == NULL || needle == NULL || m == 0 || n < m) {
+        return NULL;
+    }
+    for (i = 0; i + m <= n; i++) {
+        size_t k;
+
+        for (k = 0; k < m; k++) {
+            unsigned char a = (unsigned char)s[i + k];
+            unsigned char b = (unsigned char)needle[k];
+
+            if (a >= 'A' && a <= 'Z') {
+                a = (unsigned char)(a - 'A' + 'a');
+            }
+            if (b >= 'A' && b <= 'Z') {
+                b = (unsigned char)(b - 'A' + 'a');
+            }
+            if (a != b) {
+                break;
+            }
+        }
+        if (k == m) {
+            return s + i;
+        }
+    }
+    return NULL;
+}
+
+static const char *after_open_tag(const char *s, size_t n, const char *name) {
+    const char *at = find_ci(s, n, name);
+    const char *end;
+
+    if (at == NULL) {
+        return NULL;
+    }
+    end = memchr(at, '>', n - (size_t)(at - s));
+    return end != NULL ? end + 1 : NULL;
+}
+
+/* Write the CSP, the base style, and the nonce script into the letter's own
+   document. A fragment with no html element is wrapped, the old path. */
+static char *serve_document(const char *stamped, size_t stamped_n, const char *script, int script_n,
+                            const char *meta_script, size_t *out_n) {
     static const char prefix_open[] =
         "<!DOCTYPE html><html><head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; ";
     static const char prefix_tail[] =
         "img-src pav-cid: data:; style-src 'unsafe-inline'; font-src data:; frame-src pav-link:\"><style>"
-        ":root{color-scheme:light dark}body{margin:0;font:16px/1.45 system-ui,sans-serif;color:CanvasText;"
-        "background:Canvas}img{max-width:100%;height:auto}</style></head><body>";
+        "body{margin:0;font:16px/1.45 \"Vanadium Sans\",system-ui,sans-serif}"
+        "img{max-width:100%;height:auto}</style></head><body>";
     static const char suffix[] = "</body></html>";
+    static const char head_open[] = "<head>";
+    static const char head_close[] = "</head>";
+    char meta[256];
+    char bits[512];
+    int meta_n;
+    int bits_n;
+    const char *head_at;
+    const char *body_at;
+    const char *html_at;
+    size_t insert_head;
+    size_t insert_script;
+    size_t doc_n;
+    char *doc;
+    char *at;
+    int wrap = 0;
+
+    *out_n = 0;
+    meta_n = snprintf(meta, sizeof(meta),
+                      "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; %s"
+                      "img-src pav-cid: data:; style-src 'unsafe-inline'; font-src data:; frame-src pav-link:\">",
+                      meta_script != NULL ? meta_script : "");
+    bits_n = snprintf(bits, sizeof(bits),
+                      "%s<style>body{margin:0;font:16px/1.45 \"Vanadium Sans\",system-ui,sans-serif}"
+                      "img{max-width:100%%;height:auto}</style>",
+                      meta_n > 0 ? meta : "");
+    if (meta_n < 0 || (size_t)meta_n >= sizeof(meta) || bits_n < 0 || (size_t)bits_n >= sizeof(bits)) {
+        return NULL;
+    }
+    {
+        const char *head_open_end = after_open_tag(stamped, stamped_n, "<head");
+        const char *head_close = find_ci(stamped, stamped_n, "</head>");
+
+        /* Insert after <head>, so the letter's own rules follow the fallback. */
+        head_at = head_open_end != NULL ? head_open_end : head_close;
+    }
+    html_at = find_ci(stamped, stamped_n, "<html");
+    if (head_at == NULL && html_at == NULL) {
+        wrap = 1;
+    }
+    if (wrap) {
+        size_t open_n = strlen(prefix_open);
+        size_t meta_script_n = meta_script != NULL ? strlen(meta_script) : 0;
+        size_t tail_n = strlen(prefix_tail);
+        size_t suffix_n = strlen(suffix);
+
+        doc_n = open_n + meta_script_n + tail_n + (size_t)(script_n > 0 ? script_n : 0) + stamped_n + suffix_n;
+        doc = malloc(doc_n + 1);
+        if (doc == NULL) {
+            return NULL;
+        }
+        at = doc;
+        memcpy(at, prefix_open, open_n);
+        at += open_n;
+        if (meta_script_n > 0) {
+            memcpy(at, meta_script, meta_script_n);
+            at += meta_script_n;
+        }
+        memcpy(at, prefix_tail, tail_n);
+        at += tail_n;
+        if (script_n > 0 && script != NULL) {
+            memcpy(at, script, (size_t)script_n);
+            at += script_n;
+        }
+        memcpy(at, stamped, stamped_n);
+        at += stamped_n;
+        memcpy(at, suffix, suffix_n + 1);
+        *out_n = doc_n;
+        return doc;
+    }
+    /* The fallback style sits at the start of the head, so the letter's own
+       font, color, and background win. */
+    if (head_at != NULL) {
+        insert_head = (size_t)(head_at - stamped);
+    } else {
+        insert_head = 0;
+    }
+    body_at = find_ci(stamped, stamped_n, "</body>");
+    if (body_at == NULL) {
+        body_at = find_ci(stamped, stamped_n, "</html>");
+    }
+    insert_script = body_at != NULL ? (size_t)(body_at - stamped) : stamped_n;
+    doc_n = stamped_n + (size_t)bits_n + (head_at == NULL ? strlen(head_open) + strlen(head_close) : 0) +
+            (size_t)(script_n > 0 ? script_n : 0);
+    doc = malloc(doc_n + 1);
+    if (doc == NULL) {
+        return NULL;
+    }
+    at = doc;
+    if (head_at == NULL) {
+        const char *html_end = after_open_tag(stamped, stamped_n, "<html");
+        size_t lead = html_end != NULL ? (size_t)(html_end - stamped) : 0;
+
+        memcpy(at, stamped, lead);
+        at += lead;
+        memcpy(at, head_open, strlen(head_open));
+        at += strlen(head_open);
+        memcpy(at, bits, (size_t)bits_n);
+        at += bits_n;
+        memcpy(at, head_close, strlen(head_close));
+        at += strlen(head_close);
+        if (insert_script < lead) {
+            insert_script = lead;
+        }
+        memcpy(at, stamped + lead, insert_script - lead);
+        at += insert_script - lead;
+        if (script_n > 0 && script != NULL) {
+            memcpy(at, script, (size_t)script_n);
+            at += script_n;
+        }
+        memcpy(at, stamped + insert_script, stamped_n - insert_script);
+        at += stamped_n - insert_script;
+    } else {
+        memcpy(at, stamped, insert_head);
+        at += insert_head;
+        memcpy(at, bits, (size_t)bits_n);
+        at += bits_n;
+        if (insert_script < insert_head) {
+            insert_script = insert_head;
+        }
+        memcpy(at, stamped + insert_head, insert_script - insert_head);
+        at += insert_script - insert_head;
+        if (script_n > 0 && script != NULL) {
+            memcpy(at, script, (size_t)script_n);
+            at += script_n;
+        }
+        memcpy(at, stamped + insert_script, stamped_n - insert_script);
+        at += stamped_n - insert_script;
+    }
+    *at = '\0';
+    *out_n = (size_t)(at - doc);
+    return doc;
+}
+
+static int email_ra(int64_t rowid, char *ra, size_t ra_n) {
+    PavDbRead *read = NULL;
+    sqlite3_stmt *stmt = NULL;
+    const char *text;
+
+    if (rowid <= 0 || ra == NULL || ra_n == 0 || pav_db_read_begin(&read) != 0) {
+        return -1;
+    }
+    if (pav_db_prepare(pav_db_read_handle(read), "body.ra", "SELECT ra_id FROM email WHERE rowid = ?", &stmt) != 0 ||
+        pav_db_bind_int64(stmt, 1, rowid) != 0 || pav_db_step(stmt) != SQLITE_ROW) {
+        pav_db_read_end(read);
+        return 1;
+    }
+    text = (const char *)sqlite3_column_text(stmt, 0);
+    copy_fit(ra, ra_n, text != NULL ? text : "");
+    pav_db_read_end(read);
+    return ra[0] != '\0' ? 0 : 1;
+}
+
+static int read_named_blob(const char *ra, const char *id, char **out, size_t *out_n) {
+    char path[4096];
+
+    *out = NULL;
+    if (out_n != NULL) {
+        *out_n = 0;
+    }
+    if (pav_blob_path(ra, id, path, sizeof(path)) != 0 || !pav_exists(path)) {
+        return 1;
+    }
+    *out = read_file_all(path, out_n);
+    return *out != NULL ? 0 : -1;
+}
+
+static char *pretty_skel(const char *raw) {
+    json_error_t jerr;
+    json_t *parsed;
+    char *pretty;
+
+    if (raw == NULL || raw[0] == '\0') {
+        return dup_text("");
+    }
+    parsed = json_loads(raw, 0, &jerr);
+    if (parsed == NULL) {
+        return dup_text(raw);
+    }
+    pretty = json_dumps(parsed, JSON_INDENT(2));
+    json_decref(parsed);
+    return pretty != NULL ? pretty : dup_text(raw);
+}
+
+/* Header and Source are text. They are not the sanitized letter. */
+static int serve_text_pane(int64_t email_rowid, const char *pane, char **out, size_t *out_n) {
+    char ra[256];
+    char id[64];
+    char *head = NULL;
+    char *skel = NULL;
+    char *pretty = NULL;
+    char *html = NULL;
+    char path[4096];
+    size_t head_n = 0;
+    size_t html_n = 0;
+    size_t pretty_n;
+    char *doc;
+    int rc;
+
+    *out = NULL;
+    *out_n = 0;
+    rc = email_ra(email_rowid, ra, sizeof(ra));
+    if (rc != 0) {
+        return rc < 0 ? -1 : 1;
+    }
+    if (strcmp(pane, "source") == 0) {
+        PavDbRead *read = NULL;
+        sqlite3_stmt *stmt = NULL;
+        const char *stored;
+
+        if (pav_db_read_begin(&read) != 0) {
+            return -1;
+        }
+        if (pav_db_prepare(pav_db_read_handle(read), "body.html.raw",
+                           "SELECT html_raw_path FROM body_cache WHERE email_rowid = ?", &stmt) != 0 ||
+            pav_db_bind_int64(stmt, 1, email_rowid) != 0 || pav_db_step(stmt) != SQLITE_ROW) {
+            pav_db_read_end(read);
+            return 1;
+        }
+        stored = (const char *)sqlite3_column_text(stmt, 0);
+        copy_fit(path, sizeof(path), stored != NULL ? stored : "");
+        pav_db_read_end(read);
+        if (path[0] == '\0' || !pav_exists(path)) {
+            return 1;
+        }
+        html = read_file_all(path, &html_n);
+        if (html == NULL) {
+            return -1;
+        }
+        *out = html;
+        *out_n = html_n;
+        return 0;
+    }
+    snprintf(id, sizeof(id), "body-head:%lld", (long long)email_rowid);
+    rc = read_named_blob(ra, id, &head, &head_n);
+    if (rc != 0) {
+        return rc;
+    }
+    snprintf(id, sizeof(id), "body-skel:%lld", (long long)email_rowid);
+    if (read_named_blob(ra, id, &skel, NULL) == 0 && skel != NULL) {
+        pretty = pretty_skel(skel);
+        free(skel);
+    } else {
+        pretty = dup_text("");
+    }
+    if (pretty == NULL) {
+        free(head);
+        return -1;
+    }
+    pretty_n = strlen(pretty);
+    doc = malloc(head_n + pretty_n + 3);
+    if (doc == NULL) {
+        free(head);
+        free(pretty);
+        return -1;
+    }
+    memcpy(doc, head, head_n);
+    doc[head_n] = '\n';
+    doc[head_n + 1] = '\n';
+    memcpy(doc + head_n + 2, pretty, pretty_n);
+    doc[head_n + 2 + pretty_n] = '\0';
+    free(head);
+    free(pretty);
+    *out = doc;
+    *out_n = head_n + 2 + pretty_n;
+    return 0;
+}
+
+int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_nonce, int print, char **out,
+                  size_t *out_n) {
     char meta_script[80];
     char *script = NULL;
     PavDbRead *read = NULL;
@@ -2130,6 +2897,12 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
     }
     *out = NULL;
     *out_n = 0;
+    if (pane != NULL && (strcmp(pane, "header") == 0 || strcmp(pane, "source") == 0)) {
+        if (script_nonce != NULL) {
+            return 1;
+        }
+        return serve_text_pane(email_rowid, pane, out, out_n);
+    }
     meta_script[0] = '\0';
     if (script_nonce != NULL) {
         int meta_n;
@@ -2138,15 +2911,49 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
             return 1;
         }
         meta_n = snprintf(meta_script, sizeof(meta_script), "script-src 'nonce-%s'; ", script_nonce);
-        script = malloc(strlen(k_nav_script_fmt) + 32);
-        if (script == NULL) {
-            return -1;
+        {
+            static const char k_nav_ready_js[] =
+                "if(document.readyState!==\"loading\")ready();else document.addEventListener(\"DOMContentLoaded\",ready);"
+                "window.addEventListener(\"load\",function(){try{if(typeof paintBars===\"function\")paintBars();}catch(e){}});";
+            size_t extra = strlen(k_nav_tip_js) + strlen(k_nav_bar_js) + strlen(k_nav_inset_js) +
+                           strlen(k_nav_theme_js) + strlen(k_nav_drag_js) + strlen(k_nav_ready_js);
+            size_t cap = strlen(k_nav_script_fmt) + extra + 32;
+            char *end;
+
+            script = malloc(cap);
+            if (script == NULL) {
+                return -1;
+            }
+            script_n = snprintf(script, cap, k_nav_script_fmt, script_nonce);
+            if (meta_n < 0 || (size_t)meta_n >= sizeof(meta_script) || script_n < 0 || (size_t)script_n >= cap) {
+                free(script);
+                return -1;
+            }
+            end = strstr(script, "})();</script>");
+            if (end == NULL || (size_t)script_n + extra >= cap) {
+                free(script);
+                return -1;
+            }
+            memmove(end + extra, end, strlen(end) + 1);
+            memcpy(end, k_nav_tip_js, strlen(k_nav_tip_js));
+            memcpy(end + strlen(k_nav_tip_js), k_nav_bar_js, strlen(k_nav_bar_js));
+            memcpy(end + strlen(k_nav_tip_js) + strlen(k_nav_bar_js), k_nav_inset_js, strlen(k_nav_inset_js));
+            memcpy(end + strlen(k_nav_tip_js) + strlen(k_nav_bar_js) + strlen(k_nav_inset_js),
+                   k_nav_theme_js, strlen(k_nav_theme_js));
+            memcpy(end + strlen(k_nav_tip_js) + strlen(k_nav_bar_js) + strlen(k_nav_inset_js) +
+                       strlen(k_nav_theme_js),
+                   k_nav_drag_js, strlen(k_nav_drag_js));
+            memcpy(end + strlen(k_nav_tip_js) + strlen(k_nav_bar_js) + strlen(k_nav_inset_js) +
+                       strlen(k_nav_theme_js) + strlen(k_nav_drag_js),
+                   k_nav_ready_js, strlen(k_nav_ready_js));
+            script_n += (int)extra;
         }
-        script_n = snprintf(script, strlen(k_nav_script_fmt) + 32, k_nav_script_fmt, script_nonce);
-        if (meta_n < 0 || (size_t)meta_n >= sizeof(meta_script) || script_n < 0 ||
-            (size_t)script_n >= strlen(k_nav_script_fmt) + 32) {
-            free(script);
-            return -1;
+        if (print) {
+            char *theme = strstr(script, "fg:\"#ffffff\",bg:\"#000000\"");
+
+            if (theme != NULL) {
+                memcpy(theme, "fg:\"#000000\",bg:\"#ffffff\"", 25);
+            }
         }
     }
     if (email_rowid <= 0 || !pane_token_ok(pane)) {
@@ -2239,37 +3046,12 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
         free(script);
         return -1;
     }
-    {
-        size_t open_n = strlen(prefix_open);
-        size_t meta_n = strlen(meta_script);
-        size_t tail_n = strlen(prefix_tail);
-        size_t suffix_n = strlen(suffix);
-        char *at;
-
-        doc_n = open_n + meta_n + tail_n + (size_t)script_n + stamped_n + suffix_n;
-        doc = malloc(doc_n + 1);
-        if (doc == NULL) {
-            free(stamped);
-            free(script);
-            return -1;
-        }
-        at = doc;
-        memcpy(at, prefix_open, open_n);
-        at += open_n;
-        memcpy(at, meta_script, meta_n);
-        at += meta_n;
-        memcpy(at, prefix_tail, tail_n);
-        at += tail_n;
-        if (script_n > 0) {
-            memcpy(at, script, (size_t)script_n);
-            at += script_n;
-        }
-        memcpy(at, stamped, stamped_n);
-        at += stamped_n;
-        memcpy(at, suffix, suffix_n + 1);
-    }
+    doc = serve_document(stamped, stamped_n, script, script_n, meta_script, &doc_n);
     free(stamped);
     free(script);
+    if (doc == NULL) {
+        return -1;
+    }
     *out = doc;
     *out_n = doc_n;
     return 0;
@@ -2320,6 +3102,22 @@ static int build_reply(const char *wire_id, MailRow *row, const HtmlReady *html,
         links = json_incref(html->links);
     } else {
         links = json_array();
+    }
+    {
+        json_t *texts = html != NULL && html->link_texts != NULL ? json_incref(html->link_texts) : json_array();
+
+        if (texts == NULL || json_object_set_new(obj, "linkText", texts) != 0) {
+            json_decref(texts);
+            json_decref(links);
+            free(text);
+            free(hint);
+            json_decref(from);
+            json_decref(msgid);
+            json_decref(attachments);
+            json_decref(obj);
+            pav_error_set(err, "internal", "out of memory", 0);
+            return -1;
+        }
     }
     if (html != NULL && html->url != NULL && html->url[0] != '\0') {
         html_url = json_string(html->url);
@@ -2386,6 +3184,39 @@ static int build_reply(const char *wire_id, MailRow *row, const HtmlReady *html,
         json_decref(obj);
         pav_error_set(err, "internal", "out of memory", 0);
         return -1;
+    }
+    {
+        char url[64];
+        json_t *header_url = json_null();
+        json_t *source_url = json_null();
+
+        if (row->cache) {
+            snprintf(url, sizeof(url), "pav-html://header/%lld", (long long)row->rowid);
+            json_decref(header_url);
+            header_url = json_string(url);
+        }
+        if (row->html_path != NULL && row->html_path[0] != '\0' && pav_exists(row->html_path)) {
+            snprintf(url, sizeof(url), "pav-html://source/%lld", (long long)row->rowid);
+            json_decref(source_url);
+            source_url = json_string(url);
+        }
+        if (header_url == NULL || source_url == NULL || json_object_set_new(obj, "headerUrl", header_url) != 0) {
+            json_decref(header_url);
+            json_decref(source_url);
+            free(text);
+            free(hint);
+            json_decref(obj);
+            pav_error_set(err, "internal", "out of memory", 0);
+            return -1;
+        }
+        if (json_object_set_new(obj, "sourceUrl", source_url) != 0) {
+            json_decref(source_url);
+            free(text);
+            free(hint);
+            json_decref(obj);
+            pav_error_set(err, "internal", "out of memory", 0);
+            return -1;
+        }
     }
     free(text);
     free(hint);
@@ -2595,7 +3426,12 @@ static int submit_download(BodyJob *job) {
     }
     /* The file path never calls submit_json. That is what used to set the
        callback job and the keyring fields. on_net locks job->mu, and a null
-       user is a null mutex. Without the keyring fields the GET is anonymous. */
+       user is a null mutex. Without the keyring fields the GET is anonymous.
+       Prefetch sets its own callback first. A Content-ID download starts from
+       a fresh job, so this sets on_net when that callback is still empty. */
+    if (job->req.on_done == NULL) {
+        job->req.on_done = on_net;
+    }
     job->req.account_id = job->account_id;
     job->req.keyring_user = job->keyring_user;
     job->req.username = job->username;
@@ -3360,6 +4196,39 @@ int pav_body_begin_wave(const char *account_id, const char *api_url, int64_t act
     return 0;
 }
 
+/* Sync stores text and HTML from body values. The first open downloads the
+   raw message when a Content-ID leaf is still missing, then splits those
+   leaves. An older sanitizer version downloads again when the letter has
+   those parts. A failed download leaves the letter and the image stays 404. */
+static void ensure_cid_bytes(const MailRow *row, int force) {
+    BodyJob *job;
+    PavError err;
+
+    if (row == NULL || (!force && !cid_bytes_missing(row->rowid))) {
+        return;
+    }
+    memset(&err, 0, sizeof(err));
+    job = job_new(row);
+    if (job == NULL || fill_session(job, row->session_json, &err) != 0) {
+        job_free(job);
+        return;
+    }
+    job->wait = 1;
+    pav_sync_set_body_hold(job->account_id, 1);
+    slot_user(job->account_id, 1);
+    open_begin(job);
+    if (submit_download(job) == 0 && wait_net(job) == 0 && !job->cancelled &&
+        !pav_activity_cancelled(job->activity) && finish_download_file(job) == 0) {
+        (void)pav_work_call(store_path_job, job);
+    } else if (job->tmp_path[0] != '\0') {
+        remove(job->tmp_path);
+    }
+    open_end(job);
+    slot_user(job->account_id, -1);
+    pav_sync_set_body_hold(job->account_id, 0);
+    job_free(job);
+}
+
 int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {
     const char *key;
     json_t *value;
@@ -3367,6 +4236,7 @@ int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {
     int saw_id = 0;
     int allow_remote = 0;
     int trusted = 0;
+    int want_headers = 0;
     MailRow row;
     BodyJob *job = NULL;
     int fetched = 0;
@@ -3395,6 +4265,12 @@ int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {
                 return -1;
             }
             trusted = json_is_true(value);
+        } else if (strcmp(key, "headers") == 0) {
+            if (!json_is_boolean(value)) {
+                pav_error_set(err, "bad_args", "headers must be a boolean", 0);
+                return -1;
+            }
+            want_headers = json_is_true(value);
         } else {
             char buf[128];
 
@@ -3442,6 +4318,36 @@ int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {
         }
     }
     {
+        int missing = cid_bytes_missing(row.rowid);
+        int stale_cid = row.san_version != PAV_SANITIZER_VERSION && cid_parts_present(row.rowid);
+
+        if (missing || stale_cid) {
+            ensure_cid_bytes(&row, stale_cid);
+            mail_row_free(&row);
+            memset(&row, 0, sizeof(row));
+            if (load_row(id, &row) != 0 || !row.found) {
+                mail_row_free(&row);
+                pav_error_set(err, "internal", "cannot read message", 0);
+                return -1;
+            }
+        }
+    }
+    if (want_headers) {
+        char head_id[64];
+
+        snprintf(head_id, sizeof(head_id), "body-head:%lld", (long long)row.rowid);
+        if (!pav_blob_exists(row.ra, head_id)) {
+            ensure_cid_bytes(&row, 1);
+            mail_row_free(&row);
+            memset(&row, 0, sizeof(row));
+            if (load_row(id, &row) != 0 || !row.found) {
+                mail_row_free(&row);
+                pav_error_set(err, "internal", "cannot read message", 0);
+                return -1;
+            }
+        }
+    }
+    {
         HtmlReady ready;
 
         memset(&ready, 0, sizeof(ready));
@@ -3467,20 +4373,28 @@ int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {
             }
         } else {
             char *opened = NULL;
+            char ca[1024];
+            char origin[2048];
             int installed = 0;
             int gen = pav_remote_view_generation();
 
-            if (open_view_html(&row, allow_remote, trusted, &opened) == 0 && opened != NULL) {
+            mail_fetch_trust(&row, ca, sizeof(ca), origin, sizeof(origin));
+            if (open_remote_html(&row, trusted, &opened) == 0 && opened != NULL) {
                 if (ready.has_remote) {
                     int embedded = 0;
 
-                    if (pav_remote_view_load(row.rowid, opened, gen, &embedded) == 0 && embedded > 0) {
+                    if (pav_remote_view_load(row.rowid, opened, gen, &embedded, ca[0] != '\0' ? ca : NULL,
+                                             origin[0] != '\0' ? origin : NULL) == 0 &&
+                        embedded > 0) {
+                        char *served = NULL;
+
                         ready.remote_loaded = 1;
                         installed = 1;
+                        if (pav_remote_view_copy(row.rowid, &served) == 0 && served != NULL) {
+                            ready.bytes = (int64_t)strlen(served);
+                            free(served);
+                        }
                     }
-                }
-                if (installed) {
-                    ready.bytes = (int64_t)strlen(opened);
                 }
                 free(opened);
             }
@@ -3498,5 +4412,387 @@ int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {
     touch_opened(row.rowid);
     mail_row_free(&row);
     (void)fetched;
+    return 0;
+}
+
+void pav_print_clear(void) {
+    pthread_mutex_lock(&g_print_mu);
+    free(g_print_html);
+    g_print_html = NULL;
+    g_print_n = 0;
+    pthread_mutex_unlock(&g_print_mu);
+}
+
+int pav_print_serve(char **out, size_t *out_n) {
+    char *copy;
+
+    if (out == NULL || out_n == NULL) {
+        return -1;
+    }
+    *out = NULL;
+    *out_n = 0;
+    pthread_mutex_lock(&g_print_mu);
+    if (g_print_html == NULL) {
+        pthread_mutex_unlock(&g_print_mu);
+        return 1;
+    }
+    copy = malloc(g_print_n + 1);
+    if (copy == NULL) {
+        pthread_mutex_unlock(&g_print_mu);
+        return -1;
+    }
+    memcpy(copy, g_print_html, g_print_n + 1);
+    *out = copy;
+    *out_n = g_print_n;
+    pthread_mutex_unlock(&g_print_mu);
+    return 0;
+}
+
+typedef struct PrintBuf {
+    char *p;
+    size_t n;
+    size_t cap;
+} PrintBuf;
+
+static int print_grow(PrintBuf *b, size_t add) {
+    size_t need;
+    size_t cap;
+    char *next;
+
+    if (add > SIZE_MAX - b->n - 1) {
+        return -1;
+    }
+    need = b->n + add + 1;
+    if (need <= b->cap) {
+        return 0;
+    }
+    cap = b->cap == 0 ? 256 : b->cap;
+    while (cap < need) {
+        if (cap > SIZE_MAX / 2) {
+            cap = need;
+            break;
+        }
+        cap *= 2;
+    }
+    next = realloc(b->p, cap);
+    if (next == NULL) {
+        return -1;
+    }
+    b->p = next;
+    b->cap = cap;
+    return 0;
+}
+
+static int print_puts(PrintBuf *b, const char *s) {
+    size_t n = strlen(s);
+
+    if (print_grow(b, n) != 0) {
+        return -1;
+    }
+    memcpy(b->p + b->n, s, n);
+    b->n += n;
+    b->p[b->n] = '\0';
+    return 0;
+}
+
+static int print_esc(PrintBuf *b, const char *s, size_t n) {
+    size_t i;
+
+    if (s == NULL) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        const char *rep = NULL;
+        char ch = s[i];
+
+        if (ch == '&') {
+            rep = "&amp;";
+        } else if (ch == '<') {
+            rep = "&lt;";
+        } else if (ch == '>') {
+            rep = "&gt;";
+        } else if (ch == '"') {
+            rep = "&quot;";
+        }
+        if (rep != NULL) {
+            if (print_puts(b, rep) != 0) {
+                return -1;
+            }
+        } else {
+            if (print_grow(b, 1) != 0) {
+                return -1;
+            }
+            b->p[b->n++] = ch;
+            b->p[b->n] = '\0';
+        }
+    }
+    return 0;
+}
+
+static void print_size(int64_t size, char *out, size_t cap) {
+    if (size < 0) {
+        out[0] = '\0';
+        return;
+    }
+    if (size < 1024) {
+        snprintf(out, cap, "%lld b", (long long)size);
+        return;
+    }
+    if (size < 1024 * 1024) {
+        if (size % 1024 == 0) {
+            snprintf(out, cap, "%lld kb", (long long)(size / 1024));
+        } else {
+            snprintf(out, cap, "%.1f kb", (double)size / 1024.0);
+        }
+        return;
+    }
+    if (size % (1024 * 1024) == 0) {
+        snprintf(out, cap, "%lld mb", (long long)(size / (1024 * 1024)));
+    } else {
+        snprintf(out, cap, "%.2f mb", (double)size / (1024.0 * 1024.0));
+    }
+}
+
+static int print_show_part(const char *mime, const char *disposition) {
+    char mime_l[128];
+    char disp_l[32];
+    size_t i;
+
+    mime_l[0] = '\0';
+    disp_l[0] = '\0';
+    if (mime != NULL) {
+        for (i = 0; mime[i] != '\0' && i + 1 < sizeof(mime_l); i++) {
+            unsigned char c = (unsigned char)mime[i];
+
+            mime_l[i] = (char)(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        }
+        mime_l[i] = '\0';
+    }
+    if (disposition != NULL) {
+        for (i = 0; disposition[i] != '\0' && i + 1 < sizeof(disp_l); i++) {
+            unsigned char c = (unsigned char)disposition[i];
+
+            disp_l[i] = (char)(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        }
+        disp_l[i] = '\0';
+    }
+    if (strncmp(mime_l, "multipart/", 10) == 0) {
+        return 0;
+    }
+    if ((strcmp(mime_l, "text/plain") == 0 || strcmp(mime_l, "text/html") == 0) && strcmp(disp_l, "attachment") != 0) {
+        return 0;
+    }
+    return 1;
+}
+
+static int print_wrap(PrintBuf *body, char **out, size_t *out_n) {
+    static const char head[] =
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>"
+        "html,body{margin:0;background:#fff;color:#000}"
+        "pre,table{margin:1rem;font:14px/1.4 ui-monospace,monospace;white-space:pre-wrap}"
+        "table{border-collapse:collapse;font-family:sans-serif;white-space:normal}"
+        "td,th{border:1px solid #bbb;padding:4px 8px;text-align:left}"
+        "</style></head><body>";
+    static const char tail[] = "</body></html>";
+    PrintBuf doc = {0};
+
+    if (print_puts(&doc, head) != 0 || print_puts(&doc, body->p != NULL ? body->p : "") != 0 ||
+        print_puts(&doc, tail) != 0) {
+        free(doc.p);
+        return -1;
+    }
+    *out = doc.p;
+    *out_n = doc.n;
+    return 0;
+}
+
+static int print_plain(MailRow *row, PrintBuf *body) {
+    char *text;
+    int omitted = 0;
+
+    text = read_inline(row->text_path, &omitted);
+    if (text == NULL) {
+        return -1;
+    }
+    if (print_puts(body, "<pre>") != 0) {
+        free(text);
+        return -1;
+    }
+    if (omitted) {
+        if (print_puts(body, "This message is too large to show as plain text.") != 0) {
+            free(text);
+            return -1;
+        }
+    } else if (text[0] == '\0') {
+        if (print_puts(body, "This message has no plain text.") != 0) {
+            free(text);
+            return -1;
+        }
+    } else if (print_esc(body, text, strlen(text)) != 0) {
+        free(text);
+        return -1;
+    }
+    free(text);
+    return print_puts(body, "</pre>");
+}
+
+static int print_attachments(MailRow *row, PrintBuf *body) {
+    PavDbRead *read = NULL;
+    sqlite3_stmt *stmt = NULL;
+    static const char k_sql[] =
+        "SELECT name, mime, size, disposition FROM attachment WHERE email_rowid = ? ORDER BY part_id";
+    int shown = 0;
+
+    if (print_puts(body, "<table><thead><tr><th>Filename</th><th>Type</th><th>Size</th></tr></thead><tbody>") != 0) {
+        return -1;
+    }
+    if (pav_db_read_begin(&read) != 0) {
+        return -1;
+    }
+    if (pav_db_prepare(pav_db_read_handle(read), "body.print.attach", k_sql, &stmt) != 0 ||
+        pav_db_bind_int64(stmt, 1, row->rowid) != 0) {
+        pav_db_read_end(read);
+        return -1;
+    }
+    while (pav_db_step(stmt) == SQLITE_ROW) {
+        const char *name = (const char *)sqlite3_column_text(stmt, 0);
+        const char *mime = (const char *)sqlite3_column_text(stmt, 1);
+        const char *disp = (const char *)sqlite3_column_text(stmt, 3);
+        char size_text[32];
+
+        if (!print_show_part(mime, disp)) {
+            continue;
+        }
+        print_size(sqlite3_column_int64(stmt, 2), size_text, sizeof(size_text));
+        if (print_puts(body, "<tr><td>") != 0 || print_esc(body, name != NULL ? name : "", name != NULL ? strlen(name) : 0) != 0 ||
+            print_puts(body, "</td><td>") != 0 ||
+            print_esc(body, mime != NULL ? mime : "", mime != NULL ? strlen(mime) : 0) != 0 || print_puts(body, "</td><td>") != 0 ||
+            print_esc(body, size_text, strlen(size_text)) != 0 || print_puts(body, "</td></tr>") != 0) {
+            pav_db_read_end(read);
+            return -1;
+        }
+        shown = 1;
+    }
+    pav_db_read_end(read);
+    if (!shown && print_puts(body, "<tr><td colspan=\"3\">No attachments.</td></tr>") != 0) {
+        return -1;
+    }
+    return print_puts(body, "</tbody></table>");
+}
+
+static int print_text_tab(MailRow *row, const char *pane, PrintBuf *body) {
+    char *text = NULL;
+    size_t n = 0;
+    int rc = serve_text_pane(row->rowid, pane, &text, &n);
+
+    if (rc != 0) {
+        free(text);
+        return rc;
+    }
+    if (print_puts(body, "<pre>") != 0 || print_esc(body, text, n) != 0 || print_puts(body, "</pre>") != 0) {
+        free(text);
+        return -1;
+    }
+    free(text);
+    return 0;
+}
+
+int pav_cmd_message_print(json_t *args, json_t **data, PavError *err) {
+    const char *key;
+    json_t *value;
+    const char *id = NULL;
+    const char *tab = NULL;
+    int saw_id = 0;
+    int saw_tab = 0;
+    MailRow row;
+    PrintBuf body = {0};
+    char *doc = NULL;
+    size_t doc_n = 0;
+    int built;
+    json_t *obj;
+
+    if (!json_is_object(args)) {
+        pav_error_set(err, "bad_args", "arguments are not an object", 0);
+        return -1;
+    }
+    json_object_foreach(args, key, value) {
+        if (strcmp(key, "id") == 0) {
+            if (!json_is_string(value) || json_string_value(value)[0] == '\0') {
+                pav_error_set(err, "bad_args", "id is required", 0);
+                return -1;
+            }
+            id = json_string_value(value);
+            saw_id = 1;
+        } else if (strcmp(key, "tab") == 0) {
+            if (!json_is_string(value) || json_string_value(value)[0] == '\0') {
+                pav_error_set(err, "bad_args", "tab is required", 0);
+                return -1;
+            }
+            tab = json_string_value(value);
+            saw_tab = 1;
+        } else {
+            char buf[128];
+
+            snprintf(buf, sizeof(buf), "unknown argument %s", key);
+            pav_error_set(err, "bad_args", buf, 0);
+            return -1;
+        }
+    }
+    if (!saw_id || strncmp(id, "msg:", 4) != 0) {
+        pav_error_set(err, "bad_args", "id is required", 0);
+        return -1;
+    }
+    if (!saw_tab || (strcmp(tab, "plain") != 0 && strcmp(tab, "attachments") != 0 && strcmp(tab, "header") != 0 &&
+                     strcmp(tab, "source") != 0)) {
+        pav_error_set(err, "bad_args", "tab is required", 0);
+        return -1;
+    }
+    memset(&row, 0, sizeof(row));
+    if (load_row(id, &row) != 0) {
+        pav_error_set(err, "internal", "cannot read message", 0);
+        return -1;
+    }
+    if (!row.found) {
+        mail_row_free(&row);
+        pav_error_set(err, "not_found", "unknown message", 0);
+        return -1;
+    }
+    if (!row.cache) {
+        mail_row_free(&row);
+        pav_error_set(err, "not_ready", "message body is not stored", 0);
+        return -1;
+    }
+    if (strcmp(tab, "plain") == 0) {
+        built = print_plain(&row, &body);
+    } else if (strcmp(tab, "attachments") == 0) {
+        built = print_attachments(&row, &body);
+    } else {
+        built = print_text_tab(&row, tab, &body);
+    }
+    mail_row_free(&row);
+    if (built == 1) {
+        free(body.p);
+        pav_error_set(err, "not_ready", "print document is not stored", 0);
+        return -1;
+    }
+    if (built != 0 || print_wrap(&body, &doc, &doc_n) != 0) {
+        free(body.p);
+        free(doc);
+        pav_error_set(err, "internal", "cannot build print document", 0);
+        return -1;
+    }
+    free(body.p);
+    pthread_mutex_lock(&g_print_mu);
+    free(g_print_html);
+    g_print_html = doc;
+    g_print_n = doc_n;
+    pthread_mutex_unlock(&g_print_mu);
+    obj = json_object();
+    if (obj == NULL || json_object_set_new(obj, "url", json_string("pav-html://print/1")) != 0) {
+        json_decref(obj);
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    *data = obj;
     return 0;
 }
