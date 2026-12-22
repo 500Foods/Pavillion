@@ -1272,7 +1272,7 @@ static void profile_text(char *dst, size_t dst_len, const char *storage) {
 }
 
 /* 001's seven tables, 002's mail tables, the contentless email_fts shadows, and 004's icon tables. */
-enum { PAV_STORE_TABLES = 25 };
+enum { PAV_STORE_TABLES = 26 };
 
 static int user_table_count(const char *path) {
     sqlite3 *db = NULL;
@@ -4590,7 +4590,7 @@ void test_activity_history_capped(void) {
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
     snprintf(path, sizeof(path), "%s/default.sqlite", g_cfg_dir);
-    TEST_ASSERT_EQUAL_INT(6, user_version(path));
+    TEST_ASSERT_EQUAL_INT(7, user_version(path));
     TEST_ASSERT_EQUAL_INT(PAV_STORE_TABLES, user_table_count(path));
 
     for (i = 0; i < 501; i++) {
@@ -4633,7 +4633,7 @@ void test_activity_history_capped(void) {
 
     pavillion_stop();
     TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
-    TEST_ASSERT_EQUAL_INT(6, user_version(path));
+    TEST_ASSERT_EQUAL_INT(7, user_version(path));
     rows = activity_rows(1);
     TEST_ASSERT_EQUAL_INT(501, (int)json_array_size(rows));
     TEST_ASSERT_NOT_NULL(find_act(rows, failed_text));
@@ -5347,7 +5347,7 @@ void test_migrate_fresh_to_v1(void) {
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     snprintf(path, sizeof(path), "%s/mail.sqlite", g_cfg_dir);
     open_v1(path);
-    TEST_ASSERT_EQUAL_INT(6, user_version(path));
+    TEST_ASSERT_EQUAL_INT(7, user_version(path));
     TEST_ASSERT_EQUAL_INT(PAV_STORE_TABLES, user_table_count(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('icon_meta') WHERE name='family'"));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('body_cache') WHERE name='store_version'"));
@@ -5390,11 +5390,11 @@ void test_migrate_is_idempotent(void) {
     g_test_store = store;
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(6, user_version(path));
+    TEST_ASSERT_EQUAL_INT(7, user_version(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM activity WHERE id=7 AND title='kept'"));
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(6, user_version(path));
+    TEST_ASSERT_EQUAL_INT(7, user_version(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM activity WHERE id=7 AND title='kept'"));
     TEST_ASSERT_EQUAL_INT(PAV_STORE_TABLES, user_table_count(path));
     close_test_store();
@@ -5417,7 +5417,7 @@ void test_newer_db_is_error(void) {
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT(-1, pav_store_migrate(store, err, sizeof(err)));
     TEST_ASSERT_NOT_NULL(strstr(err, "9"));
-    TEST_ASSERT_NOT_NULL(strstr(err, "6"));
+    TEST_ASSERT_NOT_NULL(strstr(err, "7"));
     TEST_ASSERT_NOT_NULL(strstr(err, "newer"));
     close_test_store();
 }
@@ -5493,7 +5493,7 @@ void test_migrate_v1_to_v2(void) {
     g_test_store = store;
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(6, user_version(path));
+    TEST_ASSERT_EQUAL_INT(7, user_version(path));
     TEST_ASSERT_TRUE(table_exists(path, "email"));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('email') WHERE name='list_id'"));
     TEST_ASSERT_EQUAL_INT(
@@ -5507,7 +5507,7 @@ void test_migrate_v1_to_v2(void) {
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM kv WHERE key='keep' AND value='yes'"));
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(6, user_version(path));
+    TEST_ASSERT_EQUAL_INT(7, user_version(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM activity WHERE id=4 AND title='kept-v1'"));
     close_test_store();
 }
@@ -13637,6 +13637,43 @@ void test_search_200k_under_100ms(void) {
     json_decref(root);
 }
 
+void test_mark_help_round_trip(void) {
+    json_t *root;
+    json_t *help;
+    json_t *row;
+    json_t *marks;
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+
+    root = call_reply("mark.set", "{\"kind\":\"help\",\"id\":\"introduction\",\"mark\":\"heart\",\"on\":true}");
+    assert_ok(root);
+    marks = json_object_get(json_object_get(root, "data"), "marks");
+    TEST_ASSERT_TRUE(json_is_array(marks));
+    TEST_ASSERT_EQUAL_INT(1, (int)json_array_size(marks));
+    TEST_ASSERT_EQUAL_STRING("heart", json_string_value(json_array_get(marks, 0)));
+    json_decref(root);
+
+    root = call_reply("mark.list", "{}");
+    assert_ok(root);
+    help = json_object_get(json_object_get(root, "data"), "help");
+    TEST_ASSERT_TRUE(json_is_array(help));
+    TEST_ASSERT_EQUAL_INT(1, (int)json_array_size(help));
+    row = json_array_get(help, 0);
+    TEST_ASSERT_EQUAL_STRING("introduction", json_string_value(json_object_get(row, "id")));
+    json_decref(root);
+
+    root = call_reply("mark.set", "{\"kind\":\"help\",\"id\":\"introduction\",\"mark\":\"star\",\"on\":true,\"extra\":1}");
+    assert_call_error(root, "bad_args", "unknown");
+    json_decref(root);
+
+    root = call_reply("mark.set", "{\"kind\":\"help\",\"id\":\"introduction\",\"mark\":\"heart\",\"on\":false}");
+    assert_ok(root);
+    marks = json_object_get(json_object_get(root, "data"), "marks");
+    TEST_ASSERT_EQUAL_INT(0, (int)json_array_size(marks));
+    json_decref(root);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0); /* keep results visible if a test crashes */
     pav_platform_install(pav_platform_fake());
@@ -13933,5 +13970,6 @@ int main(void) {
     RUN_TEST(test_icon_system_mark);
     RUN_TEST(test_icon_assets_and_catalog);
     RUN_TEST(test_undo_payload_files);
+    RUN_TEST(test_mark_help_round_trip);
     return UNITY_END();
 }

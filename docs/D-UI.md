@@ -422,9 +422,9 @@ Share a zoom when the size should match. Give a control its own zoom when it sho
 
 ### Filter strip and radial menu (2026-12-21)
 
-Andrew, 2026-12-21. The convention is [UI-FILTER.md](UI-FILTER.md). Not built in that sitting.
+Andrew, 2026-12-21. The convention is [UI-FILTER.md](UI-FILTER.md). Built the same day, after the selected-row rule.
 
-The strip filters rows that already carry a mark. It does not write a mark. Closed, the chevron (`ui.disclosure`) points right. Open, it turns 180° and points left. Help and Mail still turn 90° until this strip replaces them.
+The strip filters rows that already carry a mark. It does not write a mark. Closed, the chevron (`ui.disclosure`) points right. Open, it turns 180° and points left.
 
 Top to bottom: All (`filter.all`) clears every filter. Expand all (`filter.expand`) and Collapse all (`filter.collapse`) open or close the attached tree, or the groups of an attached table. A flat list has nothing to open, and those two do nothing there. A horizontal line. Then Heart, Star, Bookmark, Tag, Clock, and Briefcase (`filter.heart`, `filter.star`, `filter.bookmark`, `filter.tag`, `filter.clock`, `filter.briefcase`). Each icon is set from Settings → Icons. A pressed tag shows rows that already carry that mark. The tags combine.
 
@@ -434,7 +434,11 @@ A tab view or a tree view that shows at least one row always has a selected row.
 
 On the Mail list, selecting a row opens that message in the reading pane. Opening a folder or a search result that has messages selects the stored message when that row is still shown, and otherwise selects the first shown message and opens it. Selecting the message already open in the reading pane does not load it again. A list reload that keeps the same selected message does not load it again. Enter on that row does not load it again. A failed open can be tried again.
 
-When this strip is on the mailbox nav, Star, Heart, and Ghost leave the tree toolbar and live on the strip. E-5 still owns named presets. N-5 supplies the mail actions on the right half. The widget is `ui/src/common/`, with `pav-filter-*` classes and `--pav-filter-*` variables in all four theme files.
+This sitting puts the strip on the Mail list, the mailbox tree, the Help tree, and the Accounts table. Help's category chips and Mail's placeholder chips are replaced. Ghost stays out: the mailbox toolbar goes, and infrequent is not a strip button. Star and Heart on the mailbox tree are the same marks as the strip. The six icons are ordinary Settings → Icons keys.
+
+A mark lives on the row's own record. A mail message keeps it in `email.keywords` as `heart`, `star`, `bookmark`, `tag`, `clock`, or `briefcase`. Those names do not start with `$`. A mailbox keeps the same names in `mailbox.keywords`. An account keeps them in the profile object's `keywords`. A Help page is shipped source, so its marks live in `help_mark`. `mark.set` writes one mark. `mark.list` returns the Help marks. `message.list`, `mailbox.list`, and `account.list` return `marks`. A local search word that is one of those six names matches a message that carries that mark. The write stays local. M-6 later pushes a mail mark to the server. Until then, a sync keeps the six local marks when it stores the server keywords.
+
+When this strip is on the mailbox nav, Star and Heart leave the tree toolbar. E-5 still owns named presets. N-5 supplies the mail actions on the right half. The widget is `ui/src/common/`, with `pav-filter-*` classes and `--pav-filter-*` variables in all four theme files. The mailbox tree keeps its existing context menu on right-click, because Hide account has no radial slot yet. The hover icon and the Menu key open the radial menu there.
 
 ### History (2026-12-21)
 
@@ -915,3 +919,4 @@ The window is shown only after the saved rectangle is applied, so it does not fl
 - 2026-12-21 Not a phase. Andrew chose a radial menu for tagging and a filter strip that only reads marks. The D Lock records both. The strip is not built. The tab-bar Undo and Redo pair is in. PNG pen, line, fill, and erase use it. The Icon Wizard buttons are gone. `make test`: 292 Unity, 2 Rust, 590 Vitest, exit 0. The window was not opened. Stamp stays `0.74.0`. M-6 was not started. The agent does not commit.
 - 2026-12-21 Not a phase. Andrew: a tab view or a tree view that shows at least one row always has a selected row, so the Menu key can open the radial menu. The D Lock records it. The strip is not built. Stamp stays `0.74.0`. M-6 was not started. The agent does not commit.
 - 2026-12-21 Not a phase. A tree or a selectable table that shows rows keeps one selected. A missing selection moves to the next shown row, or the previous one when it was last. The Mail list opens that message. Selecting the message already open does not load it again. The D Lock was written first. `make test`: 292 Unity, 2 Rust, 593 Vitest, exit 0. The window was not opened. Stamp stays `0.74.0`. M-6 was not started. The agent does not commit.
+- 2026-12-21 Not a phase. The shared filter strip and the radial menu are in on the Mail list, the mailbox tree, Help, and Accounts. Help's category chips and Mail's placeholder chips are gone. Ghost stays out. A mark is local. Schema v7 adds `mailbox.keywords` and `help_mark`. `make test`: 293 Unity, 2 Rust, 597 Vitest, exit 0. The window was not opened. Stamp stays `0.74.0`. M-6 was not started. The agent does not commit.

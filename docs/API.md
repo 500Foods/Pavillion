@@ -92,7 +92,7 @@ Lists the accounts on the active profile. Secrets are not included.
 
 Args: `{}`.
 
-Result: `{accounts: [account]}`.
+Result: `{accounts: [account]}`. Each account also carries `marks`, the six names that are on in its `keywords` (Andrew, 2026-12-21).
 
 ### account.remove
 
@@ -670,7 +670,7 @@ State: real (M-3)
 
 Args: `{accountId?}`. Omitted lists every profile account. An unknown id returns `{nodes:[]}`.
 
-Result: `{nodes:[{id, parentId, kind, label, role, order, unread, total, hasChildren, swatch}]}`. One root per profile account (`kind` `account`, `id` the account id, `swatch` the account color or null, `order` the account's index). `unread` and `total` are counted from local messages in that mailbox. `total` skips a message whose keywords contain `$deleted`. `unread` also requires not seen and not draft. The account root sums those recounted numbers. A parent mailbox does not add its children. A message in two mailboxes counts in each. The stored `mailbox.unread` and `mailbox.total` stay the server's `unreadEmails` and `totalEmails`. Mailbox `id` is `mbx:<accountId>/<jmapAccountId>:<mailboxId>`, `kind` `mailbox`, `swatch` null, `role` null when the mailbox has none. A mailbox whose parent is missing hangs off the account root. `order` is the sibling index after `sortOrder`, then role (inbox, drafts, sent, archive, junk, trash, then any other role, then none), then name, then id.
+Result: `{nodes:[{id, parentId, kind, label, role, order, unread, total, hasChildren, swatch, marks}]}`. `marks` is the six names that are on for that mailbox or account (Andrew, 2026-12-21). One root per profile account (`kind` `account`, `id` the account id, `swatch` the account color or null, `order` the account's index). `unread` and `total` are counted from local messages in that mailbox. `total` skips a message whose keywords contain `$deleted`. `unread` also requires not seen and not draft. The account root sums those recounted numbers. A parent mailbox does not add its children. A message in two mailboxes counts in each. The stored `mailbox.unread` and `mailbox.total` stay the server's `unreadEmails` and `totalEmails`. Mailbox `id` is `mbx:<accountId>/<jmapAccountId>:<mailboxId>`, `kind` `mailbox`, `swatch` null, `role` null when the mailbox has none. A mailbox whose parent is missing hangs off the account root. `order` is the sibling index after `sortOrder`, then role (inbox, drafts, sent, archive, junk, trash, then any other role, then none), then name, then id.
 
 Errors: `bad_args`, `not_ready`, `internal`.
 
@@ -805,13 +805,14 @@ Result:
       "answered": false,
       "forwarded": false,
       "hasAttachment": false,
-      "accountId": "andrew-500foods-com"
+      "accountId": "andrew-500foods-com",
+      "marks": []
     }
   ]
 }
 ```
 
-`messages` is at most `preferences.cache.listRows` (default 10,000, from 1 to 10,000). `total` counts every matching row, including rows past that cap and past the 2 MB cut. A row whose `keywords` object contains `$deleted` is omitted, and `total` counts the rows that remain. Null or invalid keywords stay. The keyword stays stored. Order for a mailbox, a role, or a flat thread is `received_at` descending, then `email.rowid` descending. `receivedAt` for those is the mailbox membership time. Unread, flagged, and search use the message's `received_at`. Search order is bm25, then that time, then `email.rowid`. `from` and `to` are the first address's name, or its email when the name is empty, or `""`. `subject` and `preview` are `""` when stored null. The result `accountId` is the profile account for `mailbox` and `threaded`, and null for `unified` and for a search that is not pinned to one account. Each row's `accountId` is the profile account that owns that message. Each row includes `raId`, the remote account id. The row `id` stays the stored email id, and the page asks `message.get` for `msg:<raId>:<id>`. Strings are data. The reply stays under 2 MB: a further row that would pass that is left out, and the first row is kept even when it alone passes 2 MB. `total` does not change.
+`messages` is at most `preferences.cache.listRows` (default 10,000, from 1 to 10,000). `total` counts every matching row, including rows past that cap and past the 2 MB cut. A row whose `keywords` object contains `$deleted` is omitted, and `total` counts the rows that remain. Null or invalid keywords stay. The keyword stays stored. Order for a mailbox, a role, or a flat thread is `received_at` descending, then `email.rowid` descending. `receivedAt` for those is the mailbox membership time. Unread, flagged, and search use the message's `received_at`. Search order is bm25, then that time, then `email.rowid`. `from` and `to` are the first address's name, or its email when the name is empty, or `""`. `subject` and `preview` are `""` when stored null. The result `accountId` is the profile account for `mailbox` and `threaded`, and null for `unified` and for a search that is not pinned to one account. Each row's `accountId` is the profile account that owns that message. Each row includes `raId`, the remote account id. Each row also includes `marks`, the six names `heart`, `star`, `bookmark`, `tag`, `clock`, and `briefcase` that are on in that message's keywords (Andrew, 2026-12-21). The row `id` stays the stored email id, and the page asks `message.get` for `msg:<raId>:<id>`. Strings are data. The reply stays under 2 MB: a further row that would pass that is left out, and the first row is kept even when it alone passes 2 MB. `total` does not change.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `internal`, `too_large`.
 
@@ -1049,7 +1050,7 @@ Case sensitive keeps a row only when each positive term appears with that case i
 
 The query syntax is `from:`, `to:`, `cc:`, `subject:`, `has:attachment`, `is:unread`, `is:read`, `is:flagged`, `is:answered`, `before:YYYY-MM-DD`, `after:YYYY-MM-DD`, `in:<mailbox name or role>`, `account:<number|name>`, `"exact phrase"`, bare words, `-word`, and `OR`. An unknown `key:` is text. Dates are local days in the profile timezone. `before:` is strictly before local midnight. `after:` is at or after it. `account:` is not an error when nothing matches. An `in:` that matches nothing is an empty result.
 
-Result: the same shape as `message.list`: `{accountId, total, messages:[{id, raId, from, to, subject, preview, receivedAt, seen, flagged, answered, forwarded, hasAttachment, accountId}]}`. `accountId` is the one profile account the search is pinned to, or null. Each row's `accountId` is that message's profile account. `raId` is that message's remote account id. `total` is the full match count. A row whose keywords contain `$deleted` is omitted from the page and from `total`. `messages` is the first page, ranked by bm25, then `received_at` descending, then `email.rowid` descending, and also cut so the reply stays under 2 MB. Message ids are the stored email ids. The page asks `message.get` for `msg:<raId>:<id>`. When `server` is true, the reply also has `serverPending` (false when the call returns) and each row has `serverOnly` (true when that header was fetched for this search). The activity kind is `search.server`.
+Result: the same shape as `message.list`: `{accountId, total, messages:[{id, raId, from, to, subject, preview, receivedAt, seen, flagged, answered, forwarded, hasAttachment, accountId, marks}]}`. A bare word that is `heart`, `star`, `bookmark`, `tag`, `clock`, or `briefcase` also matches a message that carries that mark. `accountId` is the one profile account the search is pinned to, or null. Each row's `accountId` is that message's profile account. `raId` is that message's remote account id. `total` is the full match count. A row whose keywords contain `$deleted` is omitted from the page and from `total`. `messages` is the first page, ranked by bm25, then `received_at` descending, then `email.rowid` descending, and also cut so the reply stays under 2 MB. Message ids are the stored email ids. The page asks `message.get` for `msg:<raId>:<id>`. When `server` is true, the reply also has `serverPending` (false when the call returns) and each row has `serverOnly` (true when that header was fetched for this search). The activity kind is `search.server`.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `internal`, `too_large`, `network`.
 
@@ -1156,6 +1157,30 @@ Args: `{id}`. `id` matches `[A-Za-z0-9_-]{1,64}`.
 Result: `{base64}`.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `too_large`, `internal`.
+
+### mark.list
+
+State: real (2026-12-21)
+
+Returns the Help page marks. Mail, mailbox, and account marks travel on their own list commands.
+
+Args: `{}`.
+
+Result: `{help:[{id, marks}]}`. `id` is the Help page id. `marks` is the names that are on.
+
+Errors: `bad_args`, `not_ready`, `internal`.
+
+### mark.set
+
+State: real (2026-12-21)
+
+Turns one mark on or off. The write stays local. M-6 later pushes a mail mark.
+
+Args: `{kind, id, mark, on}`. `kind` is `message`, `mailbox`, `account`, or `help`. `mark` is `heart`, `star`, `bookmark`, `tag`, `clock`, or `briefcase`. `on` is a boolean. For `message`, `id` is the stored email id and `raId` is required. For `mailbox`, `id` is the tree node id `mbx:<ra_id>:<mailboxId>`. For `account`, `id` is the profile account id. For `help`, `id` is the page id.
+
+Result: `{kind, id, marks}`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### undo.put
 

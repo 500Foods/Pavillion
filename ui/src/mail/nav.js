@@ -171,7 +171,8 @@ export function createMailNav(api, container, options = {}) {
       old.state !== node.state ||
       old.stateIcon !== node.stateIcon ||
       old.syncTurn !== node.syncTurn ||
-      old.syncTip !== node.syncTip
+      old.syncTip !== node.syncTip ||
+      JSON.stringify(old.marks || []) !== JSON.stringify(node.marks || [])
     );
   }
 

@@ -147,6 +147,7 @@ export function accountRows(accounts, timeZone) {
       server: accountServer(account),
       email: typeof account.email === "string" ? account.email : "",
       account,
+      marks: Array.isArray(account.marks) ? account.marks : [],
       checked: checkedTitle(account.capabilitiesChecked, timeZone),
     };
     for (const protocol of PROTOCOLS) {

@@ -9,6 +9,8 @@ import { clampWidth, growWeights } from "../common/column-widths.js";
 import { cleanPlace } from "../common/table-place.js";
 import { iconClass } from "../common/icons/registry.js";
 import { keepSelected, shownIds } from "../common/row-select.js";
+import { hasMarks, marksOf, toggleMark } from "../common/marks.js";
+import { bindRowMenu } from "../common/radial-menu.js";
 import { createTable } from "../common/table.js";
 import { formatInstant } from "../formats.js";
 
@@ -90,6 +92,8 @@ export function createMailList(api, pane, options = {}) {
   let searchQuery = "";
   let accountId = "";
   let selected = "";
+  let markPressed = [];
+  let rowMenu = null;
   let shown = [];
   let lastShown = [];
   let scrollMailbox = "";
@@ -313,6 +317,7 @@ export function createMailList(api, pane, options = {}) {
         data: rows,
         rowId: "id",
         select: true,
+        filter: true,
         scroll: placeMatches ? scroll : null,
         onScroll(pos) {
           savePlace({ selected, top: pos.top, left: pos.left });
@@ -384,6 +389,8 @@ export function createMailList(api, pane, options = {}) {
       if (typeof table.setScale === "function") {
         table.setScale(listScale.width, listScale.font);
       }
+      applyMarkFilter();
+      bindListMenu();
       scrollMailbox = mailboxId;
       return Promise.resolve(selectShown(rows, switching, scroll));
     }
@@ -398,6 +405,7 @@ export function createMailList(api, pane, options = {}) {
       if (switching && typeof table.setScroll === "function") {
         table.setScroll(placeMatches && scroll ? scroll : { top: 0, left: 0 });
       }
+      applyMarkFilter();
       return selectShown(rows, switching, scroll);
     });
   }
@@ -427,11 +435,78 @@ export function createMailList(api, pane, options = {}) {
     return shownIds((Array.isArray(rows) ? rows : []).map((row) => (row && typeof row.id === "string" ? row.id : "")));
   }
 
+  function applyMarkFilter() {
+    if (!table || typeof table.setFilter !== "function") {
+      return;
+    }
+    table.setFilter(markPressed.length === 0 ? null : (row) => hasMarks(row, markPressed));
+  }
+
+  function bindListMenu() {
+    if (rowMenu || !host) {
+      return;
+    }
+    rowMenu = bindRowMenu(host, {
+      rowSelector: ".tabulator-row",
+      rowData(row) {
+        const id = row.dataset.rowId || "";
+        return shown.find((item) => item && item.id === id) || null;
+      },
+      selectedRow() {
+        if (!selected) {
+          return null;
+        }
+        return host.querySelector(".tabulator-row.tabulator-selected") || host.querySelector(".tabulator-row");
+      },
+      onMark(data, name, on) {
+        void setMessageMark(data, name, on);
+      },
+    });
+  }
+
+  async function setMessageMark(data, name, on) {
+    if (!data || typeof data.id !== "string") {
+      return;
+    }
+    const next = on ? [...new Set([...marksOf(data), name])] : marksOf(data).filter((item) => item !== name);
+    data.marks = next;
+    const row = shown.find((item) => item && item.id === data.id);
+    if (row) {
+      row.marks = next;
+    }
+    if (api.mark && typeof api.mark.set === "function") {
+      try {
+        const reply = await api.mark.set({
+          kind: "message",
+          id: data.id,
+          raId: typeof data.raId === "string" ? data.raId : "",
+          mark: name,
+          on,
+        });
+        if (reply && Array.isArray(reply.marks)) {
+          data.marks = marksOf(reply);
+          if (row) {
+            row.marks = data.marks;
+          }
+        }
+      } catch {
+        data.marks = toggleMark(next, name);
+        if (row) {
+          row.marks = data.marks;
+        }
+      }
+    }
+    if (table && typeof table.setData === "function") {
+      void table.setData(shown);
+    }
+    applyMarkFilter();
+  }
+
   function selectShown(rows, switching, scroll) {
     if (!table) {
       return;
     }
-    const nextIds = rowIds(rows);
+    const nextIds = typeof table.ids === "function" ? shownIds(table.ids()) : rowIds(rows);
     const next = keepSelected(nextIds, selected, lastShown.length > 0 ? lastShown : nextIds);
     lastShown = nextIds;
     if (next !== "") {
@@ -648,6 +723,13 @@ export function createMailList(api, pane, options = {}) {
     searching() {
       return searchQuery !== "";
     },
+    setMarkFilter(pressed) {
+      markPressed = Array.isArray(pressed) ? pressed.filter((name) => typeof name === "string") : [];
+      applyMarkFilter();
+      if (table) {
+        selectShown(shown, false, null);
+      }
+    },
     setZoom(widthScale, fontScale) {
       listScale = { width: widthScale, font: fontScale };
       if (table && typeof table.setScale === "function") {
@@ -671,6 +753,10 @@ export function createMailList(api, pane, options = {}) {
         }
       }
       stops.length = 0;
+      if (rowMenu) {
+        rowMenu.stop();
+        rowMenu = null;
+      }
       if (table) {
         table.destroy();
         table = null;

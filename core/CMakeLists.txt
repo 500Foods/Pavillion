@@ -70,6 +70,7 @@ add_library(pavillion_core STATIC
     src/activity.c
     src/blobs.c
     src/undo.c
+    src/mark.c
     src/cache_usage.c
     src/secret.c
     src/auth_basic.c

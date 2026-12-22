@@ -34,18 +34,15 @@ export const shellMarkup = `<div class="shell">
         <div class="nav-body">
           <div data-nav="mail">
             <div id="mail-saved" class="mail-saved" hidden></div>
-            <div class="tree-toolbar" id="mail-tree-toolbar" role="toolbar" aria-label="Mail tree">
-              <button type="button" id="mail-tree-star" data-tree-filter="star" aria-pressed="false" aria-label="Show favorites only">
-                <i class="icon fa-solid fa-star" data-icon-key="mail.tree.star" aria-hidden="true"></i>
-              </button>
-              <button type="button" id="mail-tree-heart" data-tree-filter="heart" aria-pressed="false" aria-label="Show heart favorites only">
-                <i class="icon fa-solid fa-heart" data-icon-key="mail.tree.heart" aria-hidden="true"></i>
-              </button>
-              <button type="button" id="mail-tree-ghost" data-tree-filter="ghost" aria-pressed="false" aria-label="Hide infrequent folders">
-                <i class="icon fa-solid fa-cloud" data-icon-key="mail.tree.cloud" aria-hidden="true"></i>
+            <div class="mail-nav-head">
+              <button type="button" id="mail-tree-filter-toggle" class="pav-filter-chevron help-filter-chevron" aria-label="Toggle filter panel" aria-pressed="false">
+                <i class="icon fa-solid fa-chevron-right" data-icon-key="ui.disclosure" data-icon-definition="fa-solid fa-chevron-right" aria-hidden="true"></i>
               </button>
             </div>
-            <div id="mail-tree" class="tree-root"></div>
+            <div class="mail-nav-split">
+              <div class="pav-filter-panel" id="mail-tree-filter-panel" aria-hidden="true"></div>
+              <div id="mail-tree" class="tree-root"></div>
+            </div>
           </div>
           <div data-nav="contacts" hidden>
             <div class="letters" id="letters-nav"></div>
@@ -572,6 +569,7 @@ export const shellMarkup = `<div class="shell">
             <div class="settings-body">
               <div class="accounts-split">
                 <div class="accounts-tree-pane">
+                  <div class="pav-filter-panel" id="accounts-filter-panel" aria-hidden="true"></div>
                   <div id="accounts-tree" class="accounts-tree"></div>
                 </div>
                 <button type="button" class="split-resize" data-split="accounts" aria-label="Resize accounts panes"></button>
@@ -769,15 +767,7 @@ export const shellMarkup = `<div class="shell">
             <button type="button" id="open-test-tab" hidden>Open test tab</button>
           </div>
           <div class="help-content split">
-            <div class="help-filter-panel" id="help-filter-panel" aria-hidden="true">
-              <div class="help-filter-icon-strip">
-                <button type="button" id="help-filter-all" class="help-filter-chip" data-help-filter="all" aria-pressed="true" aria-label="All"><i class="icon fa-solid fa-heart" aria-hidden="true"></i></button>
-                <button type="button" id="help-filter-pages" class="help-filter-chip" data-help-filter="pages" aria-pressed="false" aria-label="Pages"><i class="icon fa-solid fa-star" aria-hidden="true"></i></button>
-                <button type="button" id="help-filter-dev" class="help-filter-chip" data-help-filter="dev" aria-pressed="false" aria-label="Dev"><i class="icon fa-solid fa-flag" aria-hidden="true"></i></button>
-                <button type="button" id="help-filter-settings" class="help-filter-chip" data-help-filter="settings" aria-pressed="false" aria-label="Settings"><i class="icon fa-solid fa-bookmark" aria-hidden="true"></i></button>
-                <button type="button" id="help-filter-mail" class="help-filter-chip" data-help-filter="mail" aria-pressed="false" aria-label="Mail"><i class="icon fa-solid fa-tag" aria-hidden="true"></i></button>
-              </div>
-            </div>
+            <div class="help-filter-panel pav-filter-panel" id="help-filter-panel" aria-hidden="true"></div>
             <div class="pane pane-list help-index" id="help-index"></div>
             <button type="button" class="split-resize" data-split="help" aria-label="Resize help panes"></button>
             <div class="pane pane-detail help-article" id="help-article" tabindex="-1"></div>

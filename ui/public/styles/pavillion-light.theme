@@ -251,6 +251,13 @@
   /* Help code sample outline. */
   --pav-help-code-border: #d9cfcf;
 
+  --pav-filter-bg: #f4e8e8;
+  --pav-filter-text: #1c1212;
+  --pav-filter-pressed: #e8d0d0;
+  --pav-filter-line: #d9cfcf;
+  --pav-radial-bg: #f8f1f1;
+  --pav-radial-border: #d9cfcf;
+
   /* Tables (Tabulator): header, rows, selection, group headers, borders, footer, sort and group icons. See TABULATOR.md. */
   --pav-table-header-bg: #efe2e2;
   --pav-table-header-fg: #3a2a2a;

@@ -11,6 +11,7 @@
 #include "pav_secret.h"
 #include "pav_icon.h"
 #include "pav_undo.h"
+#include "pav_mark.h"
 
 #include "pav_platform.h"
 #include "pavillion.h"
@@ -109,6 +110,8 @@ static const PavCommand k_commands[] = {
     {"log.trim", cmd_log_trim, 0},
     {"log.trim_preview", cmd_log_trim_preview, 0},
     {"mailbox.list", pav_cmd_mailbox_list, 0},
+    {"mark.list", pav_cmd_mark_list, 0},
+    {"mark.set", pav_cmd_mark_set, 0},
     {"message.get", pav_cmd_message_get, PAV_CMD_WORKER | PAV_CMD_NET},
     {"message.list", pav_cmd_message_list, 0},
     {"message.print", pav_cmd_message_print, PAV_CMD_WORKER},

@@ -1551,6 +1551,23 @@ static int store_email_row(sqlite3 *db, const char *ra, EmailPage *page, EmailRo
         return -1;
     }
     if (found) {
+        sqlite3_stmt *kw_stmt = NULL;
+        const char *local_kw = NULL;
+        char *merged;
+
+        if (pav_db_prepare(db, "sync.email_kw", "SELECT keywords FROM email WHERE rowid = ?", &kw_stmt) != 0 ||
+            pav_db_bind_int64(kw_stmt, 1, rowid) != 0) {
+            return -1;
+        }
+        if (pav_db_step(kw_stmt) == SQLITE_ROW) {
+            local_kw = (const char *)sqlite3_column_text(kw_stmt, 0);
+        }
+        merged = pav_mark_merge_local(row->keywords, local_kw);
+        if (merged == NULL) {
+            return -1;
+        }
+        free(row->keywords);
+        row->keywords = merged;
         /* Drop the old index text before the header columns change. The body
            stays, and the insert below puts it back with the new headers. */
         if (pav_fts_indexed_body(db, rowid, &kept_body) != 0 || pav_fts_remove(db, rowid) != 0) {

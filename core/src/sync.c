@@ -10,6 +10,7 @@
    runs. The net callback never takes g_sync_mu. Lock order is g_sync_op,
    then g_sync_mu. The queue lock is never held with either. */
 
+#include "pav_mark.h"
 #include "pav_sync.h"
 
 #include "account.h"
@@ -3951,6 +3952,7 @@ typedef struct MbxLoad {
     int sort_order;
     int total;
     int unread;
+    char keywords[512];
 } MbxLoad;
 
 typedef struct TreeNode {
@@ -3972,6 +3974,7 @@ typedef struct TreeNode {
     char raw_parent[128];
     char ra_id[256];
     char account_id[64];
+    char keywords[512];
 } TreeNode;
 
 static int add_node(TreeNode **nodes, int *n, const TreeNode *src) {
@@ -4108,6 +4111,15 @@ static json_t *node_json(const TreeNode *node) {
         json_decref(obj);
         return NULL;
     }
+    {
+        json_t *marks = pav_marks_array(node->keywords);
+
+        if (marks == NULL || json_object_set_new(obj, "marks", marks) != 0) {
+            json_decref(marks);
+            json_decref(obj);
+            return NULL;
+        }
+    }
     return obj;
 }
 
@@ -4162,6 +4174,13 @@ int pav_cmd_mailbox_list(json_t *args, json_t **data, PavError *err) {
             if (color != NULL && color[0] != '\0' && copy_fit(node.swatch, sizeof(node.swatch), color)) {
                 node.swatch_set = 1;
             }
+            {
+                json_t *kw = json_object_get(acct, "keywords");
+                char *dump = json_is_object(kw) ? json_dumps(kw, JSON_COMPACT) : NULL;
+
+                copy_fit(node.keywords, sizeof(node.keywords), dump != NULL ? dump : "{}");
+                free(dump);
+            }
             if (add_node(&nodes, &node_n, &node) != 0) {
                 free(nodes);
                 pav_error_set(err, "internal", "out of memory", 0);
@@ -4182,7 +4201,8 @@ int pav_cmd_mailbox_list(json_t *args, json_t **data, PavError *err) {
                             "json_type(e.keywords, '$.\"$deleted\"') IS NULL), "
                             "(SELECT COUNT(*) FROM email_mailbox em JOIN email e ON e.rowid = em.email_rowid "
                             "WHERE em.ra_id = m.ra_id AND em.mailbox_id = m.id AND IFNULL(e.seen, 0) = 0 AND "
-                            "IFNULL(e.draft, 0) = 0 AND json_type(e.keywords, '$.\"$deleted\"') IS NULL) "
+                            "IFNULL(e.draft, 0) = 0 AND json_type(e.keywords, '$.\"$deleted\"') IS NULL), "
+                            "IFNULL(m.keywords, '{}') "
                             "FROM mailbox m JOIN remote_account r ON r.id = m.ra_id",
                             -1, &stmt, NULL);
     if (rc != SQLITE_OK) {
@@ -4211,6 +4231,7 @@ int pav_cmd_mailbox_list(json_t *args, json_t **data, PavError *err) {
         row.sort_order = sqlite3_column_int(stmt, 6);
         row.total = sqlite3_column_int(stmt, 7);
         row.unread = sqlite3_column_int(stmt, 8);
+        copy_fit(row.keywords, sizeof(row.keywords), (const char *)sqlite3_column_text(stmt, 9));
         grown = realloc(loaded, (size_t)(loaded_n + 1) * sizeof(*loaded));
         if (grown == NULL) {
             free(loaded);
@@ -4252,6 +4273,7 @@ int pav_cmd_mailbox_list(json_t *args, json_t **data, PavError *err) {
         node.sort_order = loaded[i].sort_order;
         node.total = loaded[i].total;
         node.unread = loaded[i].unread;
+        copy_fit(node.keywords, sizeof(node.keywords), loaded[i].keywords[0] != '\0' ? loaded[i].keywords : "{}");
         if (add_node(&nodes, &node_n, &node) != 0) {
             free(loaded);
             free(nodes);

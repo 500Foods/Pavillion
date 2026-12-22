@@ -1,4 +1,7 @@
 import { iconClass, iconNode } from "../common/icons/registry.js";
+import { createFilterStrip } from "../common/filter-strip.js";
+import { marksOf, toggleMark } from "../common/marks.js";
+import { bindRowMenu } from "../common/radial-menu.js";
 import { formatTokenTables } from "../formats.js";
 import { helpPages } from "./pages.js";
 import { moduleToolbar, moduleFooter, mountBar } from "../common/module-bar.js";
@@ -78,7 +81,7 @@ function paintTable(spec, doc) {
    The index is TreeController (id help). Every row is one page. The arrow
    collapses that branch. Collapse, selection, and scroll are
    preferences.ui.trees.help, through options.state and options.onPersist.
-   A search or a category chip shows the matching pages and the branches
+   A search or a pressed mark shows the matching pages and the branches
    above them, and does not store that temporary expansion.
 
    options.icons: the override map, or a function that returns it, so a
@@ -136,7 +139,7 @@ export function createHelpView(root, pages = helpPages, options = {}) {
   const chevron = doc.createElement("button");
   chevron.type = "button";
   chevron.id = "help-filter-toggle";
-  chevron.className = "help-filter-chevron";
+  chevron.className = "help-filter-chevron pav-filter-chevron";
   chevron.setAttribute("aria-label", "Toggle filter panel");
   chevron.setAttribute("aria-pressed", "false");
   const chevronIcon = iconNode("ui.disclosure", { icons: iconMap(), documentRef: doc });
@@ -161,36 +164,12 @@ export function createHelpView(root, pages = helpPages, options = {}) {
   if (!filterPanel && split) {
     filterPanel = doc.createElement("div");
     filterPanel.id = "help-filter-panel";
-    filterPanel.className = "help-filter-panel";
+    filterPanel.className = "help-filter-panel pav-filter-panel";
     filterPanel.setAttribute("aria-hidden", "true");
-    const strip = doc.createElement("div");
-    strip.className = "help-filter-icon-strip";
-    const filters = [
-      { id: "help-filter-all", label: "All", tip: "All", icon: iconClass("help.filter.all"), cat: "all" },
-      { id: "help-filter-pages", label: "Pages", tip: "Pages", icon: iconClass("help.filter.pages"), cat: "pages" },
-      { id: "help-filter-dev", label: "Dev", tip: "Dev", icon: iconClass("help.filter.dev"), cat: "dev" },
-      { id: "help-filter-settings", label: "Settings", tip: "Settings", icon: iconClass("help.filter.settings"), cat: "settings" },
-      { id: "help-filter-mail", label: "Mail", tip: "Mail", icon: iconClass("help.filter.mail"), cat: "mail" },
-    ];
-    for (const spec of filters) {
-      const chip = doc.createElement("button");
-      chip.type = "button";
-      chip.id = spec.id;
-      chip.className = "help-filter-chip";
-      chip.dataset.helpFilter = spec.cat;
-      chip.setAttribute("aria-pressed", spec.cat === "all" ? "true" : "false");
-      chip.setAttribute("aria-label", spec.tip);
-      const icon = doc.createElement("i");
-      icon.className = `icon ${spec.icon}`;
-      icon.setAttribute("aria-hidden", "true");
-      chip.append(icon);
-      if (options.tooltips) {
-        options.tooltips.bind(chip, spec.tip);
-      }
-      strip.append(chip);
-    }
-    filterPanel.append(strip);
     split.insertBefore(filterPanel, index);
+  }
+  if (filterPanel) {
+    filterPanel.classList.add("pav-filter-panel");
   }
   const backButton = root.querySelector("#help-back");
   if (backButton) {
@@ -204,8 +183,11 @@ export function createHelpView(root, pages = helpPages, options = {}) {
   const initialSelected = byId.has(requested) ? requested : (pages[0] ? pages[0].id : "");
   let savedScroll = typeof saved.scroll === "number" && Number.isFinite(saved.scroll) && saved.scroll >= 0 ? saved.scroll : 0;
   let query = "";
-  let filterActive = "all";
+  let markPressed = [];
+  const helpMarks = new Map();
   let filtering = false;
+  let strip = null;
+  let rowMenu = null;
   let snapshot = null;
   let showArticle = true;
   let ignoreScroll = false;
@@ -263,6 +245,7 @@ export function createHelpView(root, pages = helpPages, options = {}) {
         hasChildren: list.some((other) => other.parentId === page.id),
         icon: `${cls} icon`,
         iconKey: page.iconKey,
+        marks: marksOf({ marks: helpMarks.get(page.id) || [] }),
       };
     });
   }
@@ -276,6 +259,7 @@ export function createHelpView(root, pages = helpPages, options = {}) {
       state: { expanded: savedExpanded, selected: initialSelected || null },
       regions: ["leading", "label"],
       onPersist: wrappedPersist,
+      onRender: tagRows,
     });
     if (requested !== initialSelected && initialSelected) {
       wrappedPersist("help", { selected: initialSelected });
@@ -517,9 +501,6 @@ export function createHelpView(root, pages = helpPages, options = {}) {
       if (!page || seen.has(page.id)) {
         return;
       }
-      if (filterActive !== "all" && page.cat !== filterActive) {
-        return;
-      }
       seen.add(page.id);
       if (page.parentId) {
         add(byId.get(page.parentId));
@@ -534,12 +515,12 @@ export function createHelpView(root, pages = helpPages, options = {}) {
   }
 
   function visibleMatches() {
-    return filterHelp(pages, query).filter((page) => filterActive === "all" || page.cat === filterActive);
+    return filterHelp(pages, query);
   }
 
   function apply() {
     const matches = visibleMatches();
-    const active = String(query || "").trim() !== "" || filterActive !== "all";
+    const active = String(query || "").trim() !== "" || markPressed.length > 0;
     setFiltering(active);
     showArticle = matches.length > 0;
     if (!tree) {
@@ -556,6 +537,9 @@ export function createHelpView(root, pages = helpPages, options = {}) {
     const visible = withAncestors(matches);
     const visibleIds = new Set(visible.map((page) => page.id));
     replaceNodes(visible);
+    if (tree && typeof tree.setMarkFilter === "function") {
+      tree.setMarkFilter(markPressed);
+    }
     if (!visibleIds.has(tree.viewState.selected)) {
       wrappedSelect(matches[0].id);
       return;
@@ -663,21 +647,80 @@ export function createHelpView(root, pages = helpPages, options = {}) {
     chevron.addEventListener("click", onToggle);
     chevron.addEventListener("keydown", onChevronKey);
   }
-  const filterChips = filterPanel ? [...filterPanel.querySelectorAll("[data-help-filter]")] : [];
-  const TIP_MAP = { all: "All", pages: "Pages", dev: "Dev", settings: "Settings", mail: "Mail" };
-  for (const chip of filterChips) {
-    chip.addEventListener("click", () => {
-      filterActive = chip.dataset.helpFilter || "all";
-      for (const other of filterChips) {
-        other.setAttribute("aria-pressed", String(other === chip));
+  if (filterPanel) {
+    strip = createFilterStrip(filterPanel, {
+      tooltips: options.tooltips,
+      onChange(pressed) {
+        markPressed = pressed;
+        apply();
+      },
+      onExpand() {
+        if (tree && typeof tree.expandAll === "function") {
+          tree.expandAll();
+        }
+      },
+      onCollapse() {
+        if (tree && typeof tree.collapseAllReset === "function") {
+          tree.collapseAllReset();
+        }
+      },
+    });
+  }
+  if (tree) {
+    rowMenu = bindRowMenu(tree.container, {
+      rowData(row) {
+        const page = byId.get(row.dataset.nodeId || "");
+        if (!page) {
+          return null;
+        }
+        return { id: page.id, marks: helpMarks.get(page.id) || [] };
+      },
+      selectedRow() {
+        const id = tree.viewState.selected;
+        return id ? tree.getRow(id) : null;
+      },
+      onMark(data, name, on) {
+        void setHelpMark(data.id, name, on);
+      },
+    });
+  }
+  void loadHelpMarks();
+  apply();
+
+  async function loadHelpMarks() {
+    if (!options.api || !options.api.mark || typeof options.api.mark.list !== "function") {
+      return;
+    }
+    try {
+      const reply = await options.api.mark.list();
+      const rows = reply && Array.isArray(reply.help) ? reply.help : [];
+      helpMarks.clear();
+      for (const row of rows) {
+        if (row && typeof row.id === "string") {
+          helpMarks.set(row.id, marksOf(row));
+        }
       }
       apply();
-    });
-    if (options.tooltips && !chip.getAttribute("aria-label")) {
-      options.tooltips.bind(chip, TIP_MAP[chip.dataset.helpFilter]);
+    } catch {
+      /* Marks stay as they are. */
     }
   }
-  apply();
+
+  async function setHelpMark(id, name, on) {
+    const next = on ? [...new Set([...(helpMarks.get(id) || []), name])] : (helpMarks.get(id) || []).filter((item) => item !== name);
+    helpMarks.set(id, next);
+    if (options.api && options.api.mark && typeof options.api.mark.set === "function") {
+      try {
+        const reply = await options.api.mark.set({ kind: "help", id, mark: name, on });
+        if (reply && Array.isArray(reply.marks)) {
+          helpMarks.set(id, marksOf(reply));
+        }
+      } catch {
+        helpMarks.set(id, toggleMark(next, name));
+      }
+    }
+    apply();
+  }
 
   function open(pageId, sectionId) {
     const node = findNode(pageId, sectionId);
@@ -688,11 +731,9 @@ export function createHelpView(root, pages = helpPages, options = {}) {
     if (search) {
       search.value = "";
     }
-    if (filterActive !== "all") {
-      filterActive = "all";
-      for (const chip of filterChips) {
-        chip.setAttribute("aria-pressed", String(chip.dataset.helpFilter === "all"));
-      }
+    if (markPressed.length > 0 && strip) {
+      strip.clear();
+      markPressed = [];
     }
     setFiltering(false);
     showArticle = true;
@@ -749,6 +790,12 @@ export function createHelpView(root, pages = helpPages, options = {}) {
       if (chevron) {
         chevron.removeEventListener("click", onToggle);
         chevron.removeEventListener("keydown", onChevronKey);
+      }
+      if (strip) {
+        strip.stop();
+      }
+      if (rowMenu) {
+        rowMenu.stop();
       }
       if (tree) {
         tree.destroy();

@@ -1,0 +1,2 @@
+ALTER TABLE mailbox ADD COLUMN keywords TEXT NOT NULL DEFAULT '{}';
+CREATE TABLE help_mark (id TEXT PRIMARY KEY, keywords TEXT NOT NULL);

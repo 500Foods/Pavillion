@@ -25,6 +25,9 @@ import { createMailReader } from "./mail/reader.js";
 import { createMailNav } from "./mail/nav.js";
 import { createMailSearch } from "./mail/search.js";
 import { createMailToolbar, mailboxPath } from "./mail/toolbar.js";
+import { createFilterStrip } from "./common/filter-strip.js";
+import { marksOf, toggleMark } from "./common/marks.js";
+import { bindRowMenu } from "./common/radial-menu.js";
 import { renderRow } from "./tree/render.js";
 import { defaultLibraries, mergeShippedLibraries } from "./common/iconhosts.js";
 import { iconNode, navEntries, registryEntry, setAppliedIcons } from "./common/icons/registry.js";
@@ -343,7 +346,7 @@ function applyZoomKey(key) {
     return;
   }
   if (key === "filters") {
-    for (const panel of mountRoot.querySelectorAll(".help-filter-panel, .mail-filter-panel")) {
+    for (const panel of mountRoot.querySelectorAll(".help-filter-panel, .mail-filter-panel, .pav-filter-panel")) {
       panel.style.setProperty("--pav-filter-zoom", String(scale));
     }
   }
@@ -426,7 +429,7 @@ function applyZoom() {
   }
   /* The filter strip is its own scale. The chevron stays on the toolbar. */
   const filterZoom = ui.zoom.shell * ui.zoom.filters;
-  for (const panel of mountRoot.querySelectorAll(".help-filter-panel, .mail-filter-panel")) {
+  for (const panel of mountRoot.querySelectorAll(".help-filter-panel, .mail-filter-panel, .pav-filter-panel")) {
     panel.style.setProperty("--pav-filter-zoom", String(filterZoom));
   }
   if (logView) {
@@ -476,7 +479,7 @@ function zoomKeyAt(target) {
   if (target.closest(".button-bar")) {
     return "navButtons";
   }
-  if (target.closest("#help-filter-panel") || target.closest("#mail-filter-panel")) {
+  if (target.closest("#help-filter-panel") || target.closest("#mail-filter-panel") || target.closest(".pav-filter-panel")) {
     return "filters";
   }
   if (target.closest(".nav-body") || target.closest("#month")) {
@@ -3616,6 +3619,31 @@ export async function startShell(surface, nextApi, nextHost, result) {
       mailTree = mailNav.tree;
     }
   }
+  async function setMailboxMark(data, name, on) {
+    if (!data || typeof data.id !== "string" || !mailTree) {
+      return;
+    }
+    const node = mailTree.getNode(data.id);
+    const next = on ? [...new Set([...marksOf(node || data), name])] : marksOf(node || data).filter((item) => item !== name);
+    if (node) {
+      mailTree.patchNode(data.id, { marks: next });
+    }
+    const kind = data.kind === "account" || (node && node.kind === "account") ? "account" : "mailbox";
+    if (api.mark && typeof api.mark.set === "function") {
+      try {
+        const reply = await api.mark.set({ kind, id: data.id, mark: name, on });
+        if (reply && Array.isArray(reply.marks) && node) {
+          mailTree.patchNode(data.id, { marks: marksOf(reply) });
+        }
+      } catch {
+        if (node) {
+          mailTree.patchNode(data.id, { marks: toggleMark(next, name) });
+        }
+      }
+    }
+    mailTree.render();
+  }
+
   function bindMailTree() {
     if (!mailTree || !mountRoot) {
       return;
@@ -3747,35 +3775,47 @@ export async function startShell(surface, nextApi, nextHost, result) {
       });
     }
 
-    const toolbar = mountRoot.querySelector("#mail-tree-toolbar");
-    if (toolbar) {
-      toolbar.addEventListener("click", (event) => {
-        const button = event.target instanceof Element ? event.target.closest("[data-tree-filter]") : null;
-        if (!button || !toolbar.contains(button)) {
-          return;
-        }
-        const filter = button.dataset.treeFilter;
-        const pressed = button.getAttribute("aria-pressed") === "true";
-        button.setAttribute("aria-pressed", !pressed ? "true" : "false");
-        const on = !pressed;
-        if (filter === "star") {
-          ui.trees = ui.trees || {};
-          ui.trees.mail = ui.trees.mail || {};
-          ui.trees.mail.showFavorites = on;
-          mailTree.viewState.setShowFavorites(on);
-        } else if (filter === "heart") {
-          ui.trees = ui.trees || {};
-          ui.trees.mail = ui.trees.mail || {};
-          ui.trees.mail.showHeart = on;
-          mailTree.viewState.setShowHeart(on);
-        } else if (filter === "ghost") {
-          ui.trees = ui.trees || {};
-          ui.trees.mail = ui.trees.mail || {};
-          ui.trees.mail.hideInfrequent = on;
-          mailTree.viewState.setHideInfrequent(on);
-        }
-        mailTree.render();
-        persistLayout();
+    const treeChevron = mountRoot.querySelector("#mail-tree-filter-toggle");
+    const treePanel = mountRoot.querySelector("#mail-tree-filter-panel");
+    if (treeChevron && treePanel) {
+      treeChevron.addEventListener("click", () => {
+        const open = treeChevron.getAttribute("aria-pressed") !== "true";
+        treeChevron.setAttribute("aria-pressed", open ? "true" : "false");
+        treePanel.setAttribute("aria-hidden", open ? "false" : "true");
+      });
+      createFilterStrip(treePanel, {
+        tooltips: widgets && widgets.tooltips,
+        onChange(pressed) {
+          if (mailTree && typeof mailTree.setMarkFilter === "function") {
+            mailTree.setMarkFilter(pressed);
+          }
+        },
+        onExpand() {
+          if (mailTree && typeof mailTree.expandAll === "function") {
+            mailTree.expandAll();
+          }
+        },
+        onCollapse() {
+          if (mailTree && typeof mailTree.collapseAllReset === "function") {
+            mailTree.collapseAllReset();
+          }
+        },
+      });
+    }
+    if (mailTree && mailTree.container) {
+      bindRowMenu(mailTree.container, {
+        contextOpensRadial: false,
+        rowData(row) {
+          const node = mailTree.getNode(row.dataset.nodeId || "");
+          return node ? { id: node.id, kind: node.kind, marks: marksOf(node) } : null;
+        },
+        selectedRow() {
+          const id = mailTree.viewState.selected;
+          return id ? mailTree.getRow(id) : null;
+        },
+        onMark(data, name, on) {
+          void setMailboxMark(data, name, on);
+        },
       });
     }
 
@@ -3899,6 +3939,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
   unforward = forwardEvents(mountRoot, forwarder);
   bindMailTree();
   helpView = createHelpView(mountRoot, undefined, {
+    api,
     onBack: helpGoBack,
     tooltips: widgets && widgets.tooltips,
     state: ui.trees && ui.trees.help,
@@ -4033,6 +4074,11 @@ export async function startShell(surface, nextApi, nextHost, result) {
     mailToolbar = createMailToolbar(mailBar, mailFilter, {
       menu: widgets && widgets.menus,
       tooltips: widgets && widgets.tooltips,
+      onFilter(pressed) {
+        if (mailList && typeof mailList.setMarkFilter === "function") {
+          mailList.setMarkFilter(pressed);
+        }
+      },
     });
     paintHelpMarks();
     placeRailButtons();

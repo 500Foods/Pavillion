@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createApi } from "../api.js";
 import { createHelpView, filterHelp } from "./view.js";
 import { helpPages } from "./pages.js";
@@ -228,29 +228,31 @@ test("the Help chevron toggles the filter panel and rotates", async () => {
   }
 });
 
-test("the filter panel chips narrow the help index by category", async () => {
+test("the filter strip shows pages that carry a pressed mark", async () => {
   const el = document.createElement("div");
   document.body.append(el);
+  const api = createApi(mockTransport());
   try {
-    await mount(el, createApi(mockTransport()));
-    const allChip = document.querySelector("#help-filter-all");
-    const devChip = document.querySelector("#help-filter-dev");
-    expect(allChip).not.toBeNull();
-    expect(devChip).not.toBeNull();
-
-    /* Initially all pages are shown */
-    expect(document.querySelector("#help-index").textContent).toContain("Developer");
+    await api.mark.set({ kind: "help", id: "developer", mark: "heart", on: true });
+    await mount(el, api);
+    document.querySelector('[data-section="help"]').click();
+    const panel = document.querySelector("#help-filter-panel");
+    const heart = panel.querySelector('[data-mark="heart"]');
+    const all = panel.querySelector('[data-filter="all"]');
+    expect(heart).not.toBeNull();
+    expect(all).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(document.querySelector('#help-index [data-node-id="developer"] .pav-row-mark')).not.toBeNull();
+    });
     expect(document.querySelector("#help-index").textContent).toContain("Introduction");
 
-    devChip.click();
-    expect(devChip.getAttribute("aria-pressed")).toBe("true");
-    expect(allChip.getAttribute("aria-pressed")).toBe("false");
-    /* Dev category shows only the developer page */
+    heart.click();
+    expect(heart.getAttribute("aria-pressed")).toBe("true");
     expect(document.querySelector("#help-index").textContent).toContain("Developer");
     expect(document.querySelector("#help-index").textContent).not.toContain("Introduction");
 
-    allChip.click();
-    expect(allChip.getAttribute("aria-pressed")).toBe("true");
+    all.click();
+    expect(all.getAttribute("aria-pressed")).toBe("true");
     expect(document.querySelector("#help-index").textContent).toContain("Introduction");
   } finally {
     unmount();

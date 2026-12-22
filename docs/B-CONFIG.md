@@ -195,6 +195,8 @@ An account object in `accounts`:
 
 `preferences.ui.undo` is the tab-bar history index (J Lock, 2026-12-21): `{ undo, redo }`, each an array of `{ id, kind, label, iconKey, target }`, at most 30 entries together. The core does not read it. The bytes for each id are a `0600` file in `undo/` beside the sqlite file. The sample above is not extended.
 
+`keywords` is an optional object on the account (Andrew, 2026-12-21). Its keys are the six marks `heart`, `star`, `bookmark`, `tag`, `clock`, and `briefcase`, each `true`. An absent key is off. `mark.set` writes it. `account.list` returns `marks`. The sample above is not extended.
+
 `mailVia`, `imapHost`, `imapPort`, `imapSecurity`, `smtpHost`, `smtpPort`, and `smtpSecurity` are the send and receive choice and the IMAP and SMTP servers (K-Q17, 2026-12-01). `mailVia` is `jmap` or `imap`. Absent means `jmap`. A host is a hostname under 256 bytes. A port is an integer from 1 to 65535. Security is `ssl` or `starttls`. The three IMAP fields are stored together or not at all, and the same for SMTP. `""` for `imapHost` or `smtpHost` on `account.update` removes that trio. No cleartext. The sample above is not extended.
 
 No password, token, or connection secret is a JSON field. A profile that contains a key named `password`, `token`, `secret`, or `refresh_token` is rejected. The keyring is service `pavillion`, user `<profile id>/<account id>`. Keyring calls are not part of B. Rejecting the key is.
@@ -349,3 +351,4 @@ The core is the only writer. Hand-edits are allowed while the process is stopped
 - 2026-12-20 N-4 Lock: `preferences.ui.zoom` gains `mailPlain`, `mailAttachments`, `mailHeader`, and `mailSource`. `mailDetail` stays the Message row, and Translate uses it. A missing new key copies `mailDetail` once. Adding these keys does not bump `PAVILLION_API_VERSION`. The code is not written yet.
 - 2026-12-20 N-4: the page fills those four zoom keys, and a missing key copies `mailDetail` once. A new profile writes them at 1. The window is not accepted.
 - 2026-12-21 Not a phase. `preferences.mail` holds the five Load caps. A missing key is filled on load. Settings → Limits edits them. The N Lock owns the defaults and the ranges.
+- 2026-12-21 Not a phase. An account may hold optional `keywords` for the six marks. `mark.set` writes it. `account.list` returns `marks`. The B Lock was written first. Stamp stays `0.74.0`. M-6 was not started. The agent does not commit.

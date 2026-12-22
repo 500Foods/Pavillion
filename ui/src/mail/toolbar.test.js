@@ -23,7 +23,7 @@ test("mailboxPath walks the account and the folder hierarchy", () => {
   expect(mailboxPath(tree, "")).toEqual([]);
 });
 
-test("the mail toolbar opens a placeholder filter strip and paints the path", () => {
+test("the mail toolbar opens the shared filter strip and paints the path", () => {
   const bar = document.createElement("div");
   const panel = document.createElement("div");
   document.body.append(bar, panel);
@@ -49,10 +49,10 @@ test("the mail toolbar opens a placeholder filter strip and paints the path", ()
   bar.querySelector("#mail-filter-toggle").click();
   expect(panel.getAttribute("aria-hidden")).toBe("false");
   expect(bar.querySelector("#mail-filter-toggle").getAttribute("aria-pressed")).toBe("true");
-  const unread = panel.querySelector('[data-mail-filter="unread"]');
-  unread.click();
-  expect(unread.getAttribute("aria-pressed")).toBe("true");
-  expect(panel.querySelector('[data-mail-filter="all"]').getAttribute("aria-pressed")).toBe("false");
+  const heart = panel.querySelector('[data-mark="heart"]');
+  heart.click();
+  expect(heart.getAttribute("aria-pressed")).toBe("true");
+  expect(panel.querySelector('[data-filter="all"]').getAttribute("aria-pressed")).toBe("false");
   toolbar.setPath(["Foods", "Inbox"]);
   expect(bar.querySelector("#mail-toolbar-path").textContent).toBe("Foods>Inbox");
   bar.querySelector("#mail-reply").click();
@@ -65,12 +65,12 @@ test("the mail toolbar opens a placeholder filter strip and paints the path", ()
   panel.remove();
 });
 
-test("placeholder filter chips do not call a list filter", () => {
+test("a pressed mark calls the list filter", () => {
   const bar = document.createElement("div");
   const panel = document.createElement("div");
   const filter = vi.fn();
-  const toolbar = createMailToolbar(bar, panel, {});
-  panel.querySelector('[data-mail-filter="flagged"]').click();
-  expect(filter).not.toHaveBeenCalled();
+  const toolbar = createMailToolbar(bar, panel, { onFilter: filter });
+  panel.querySelector('[data-mark="star"]').click();
+  expect(filter).toHaveBeenCalledWith(["star"]);
   toolbar.stop();
 });

@@ -1,6 +1,9 @@
 import { formatInstant } from "../formats.js";
 import { postStatus } from "../common/status.js";
 import { keepSelected, shownIds } from "../common/row-select.js";
+import { createFilterStrip } from "../common/filter-strip.js";
+import { hasMarks, marksOf, toggleMark } from "../common/marks.js";
+import { bindRowMenu } from "../common/radial-menu.js";
 import { createTable, INDICATOR_WIDTH } from "../common/table.js";
 import { iconClass } from "../common/icons/registry.js";
 import { storeSvgText } from "../common/icons/panel.js";
@@ -30,6 +33,10 @@ export function createAccountsView(api, root, options = {}) {
   let toolbarEl = null;
   /* D-10: the toolbar search text. */
   let query = "";
+  let markPressed = [];
+  let strip = null;
+  let rowMenu = null;
+  let filterToggle = null;
   /* K-Q10: an unsaved form keeps its last verified Test and sends it on Add. */
   let formCaps = null;
   const timeZone = () => (typeof options.timeZone === "function" ? options.timeZone() : options.timeZone);
@@ -491,9 +498,7 @@ export function createAccountsView(api, root, options = {}) {
         },
       });
       table.setScale(tableScale.width, tableScale.font);
-      if (query !== "") {
-        table.setFilter((row) => accountMatches(row, query));
-      }
+      applyAccountFilter();
       if (!treeEl.dataset.keys) {
         treeEl.dataset.keys = "1";
         treeEl.addEventListener("keydown", onTreeKey);
@@ -662,9 +667,7 @@ export function createAccountsView(api, root, options = {}) {
 
   function applySearch(value) {
     query = String(value || "");
-    if (table) {
-      table.setFilter(query.trim() === "" ? null : (row) => accountMatches(row, query));
-    }
+    applyAccountFilter();
     if (!blankForm && table) {
       const shown = shownIds(table.ids());
       const next = keepSelected(shown, selectedId || "", lastShown.length > 0 ? lastShown : shown);
@@ -738,6 +741,107 @@ export function createAccountsView(api, root, options = {}) {
       await refresh();
     } catch (err) {
       showBanner(err);
+    }
+  }
+
+  function applyAccountFilter() {
+    if (!table) {
+      return;
+    }
+    const text = query.trim();
+    if (text === "" && markPressed.length === 0) {
+      table.setFilter(null);
+      return;
+    }
+    table.setFilter((row) => (text === "" || accountMatches(row, query)) && hasMarks(row, markPressed));
+  }
+
+  function bindAccountStrip() {
+    const pane = root.querySelector(".accounts-tree-pane");
+    const toolbar = root.querySelector("#accounts-toolbar");
+    let panel = root.querySelector("#accounts-filter-panel");
+    if (pane && !panel) {
+      panel = document.createElement("div");
+      panel.id = "accounts-filter-panel";
+      panel.className = "pav-filter-panel";
+      panel.setAttribute("aria-hidden", "true");
+      pane.insertBefore(panel, pane.firstChild);
+    }
+    if (toolbar && !toolbar.querySelector("#accounts-filter-toggle")) {
+      const chevron = document.createElement("button");
+      chevron.type = "button";
+      chevron.id = "accounts-filter-toggle";
+      chevron.className = "pav-filter-chevron help-filter-chevron";
+      chevron.setAttribute("aria-label", "Toggle filter panel");
+      chevron.setAttribute("aria-pressed", "false");
+      toolbar.insertBefore(chevron, toolbar.firstChild);
+      if (panel) {
+        filterToggle = { chevron, panel };
+        chevron.addEventListener("click", () => {
+          const open = chevron.getAttribute("aria-pressed") !== "true";
+          chevron.setAttribute("aria-pressed", open ? "true" : "false");
+          panel.setAttribute("aria-hidden", open ? "false" : "true");
+        });
+      }
+    }
+    if (panel) {
+      strip = createFilterStrip(panel, {
+        onChange(pressed) {
+          markPressed = pressed;
+          applyAccountFilter();
+          applySearch(query);
+        },
+        onExpand() {
+          if (table && typeof table.expandAll === "function") {
+            table.expandAll();
+          }
+        },
+        onCollapse() {
+          if (table && typeof table.collapseAll === "function") {
+            table.collapseAll();
+          }
+        },
+      });
+    }
+    const treeEl = root.querySelector("#accounts-tree");
+    if (treeEl) {
+      rowMenu = bindRowMenu(treeEl, {
+        rowSelector: ".tabulator-row",
+        rowData(row) {
+          const id = row.dataset.rowId || "";
+          const account = accounts.find((item) => item && item.id === id);
+          return account ? { id, marks: marksOf(account) } : null;
+        },
+        selectedRow() {
+          return selectedId ? treeEl.querySelector(".tabulator-row.tabulator-selected") || treeEl.querySelector(`[data-row-id="${selectedId}"]`) : null;
+        },
+        onMark(data, name, on) {
+          void setAccountMark(data.id, name, on);
+        },
+      });
+    }
+  }
+
+  async function setAccountMark(id, name, on) {
+    const account = accounts.find((item) => item && item.id === id);
+    if (!account) {
+      return;
+    }
+    const next = on ? [...new Set([...marksOf(account), name])] : marksOf(account).filter((item) => item !== name);
+    account.marks = next;
+    if (api.mark && typeof api.mark.set === "function") {
+      try {
+        const reply = await api.mark.set({ kind: "account", id, mark: name, on });
+        if (reply && Array.isArray(reply.marks)) {
+          account.marks = marksOf(reply);
+        }
+      } catch {
+        account.marks = toggleMark(next, name);
+      }
+    }
+    if (table) {
+      table.setData(accountRows(accounts, timeZone()));
+      applyAccountFilter();
     }
   }
 
@@ -1806,6 +1910,7 @@ export function createAccountsView(api, root, options = {}) {
   }
 
   bindBars();
+  bindAccountStrip();
   bindAdd();
   bindSave();
   bindRemove();
@@ -1838,6 +1943,14 @@ export function createAccountsView(api, root, options = {}) {
       sizePane(currentColumns());
     },
     destroy() {
+      if (strip) {
+        strip.stop();
+        strip = null;
+      }
+      if (rowMenu) {
+        rowMenu.stop();
+        rowMenu = null;
+      }
       if (table) {
         table.destroy();
         table = null;

@@ -41,6 +41,8 @@ vi.mock("tabulator-tables", () => {
     getRows() {
       return (this.options.data || []).map((row) => ({ getIndex: () => row.id }));
     }
+    setFilter() {}
+    clearFilter() {}
     getColumns() {
       return this.liveColumns || [];
     }

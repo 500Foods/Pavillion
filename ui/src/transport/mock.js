@@ -177,10 +177,10 @@ function defaultUi() {
    them; mailbox.list on the mock is this stand-in, and a scoped account id
    matches nothing here. */
 const SAMPLE_MAILBOXES = [
-  { id: "inbox", parentId: null, kind: "mailbox", label: "Inbox", role: "inbox", order: 0, unread: 3, total: 3, hasChildren: false, swatch: null },
-  { id: "drafts", parentId: null, kind: "mailbox", label: "Drafts", role: "drafts", order: 1, unread: 0, total: 0, hasChildren: false, swatch: null },
-  { id: "sent", parentId: null, kind: "mailbox", label: "Sent", role: "sent", order: 2, unread: 0, total: 0, hasChildren: false, swatch: null },
-  { id: "archive", parentId: null, kind: "mailbox", label: "Archive", role: "archive", order: 3, unread: 12, total: 12, hasChildren: false, swatch: null },
+  { id: "inbox", parentId: null, kind: "mailbox", label: "Inbox", role: "inbox", order: 0, unread: 3, total: 3, hasChildren: false, swatch: null, marks: [] },
+  { id: "drafts", parentId: null, kind: "mailbox", label: "Drafts", role: "drafts", order: 1, unread: 0, total: 0, hasChildren: false, swatch: null, marks: [] },
+  { id: "sent", parentId: null, kind: "mailbox", label: "Sent", role: "sent", order: 2, unread: 0, total: 0, hasChildren: false, swatch: null, marks: [] },
+  { id: "archive", parentId: null, kind: "mailbox", label: "Archive", role: "archive", order: 3, unread: 12, total: 12, hasChildren: false, swatch: null, marks: [] },
 ];
 
 /* In-memory stand-in for the real commands. emit() is for Vitest and the
@@ -188,6 +188,8 @@ const SAMPLE_MAILBOXES = [
 export function mockTransport() {
   const prefs = defaultPrefs();
   let ui = defaultUi();
+  const helpMarks = new Map();
+  const MARK_NAMES = ["heart", "star", "bookmark", "tag", "clock", "briefcase"];
   const listeners = new Set();
   const seen = [];
   const themeFiles = new Map();
@@ -322,6 +324,45 @@ export function mockTransport() {
       }
       throw fail("not_found", "unknown activity");
     }
+    if (cmd === "mark.list") {
+      return {
+        help: [...helpMarks.entries()].map(([id, marks]) => ({ id, marks: [...marks] })),
+      };
+    }
+    if (cmd === "mark.set") {
+      if (!MARK_NAMES.includes(input.mark) || typeof input.on !== "boolean" || typeof input.id !== "string") {
+        throw fail("bad_args", "mark.set needs kind, id, mark, and on");
+      }
+      const write = (have) => {
+        const next = new Set(Array.isArray(have) ? have : []);
+        if (input.on) {
+          next.add(input.mark);
+        } else {
+          next.delete(input.mark);
+        }
+        return [...next];
+      };
+      if (input.kind === "help") {
+        const marks = write(helpMarks.get(input.id) || []);
+        helpMarks.set(input.id, marks);
+        return { kind: "help", id: input.id, marks };
+      }
+      if (input.kind === "mailbox") {
+        const node = SAMPLE_MAILBOXES.find((item) => item.id === input.id);
+        if (node) {
+          node.marks = write(node.marks);
+          return { kind: "mailbox", id: input.id, marks: [...node.marks] };
+        }
+      }
+      if (input.kind === "account") {
+        const account = accounts.find((item) => item && item.id === input.id);
+        if (account) {
+          account.marks = write(account.marks);
+          return { kind: "account", id: input.id, marks: [...account.marks] };
+        }
+      }
+      return { kind: input.kind, id: input.id, marks: input.on ? [input.mark] : [] };
+    }
     if (cmd === "mailbox.list") {
       if (input.accountId !== undefined && (typeof input.accountId !== "string" || input.accountId === "")) {
         throw fail("bad_args", "accountId must be a non-empty string");
@@ -441,7 +482,12 @@ export function mockTransport() {
        return {};
      }
      if (cmd === "account.list") {
-       return { accounts: structuredClone(accounts) };
+       return {
+         accounts: structuredClone(accounts).map((account) => ({
+           ...account,
+           marks: Array.isArray(account.marks) ? account.marks : [],
+         })),
+       };
      }
      if (cmd === "account.add") {
        if (typeof input.name !== "string" || input.name.trim() === "") {

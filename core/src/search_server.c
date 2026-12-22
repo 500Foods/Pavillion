@@ -902,7 +902,7 @@ static int append_rowid(json_t *messages, int64_t rowid) {
                            "SELECT e.id, IFNULL(e.subject, ''), IFNULL(e.from_json, ''), IFNULL(e.to_json, ''), "
                            "IFNULL(e.preview, ''), IFNULL(e.received_at, 0), IFNULL(e.seen, 0), IFNULL(e.flagged, 0), "
                            "IFNULL(e.answered, 0), IFNULL(e.forwarded, 0), IFNULL(e.has_attachment, 0), "
-                           "IFNULL(r.account_id, ''), IFNULL(e.ra_id, '') "
+                           "IFNULL(r.account_id, ''), IFNULL(e.ra_id, ''), IFNULL(e.keywords, '') "
                            "FROM email e JOIN remote_account r ON r.id = e.ra_id "
                            "WHERE e.rowid = ? AND " PAV_SQL_NOT_DELETED,
                            -1, &stmt, NULL) != SQLITE_OK ||

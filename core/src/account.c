@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "account.h"
+#include "pav_mark.h"
 
 #include "dispatch.h"
 #include "pav_auth.h"
@@ -745,6 +746,25 @@ int pav_account_list(json_t *args, json_t **data, PavError *err) {
         json_decref(result);
         pav_error_set(err, "internal", "out of memory", 0);
         return -1;
+    }
+    {
+        size_t i;
+
+        for (i = 0; i < json_array_size(copy); i++) {
+            json_t *acct = json_array_get(copy, i);
+            json_t *kw = json_object_get(acct, "keywords");
+            char *dump = json_is_object(kw) ? json_dumps(kw, JSON_COMPACT) : NULL;
+            json_t *marks = pav_marks_array(dump != NULL ? dump : "{}");
+
+            free(dump);
+            if (marks == NULL || json_object_set_new(acct, "marks", marks) != 0) {
+                json_decref(marks);
+                json_decref(copy);
+                json_decref(result);
+                pav_error_set(err, "internal", "out of memory", 0);
+                return -1;
+            }
+        }
     }
     if (json_object_set_new(result, "accounts", copy) != 0) {
         json_decref(copy);

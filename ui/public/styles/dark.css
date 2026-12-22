@@ -110,4 +110,10 @@
   --pav-help-code-bg: linear-gradient(160deg, #140707 0%, #000 74%);
   --pav-help-code-text: #e8e8e8;
   --pav-help-code-border: #333;
+  --pav-filter-bg: #0c0505;
+  --pav-filter-text: #e8e8e8;
+  --pav-filter-pressed: #2a1010;
+  --pav-filter-line: #333;
+  --pav-radial-bg: #140707;
+  --pav-radial-border: #333;
 }

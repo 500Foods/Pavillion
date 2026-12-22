@@ -1,3 +1,5 @@
+import { hasMarks, marksOf } from "../common/marks.js";
+import { paintRowMarks } from "../common/radial-menu.js";
 import { keepSelected } from "../common/row-select.js";
 import { createModel } from "./model.js";
 import { createViewState } from "./state.js";
@@ -21,8 +23,21 @@ function renderNode(node, regions, viewState, model) {
   return row;
 }
 
-function renderGroup(node, regions, viewState, model) {
+function subtreeMarked(node, model, pressed) {
+  if (!pressed.length) {
+    return true;
+  }
+  if (hasMarks(node, pressed)) {
+    return true;
+  }
+  return model.children(node.id).some((child) => subtreeMarked(child, model, pressed));
+}
+
+function renderGroup(node, regions, viewState, model, pressed = []) {
   const fragment = document.createDocumentFragment();
+  if (!subtreeMarked(node, model, pressed)) {
+    return fragment;
+  }
   const li = document.createElement("li");
   li.setAttribute("data-node-id", node.id);
   if (node.kind) {
@@ -39,7 +54,7 @@ function renderGroup(node, regions, viewState, model) {
     childContainer.classList.add(isExpanded ? "tree-group-expanded" : "tree-group-collapsed");
     const children = model.children(node.id);
     for (const child of children) {
-      childContainer.append(renderGroup(child, regions, viewState, model));
+      childContainer.append(renderGroup(child, regions, viewState, model, pressed));
     }
     li.append(childContainer);
   }
@@ -111,7 +126,14 @@ function animateGroup(group, open) {
   group.addEventListener("transitionend", onEnd);
 }
 
-function renderTree(root, viewState, model, regions) {
+function paintTreeMarks(root, model) {
+  for (const row of root.querySelectorAll('[role="treeitem"]')) {
+    const node = model.get(row.dataset.nodeId || "");
+    paintRowMarks(row, node ? marksOf(node) : [], row.ownerDocument);
+  }
+}
+
+function renderTree(root, viewState, model, regions, pressed = []) {
   root.replaceChildren();
   const roots = model.rootIds();
   for (const rootId of roots) {
@@ -122,8 +144,9 @@ function renderTree(root, viewState, model, regions) {
     if (!rootVisible(node, viewState)) {
       continue;
     }
-    root.append(renderGroup(node, regions, viewState, model));
+    root.append(renderGroup(node, regions, viewState, model, pressed));
   }
+  paintTreeMarks(root, model);
 }
 
 export function createTreeController(container, options = {}) {
@@ -146,6 +169,7 @@ export function createTreeController(container, options = {}) {
   let persisted = false;
   let persistFn = options.onPersist || null;
   let rowMenuProvider = null;
+  let markPressed = [];
 
   function emit(callbacks, ...args) {
     for (const cb of callbacks) {
@@ -292,13 +316,13 @@ export function createTreeController(container, options = {}) {
 
   function patch(newNodes) {
     model.patch(newNodes);
-    renderTree(root, viewState, model, regions);
+    renderTreeFn();
     ensureSelection();
   }
 
   function remove(ids) {
     const removed = model.remove(ids);
-    renderTree(root, viewState, model, regions);
+    renderTreeFn();
     ensureSelection();
     return removed;
   }
@@ -308,7 +332,26 @@ export function createTreeController(container, options = {}) {
   function setNodes(newNodes) {
     model.clear();
     model.patch(Array.isArray(newNodes) ? newNodes : []);
-    renderTree(root, viewState, model, regions);
+    renderTreeFn();
+    ensureSelection();
+  }
+
+  function expandAll() {
+    for (const node of model.toArray()) {
+      if (node && node.hasChildren) {
+        viewState.expand(node.id);
+      }
+    }
+    renderTreeFn();
+    ensureSelection();
+    if (persistFn) {
+      persistFn(treeId, { expanded: [...viewState.expanded] });
+    }
+  }
+
+  function setMarkFilter(pressed) {
+    markPressed = Array.isArray(pressed) ? pressed.filter((name) => typeof name === "string") : [];
+    renderTreeFn();
     ensureSelection();
   }
 
@@ -410,8 +453,11 @@ export function createTreeController(container, options = {}) {
   /* Re-render the full tree. Used after view-state-only changes that affect
      visibility (e.g. filter toggles). */
   function renderTreeFn() {
-    renderTree(root, viewState, model, regions);
+    renderTree(root, viewState, model, regions, markPressed);
     ensureSelection();
+    if (typeof options.onRender === "function") {
+      options.onRender();
+    }
   }
 
   function patchNode(id, updates) {
@@ -424,7 +470,9 @@ export function createTreeController(container, options = {}) {
     computed.level = model.depth(id);
     computed.expanded = viewState.isExpanded(id);
     computed.selected = viewState.selected === id;
-    return patchRow(computed, row);
+    const patched = patchRow(computed, row);
+    paintRowMarks(row, marksOf(model.get(id)), row.ownerDocument);
+    return patched;
   }
 
   function getRow(id) {
@@ -458,8 +506,7 @@ export function createTreeController(container, options = {}) {
     return viewState.isRootVisible(id);
   }
 
-  renderTree(root, viewState, model, regions);
-  ensureSelection();
+  renderTreeFn();
 
   return {
     container: root,
@@ -476,6 +523,8 @@ export function createTreeController(container, options = {}) {
     setNodes,
     collapseAllReset,
     collapseAllRemember,
+    expandAll,
+    setMarkFilter,
     restoreAll,
     collapseBranch,
     getNode,

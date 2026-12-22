@@ -127,6 +127,15 @@ ALTER TABLE body_cache ADD COLUMN store_version INT NOT NULL DEFAULT 0;
 
 `006_store_version.sql` is `user_version` 6. Do not edit `002_mail.sql`. A row already in `body_cache` reads as 0 until the next raw parse writes 1.
 
+### Schema v7 (Andrew, 2026-12-21)
+
+```sql
+ALTER TABLE mailbox ADD COLUMN keywords TEXT NOT NULL DEFAULT '{}';
+CREATE TABLE help_mark (id TEXT PRIMARY KEY, keywords TEXT NOT NULL);
+```
+
+`007_marks.sql` is `user_version` 7. Do not edit `001_accounts.sql`. A mailbox already stored reads as `{}`. `email.keywords` already holds a message's marks. A Help page mark lives in `help_mark` because the page source is shipped. The six mark names are `heart`, `star`, `bookmark`, `tag`, `clock`, and `briefcase`.
+
 ### Schema v3 (L-3)
 
 ```sql
@@ -295,3 +304,4 @@ None. L-Q1 was answered on 2026-10-21: keep 2048 MB of bodies and 4096 MB of blo
 - 2026-12-03 Not a phase. Andrew: N-4 stores leaf parts once for the whole profile, keyed by the SHA-256 of the decoded bytes. Text and HTML count toward Database. The skeleton and the other parts count toward Documents. N-4 was not started. D-9 stays in progress.
 - 2026-12-21 Not a phase. Settings → Limits also edits the five Load caps in `preferences.mail`. The N Lock owns the defaults and the ranges.
 - 2026-12-21 Not a phase. Schema v6 adds `body_cache.store_version`. Missing or 0 is the older JMAP body cache. Current is 1. `006_store_version.sql` is `user_version` 6. The L Lock was written first. `make test`: 291 Unity, 2 Rust, 588 Vitest, exit 0. Stamp stays `0.73.0`. Q-2 stays in progress. The agent does not commit.
+- 2026-12-21 Not a phase. Schema v7 adds `mailbox.keywords` and `help_mark`. `007_marks.sql` is `user_version` 7. The L Lock was written first. `make test`: 293 Unity, 2 Rust, 597 Vitest, exit 0. Stamp stays `0.74.0`. M-6 was not started. The agent does not commit.

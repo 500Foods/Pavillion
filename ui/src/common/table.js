@@ -28,6 +28,8 @@
    stylesheet is loaded. Formatters, headers and the footer are DOM built
    with textContent. */
 import { appliedIcons, iconClass, iconNode } from "./icons/registry.js";
+import { marksOf } from "./marks.js";
+import { paintRowMarks } from "./radial-menu.js";
 import { cleanScroll } from "./table-place.js";
 
 let loading = null;
@@ -191,15 +193,25 @@ export function indicatorColumn(stateOf, rowId = "id", documentRef = globalThis.
 /* rowClass(data) names one pav-row-* class (or none) for the row. */
 function markRow(row, rowClass) {
   const el = row.getElement();
+  if (!el) {
+    return;
+  }
+  const data = row.getData() || {};
+  if (data.id !== undefined && data.id !== null) {
+    el.dataset.rowId = String(data.id);
+  }
   for (const name of [...el.classList]) {
     if (name.startsWith("pav-row-")) {
       el.classList.remove(name);
     }
   }
-  const cls = rowClass(row.getData());
-  if (cls) {
-    el.classList.add(cls);
+  if (typeof rowClass === "function") {
+    const cls = rowClass(row.getData());
+    if (cls) {
+      el.classList.add(cls);
+    }
   }
+  paintRowMarks(el, marksOf(row.getData()), el.ownerDocument);
 }
 
 /* TABULATOR.md Download options: without the Download module, Tabulator
@@ -284,7 +296,7 @@ export function tabulatorOptions(options, data, gate, documentRef = globalThis.d
     ...(options.movable !== false ? { movableColumns: true } : {}),
     ...(options.download ? { downloadRowRange: "all", downloadConfig: { rowGroups: false, columnCalcs: false } } : {}),
     ...(options.footerElement ? { footerElement: options.footerElement } : {}),
-    ...(typeof options.rowClass === "function" ? { rowFormatter: (row) => markRow(row, options.rowClass) } : {}),
+    rowFormatter: (row) => markRow(row, options.rowClass),
   };
 }
 
@@ -1476,6 +1488,24 @@ export function createTable(el, options) {
         return 1;
       }
       return Math.max(1, Math.floor(holder.clientHeight / height));
+    },
+    expandAll() {
+      if (built && options.groupBy && typeof table.getGroups === "function") {
+        for (const group of table.getGroups()) {
+          if (group && typeof group.show === "function") {
+            group.show();
+          }
+        }
+      }
+    },
+    collapseAll() {
+      if (built && options.groupBy && typeof table.getGroups === "function") {
+        for (const group of table.getGroups()) {
+          if (group && typeof group.hide === "function") {
+            group.hide();
+          }
+        }
+      }
     },
     destroy() {
       destroyed = true;

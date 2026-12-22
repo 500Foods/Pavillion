@@ -219,6 +219,14 @@ export function createApi(transport) {
         return call("asset.delete", body ?? {});
       },
     },
+    mark: {
+      list() {
+        return call("mark.list", {});
+      },
+      set(body) {
+        return call("mark.set", body ?? {});
+      },
+    },
     undo: {
       put(body) {
         return call("undo.put", body ?? {});

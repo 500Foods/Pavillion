@@ -1,7 +1,8 @@
 /* Mail workspace toolbar (Q-2). Filter chevron, folder path, placeholder
    actions, a host for the query field, and the Help jump. */
 
-import { appliedIcons, iconClass, iconNode } from "../common/icons/registry.js";
+import { appliedIcons, iconNode } from "../common/icons/registry.js";
+import { createFilterStrip } from "../common/filter-strip.js";
 
 const ACTIONS = [
   {
@@ -28,12 +29,6 @@ const ACTIONS = [
     icon: "mail.toolbar.actions",
     items: ["Move", "Archive", "Delete"],
   },
-];
-
-const FILTERS = [
-  { id: "all", label: "All", icon: "mail.tree.heart" },
-  { id: "unread", label: "Unread", icon: "mail.role.inbox" },
-  { id: "flagged", label: "Flagged", icon: "mail.list.flag" },
 ];
 
 function paintIcon(button, key, documentRef) {
@@ -72,7 +67,7 @@ export function createMailToolbar(bar, panel, options = {}) {
   const chevron = doc.createElement("button");
   chevron.type = "button";
   chevron.id = "mail-filter-toggle";
-  chevron.className = "mail-filter-chevron";
+  chevron.className = "mail-filter-chevron pav-filter-chevron";
   chevron.setAttribute("aria-label", "Toggle filter panel");
   chevron.setAttribute("aria-pressed", "false");
   chevron.dataset.pavTip = "Toggle filter panel";
@@ -133,37 +128,21 @@ export function createMailToolbar(bar, panel, options = {}) {
 
   bar.append(chevron, separator, path, actions, searchHost, help);
 
+  let strip = null;
   if (panel) {
-    panel.replaceChildren();
     panel.id = "mail-filter-panel";
-    panel.className = "mail-filter-panel";
+    panel.className = "mail-filter-panel pav-filter-panel";
     panel.setAttribute("aria-hidden", "true");
-    const strip = doc.createElement("div");
-    strip.className = "mail-filter-icon-strip";
-    for (const chip of FILTERS) {
-      const button = doc.createElement("button");
-      button.type = "button";
-      button.className = "mail-filter-chip";
-      button.dataset.mailFilter = chip.id;
-      button.setAttribute("aria-pressed", chip.id === "all" ? "true" : "false");
-      button.setAttribute("aria-label", chip.label);
-      button.dataset.pavTip = chip.label;
-      const icon = doc.createElement("i");
-      icon.className = `icon ${iconClass(chip.icon)}`;
-      icon.setAttribute("aria-hidden", "true");
-      icon.draggable = false;
-      button.append(icon);
-      button.addEventListener("click", () => {
-        for (const other of strip.querySelectorAll(".mail-filter-chip")) {
-          other.setAttribute("aria-pressed", other === button ? "true" : "false");
+    strip = createFilterStrip(panel, {
+      tooltips: tips,
+      onChange(pressed) {
+        if (typeof options.onFilter === "function") {
+          options.onFilter(pressed);
         }
-      });
-      if (tips && typeof tips.bind === "function") {
-        tips.bind(button, chip.label);
-      }
-      strip.append(button);
-    }
-    panel.append(strip);
+      },
+      onExpand() {},
+      onCollapse() {},
+    });
   }
 
   function setOpen(open) {
@@ -199,6 +178,9 @@ export function createMailToolbar(bar, panel, options = {}) {
     },
     stop() {
       chevron.removeEventListener("click", onToggle);
+      if (strip) {
+        strip.stop();
+      }
     },
   };
 }

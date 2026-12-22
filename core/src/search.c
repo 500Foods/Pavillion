@@ -2,6 +2,7 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include "pav_mark.h"
 #include "pav_search.h"
 
 #include "pav_activity.h"
@@ -32,6 +33,8 @@ typedef struct Bind {
     int64_t i64;
     int i;
 } Bind;
+
+static int word_is_mark(const char *text, char *out, size_t out_n);
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static void *g_thread;
@@ -318,6 +321,24 @@ static int case_row_ok(sqlite3 *db, const PavQuery *query, int64_t rowid) {
                 continue;
             }
             hit = term_hits(&doc, kind, text);
+            {
+                char name[16];
+
+                if (!hit && kind == PAV_Q_WORD && word_is_mark(text, name, sizeof(name))) {
+                    sqlite3_stmt *kw = NULL;
+                    char path[32];
+
+                    snprintf(path, sizeof(path), "$.\"%s\"", name);
+                    if (sqlite3_prepare_v2(db, "SELECT json_type(keywords, ?) FROM email WHERE rowid = ?", -1, &kw,
+                                           NULL) == SQLITE_OK &&
+                        sqlite3_bind_text(kw, 1, path, -1, SQLITE_TRANSIENT) == SQLITE_OK &&
+                        sqlite3_bind_int64(kw, 2, rowid) == SQLITE_OK && sqlite3_step(kw) == SQLITE_ROW &&
+                        sqlite3_column_type(kw, 0) != SQLITE_NULL) {
+                        hit = 1;
+                    }
+                    sqlite3_finalize(kw);
+                }
+            }
             if (neg) {
                 hit = !hit;
             }
@@ -381,6 +402,178 @@ static int query_has_fts(const PavQuery *query) {
     return 0;
 }
 
+static int word_is_mark(const char *text, char *out, size_t out_n) {
+    size_t i;
+    size_t n;
+
+    if (text == NULL || out == NULL || out_n < 2) {
+        return 0;
+    }
+    n = strlen(text);
+    if (n == 0 || n >= out_n) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        out[i] = (char)tolower((unsigned char)text[i]);
+    }
+    out[n] = '\0';
+    return pav_mark_ok(out);
+}
+
+static int query_has_mark_word(const PavQuery *query) {
+    int groups = pav_query_groups(query);
+    int g;
+
+    for (g = 0; g < groups; g++) {
+        int terms = pav_query_terms(query, g);
+        int i;
+
+        for (i = 0; i < terms; i++) {
+            int kind = 0;
+            int neg = 0;
+            const char *text = NULL;
+            char name[16];
+
+            if (pav_query_term(query, g, i, &kind, &neg, &text) != 0) {
+                continue;
+            }
+            if (kind == PAV_Q_WORD && word_is_mark(text, name, sizeof(name))) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static int quote_fts(const char *text, char *out, size_t out_n) {
+    size_t n = 0;
+    size_t i;
+
+    if (text == NULL || out_n < 3) {
+        return -1;
+    }
+    out[n++] = '"';
+    for (i = 0; text[i] != '\0'; i++) {
+        if (n + 3 >= out_n) {
+            return -1;
+        }
+        if (text[i] == '"') {
+            out[n++] = '"';
+        }
+        out[n++] = text[i];
+    }
+    out[n++] = '"';
+    out[n] = '\0';
+    return 0;
+}
+
+static int append_sql(char *dst, size_t dst_n, size_t *len, const char *text) {
+    size_t add = strlen(text);
+
+    if (*len + add >= dst_n) {
+        return -1;
+    }
+    memcpy(dst + *len, text, add + 1);
+    *len += add;
+    return 0;
+}
+
+/* Per-term match: FTS, or the mark when the word is one of the six names. */
+static int build_mark_where(const PavQuery *query, char *where, size_t where_n, Bind *binds, int *bind_n,
+                            char quoted[][160], int quoted_max) {
+    int groups = pav_query_groups(query);
+    int g;
+    int qn = 0;
+    size_t len = 0;
+    int first_group = 1;
+
+    if (append_sql(where, where_n, &len, "WHERE (") != 0) {
+        return -1;
+    }
+    for (g = 0; g < groups; g++) {
+        int terms = pav_query_terms(query, g);
+        int i;
+        int first_term = 1;
+        int any = 0;
+
+        for (i = 0; i < terms; i++) {
+            int kind = 0;
+            int neg = 0;
+            const char *text = NULL;
+
+            if (pav_query_term(query, g, i, &kind, &neg, &text) != 0) {
+                continue;
+            }
+            if (kind == PAV_Q_WORD || kind == PAV_Q_PHRASE || kind == PAV_Q_FROM || kind == PAV_Q_TO ||
+                kind == PAV_Q_CC || kind == PAV_Q_SUBJECT) {
+                any = 1;
+                break;
+            }
+        }
+        if (!any) {
+            continue;
+        }
+        if (!first_group && append_sql(where, where_n, &len, " OR ") != 0) {
+            return -1;
+        }
+        first_group = 0;
+        if (append_sql(where, where_n, &len, "(") != 0) {
+            return -1;
+        }
+        for (i = 0; i < terms; i++) {
+            int kind = 0;
+            int neg = 0;
+            const char *text = NULL;
+            char name[16];
+            char piece[320];
+            int wrote;
+
+            if (pav_query_term(query, g, i, &kind, &neg, &text) != 0) {
+                continue;
+            }
+            if (kind != PAV_Q_WORD && kind != PAV_Q_PHRASE && kind != PAV_Q_FROM && kind != PAV_Q_TO &&
+                kind != PAV_Q_CC && kind != PAV_Q_SUBJECT) {
+                continue;
+            }
+            if (qn >= quoted_max || *bind_n >= 80) {
+                return -1;
+            }
+            if (quote_fts(text, quoted[qn], 160) != 0) {
+                return -1;
+            }
+            if (!first_term && append_sql(where, where_n, &len, " AND ") != 0) {
+                return -1;
+            }
+            first_term = 0;
+            if (kind == PAV_Q_WORD && word_is_mark(text, name, sizeof(name))) {
+                wrote = snprintf(piece, sizeof(piece),
+                                 "%s(EXISTS (SELECT 1 FROM email_fts WHERE email_fts.rowid = e.rowid AND "
+                                 "email_fts MATCH ?) OR json_type(e.keywords, '$.\"%s\"') IS NOT NULL)",
+                                 neg ? "NOT " : "", name);
+            } else {
+                wrote = snprintf(piece, sizeof(piece),
+                                 "%sEXISTS (SELECT 1 FROM email_fts WHERE email_fts.rowid = e.rowid AND "
+                                 "email_fts MATCH ?)",
+                                 neg ? "NOT " : "");
+            }
+            if (wrote < 0 || (size_t)wrote >= sizeof(piece) || append_sql(where, where_n, &len, piece) != 0) {
+                return -1;
+            }
+            binds[*bind_n].kind = BIND_TEXT;
+            binds[*bind_n].text = quoted[qn];
+            (*bind_n)++;
+            qn++;
+        }
+        if (append_sql(where, where_n, &len, ")") != 0) {
+            return -1;
+        }
+    }
+    if (first_group) {
+        return -1;
+    }
+    return append_sql(where, where_n, &len, ")");
+}
+
 static int fill_page(sqlite3_stmt *stmt, json_t *messages, size_t *used, int limit) {
     int rc;
 
@@ -433,6 +626,8 @@ static int trim_reply(json_t *root, json_t *messages, PavError *err) {
 int pav_search_exec(sqlite3 *db, const PavQuery *query, const PavSearchIn *in, json_t **data, PavError *err) {
     char filter[4096];
     char sql[8192];
+    char mark_where[4096];
+    char quoted[32][160];
     Bind filters[80];
     Bind binds[82];
     int filter_n = 0;
@@ -524,6 +719,18 @@ int pav_search_exec(sqlite3 *db, const PavQuery *query, const PavSearchIn *in, j
         order = "ORDER BY e.received_at DESC, e.rowid DESC ";
         bind_n = 0;
     }
+    if (query_has_mark_word(query)) {
+        bind_n = 0;
+        if (build_mark_where(query, mark_where, sizeof(mark_where), binds, &bind_n, quoted, 32) != 0) {
+            free(match);
+            free(only_not);
+            pav_error_set(err, "internal", "cannot search", 0);
+            return -1;
+        }
+        from = "FROM email e JOIN remote_account r ON r.id = e.ra_id ";
+        where = mark_where;
+        order = "ORDER BY e.received_at DESC, e.rowid DESC ";
+    }
     if (filter_n > 0) {
         memcpy(binds + bind_n, filters, (size_t)filter_n * sizeof(filters[0]));
     }
@@ -563,7 +770,7 @@ int pav_search_exec(sqlite3 *db, const PavQuery *query, const PavSearchIn *in, j
                      "SELECT e.id, IFNULL(e.subject, ''), IFNULL(e.from_json, ''), IFNULL(e.to_json, ''), "
                      "IFNULL(e.preview, ''), IFNULL(e.received_at, 0), IFNULL(e.seen, 0), IFNULL(e.flagged, 0), "
                      "IFNULL(e.answered, 0), IFNULL(e.forwarded, 0), IFNULL(e.has_attachment, 0), "
-                     "IFNULL(r.account_id, ''), IFNULL(e.ra_id, ''), e.rowid %s%s%s %s%s",
+                     "IFNULL(r.account_id, ''), IFNULL(e.ra_id, ''), IFNULL(e.keywords, ''), e.rowid %s%s%s %s%s",
                      from, where, filter, order, in->case_sensitive ? "" : "LIMIT ?");
     if (wrote < 0 || (size_t)wrote >= sizeof(sql) || sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK ||
         bind_all(stmt, binds, bind_n) != 0) {
@@ -592,7 +799,7 @@ int pav_search_exec(sqlite3 *db, const PavQuery *query, const PavSearchIn *in, j
     used = 48 + (account_id != NULL ? json_string_bytes(account_id) : 4) + 24;
     if (in->case_sensitive) {
         while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
-            int64_t rowid = sqlite3_column_int64(stmt, 13);
+            int64_t rowid = sqlite3_column_int64(stmt, 14);
             int added;
 
             if (!case_row_ok(db, query, rowid)) {
