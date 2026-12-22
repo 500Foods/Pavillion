@@ -19,6 +19,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+/* File modes are a no-op on Windows (G Lock), so mode checks are skipped there. */
+#ifdef _WIN32
+#define ASSERT_MODE(want, st) ((void)(st))
+#else
+#define ASSERT_MODE(want, st) TEST_ASSERT_EQUAL_INT((want), (int)((st).st_mode & 0777))
+#endif
+
 static const char k_png_b64[] =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVQI12P4z8AAAAADAAEABf4C/gAAAABJRU5ErkJggg==";
 static const char k_png2_b64[] =
@@ -364,11 +371,12 @@ void test_undo_payload_files(void) {
     snprintf(path, sizeof(path), "%s/undo/pen1", g_dir);
     TEST_ASSERT_EQUAL_INT(0, stat(path, &st));
     TEST_ASSERT_TRUE(S_ISREG(st.st_mode));
-    TEST_ASSERT_EQUAL_INT(0600, (int)(st.st_mode & 0777));
+    TEST_ASSERT_EQUAL_INT((int)sizeof(k_png), (int)st.st_size);
+    ASSERT_MODE(0600, st);
     snprintf(path, sizeof(path), "%s/undo", g_dir);
     TEST_ASSERT_EQUAL_INT(0, stat(path, &st));
     TEST_ASSERT_TRUE(S_ISDIR(st.st_mode));
-    TEST_ASSERT_EQUAL_INT(0700, (int)(st.st_mode & 0777));
+    ASSERT_MODE(0700, st);
     data = call_ok("undo.get", "{\"id\":\"pen1\"}");
     TEST_ASSERT_EQUAL_STRING(k_png_b64, json_string_value(json_object_get(data, "base64")));
     json_decref(data);

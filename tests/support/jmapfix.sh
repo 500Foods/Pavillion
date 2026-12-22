@@ -71,7 +71,7 @@
 #   POST /jmap/upload          -> store the body, return a blobId
 #   GET  /img/pixel.png        -> a 1x1 PNG
 #   GET  /img/moved.png        -> 301 to https://127.0.0.1:<https>/img/pixel.png
-#   GET  /bytes/3m             -> 3 MiB of zeros, for the memory body cap
+#   GET  /bytes/3m             -> 3 MiB of zeros from a checked file, for the memory body cap
 #   GET  /jmap/download/<id>   -> the stored blob bytes, including the
 #                                 /<account>/<blob>/<name> form the client
 #                                 builds when downloadUrl has no placeholders
@@ -1167,9 +1167,23 @@ do_get() {
       printf 'Location: https://127.0.0.1:%s/img/pixel.png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "$httpsport"
       ;;
     /bytes/3m)
-      status_line 200
-      printf 'Content-Type: application/octet-stream\r\nContent-Length: 3145728\r\nConnection: close\r\n\r\n'
-      dd if=/dev/zero bs=1048576 count=3 2>/dev/null
+      bytes="$run/bytes-3m"
+      size=""
+      if [ -f "$bytes" ]; then
+        size=$(wc -c < "$bytes" | tr -d ' \r')
+      fi
+      if [ "$size" != "3145728" ]; then
+        rm -f "$bytes"
+        dd if=/dev/zero of="$bytes" bs=1048576 count=3 2>/dev/null || true
+        size=$(wc -c < "$bytes" 2>/dev/null | tr -d ' \r')
+      fi
+      if [ "$size" != "3145728" ]; then
+        send_json 500 '{"error":{"code":"fixture","description":"bytes/3m is not 3145728 bytes"}}'
+      else
+        status_line 200
+        printf 'Content-Type: application/octet-stream\r\nContent-Length: %s\r\nConnection: close\r\n\r\n' "$size"
+        cat "$bytes"
+      fi
       ;;
     /xhost)
       status_line 302

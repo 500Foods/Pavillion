@@ -7523,7 +7523,7 @@ void test_net_body_max(void) {
     TEST_ASSERT_EQUAL_INT(0, pav_net_request(&req));
     NET_CHECK(net_wait_done(&done, 5));
     TEST_ASSERT_EQUAL_INT(1, req.body_capped);
-    TEST_ASSERT_TRUE(req.body_out_len <= 2 * 1024 * 1024);
+    TEST_ASSERT_EQUAL_UINT(2u * 1024u * 1024u, (unsigned)req.body_out_len);
     pav_net_free(req.body_out);
 
     net_done_init(&done);
@@ -7539,6 +7539,9 @@ void test_net_body_max(void) {
     TEST_ASSERT_EQUAL_INT(0, req.body_capped);
     TEST_ASSERT_EQUAL_INT(200, req.status_code);
     TEST_ASSERT_EQUAL_UINT(3145728u, (unsigned)req.body_out_len);
+    TEST_ASSERT_NOT_NULL(req.body_out);
+    TEST_ASSERT_EQUAL_UINT(0, (unsigned)(unsigned char)req.body_out[0]);
+    TEST_ASSERT_EQUAL_UINT(0, (unsigned)(unsigned char)req.body_out[3145727]);
     pav_net_free(req.body_out);
     pav_net_stop();
 }

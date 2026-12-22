@@ -375,6 +375,7 @@ V-7 adds the paste-ready Grok Bots note as a page in this corpus. It does not bu
 - 2026-12-03 Not a phase. J-Q2 is resolved. A selection change shows the message in the home pane. Double-click and Ctrl+Enter do the same until N-6. N-4 was not started. D-9 stays in progress.
 - 2026-12-10 Not a phase. Help shaping is wrapped. Lessons are under Help shaping below. The plain-list deferral and the popup help icon are closed. D-9 and N-4 stay in progress. V-7 was not started. The phase stamp stays `0.71.0`. The agent does not commit.
 - 2026-12-21 Not a phase. Undo and Redo sit after the status line. Ctrl+Z undoes. Ctrl+Shift+Z redoes. Labels are `preferences.ui.undo`. Payload files are `undo/` beside the sqlite file, at most 30. The Icon Wizard no longer has its own buttons. M-6 does not add a toast. `make test`: 292 Unity, 2 Rust, 590 Vitest, exit 0. The window was not opened. Stamp stays `0.74.0`. M-6 was not started. The agent does not commit.
+- 2026-12-21 Not a phase. `test_undo_payload_files` checks the payload size on every platform. Unix modes 0600 and 0700 stay on Linux and macOS through `ASSERT_MODE`. Windows skips those mode checks. M-6 was not started. The agent does not commit.
 
 ## Help shaping (2026-12-10)
 
