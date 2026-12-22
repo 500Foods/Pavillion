@@ -1,8 +1,12 @@
 const HOVER_MS = 500;
 
 /* D-UI Tooltips: delegated hosts. An explicit bind, a data-pav-tip
-   attribute, or an icon-only button with an aria-label. */
+   attribute, or an icon-only button with an aria-label. The radial
+   menu has no tooltips. */
 export function tipText(hosts, el) {
+  if (el.closest(".pav-radial")) {
+    return null;
+  }
   if (hosts.has(el)) {
     return hosts.get(el);
   }

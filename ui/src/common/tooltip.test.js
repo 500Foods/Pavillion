@@ -108,6 +108,25 @@ test("an open tooltip follows a later data-pav-tip", async () => {
   tips.destroy();
 });
 
+test("the radial menu has no tooltips", () => {
+  vi.useFakeTimers();
+  const root = document.createElement("div");
+  document.body.append(root);
+  const tips = createTooltip(root);
+  const menu = document.createElement("div");
+  menu.className = "pav-radial";
+  const item = document.createElement("button");
+  item.type = "button";
+  item.className = "pav-radial-item";
+  item.setAttribute("aria-label", "Heart");
+  menu.append(item);
+  root.append(menu);
+  item.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+  vi.advanceTimersByTime(500);
+  expect(root.querySelector(".pav-tooltip").hidden).toBe(true);
+  tips.destroy();
+});
+
 test("a tip anchor places the tooltip on the named child", () => {
   vi.useFakeTimers();
   Object.defineProperty(window, "innerWidth", { value: 800, configurable: true });

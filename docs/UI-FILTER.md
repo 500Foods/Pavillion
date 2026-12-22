@@ -104,7 +104,7 @@ Help, Mail, the mailbox tree, and Accounts use the shared strip in `ui/src/commo
 
 - **Toggle:** a chevron button (`fa-chevron-right`, `aria-pressed`, label "Toggle filter panel") is inserted before the module toolbar's `.pav-module-title`, followed by a 1px separator that matches the search field border. Closed, the glyph points right. Open, it turns 180° and points left. See the D Lock.
 - **Panel:** a full-height column, inserted as the first child of the module's content flex row, before the index. Closed, it is `width: 0; opacity: 0` with `aria-hidden="true"`. Open, it is `width: var(--pav-help-filter-width)` with a right border, and width and opacity animate over `--pav-help-transition`. That width is the chevron's box times Filters zoom. The panel's right border lines up with the chevron separator when Filters and Button bars are the same scale.
-- **Zoom:** `shell.js` maps the filter panels to `filters` (`preferences.ui.zoom.filters`, labeled Filters, 5%–500%, Shell multiplies it). The chevron stays on `navButtons`. Each chip keeps a 1em square in the line under the glyph.
+- **Zoom:** the strip follows Button bars. Its width is the chevron's width. Ctrl+wheel over a strip changes Button bars. Settings → Zooms has no Filters row. Each chip keeps a 1em square in the line. Each icon is the chevron's size and sits in the horizontal center of the bar.
 - **State:** Pressed marks live in memory only and are not persisted.
 
 ## Shared strip and radial menu (2026-12-21)
@@ -124,12 +124,13 @@ The chevron points right when the strip is closed and left when it is open, turn
 
 Applying a mark is a radial menu on the row, two clicks, with no mode to remember.
 
-- Hovering a tree row or a table row shows an icon at the far right (`row.menu`).
-- Clicking that icon, right-clicking the row, or the Menu key opens the radial menu.
-- The left half is those six marks, laid out in a circle. Each one toggles. The row shows the marks that are on.
-- The right half is six actions, also in a circle. The placeholders are Move, Copy, Reply, Forward, Delete, and Reload (`row.move`, `row.copy`, `row.reply`, `row.forward`, `row.delete`, `row.reload`). A screen may put Export in one of those slots when that screen is built. The placeholders have no commands yet.
+- There is no hover icon on the row.
+- Right-click, Shift-click, or the Menu key opens the radial menu, centered on the pointer. Shift+F10 does the same as the Menu key.
+- The twelve icons sit on a clock. The six marks sit at 9, 10, 11, 12, 1, and 2. The six actions sit at 3, 4, 5, 6, 7, and 8. Hovering an icon scales it 25% larger. The resting icons do not overlap. The radial menu has no tooltips. The menu fades in quickly, and fades out when the pointer leaves the outer edge of the circle. A click inside the circle that is not on an icon closes it.
+- Each mark toggles. The row shows the marks that are on.
+- The placeholders are Move, Copy, Reply, Forward, Delete, and Reload (`row.move`, `row.copy`, `row.reply`, `row.forward`, `row.delete`, `row.reload`). A screen may put Export in one of those slots when that screen is built. The placeholders have no commands yet.
 - A tab view or a tree view that shows at least one row always has a selected row. The Menu key opens the radial menu on that row. An empty view has no selection. When the view first has rows and none is stored, the first shown row is selected. When the selected row is filtered out or removed, the next shown row is selected, or the previous shown row when the missing row was last. A collapsed tree row is not shown: if the selected node is inside a closed branch, the nearest shown ancestor is selected. On the Mail list, that selection opens the message. Selecting the message already open in the reading pane does not load it again.
 
-The mailbox tree's Star and Heart toolbar buttons move into this strip. Ghost stays out. E-5 still owns named presets. A mark lives on the row's own record: mail and mailbox `keywords`, the account object's `keywords`, and `help_mark` for a Help page. The write is local until M-6.
+The mailbox tree's Star and Heart toolbar buttons move into this strip. Ghost stays out. Right-click on that tree opens the radial menu. Hide account waits for a later slot. E-5 still owns named presets. A mark lives on the row's own record: mail and mailbox `keywords`, the account object's `keywords`, and `help_mark` for a Help page. The write is local until M-6.
 
 The strip is `ui/src/common/filter-strip.js`. The radial menu is `ui/src/common/radial-menu.js`.

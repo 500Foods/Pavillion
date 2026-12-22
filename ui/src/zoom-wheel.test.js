@@ -152,10 +152,10 @@ test("ctrl wheel steps the pane under the pointer and the switch flips direction
     expect(scale("helpContent").value).toBe("0.95");
     const filterPanel = document.querySelector("#help-filter-panel");
     wheel(filterPanel);
-    expect(scale("filters")).toEqual({ value: "1.05", text: "105%" });
-    expect(message.textContent).toBe("Filters: 105%");
-    expect(filterPanel.style.getPropertyValue("--pav-filter-zoom")).toBe("1.05");
-    expect(scale("navButtons").value).toBe("1.2");
+    expect(scale("navButtons")).toEqual({ value: "1.25", text: "125%" });
+    expect(message.textContent).toBe("Button bars: 125%");
+    expect(filterPanel.style.zoom).toBe("1.25");
+    expect(document.querySelector('[data-zoom="filters"]')).toBeNull();
 
     direction.click();
     expect(direction.getAttribute("aria-checked")).toBe("true");
@@ -170,11 +170,11 @@ test("ctrl wheel steps the pane under the pointer and the switch flips direction
     await settle();
     expect(document.querySelector('input[name="pav-theme"]:checked').value).toBe("system");
     expect(scale("mailList").value).toBe("1");
-    expect(scale("navButtons").value).toBe("1.2");
+    expect(scale("navButtons").value).toBe("1.25");
     expect(scale("log").value).toBe("0.05");
     expect(scale("helpIndex").value).toBe("1.05");
     expect(scale("helpContent").value).toBe("0.95");
-    expect(scale("filters").value).toBe("1.05");
+    expect(document.querySelector('[data-zoom="filters"]')).toBeNull();
     expect(scales.every((value) => value === 1)).toBe(true);
 
     await new Promise((resolve) => {
@@ -183,14 +183,14 @@ test("ctrl wheel steps the pane under the pointer and the switch flips direction
     const stored = await api.prefs.ui.get();
     expect(stored.zoom.wheel).toBe("toward");
     expect(stored.zoom.shell).toBe(1);
-    expect(stored.zoom.navButtons).toBe(1.2);
+    expect(stored.zoom.navButtons).toBe(1.25);
     expect(stored.zoom.navBody).toBe(1.1);
     expect(stored.zoom.mailList).toBe(1);
     expect(stored.zoom.mailDetail).toBe(0.9);
     expect(stored.zoom.log).toBe(0.05);
     expect(stored.zoom.helpIndex).toBe(1.05);
     expect(stored.zoom.helpContent).toBe(0.95);
-    expect(stored.zoom.filters).toBe(1.05);
+    expect(stored.zoom.filters).toBe(1);
   } finally {
     unmount();
     el.remove();
@@ -209,23 +209,23 @@ test("a zoom message replaces the previous one and fades out after 2.5 seconds",
     wheel(filters);
     expect(message.hidden).toBe(false);
     expect(message.classList.contains("is-shown")).toBe(true);
-    expect(message.textContent).toBe("Filters: 105%");
+    expect(message.textContent).toBe("Button bars: 105%");
     await vi.advanceTimersByTimeAsync(2000);
     expect(message.hidden).toBe(false);
     expect(message.classList.contains("is-shown")).toBe(true);
     wheel(filters);
-    expect(message.textContent).toBe("Filters: 110%");
+    expect(message.textContent).toBe("Button bars: 110%");
     expect(message.classList.contains("is-shown")).toBe(true);
     await vi.advanceTimersByTimeAsync(STATUS_HOLD_MS - 1);
     expect(message.hidden).toBe(false);
     expect(message.classList.contains("is-shown")).toBe(true);
-    expect(message.textContent).toBe("Filters: 110%");
+    expect(message.textContent).toBe("Button bars: 110%");
     await vi.advanceTimersByTimeAsync(1);
     expect(message.classList.contains("is-shown")).toBe(false);
     expect(message.hidden).toBe(false);
-    expect(message.textContent).toBe("Filters: 110%");
+    expect(message.textContent).toBe("Button bars: 110%");
     wheel(filters);
-    expect(message.textContent).toBe("Filters: 115%");
+    expect(message.textContent).toBe("Button bars: 115%");
     expect(message.classList.contains("is-shown")).toBe(true);
     expect(message.hidden).toBe(false);
     await vi.advanceTimersByTimeAsync(STATUS_HOLD_MS);
@@ -233,7 +233,7 @@ test("a zoom message replaces the previous one and fades out after 2.5 seconds",
     expect(message.hidden).toBe(false);
     await vi.advanceTimersByTimeAsync(STATUS_FADE_MS - 1);
     expect(message.hidden).toBe(false);
-    expect(message.textContent).toBe("Filters: 115%");
+    expect(message.textContent).toBe("Button bars: 115%");
     await vi.advanceTimersByTimeAsync(1);
     expect(message.hidden).toBe(true);
     expect(message.textContent).toBe("");

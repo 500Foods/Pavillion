@@ -552,7 +552,7 @@ test("quitting saves the open tabs, and the switch turns restore off", async () 
   expect(switched.session.shutdown).toBe("open");
 });
 
-test("hiding an account stores hiddenRoots and drops the row", async () => {
+test("right-click on a mailbox row opens the radial menu", async () => {
   const transport = mockTransport();
   const call = transport.call;
   transport.call = async (cmd, args) => {
@@ -572,15 +572,9 @@ test("hiding an account stores hiddenRoots and drops the row", async () => {
   await mount(el, api);
   const row = document.querySelector('[data-nav="mail"] [role="treeitem"][data-node-id="e7-andrew"]');
   row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }));
-  const hide = [...document.querySelectorAll("[role='menuitem']")].find((item) => item.textContent === "Hide account");
-  hide.click();
-  expect(document.querySelector('[data-nav="mail"] [role="treeitem"][data-node-id="e7-andrew"]')).toBeNull();
-  expect(document.querySelector('[data-nav="mail"] [role="treeitem"][data-node-id="mbx-in"]')).toBeNull();
-  await new Promise((resolve) => {
-    setTimeout(resolve, 400);
-  });
-  const saved = await api.prefs.ui.get();
-  expect(saved.trees.mail.hiddenRoots).toEqual(["e7-andrew"]);
+  expect(document.querySelector(".pav-radial")).not.toBeNull();
+  expect([...document.querySelectorAll("[role='menuitem']")].some((item) => item.textContent === "Hide account")).toBe(false);
+  expect(document.querySelector('[data-nav="mail"] [role="treeitem"][data-node-id="e7-andrew"]')).not.toBeNull();
 });
 
 test("a tab change is written on the session interval", async () => {

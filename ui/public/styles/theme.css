@@ -134,6 +134,9 @@
 .pav-root .help-filter-chip :is(.icon, svg),
 .pav-root .mail-filter-chevron :is(.icon, svg),
 .pav-root .mail-filter-chip :is(.icon, svg),
+.pav-root .pav-filter-chevron :is(.icon, svg),
+.pav-root .pav-filter-chip :is(.icon, svg),
+.pav-root .pav-radial-item :is(.icon, svg),
 .pav-root .mail-query-history-toggle :is(.icon, svg),
 .pav-root .mail-query-more :is(.icon, svg),
 .pav-root .pav-search-history-toggle :is(.icon, svg),
@@ -179,6 +182,9 @@
 .pav-root .help-filter-chip img.icon.fa-fw,
 .pav-root .mail-filter-chevron img.icon.fa-fw,
 .pav-root .mail-filter-chip img.icon.fa-fw,
+.pav-root .pav-filter-chevron img.icon.fa-fw,
+.pav-root .pav-filter-chip img.icon.fa-fw,
+.pav-root .pav-radial-item img.icon.fa-fw,
 .pav-root .mail-query-history-toggle img.icon.fa-fw,
 .pav-root .mail-query-more img.icon.fa-fw,
 .pav-root .pav-search-history-toggle img.icon.fa-fw,
@@ -215,12 +221,14 @@
 }
 
 .pav-root .mail-nav-head {
+  --pav-help-icon-box: calc(var(--pav-bar-icon-size) + var(--pav-bar-pad-y) * 2);
   flex: none;
   display: flex;
   align-items: center;
 }
 
 .pav-root .mail-nav-split {
+  --pav-help-icon-box: calc(var(--pav-bar-icon-size) + var(--pav-bar-pad-y) * 2);
   display: flex;
   flex: 1;
   min-height: 0;
@@ -2013,9 +2021,8 @@
 
 /* Chevron width is rem. WebKit zoom on .help-bar scales that box (the padding
    around the icon) but not a rem svg, which is why the icon multiplies by
-   --pav-bar-zoom on its own. The filter strip is not inside that zoom. Its
-   width multiplies by Filters zoom, so it matches the chevron when the
-   two scales are equal. */
+   --pav-bar-zoom on its own. The filter strip takes the same Button bars
+   zoom, so its width stays the chevron's width. */
 .pav-root .help-bar,
 .pav-root .help-content {
   --pav-help-icon-box: calc(var(--pav-bar-icon-size) + var(--pav-bar-pad-y) * 2);
@@ -2190,6 +2197,18 @@
   color: var(--pav-text);
 }
 
+.pav-root .pav-filter-chevron {
+  position: relative;
+  box-sizing: border-box;
+  flex: none;
+  justify-content: center;
+  width: var(--pav-help-icon-box, 2rem);
+  margin-right: 0;
+  padding-left: 0;
+  padding-right: 0;
+  font-size: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+}
+
 .pav-root .pav-filter-chevron :is(.icon, svg) {
   color: var(--pav-text);
   transition: transform 250ms ease-out;
@@ -2200,13 +2219,14 @@
 }
 
 .pav-root .pav-filter-panel {
-  --pav-filter-zoom: 1;
-  --pav-filter-width: calc(var(--pav-help-icon-box, 2rem) * var(--pav-filter-zoom));
+  --pav-bar-zoom: 1;
+  --pav-filter-width: var(--pav-help-icon-box, 2rem);
   flex: none;
   box-sizing: border-box;
   width: 0;
   display: flex;
   flex-direction: column;
+  align-items: center;
   background: var(--pav-filter-bg);
   color: var(--pav-filter-text);
   border-right: 0 solid var(--pav-filter-line);
@@ -2217,16 +2237,16 @@
 
 .pav-root .pav-filter-panel[aria-hidden="false"] {
   width: var(--pav-filter-width);
-  border-right-width: calc(1px / var(--pav-filter-zoom));
+  border-right-width: calc(1px / var(--pav-bar-zoom));
   opacity: 1;
 }
 
 .pav-root .pav-filter-strip {
   display: flex;
   flex-direction: column;
-  align-items: stretch;
-  gap: calc(0.15rem * var(--pav-filter-zoom, 1));
-  padding: calc(0.2rem * var(--pav-filter-zoom, 1)) 0;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.2rem 0;
   width: 100%;
   min-width: var(--pav-filter-width);
 }
@@ -2241,9 +2261,9 @@
   border: 0;
   background: transparent;
   color: var(--pav-filter-text);
-  padding: calc(0.35rem * var(--pav-filter-zoom, 1)) 0;
+  padding: 0.35rem 0;
   border-radius: 0.3rem;
-  font-size: calc(var(--pav-bar-icon-size) * var(--pav-filter-zoom, 1));
+  font-size: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom, 1));
   cursor: pointer;
 }
 
@@ -2259,8 +2279,10 @@
 }
 
 .pav-root .pav-filter-line {
+  align-self: stretch;
+  width: 100%;
   height: 0;
-  margin: calc(0.2rem * var(--pav-filter-zoom, 1)) calc(0.35rem * var(--pav-filter-zoom, 1));
+  margin: 0.2rem 0;
   border-top: 1px solid var(--pav-filter-line);
 }
 
@@ -2276,31 +2298,37 @@
   opacity: 0.9;
 }
 
-.pav-root .pav-row-menu {
-  display: none;
-  margin-left: 0.25rem;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  padding: 0;
-  cursor: pointer;
-}
-
-.pav-root [role="treeitem"]:hover .pav-row-menu,
-.pav-root .tabulator-row:hover .pav-row-menu,
-.pav-root .pav-row-menu:focus {
-  display: inline-flex;
-}
-
 .pav-root .pav-radial {
+  --pav-radial-radius: 4.25rem;
+  --pav-radial-outer: 5.7rem;
   position: fixed;
   z-index: 40;
   width: 0;
   height: 0;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.pav-root .pav-radial.is-open {
+  opacity: 1;
+}
+
+.pav-root .pav-radial.is-fading {
+  opacity: 0;
+}
+
+.pav-root .pav-radial-disc {
+  position: absolute;
+  width: calc(var(--pav-radial-outer) * 2);
+  height: calc(var(--pav-radial-outer) * 2);
+  margin: calc(var(--pav-radial-outer) * -1) 0 0 calc(var(--pav-radial-outer) * -1);
+  border-radius: 50%;
 }
 
 .pav-root .pav-radial-item {
+  --pav-radial-angle: calc((var(--pav-radial-h) - 3) * 30deg);
   position: absolute;
+  box-sizing: border-box;
   width: 2rem;
   height: 2rem;
   margin: -1rem 0 0 -1rem;
@@ -2312,14 +2340,21 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transform: rotate(var(--pav-radial-angle)) translate(var(--pav-radial-radius)) rotate(calc(-1 * var(--pav-radial-angle)));
+  transition: transform 120ms ease;
 }
 
-.pav-root .pav-radial-mark {
-  transform: rotate(calc(-150deg + (var(--pav-radial-i) * 24deg))) translate(3.4rem) rotate(calc(150deg - (var(--pav-radial-i) * 24deg)));
+.pav-root .pav-radial-item:hover,
+.pav-root .pav-radial-item:focus-visible {
+  z-index: 1;
+  transform: rotate(var(--pav-radial-angle)) translate(var(--pav-radial-radius)) rotate(calc(-1 * var(--pav-radial-angle))) scale(1.25);
 }
 
-.pav-root .pav-radial-action {
-  transform: rotate(calc(-30deg + (var(--pav-radial-i) * 24deg))) translate(3.4rem) rotate(calc(30deg - (var(--pav-radial-i) * 24deg)));
+@media (prefers-reduced-motion: reduce) {
+  .pav-root .pav-radial,
+  .pav-root .pav-radial-item {
+    transition: none;
+  }
 }
 
 .pav-root .pav-radial-item[aria-checked="true"] {
@@ -2982,6 +3017,7 @@
 }
 
 .pav-root :is(.accounts-tree-pane, .settings-tree-pane) {
+  --pav-help-icon-box: calc(var(--pav-bar-icon-size) + var(--pav-bar-pad-y) * 2);
   flex: 0 0 35%;
   display: flex;
   flex-direction: row;

@@ -53,16 +53,21 @@ test("the radial menu toggles a mark and leaves the right half disabled", () => 
       marks.push({ id: data.id, name, on });
     },
   });
-  row.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
-  const button = row.querySelector(".pav-row-menu");
-  expect(button).not.toBeNull();
-  button.click();
+  expect(row.querySelector(".pav-row-menu")).toBeNull();
+  row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 50 }));
   const radial = document.querySelector(".pav-radial");
   expect(radial).not.toBeNull();
+  expect(radial.style.left).toBe("40px");
+  expect(radial.style.top).toBe("50px");
+  expect(radial.querySelector('[data-mark="heart"]').dataset.hour).toBe("9");
+  expect(radial.querySelector('[data-mark="briefcase"]').dataset.hour).toBe("2");
+  expect(radial.querySelector('[data-action="move"]').dataset.hour).toBe("3");
+  expect(radial.querySelector('[data-action="reload"]').dataset.hour).toBe("8");
   expect(radial.querySelector('[data-mark="heart"]').getAttribute("aria-checked")).toBe("true");
   expect(radial.querySelector('[data-action="move"]').disabled).toBe(true);
   radial.querySelector('[data-mark="star"]').click();
   expect(marks).toEqual([{ id: "inbox", name: "star", on: true }]);
+  radial.querySelector(".pav-radial-disc").click();
   menu.stop();
   root.remove();
 });

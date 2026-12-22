@@ -280,6 +280,16 @@ function paintMailDetailZoom() {
   }
 }
 
+function paintFilterStrips(scale) {
+  if (!mountRoot) {
+    return;
+  }
+  for (const panel of mountRoot.querySelectorAll(".help-filter-panel, .mail-filter-panel, .pav-filter-panel")) {
+    panel.style.zoom = String(scale);
+    panel.style.setProperty("--pav-bar-zoom", String(scale));
+  }
+}
+
 function applyZoomKey(key) {
   if (!mountRoot || !(key in ui.zoom)) {
     return;
@@ -315,6 +325,7 @@ function applyZoomKey(key) {
     /* The bar scale did not change the scrollbar row. Measure the bars that
        zoomed so their thickness stays put, and leave every other scroller. */
     if (key === "navButtons") {
+      paintFilterStrips(scale);
       relayoutScrollbars((element) => !!element.closest(".button-bar"));
     } else {
       refreshScrollbars();
@@ -346,9 +357,7 @@ function applyZoomKey(key) {
     return;
   }
   if (key === "filters") {
-    for (const panel of mountRoot.querySelectorAll(".help-filter-panel, .mail-filter-panel, .pav-filter-panel")) {
-      panel.style.setProperty("--pav-filter-zoom", String(scale));
-    }
+    return;
   }
   refreshScrollbars();
   if (key === "scrollbars") {
@@ -427,11 +436,7 @@ function applyZoom() {
   for (const element of mountRoot.querySelectorAll("#panel-mail .pane-list")) {
     element.style.zoom = "";
   }
-  /* The filter strip is its own scale. The chevron stays on the toolbar. */
-  const filterZoom = ui.zoom.shell * ui.zoom.filters;
-  for (const panel of mountRoot.querySelectorAll(".help-filter-panel, .mail-filter-panel, .pav-filter-panel")) {
-    panel.style.setProperty("--pav-filter-zoom", String(filterZoom));
-  }
+  paintFilterStrips(ui.zoom.shell * ui.zoom.navButtons);
   if (logView) {
     logView.setZoom(ui.zoom.log);
   }
@@ -480,7 +485,7 @@ function zoomKeyAt(target) {
     return "navButtons";
   }
   if (target.closest("#help-filter-panel") || target.closest("#mail-filter-panel") || target.closest(".pav-filter-panel")) {
-    return "filters";
+    return "navButtons";
   }
   if (target.closest(".nav-body") || target.closest("#month")) {
     return "navBody";
@@ -3763,16 +3768,8 @@ export async function startShell(surface, nextApi, nextHost, result) {
       return items;
     }
 
-    if (widgets && widgets.menus) {
+    if (mailTree) {
       mailTree.setRowMenu((nodeId) => mailTreeMenu(nodeId));
-      widgets.menus.bind(treeEl, (origin) => {
-        const row = origin instanceof Element ? origin.closest("[role='treeitem']") : null;
-        if (!row || !treeEl.contains(row)) {
-          return [];
-        }
-        const nodeId = row.dataset.nodeId;
-        return nodeId ? mailTreeMenu(nodeId) : [];
-      });
     }
 
     const treeChevron = mountRoot.querySelector("#mail-tree-filter-toggle");
@@ -3804,7 +3801,6 @@ export async function startShell(surface, nextApi, nextHost, result) {
     }
     if (mailTree && mailTree.container) {
       bindRowMenu(mailTree.container, {
-        contextOpensRadial: false,
         rowData(row) {
           const node = mailTree.getNode(row.dataset.nodeId || "");
           return node ? { id: node.id, kind: node.kind, marks: marksOf(node) } : null;
@@ -4154,7 +4150,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
     });
     scaleMailList();
     applyIcons();
-    applyZoomKey("filters");
+    applyZoomKey("navButtons");
     if (keys) {
       keys.register({
         id: "mail.search",
