@@ -13,6 +13,10 @@
 # response. Leaving those bytes unread makes close() send RST. Windows
 # then discards the response that was already sent, and curl reports
 # CURLE_PARTIAL_FILE with 0 bytes. Linux usually still delivers it.
+# A large body has the same race the other way: if the handler exits
+# before socat has read the pipe, Windows drops the unread tail. The
+# 3 MiB route writes a checked file, sends it in small blocks, and waits
+# before the handler exits.
 # State shared across requests lives in build/fixture-run/ and is reset on
 # every start: proxy-cut (flag file), events.count, blobs/<blobId>, and
 # mailstate.json (Identity and Mailbox objects, changed by Mailbox/set).
@@ -1182,7 +1186,10 @@ do_get() {
       else
         status_line 200
         printf 'Content-Type: application/octet-stream\r\nContent-Length: %s\r\nConnection: close\r\n\r\n' "$size"
-        cat "$bytes"
+        # Small blocks, then a pause. Windows drops the unread tail of a
+        # large pipe when this handler exits.
+        dd if="$bytes" bs=16384 2>/dev/null || true
+        sleep 1
       fi
       ;;
     /xhost)

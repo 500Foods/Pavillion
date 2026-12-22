@@ -2306,15 +2306,32 @@
   width: 0;
   height: 0;
   opacity: 0;
-  transition: opacity 120ms ease;
+  transform: rotate(-60deg);
+  transform-origin: 0 0;
+  transition: opacity 200ms ease, transform 200ms ease;
 }
 
 .pav-root .pav-radial.is-open {
   opacity: 1;
+  transform: rotate(0deg);
 }
 
 .pav-root .pav-radial.is-fading {
   opacity: 0;
+  transform: rotate(-60deg);
+}
+
+.pav-root .pav-radial-item :is(.icon, svg, img) {
+  transform: rotate(60deg);
+  transition: transform 200ms ease;
+}
+
+.pav-root .pav-radial.is-open .pav-radial-item :is(.icon, svg, img) {
+  transform: rotate(0deg);
+}
+
+.pav-root .pav-radial.is-fading .pav-radial-item :is(.icon, svg, img) {
+  transform: rotate(60deg);
 }
 
 .pav-root .pav-radial-disc {
@@ -2352,7 +2369,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .pav-root .pav-radial,
-  .pav-root .pav-radial-item {
+  .pav-root .pav-radial-item,
+  .pav-root .pav-radial-item :is(.icon, svg, img) {
     transition: none;
   }
 }

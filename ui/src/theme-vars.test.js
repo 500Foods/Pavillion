@@ -105,6 +105,9 @@ test("theme.css only references variables", () => {
   expect(css).toMatch(/\.pav-filter-chip::after \{\s*content: "";\s*width: 1em;\s*height: 1em;/);
   expect(css).toMatch(/--pav-radial-radius:\s*4\.25rem/);
   expect(css).toMatch(/scale\(1\.25\)/);
+  expect(css).toMatch(/\.pav-root \.pav-radial \{[\s\S]*?transform:\s*rotate\(-60deg\);/);
+  expect(css).toMatch(/\.pav-root \.pav-radial\.is-open \{[\s\S]*?transform:\s*rotate\(0deg\);/);
+  expect(css).toMatch(/transition:\s*opacity 200ms ease, transform 200ms ease/);
   const slot = css.match(/\.nav-buttons :is\(\.icon, svg, img\):not\(\.nav-mark\),[\s\S]*?\n\}/);
   expect(slot[0]).toContain("height: 1em");
   expect(slot[0]).toContain(".pav-filter-chip :is(.icon, svg)");
