@@ -17,6 +17,7 @@ vi.mock("tabulator-tables", () => {
       this.replaced = [];
       this.selected = [];
       this.calls = [];
+      this.groupOpen = {};
       made.push(this);
     }
     on(name, fn) {
@@ -25,6 +26,7 @@ vi.mock("tabulator-tables", () => {
     replaceData(data) {
       this.replaced.push(data);
       this.options.data = data;
+      this.groupOpen = {};
       return Promise.resolve();
     }
     getRow(id) {
@@ -49,7 +51,35 @@ vi.mock("tabulator-tables", () => {
     }
     getGroups() {
       const keys = [...new Set(this.options.data.map((r) => r.g))];
-      return keys.map((k) => ({ getRows: () => this.options.data.filter((r) => r.g === k).map((r) => ({ getIndex: () => r.id })) }));
+      return keys.map((k) => {
+        if (this.groupOpen[k] === undefined) {
+          this.groupOpen[k] = true;
+        }
+        return {
+          getKey: () => k,
+          isVisible: () => this.groupOpen[k],
+          show: () => {
+            this.groupOpen[k] = true;
+          },
+          hide: () => {
+            this.groupOpen[k] = false;
+          },
+          getElement: () => null,
+          getRows: () => this.options.data.filter((r) => r.g === k).map((r) => ({
+            getIndex: () => r.id,
+            getElement: () => {
+              this.rowEls = this.rowEls || {};
+              if (!this.rowEls[r.id]) {
+                const node = document.createElement("div");
+                node.className = "tabulator-row";
+                Object.defineProperty(node, "offsetHeight", { configurable: true, get: () => 24 });
+                this.rowEls[r.id] = node;
+              }
+              return this.rowEls[r.id];
+            },
+          })),
+        };
+      });
     }
     getRows() {
       return this.options.data.map((r) => ({ getIndex: () => r.id }));
@@ -82,6 +112,7 @@ vi.mock("tabulator-tables", () => {
 });
 
 import { appliedIcons, setAppliedIcons } from "./icons/registry.js";
+import { applyMotion } from "./motion.js";
 import { createTable, indicatorColumn, INDICATOR_FIELD, INDICATOR_WIDTH, modulesFor, refreshTableMenuIcons, sortIcon, tabulatorOptions } from "./table.js";
 import { accountColumns } from "../settings/accounts-table.js";
 
@@ -142,7 +173,8 @@ test("the accounts options: tri-state FA sort, table calcs, single select, group
   expect(t.options.selectableRows).toBe(1);
   expect(t.options.footerElement).toBe(footer);
   expect(t.options.groupToggleElement).toBe("header");
-  expect(t.options.groupStartOpen).toBe(true);
+  expect(typeof t.options.groupStartOpen).toBe("function");
+  expect(t.options.groupStartOpen("one")).toBe(true);
   expect(t.options.downloadRowRange).toBe("all");
   expect(t.options.downloadConfig).toEqual({ rowGroups: false, columnCalcs: false });
   expect(el.tabIndex).toBe(0);
@@ -167,6 +199,73 @@ test("the accounts options: tri-state FA sort, table calcs, single select, group
   expect(handle.download("x.csv")).toBe(true);
   expect(t.calls).toContainEqual(["download", "csv", "x.csv"]);
   handle.destroy();
+});
+
+test("Collapse all stays collapsed after the table paints again", async () => {
+  applyMotion(0);
+  const el = document.createElement("div");
+  document.body.append(el);
+  const data = [{ id: "a", g: "one" }, { id: "b", g: "two" }];
+  const before = made.length;
+  const handle = createTable(el, {
+    columns: [{ field: "id", headerSort: false }],
+    data,
+    groupBy: "g",
+    rowId: "id",
+  });
+  await vi.waitFor(() => expect(made.length).toBe(before + 1));
+  const t = made.at(-1);
+  t.handlers.tableBuilt();
+  handle.collapseAll();
+  expect(t.getGroups().every((group) => group.isVisible() === false)).toBe(true);
+  handle.setData(data);
+  await vi.waitFor(() => expect(t.replaced.length).toBeGreaterThan(0));
+  expect(t.getGroups().every((group) => group.isVisible() === false)).toBe(true);
+  handle.expandAll();
+  expect(t.getGroups().every((group) => group.isVisible() === true)).toBe(true);
+  handle.destroy();
+  el.remove();
+  applyMotion(600);
+});
+
+test("Expand all during collapse cancels the leftover hide", async () => {
+  applyMotion(600);
+  const el = document.createElement("div");
+  document.body.append(el);
+  const data = [{ id: "a", g: "one" }, { id: "b", g: "two" }];
+  const before = made.length;
+  const handle = createTable(el, {
+    columns: [{ field: "id", headerSort: false }],
+    data,
+    groupBy: "g",
+    rowId: "id",
+  });
+  await vi.waitFor(() => expect(made.length).toBe(before + 1));
+  const t = made.at(-1);
+  t.handlers.tableBuilt();
+  vi.useFakeTimers();
+  try {
+    handle.collapseAll();
+    expect(t.getGroups().every((group) => group.isVisible() === true)).toBe(true);
+    t.handlers.renderComplete();
+    expect(t.getGroups().every((group) => group.isVisible() === true)).toBe(true);
+    handle.expandAll();
+    vi.advanceTimersByTime(600);
+    expect(t.getGroups().every((group) => group.isVisible() === true)).toBe(true);
+    handle.collapseAll();
+    vi.advanceTimersByTime(600);
+    expect(t.getGroups().every((group) => group.isVisible() === false)).toBe(true);
+    handle.expandAll();
+    expect(t.getGroups().every((group) => group.isVisible() === true)).toBe(true);
+    handle.collapseAll();
+    await handle.setData(data);
+    expect(t.getGroups().every((group) => group.isVisible() === false)).toBe(true);
+  } finally {
+    vi.useRealTimers();
+    handle.destroy();
+    el.remove();
+    applyMotion(600);
+  }
 });
 
 test("the accounts table fills its width with Name and keeps the other columns narrow", () => {

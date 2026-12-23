@@ -1,7 +1,9 @@
 /* Radial menu: marks at 9–2, actions at 3–8. */
 
 import { appliedIcons, iconNode } from "./icons/registry.js";
+import { appliedLabels, iconLabel } from "./icons/labels.js";
 import { MARK_LABELS, MARKS, marksOf } from "./marks.js";
+import { motionDuration, reducedMotion } from "./motion.js";
 
 const ACTIONS = [
   { id: "move", label: "Move", icon: "row.move" },
@@ -14,8 +16,6 @@ const ACTIONS = [
 
 const MARK_HOURS = [9, 10, 11, 12, 1, 2];
 const ACTION_HOURS = [3, 4, 5, 6, 7, 8];
-const FADE_MS = 200;
-
 let openMenu = null;
 let fadeTimer = 0;
 let leaveDoc = null;
@@ -28,11 +28,6 @@ function paint(button, key, doc) {
     icon.draggable = false;
     button.append(icon);
   }
-}
-
-function reducedMotion(doc) {
-  const view = doc.defaultView || globalThis;
-  return Boolean(view.matchMedia && view.matchMedia("(prefers-reduced-motion: reduce)").matches);
 }
 
 function detachDoc() {
@@ -69,13 +64,18 @@ function closeOpen(immediate) {
     dropMenu();
     return;
   }
+  const ms = motionDuration(doc);
+  if (ms <= 0) {
+    dropMenu();
+    return;
+  }
   menu.classList.remove("is-open");
   menu.classList.add("is-fading");
   fadeTimer = setTimeout(() => {
     if (openMenu === menu) {
       dropMenu();
     }
-  }, FADE_MS);
+  }, ms);
 }
 
 export function closeRadialMenu() {
@@ -93,6 +93,14 @@ function pointOf(anchor, options) {
 }
 
 function outerRadius(menu) {
+  const probe = menu.ownerDocument.createElement("div");
+  probe.style.cssText = "position:absolute;visibility:hidden;width:var(--pav-radial-outer);height:0;pointer-events:none";
+  menu.append(probe);
+  const px = probe.offsetWidth;
+  probe.remove();
+  if (px > 0) {
+    return px;
+  }
   const raw = getComputedStyle(menu).getPropertyValue("--pav-radial-outer").trim();
   const n = Number.parseFloat(raw);
   if (Number.isFinite(n) && n > 0) {
@@ -116,6 +124,26 @@ export function openRadialMenu(anchor, row, options = {}) {
   disc.setAttribute("aria-hidden", "true");
   menu.append(disc);
 
+  const hint = doc.createElement("div");
+  hint.className = "pav-radial-hint";
+  hint.setAttribute("aria-hidden", "true");
+  menu.append(hint);
+
+  function showHint(button) {
+    hint.textContent = button.getAttribute("aria-label") || "";
+  }
+
+  function clearHint() {
+    hint.textContent = "";
+  }
+
+  function bindHint(button) {
+    button.addEventListener("pointerenter", () => showHint(button));
+    button.addEventListener("pointerleave", clearHint);
+    button.addEventListener("focus", () => showHint(button));
+    button.addEventListener("blur", clearHint);
+  }
+
   MARKS.forEach((name, index) => {
     const button = doc.createElement("button");
     button.type = "button";
@@ -124,9 +152,10 @@ export function openRadialMenu(anchor, row, options = {}) {
     button.dataset.hour = String(MARK_HOURS[index]);
     button.setAttribute("role", "menuitemcheckbox");
     button.setAttribute("aria-checked", have.has(name) ? "true" : "false");
-    button.setAttribute("aria-label", MARK_LABELS[name]);
+    button.setAttribute("aria-label", iconLabel(`filter.${name}`, appliedLabels()) || MARK_LABELS[name]);
     button.style.setProperty("--pav-radial-h", String(MARK_HOURS[index]));
     paint(button, `filter.${name}`, doc);
+    bindHint(button);
     button.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -146,10 +175,11 @@ export function openRadialMenu(anchor, row, options = {}) {
     button.dataset.action = spec.id;
     button.dataset.hour = String(ACTION_HOURS[index]);
     button.setAttribute("role", "menuitem");
-    button.setAttribute("aria-label", spec.label);
+    button.setAttribute("aria-label", iconLabel(spec.icon, appliedLabels()) || spec.label);
     button.disabled = true;
     button.style.setProperty("--pav-radial-h", String(ACTION_HOURS[index]));
     paint(button, spec.icon, doc);
+    bindHint(button);
     menu.append(button);
   });
 
@@ -159,6 +189,8 @@ export function openRadialMenu(anchor, row, options = {}) {
   const host = (anchor && typeof anchor.closest === "function" && anchor.closest(".pav-root")) || doc.body;
   host.append(menu);
   openMenu = menu;
+  // Draw the closed pose first. Adding is-open in the same turn skips the transition.
+  menu.getBoundingClientRect();
 
   const show = () => {
     if (openMenu === menu) {
@@ -168,7 +200,9 @@ export function openRadialMenu(anchor, row, options = {}) {
   if (reducedMotion(doc)) {
     show();
   } else {
-    requestAnimationFrame(show);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(show);
+    });
   }
 
   leaveDoc = (event) => {
@@ -232,6 +266,12 @@ export function bindRowMenu(root, options = {}) {
     return target instanceof Element ? target.closest(rowSel) : null;
   }
 
+  function choose(row) {
+    if (typeof options.onSelect === "function") {
+      options.onSelect(row);
+    }
+  }
+
   function openFor(row, event) {
     if (!row || typeof options.rowData !== "function") {
       return;
@@ -253,6 +293,11 @@ export function bindRowMenu(root, options = {}) {
     });
   }
 
+  function openChosen(row, event) {
+    choose(row);
+    openFor(row, event);
+  }
+
   function onShiftClick(event) {
     if (!event.shiftKey || event.button !== 0) {
       return;
@@ -263,7 +308,7 @@ export function bindRowMenu(root, options = {}) {
     }
     event.preventDefault();
     event.stopPropagation();
-    openFor(row, event);
+    openChosen(row, event);
   }
 
   function onContext(event) {
@@ -273,7 +318,17 @@ export function bindRowMenu(root, options = {}) {
     }
     event.preventDefault();
     event.stopPropagation();
-    openFor(row, event);
+    openChosen(row, event);
+  }
+
+  function onDouble(event) {
+    const row = rowFrom(event.target);
+    if (!row || !root.contains(row)) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    openChosen(row, event);
   }
 
   function onKey(event) {
@@ -291,6 +346,7 @@ export function bindRowMenu(root, options = {}) {
 
   root.addEventListener("click", onShiftClick, true);
   root.addEventListener("contextmenu", onContext);
+  root.addEventListener("dblclick", onDouble);
   root.addEventListener("keydown", onKey);
 
   return {
@@ -301,6 +357,7 @@ export function bindRowMenu(root, options = {}) {
     stop() {
       root.removeEventListener("click", onShiftClick, true);
       root.removeEventListener("contextmenu", onContext);
+      root.removeEventListener("dblclick", onDouble);
       root.removeEventListener("keydown", onKey);
       closeRadialMenu();
     },

@@ -10,8 +10,9 @@
    clamps the megabyte values to 1..1048576, the message list to
    1..10000, each Load cap to 1 up to twice its default, and each
    request cap to 1..32. The account cap is not saved above the server
-   cap. Recent icons is preferences.ui.iconRecentMax (1..48). Apply
-   writes it through onRecent, which saves the ui blob, and a fixture
+   cap.    Recent icons is preferences.ui.iconRecentMax (1..48). Motion is
+   preferences.ui.motionMs (0..2500). Apply writes each through
+   onRecent or onMotion, which saves the ui blob, and a fixture
    without that field leaves it alone. The log size cap stays on Logs.
    A fixture without the message-list field omits listRows. A fixture
    without the inline field omits inlineMb. A fixture without a Load
@@ -19,6 +20,7 @@
    omits sync. */
 
 import { iconClass } from "../common/icons/registry.js";
+import { MOTION_DEFAULT, MOTION_MAX, MOTION_MIN, motionMsOf } from "../common/motion.js";
 import { moduleFooter, moduleToolbar, mountBar } from "../common/module-bar.js";
 import { formatInstant } from "../formats.js";
 
@@ -28,6 +30,7 @@ const MIN_ROWS = 1;
 const MAX_ROWS = 10000;
 const MIN_RECENT = 1;
 const MAX_RECENT = 48;
+const DEFAULT_MOTION = MOTION_DEFAULT;
 const DEFAULT_RECENT = 12;
 const DEFAULT_BODIES = 2048;
 const DEFAULT_BLOBS = 4096;
@@ -262,6 +265,7 @@ export function createLimitsSettings(api, root, options = {}) {
   const serverInput = root.querySelector("#limits-server");
   const accountInput = root.querySelector("#limits-account");
   const recentInput = root.querySelector("#limits-recent");
+  const motionInput = root.querySelector("#limits-motion");
   const loadInputs = LOAD_FIELDS.map((field) => ({
     field,
     input: root.querySelector(`#${field.id}`),
@@ -293,12 +297,16 @@ export function createLimitsSettings(api, root, options = {}) {
   let savedServer = DEFAULT_SERVER;
   let savedAccount = DEFAULT_ACCOUNT;
   let savedRecent = DEFAULT_RECENT;
+  let savedMotion = DEFAULT_MOTION;
   const savedLoad = {};
   for (const field of LOAD_FIELDS) {
     savedLoad[field.key] = field.def;
   }
   if (typeof options.recentMax === "function" && Number.isInteger(options.recentMax())) {
     savedRecent = options.recentMax();
+  }
+  if (typeof options.motionMs === "function") {
+    savedMotion = motionMsOf(options.motionMs());
   }
   let ticket = 0;
   let measuring = false;
@@ -409,6 +417,9 @@ export function createLimitsSettings(api, root, options = {}) {
     if (recentInput) {
       recentInput.value = String(savedRecent);
     }
+    if (motionInput) {
+      motionInput.value = String(savedMotion);
+    }
     for (const row of loadInputs) {
       if (row.input) {
         row.input.value = String(savedLoad[row.field.key]);
@@ -488,6 +499,9 @@ export function createLimitsSettings(api, root, options = {}) {
       }
       if (typeof options.recentMax === "function" && Number.isInteger(options.recentMax())) {
         savedRecent = options.recentMax();
+      }
+      if (typeof options.motionMs === "function") {
+        savedMotion = motionMsOf(options.motionMs());
       }
       for (const field of LOAD_FIELDS) {
         savedLoad[field.key] = storedLoad(prefs && prefs.mail, field);
@@ -587,6 +601,14 @@ export function createLimitsSettings(api, root, options = {}) {
         await pending;
       }
     }
+    if (motionInput && typeof options.onMotion === "function") {
+      const next = readBounded(motionInput, savedMotion, MOTION_MIN, MOTION_MAX);
+      savedMotion = next;
+      const pending = options.onMotion(next);
+      if (pending && typeof pending.then === "function") {
+        await pending;
+      }
+    }
     return api.prefs.set(args).then((prefs) => {
       if (mine !== ticket) {
         return null;
@@ -636,6 +658,10 @@ export function createLimitsSettings(api, root, options = {}) {
     }
     if (input === recentInput) {
       readBounded(input, savedRecent, MIN_RECENT, MAX_RECENT);
+      return;
+    }
+    if (input === motionInput) {
+      readBounded(input, savedMotion, MOTION_MIN, MOTION_MAX);
       return;
     }
     for (const row of loadInputs) {
@@ -715,6 +741,10 @@ export function createLimitsSettings(api, root, options = {}) {
     recentInput.addEventListener("blur", onBlur);
     recentInput.addEventListener("keydown", onKey);
   }
+  if (motionInput) {
+    motionInput.addEventListener("blur", onBlur);
+    motionInput.addEventListener("keydown", onKey);
+  }
   for (const row of loadInputs) {
     if (row.input) {
       row.input.addEventListener("blur", onBlur);
@@ -765,6 +795,10 @@ export function createLimitsSettings(api, root, options = {}) {
       if (recentInput) {
         recentInput.removeEventListener("blur", onBlur);
         recentInput.removeEventListener("keydown", onKey);
+      }
+      if (motionInput) {
+        motionInput.removeEventListener("blur", onBlur);
+        motionInput.removeEventListener("keydown", onKey);
       }
       for (const row of loadInputs) {
         if (row.input) {

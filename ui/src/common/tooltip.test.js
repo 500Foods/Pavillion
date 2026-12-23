@@ -127,6 +127,36 @@ test("the radial menu has no tooltips", () => {
   tips.destroy();
 });
 
+test("a filter tip sits on the named side", () => {
+  vi.useFakeTimers();
+  Object.defineProperty(window, "innerWidth", { value: 800, configurable: true });
+  Object.defineProperty(window, "innerHeight", { value: 800, configurable: true });
+  const root = document.createElement("div");
+  document.body.append(root);
+  const tips = createTooltip(root);
+  const left = document.createElement("button");
+  left.dataset.pavTip = "Heart";
+  left.dataset.pavTipSide = "left";
+  const right = document.createElement("button");
+  right.dataset.pavTip = "Star";
+  right.dataset.pavTipSide = "right";
+  root.append(left, right);
+  left.getBoundingClientRect = () => ({ top: 200, left: 120, width: 24, height: 24, bottom: 224, right: 144, x: 120, y: 200 });
+  right.getBoundingClientRect = () => ({ top: 200, left: 8, width: 24, height: 24, bottom: 224, right: 32, x: 8, y: 200 });
+  left.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+  vi.advanceTimersByTime(500);
+  const tip = root.querySelector(".pav-tooltip");
+  expect(tip.hidden).toBe(false);
+  expect(tip.dataset.side).toBe("left");
+  expect(Number.parseFloat(tip.style.left)).toBeLessThan(120);
+  left.dispatchEvent(new PointerEvent("pointerout", { bubbles: true }));
+  right.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+  vi.advanceTimersByTime(500);
+  expect(tip.dataset.side).toBe("right");
+  expect(Number.parseFloat(tip.style.left)).toBeGreaterThan(32);
+  tips.destroy();
+});
+
 test("a tip anchor places the tooltip on the named child", () => {
   vi.useFakeTimers();
   Object.defineProperty(window, "innerWidth", { value: 800, configurable: true });

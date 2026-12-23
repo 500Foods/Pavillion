@@ -178,6 +178,7 @@ export const REGISTRY = [
   row("settings.help", "Settings", "Help", `${SOLID} fa-circle-question`, { smallChrome: true, sizeHint: 16 }),
   row("settings.apply", "Settings", "Apply", `${SOLID} fa-check`),
   row("ui.disclosure", "UI", "Disclosure", `${SOLID} fa-chevron-right`, { smallChrome: true, sizeHint: 16 }),
+  row("ui.menu", "UI", "Menu", `${SOLID} fa-bars`, { smallChrome: true, sizeHint: 16 }),
   row("ui.folder", "UI", "Folder", `${SOLID} fa-folder`, { smallChrome: true, sizeHint: 16 }),
   row("ui.page", "UI", "Page", `${SOLID} fa-file-lines`, { smallChrome: true, sizeHint: 16 }),
   row("ui.checkbox", "UI", "Checkbox", "fa-regular fa-square"),
@@ -197,6 +198,8 @@ export const REGISTRY = [
   row("ui.search.history", "UI", "Search history", `${SOLID} fa-angle-down`, { smallChrome: true, sizeHint: 16 }),
   row("ui.search.options", "UI", "Search options", `${SOLID} fa-sliders`, { smallChrome: true, sizeHint: 16 }),
   row("ui.search.pin", "UI", "Pin search", `${SOLID} fa-thumbtack`, { smallChrome: true, sizeHint: 16 }),
+  row("ui.search.save", "UI", "Save search", `${SOLID} fa-floppy-disk`, { smallChrome: true, sizeHint: 16 }),
+  row("ui.search.icon", "UI", "Search icon", `${SOLID} fa-icons`, { smallChrome: true, sizeHint: 16 }),
   row("log.settings", "Logs", "Log settings", `${SOLID} fa-gear`, { smallChrome: true, sizeHint: 16 }),
 
   row("activity.mail", "Activity", "Mail", `${SOLID} fa-paper-plane fa-rotate-270`, { smallChrome: true, sizeHint: 16 }),

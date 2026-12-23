@@ -11,6 +11,7 @@ const REPEAT_DELAY_MS = 400;
 const REPEAT_EVERY_MS = 80;
 const SCROLL_SELECTOR = [
   ".nav-body",
+  "#mail-tree",
   ".pane",
   ".mail-reader-text",
   ".mail-reader-header",

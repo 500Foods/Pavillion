@@ -3,6 +3,8 @@
    searches live in preferences.ui. */
 
 import { createSearch, clampSearchHistory } from "../common/search.js";
+import { queryWithMarkLabels } from "../common/icons/labels.js";
+import { clampSavedSearches, dropSavedSearch, editSavedSearchIcon, paintSavedSearchRows, promptSavedName, putSavedSearch, savedByQuery } from "../common/saved-searches.js";
 
 const UI_MAX = 64 * 1024;
 const DEFAULTS = {
@@ -21,26 +23,7 @@ export function clampHistory(raw) {
 }
 
 export function clampSaved(raw) {
-  const out = [];
-  if (!Array.isArray(raw)) {
-    return out;
-  }
-  for (const item of raw) {
-    if (!item || typeof item !== "object") {
-      continue;
-    }
-    const name = textOf(item.name);
-    const query = textOf(item.query);
-    if (name === "" || query === "") {
-      continue;
-    }
-    const id = textOf(item.id) || `s${out.length + 1}`;
-    if (out.some((row) => row.id === id)) {
-      continue;
-    }
-    out.push({ id, name, query });
-  }
-  return out;
+  return clampSavedSearches(raw);
 }
 
 export function clampSearchOptions(raw) {
@@ -69,7 +52,6 @@ export function createMailSearch(api, pane, options = {}) {
   const toolbar = options.toolbar instanceof Element ? options.toolbar : pane;
   const title = doc.createElement("p");
   const listPane = doc.createElement("div");
-  const savedHost = options.savedHost || null;
   let history = clampHistory(options.history);
   let saved = clampSaved(options.saved);
   let searchOpts = clampSearchOptions(options.searchOptions);
@@ -134,34 +116,11 @@ export function createMailSearch(api, pane, options = {}) {
   }
 
   function paintSaved() {
-    if (!savedHost) {
-      return;
+    if (typeof options.onSaved === "function") {
+      options.onSaved(saved);
     }
-    savedHost.replaceChildren();
-    savedHost.hidden = saved.length === 0;
-    for (const item of saved) {
-      const row = doc.createElement("div");
-      const open = doc.createElement("button");
-      const remove = doc.createElement("button");
-      row.className = "mail-saved-row";
-      open.type = "button";
-      open.className = "mail-saved-open";
-      open.textContent = item.name;
-      open.addEventListener("click", () => {
-        control.setValue(item.query);
-        void run(item.query);
-      });
-      remove.type = "button";
-      remove.className = "mail-saved-remove";
-      remove.setAttribute("aria-label", `Remove ${item.name}`);
-      remove.textContent = "Remove";
-      remove.addEventListener("click", () => {
-        saved = saved.filter((rowItem) => rowItem.id !== item.id);
-        persist();
-        paintSaved();
-      });
-      row.append(open, remove);
-      savedHost.append(row);
+    if (control && typeof control.refreshHistory === "function") {
+      control.refreshHistory();
     }
   }
 
@@ -253,8 +212,9 @@ export function createMailSearch(api, pane, options = {}) {
     }
     pending = true;
     setBar(text, true);
+    const labels = typeof options.uiBlob === "function" ? (options.uiBlob() || {}).iconLabels : null;
     return api.search.run({
-      query: text,
+      query: queryWithMarkLabels(text, labels),
       server: true,
       limit: 1000,
       ...viewFlags(),
@@ -281,18 +241,48 @@ export function createMailSearch(api, pane, options = {}) {
     });
   }
 
-  function saveSearch() {
-    const query = activeQuery || textOf(control.value());
-    if (query === "" || typeof options.prompt !== "function") {
+  function saveQuery(query) {
+    const text = textOf(query);
+    if (text === "") {
       return Promise.resolve();
     }
-    return Promise.resolve(options.prompt({ title: "Save search", text: "Name", value: query })).then((name) => {
-      const label = textOf(name);
-      if (label === "") {
+    if (savedByQuery(saved, text)) {
+      saved = dropSavedSearch(saved, text);
+      persist();
+      paintSaved();
+      return Promise.resolve();
+    }
+    return promptSavedName(options.prompt, text).then((name) => {
+      if (name === "") {
         return;
       }
-      const id = `s${Date.now()}`;
-      saved = clampSaved([...saved, { id, name: label, query }]);
+      saved = putSavedSearch(saved, text, name);
+      persist();
+      paintSaved();
+    });
+  }
+
+  function saveSearch() {
+    return saveQuery(activeQuery || textOf(control.value()));
+  }
+
+  function editQueryIcon(query) {
+    return editSavedSearchIcon({
+      query,
+      saved,
+      prompt: options.prompt,
+      parent: pane,
+      openIconWizard: options.openIconWizard,
+      libraries: options.iconLibraries,
+      recent: options.iconRecent,
+      swatches: options.swatches,
+      confirm: options.iconConfirm,
+      search: options.iconSearch,
+      storeSvg: options.storeSvg,
+      storePng: options.storePng,
+      pickFile: options.pickFile,
+    }).then((next) => {
+      saved = clampSaved(next);
       persist();
       paintSaved();
     });
@@ -377,6 +367,21 @@ export function createMailSearch(api, pane, options = {}) {
       }
     });
     menu.append(save, advanced, reset);
+    paintSavedSearchRows(menu, close, {
+      saved: () => saved,
+      onRun(item) {
+        control.setValue(item.query);
+        void run(item.query);
+      },
+      onIcon(item) {
+        return editQueryIcon(item.query);
+      },
+      onDrop(item) {
+        saved = dropSavedSearch(saved, item.query);
+        persist();
+        paintSaved();
+      },
+    });
   }
 
   function onFieldKey(event) {
@@ -452,6 +457,16 @@ export function createMailSearch(api, pane, options = {}) {
     setSaved(next) {
       saved = clampSaved(next);
       paintSaved();
+    },
+    saved() {
+      return saved.slice();
+    },
+    runSaved(item) {
+      if (!item || typeof item.query !== "string") {
+        return Promise.resolve();
+      }
+      control.setValue(item.query);
+      return run(item.query);
     },
     setHistory(next) {
       history = clampHistory(next);

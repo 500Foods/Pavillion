@@ -23,6 +23,23 @@ export function hasMarks(row, pressed) {
   return pressed.every((name) => have.has(name));
 }
 
+export function marksMapOf(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {};
+  }
+  const out = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof key !== "string" || key === "" || key.length > 80) {
+      continue;
+    }
+    const marks = [...new Set(marksOf({ marks: Array.isArray(value) ? value : [] }))];
+    if (marks.length > 0) {
+      out[key] = marks;
+    }
+  }
+  return out;
+}
+
 export function toggleMark(marks, name) {
   const next = marksOf({ marks });
   if (!MARKS.includes(name)) {

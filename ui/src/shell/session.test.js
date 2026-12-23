@@ -572,6 +572,7 @@ test("right-click on a mailbox row opens the radial menu", async () => {
   await mount(el, api);
   const row = document.querySelector('[data-nav="mail"] [role="treeitem"][data-node-id="e7-andrew"]');
   row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }));
+  expect(document.querySelector('[data-nav="mail"] [role="treeitem"][data-node-id="e7-andrew"]').getAttribute("aria-current")).toBe("true");
   expect(document.querySelector(".pav-radial")).not.toBeNull();
   expect([...document.querySelectorAll("[role='menuitem']")].some((item) => item.textContent === "Hide account")).toBe(false);
   expect(document.querySelector('[data-nav="mail"] [role="treeitem"][data-node-id="e7-andrew"]')).not.toBeNull();

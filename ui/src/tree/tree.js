@@ -1,3 +1,4 @@
+import { motionDuration } from "../common/motion.js";
 import { hasMarks, marksOf } from "../common/marks.js";
 import { paintRowMarks } from "../common/radial-menu.js";
 import { keepSelected } from "../common/row-select.js";
@@ -80,14 +81,6 @@ function rootVisible(node, viewState) {
 
 const animListener = new WeakMap();
 
-function reducedMotion() {
-  try {
-    return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  } catch {
-    return false;
-  }
-}
-
 /* Grow to the content height, then drop the cap so a tall mailbox is not
    clipped. Shrink back to zero. max-height: none cannot interpolate, so the
    pixel height is inline only while the transition runs. */
@@ -97,7 +90,7 @@ function animateGroup(group, open) {
     group.removeEventListener("transitionend", previous);
     animListener.delete(group);
   }
-  if (reducedMotion()) {
+  if (motionDuration(group.ownerDocument) <= 0) {
     group.style.maxHeight = "";
     group.classList.toggle("tree-group-expanded", open);
     group.classList.toggle("tree-group-collapsed", !open);
@@ -342,7 +335,16 @@ export function createTreeController(container, options = {}) {
         viewState.expand(node.id);
       }
     }
-    renderTreeFn();
+    if (root.querySelector("[role='treeitem']")) {
+      for (const node of model.toArray()) {
+        if (node && node.hasChildren) {
+          syncGroupContainer(node.id);
+          syncRowExpanded(node.id);
+        }
+      }
+    } else {
+      renderTreeFn();
+    }
     ensureSelection();
     if (persistFn) {
       persistFn(treeId, { expanded: [...viewState.expanded] });

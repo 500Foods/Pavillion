@@ -379,12 +379,12 @@ export function createLogView(parent, api, options = {}) {
   help.setAttribute("aria-label", "Help for Activity");
   help.dataset.pavTip = "Help for Activity";
   const helpIcon = document.createElement("i");
-  helpIcon.className = "icon fa-solid fa-circle-question";
+  helpIcon.className = "icon fa-solid fa-circle-question fa-fw";
   helpIcon.setAttribute("aria-hidden", "true");
   helpIcon.draggable = false;
   help.append(helpIcon);
   const gearIcon = document.createElement("i");
-  gearIcon.className = `icon ${iconClass("log.settings")}`;
+  gearIcon.className = `icon ${iconClass("log.settings")} fa-fw`;
   gearIcon.setAttribute("aria-hidden", "true");
   gear.button.append(gearIcon);
   const follow = checkRow("Follow", (box) => {

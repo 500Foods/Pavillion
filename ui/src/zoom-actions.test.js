@@ -146,12 +146,23 @@ test("Tables, Details, Settings, Color picker, and Icon Wizard each scale their 
     release(document.querySelector('[data-zoom="navButtons"] input'), "1.6");
     expect(document.querySelector("#help-filter-panel").style.zoom).toBe("1.6");
     expect(document.querySelector(".help-bar").style.getPropertyValue("--pav-bar-zoom")).toBe("1.6");
+    expect(document.querySelector("#mail-tree-filter-panel").style.zoom).toBe("");
+    expect(document.querySelector(".mail-nav-head").style.zoom).toBe("");
+    expect(document.querySelector(".nav-body").style.getPropertyValue("--pav-nav-body-zoom")).toBe("1");
+    const mailNav = document.querySelector('[data-nav="mail"]');
+    expect(mailNav.firstElementChild.classList.contains("mail-nav-head")).toBe(true);
+    expect(mailNav.querySelector("#mail-tree-filter-toggle").dataset.pavTipSide).toBe("right");
+    expect(mailNav.querySelector("#mail-saved")).toBeNull();
+    expect(mailNav.querySelector(".mail-nav-split").previousElementSibling.classList.contains("mail-nav-head")).toBe(true);
+    expect([...document.querySelectorAll("#mail-tree-filter-panel .pav-filter-chip")].slice(0, 3).map((button) => button.dataset.filter)).toEqual(["all", "collapse", "expand"]);
+    expect(document.querySelectorAll("#mail-tree-filter-panel .pav-filter-line")).toHaveLength(2);
 
     release(document.querySelector('[data-zoom="colorPickerZoom"] input'), "2.5");
     release(document.querySelector('[data-zoom="iconWizardZoom"] input'), "1.5");
     release(document.querySelector('[data-zoom="iconResultZoom"] input'), "1.25");
     release(document.querySelector('[data-zoom="iconBenchZoom"] input'), "1.4");
     release(document.querySelector('[data-zoom="iconEditorZoom"] input'), "1.15");
+    release(document.querySelector('[data-zoom="radialZoom"] input'), "1.2");
     await new Promise((resolve) => {
       setTimeout(resolve, 400);
     });
@@ -168,6 +179,8 @@ test("Tables, Details, Settings, Color picker, and Icon Wizard each scale their 
     expect(stored.iconResultZoom).toBe(1.25);
     expect(stored.iconBenchZoom).toBe(1.4);
     expect(stored.iconEditorZoom).toBe(1.15);
+    expect(stored.radialZoom).toBe(1.2);
+    expect(stored.zoom.radialZoom).toBeUndefined();
     expect(stored.zoom.iconResultZoom).toBeUndefined();
     expect(stored.zoom.iconBenchZoom).toBeUndefined();
     expect(stored.zoom.iconEditorZoom).toBeUndefined();

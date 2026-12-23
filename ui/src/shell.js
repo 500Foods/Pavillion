@@ -9,6 +9,7 @@ import { clampMaxTabs, planRestore, serializeTabs, SESSION_MS } from "./shell/se
 import { createTabs, KIND_ICONS } from "./shell/tabs.js";
 import { createFeatureEditor } from "./shell/features.js";
 import { createRailDrag } from "./shell/rail-drag.js";
+import { NAV_MAX, barZoomOf, createNavRail } from "./shell/nav-rail.js";
 import { createActivityView } from "./activity/view.js";
 import { createUpdatePie } from "./activity/update-pie.js";
 import { createAccountsView } from "./settings/accounts.js";
@@ -25,12 +26,13 @@ import { createMailReader } from "./mail/reader.js";
 import { createMailNav } from "./mail/nav.js";
 import { createMailSearch } from "./mail/search.js";
 import { createMailToolbar, mailboxPath } from "./mail/toolbar.js";
-import { createFilterStrip } from "./common/filter-strip.js";
+import { createFilterStrip, refreshFilterLabels } from "./common/filter-strip.js";
 import { marksOf, toggleMark } from "./common/marks.js";
 import { bindRowMenu } from "./common/radial-menu.js";
 import { renderRow } from "./tree/render.js";
 import { defaultLibraries, mergeShippedLibraries } from "./common/iconhosts.js";
 import { iconNode, navEntries, registryEntry, setAppliedIcons } from "./common/icons/registry.js";
+import { refreshIconLabels, setAppliedLabels } from "./common/icons/labels.js";
 import { refreshTableMenuIcons } from "./common/table.js";
 import { librariesFromKit } from "./common/icons/libraries.js";
 import { readAssetBytes, saveIconFile, storeRenderedPng } from "./common/icons/bytes.js";
@@ -40,9 +42,10 @@ import { mountAssetsPanel } from "./settings/assets.js";
 import { createIconSearch } from "./common/icons/search.js";
 import { applyIconBenchZoom, applyIconEditorZoom, applyIconResultZoom, applyIconWizardZoom, openIconWizard } from "./common/icons/wizard.js";
 import { bindColorPicker, colorZoomOf } from "./common/coloris.js";
+import { applyMotion } from "./common/motion.js";
 import { postStatus, setStatusPoster, shortDuration, STATUS_FADE_MS, STATUS_HOLD_MS, zoomStatus } from "./common/status.js";
 import { base64ToBytes, bytesToBase64, createUndo } from "./common/undo.js";
-import { DEFAULT_UI, FEATURE_KEYS, RAIL_KEYS, chordsOf, clampUi, railOf, snapZoom } from "./prefs.js";
+import { DEFAULT_UI, FEATURE_KEYS, RAIL_KEYS, chordsOf, clampUi, radialZoomOf, railOf, snapZoom } from "./prefs.js";
 import { installScrollbars, refreshScrollbarIcons, relayoutScrollbars, scrollbarZoomTarget, setScrollbarScale } from "./common/scrollbar.js";
 import { setMailViewScales } from "./common/htmlpane.js";
 import { cleanPlace, cleanScroll, cleanSelected } from "./common/table-place.js";
@@ -119,6 +122,9 @@ function zoomReading(key) {
   }
   if (key === "iconEditorZoom") {
     return ui.iconEditorZoom;
+  }
+  if (key === "radialZoom") {
+    return ui.radialZoom;
   }
   if (key in ui.zoom) {
     return ui.zoom[key];
@@ -204,8 +210,11 @@ function showFont(select, value) {
 function paintCssZoom(element, scale) {
   element.style.zoom = String(scale);
   element.style.setProperty("--pav-tree-zoom", String(scale));
+  if (element.classList.contains("nav-body")) {
+    element.style.setProperty("--pav-nav-body-zoom", String(scale));
+  }
   for (const svg of element.querySelectorAll("svg")) {
-    if (svg.closest(".tree, .pav-scroll")) {
+    if (svg.closest(".tree, .pav-scroll, .mail-nav-head, .pav-filter-panel")) {
       svg.style.removeProperty("width");
       svg.style.removeProperty("height");
       continue;
@@ -285,8 +294,14 @@ function paintFilterStrips(scale) {
     return;
   }
   for (const panel of mountRoot.querySelectorAll(".help-filter-panel, .mail-filter-panel, .pav-filter-panel")) {
-    panel.style.zoom = String(scale);
     panel.style.setProperty("--pav-bar-zoom", String(scale));
+    /* The mailbox strip sits in the zoomed nav body. CSS cancels that zoom
+       and applies Button bars, so an inline zoom here would stack. */
+    if (panel.id === "mail-tree-filter-panel") {
+      panel.style.removeProperty("zoom");
+      continue;
+    }
+    panel.style.zoom = String(scale);
   }
 }
 
@@ -311,7 +326,7 @@ function applyZoomKey(key) {
   if (selector) {
     for (const element of mountRoot.querySelectorAll(selector)) {
       if (key === "navButtons") {
-        if (element.closest(".pav-icon-wizard")) {
+        if (element.closest(".pav-icon-wizard") || element.closest(".nav-body")) {
           element.style.removeProperty("zoom");
           element.style.setProperty("--pav-bar-zoom", String(scale));
           continue;
@@ -327,6 +342,7 @@ function applyZoomKey(key) {
     if (key === "navButtons") {
       paintFilterStrips(scale);
       relayoutScrollbars((element) => !!element.closest(".button-bar"));
+      paintNavChrome();
     } else {
       refreshScrollbars();
     }
@@ -401,6 +417,12 @@ function scaleMailList() {
   }
 }
 
+function applyRadialZoom(scale) {
+  if (mountRoot) {
+    mountRoot.style.setProperty("--pav-radial-zoom", String(scale));
+  }
+}
+
 function applyZoom() {
   if (!mountRoot) {
     return;
@@ -416,7 +438,7 @@ function applyZoom() {
       if (key === "navButtons") {
         /* Wizard bars cancel the Wizard zoom in CSS and use this same scale,
            so the search field matches the other toolbars. */
-        if (element.closest(".pav-icon-wizard")) {
+        if (element.closest(".pav-icon-wizard") || element.closest(".nav-body")) {
           element.style.removeProperty("zoom");
           element.style.setProperty("--pav-bar-zoom", String(scale));
           continue;
@@ -437,6 +459,7 @@ function applyZoom() {
     element.style.zoom = "";
   }
   paintFilterStrips(ui.zoom.shell * ui.zoom.navButtons);
+  paintNavChrome();
   if (logView) {
     logView.setZoom(ui.zoom.log);
   }
@@ -472,6 +495,9 @@ function zoomKeyAt(target) {
   /* A bar has its own row, even when it sits on a zoomed pane. */
   if (scrollbarZoomTarget(target)) {
     return "scrollbars";
+  }
+  if (target.closest(".pav-radial")) {
+    return "radialZoom";
   }
   /* The four Wizard toolbars are button bars. The rest of the Wizard, its
      result grid, and the color picker zoom themselves. */
@@ -643,6 +669,21 @@ function onMailZoomWheel(event) {
   stepMailFromWheel(detail.deltaY, detail.deltaMode);
 }
 
+function stepRadialZoom(steps) {
+  if (!steps) {
+    return;
+  }
+  const direction = ui.zoom.wheel === "toward" ? 1 : -1;
+  const next = radialZoomOf(ui.radialZoom + direction * steps * 0.05);
+  if (next !== ui.radialZoom) {
+    ui.radialZoom = next;
+    paintZoomSliders();
+    applyRadialZoom(next);
+    persistLayout();
+  }
+  showZoomStatus("radialZoom", ui.radialZoom);
+}
+
 function stepZoom(key, steps) {
   if (!steps || key === "shell" || !(key in ui.zoom)) {
     return;
@@ -669,6 +710,10 @@ function onWheelZoom(event) {
   }
   if (MAIL_ZOOM_KEYS.has(key)) {
     stepMailFromWheel(event.deltaY, event.deltaMode);
+    return;
+  }
+  if (key === "radialZoom") {
+    stepRadialZoom(wheelSteps(event));
     return;
   }
   stepZoom(key, wheelSteps(event));
@@ -800,6 +845,7 @@ function paintHelpMarks() {
    Replace the node: WebKit's SVG className is read-only after Font Awesome swaps <i>. */
 function applyIcons() {
   setAppliedIcons(ui.icons);
+  setAppliedLabels(ui.iconLabels);
   if (!mountRoot) {
     return;
   }
@@ -838,6 +884,8 @@ function applyIcons() {
   }
   /* The kit may already have replaced the arrow node and dropped its key. */
   refreshScrollbarIcons(mountRoot);
+  refreshIconLabels(mountRoot, ui.iconLabels, widgets && widgets.tooltips && widgets.tooltips.bind);
+  refreshFilterLabels(mountRoot, ui.iconLabels, widgets && widgets.tooltips && widgets.tooltips.bind);
   if (mailReader && typeof mailReader.noteZoom === "function") {
     mailReader.noteZoom();
   }
@@ -1436,6 +1484,8 @@ async function loadPrefs() {
     ui.iconsResetD9 = true;
     iconsMigrated = true;
   }
+  ui.iconLabels = stored.iconLabels && typeof stored.iconLabels === "object" ? stored.iconLabels : {};
+  ui.iconMarks = stored.iconMarks && typeof stored.iconMarks === "object" ? stored.iconMarks : {};
   if (Array.isArray(stored.iconLibraries)) {
     const merged = mergeShippedLibraries(stored.iconLibraries);
     ui.iconLibraries = merged;
@@ -1454,6 +1504,8 @@ async function loadPrefs() {
   ui.iconResultZoom = stored.iconResultZoom;
   ui.iconBenchZoom = stored.iconBenchZoom;
   ui.iconEditorZoom = stored.iconEditorZoom;
+  ui.radialZoom = stored.radialZoom;
+  ui.motionMs = stored.motionMs;
   if (stored.iconFlagBox) {
     ui.iconFlagBox = stored.iconFlagBox;
   }
@@ -1488,14 +1540,25 @@ async function loadPrefs() {
   ui.session = stored.session;
   ui.searchHistory = stored.searchHistory;
   ui.helpSearchHistory = stored.helpSearchHistory;
+  ui.accountsSearchHistory = stored.accountsSearchHistory;
+  ui.iconsSearchHistory = stored.iconsSearchHistory;
+  ui.librariesSearchHistory = stored.librariesSearchHistory;
+  ui.assetsSearchHistory = stored.assetsSearchHistory;
   ui.searchOptions = stored.searchOptions;
   ui.savedSearches = stored.savedSearches;
+  ui.helpSavedSearches = stored.helpSavedSearches;
+  ui.accountsSavedSearches = stored.accountsSavedSearches;
+  ui.iconsSavedSearches = stored.iconsSavedSearches;
+  ui.librariesSavedSearches = stored.librariesSavedSearches;
+  ui.assetsSavedSearches = stored.assetsSavedSearches;
   ui.undo = stored.undo;
   sessionSnapshot = JSON.stringify(ui.session);
   sessionDirty = false;
   paintSessionRestore();
   paintZoomSliders();
   applyZoom();
+  applyRadialZoom(ui.radialZoom);
+  applyMotion(ui.motionMs, mountRoot);
   applyFonts();
   applyIcons();
   canSave = true;
@@ -1564,6 +1627,7 @@ function placeRailButtons() {
     }
     button.hidden = key === "settings" ? false : !featureVisible(key);
   }
+  paintNavChrome();
 }
 
 /* The current section is hidden. The first visible section in the top group that owns
@@ -1760,6 +1824,7 @@ let mailTree = null;
 let mailNav = null;
 let mailList = null;
 let mailSearch = null;
+let mailTreeStrip = null;
 let mailToolbar = null;
 let mailReader = null;
 let syncing = 0;
@@ -2275,19 +2340,67 @@ function bindTabKeys() {
   }
 }
 
+let navRail = null;
+
+function navLiveMin() {
+  if (navRail) {
+    return navRail.liveMin();
+  }
+  return ui.nav.min;
+}
+
+function clampNavWidth(width) {
+  return Math.round(clamp(width, navLiveMin(), NAV_MAX));
+}
+
+function paintNavChrome(instant) {
+  if (!mountRoot || !ui.nav) {
+    return;
+  }
+  if (!ui.nav.hidden) {
+    ui.nav.width = clampNavWidth(ui.nav.width);
+  }
+  ui.nav.min = navLiveMin();
+  ui.nav.max = NAV_MAX;
+  if (navRail) {
+    navRail.paint(instant === true);
+    return;
+  }
+  const nav = mountRoot.querySelector("#nav");
+  if (!nav) {
+    return;
+  }
+  if (ui.nav.hidden) {
+    nav.classList.add("is-hidden");
+    nav.style.width = "0px";
+  } else {
+    nav.classList.remove("is-hidden");
+    nav.style.width = `${ui.nav.width}px`;
+  }
+  if (instant) {
+    nav.classList.add("is-instant");
+  }
+}
+
 function bindNavResize() {
   const nav = mountRoot.querySelector("#nav");
   const handle = mountRoot.querySelector("#nav-resize");
-  nav.style.width = `${ui.nav.width}px`;
+  paintNavChrome(true);
   handle.addEventListener("pointerdown", (event) => {
+    if (ui.nav.hidden) {
+      return;
+    }
+    nav.classList.add("is-resizing");
     handle.setPointerCapture(event.pointerId);
     const move = (pointer) => {
-      const width = clamp(pointer.clientX - nav.getBoundingClientRect().left, ui.nav.min, ui.nav.max);
-      ui.nav.width = Math.round(width);
+      const width = clampNavWidth(pointer.clientX - nav.getBoundingClientRect().left);
+      ui.nav.width = width;
       nav.style.width = `${ui.nav.width}px`;
+      paintNavChrome();
     };
     const stop = (pointer) => {
       move(pointer);
+      nav.classList.remove("is-resizing");
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", stop);
       persistLayout();
@@ -2295,6 +2408,38 @@ function bindNavResize() {
     handle.addEventListener("pointermove", move);
     handle.addEventListener("pointerup", stop);
   });
+}
+
+function bindNavRail() {
+  if (navRail) {
+    navRail.destroy();
+    navRail = null;
+  }
+  navRail = createNavRail(mountRoot, {
+    zoom() {
+      return barZoomOf(ui);
+    },
+    width() {
+      return ui.nav.width;
+    },
+    hidden() {
+      return ui.nav.hidden === true;
+    },
+    rail() {
+      return ui.rail;
+    },
+    bindTip(node, text) {
+      if (widgets && widgets.tooltips) {
+        widgets.tooltips.bind(node, text);
+      }
+    },
+    toggleHidden() {
+      ui.nav.hidden = ui.nav.hidden !== true;
+      paintNavChrome();
+      persistLayout();
+    },
+  });
+  paintNavChrome(true);
 }
 
 function bindSplit(name) {
@@ -2382,10 +2527,10 @@ function bindOneZoom(label) {
   }
   label.dataset.zoomBound = "1";
   const boundKey = label.dataset.zoom;
-  if (boundKey === "colorPickerZoom" || boundKey === "iconWizardZoom" || boundKey === "iconResultZoom" || boundKey === "iconBenchZoom" || boundKey === "iconEditorZoom") {
+  if (boundKey === "colorPickerZoom" || boundKey === "iconWizardZoom" || boundKey === "iconResultZoom" || boundKey === "iconBenchZoom" || boundKey === "iconEditorZoom" || boundKey === "radialZoom") {
     const key = boundKey;
     const showOwn = () => {
-      const next = colorZoomOf(input.value);
+      const next = key === "radialZoom" ? radialZoomOf(input.value) : colorZoomOf(input.value);
       if (key === "colorPickerZoom") {
         ui.colorPickerZoom = next;
         bindColorPicker({ zoom: next });
@@ -2398,6 +2543,9 @@ function bindOneZoom(label) {
       } else if (key === "iconBenchZoom") {
         ui.iconBenchZoom = next;
         applyIconBenchZoom(next);
+      } else if (key === "radialZoom") {
+        ui.radialZoom = next;
+        applyRadialZoom(next);
       } else {
         ui.iconEditorZoom = next;
         applyIconEditorZoom(next);
@@ -2840,6 +2988,13 @@ function iconPageCtx() {
     showHelp: featureVisible("help"),
     onHelp: openFontAwesomeHelp,
     toward: () => ui.zoom.wheel === "toward",
+    prompt(spec) {
+      if (!widgets || !widgets.dialogs) {
+        return Promise.resolve("");
+      }
+      return widgets.dialogs.prompt(spec);
+    },
+    openIconWizard: wizardForCaller,
   };
 }
 
@@ -3256,6 +3411,7 @@ export function stopShell() {
     mailSearch.stop();
     mailSearch = null;
   }
+  mailTreeStrip = null;
   if (mailToolbar) {
     mailToolbar.stop();
     mailToolbar = null;
@@ -3316,6 +3472,10 @@ export function stopShell() {
   if (railDrag) {
     railDrag.destroy();
     railDrag = null;
+  }
+  if (navRail) {
+    navRail.destroy();
+    navRail = null;
   }
   clearChords();
   if (keys) {
@@ -3570,6 +3730,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
   if (!featureEditor) {
     paintFeatures();
   }
+  bindNavRail();
   bindNavResize();
   bindSplit("mail");
   bindSplit("contacts");
@@ -3672,6 +3833,10 @@ export async function startShell(surface, nextApi, nextHost, result) {
       }
       const nodeId = button.dataset.nodeId;
       if (!nodeId) {
+        return;
+      }
+      if (event.detail > 1) {
+        mailTree.select(nodeId);
         return;
       }
       if (event.target.closest("[data-region='trailing']")) {
@@ -3780,8 +3945,15 @@ export async function startShell(surface, nextApi, nextHost, result) {
         treeChevron.setAttribute("aria-pressed", open ? "true" : "false");
         treePanel.setAttribute("aria-hidden", open ? "false" : "true");
       });
-      createFilterStrip(treePanel, {
+      mailTreeStrip = createFilterStrip(treePanel, {
         tooltips: widgets && widgets.tooltips,
+        tipSide: "right",
+        savedSearches: () => ui.savedSearches,
+        onSaved(item) {
+          if (mailSearch && typeof mailSearch.runSaved === "function") {
+            void mailSearch.runSaved(item);
+          }
+        },
         onChange(pressed) {
           if (mailTree && typeof mailTree.setMarkFilter === "function") {
             mailTree.setMarkFilter(pressed);
@@ -3804,6 +3976,12 @@ export async function startShell(surface, nextApi, nextHost, result) {
         rowData(row) {
           const node = mailTree.getNode(row.dataset.nodeId || "");
           return node ? { id: node.id, kind: node.kind, marks: marksOf(node) } : null;
+        },
+        onSelect(row) {
+          const nodeId = row.dataset.nodeId || "";
+          if (nodeId) {
+            mailTree.select(nodeId);
+          }
         },
         selectedRow() {
           const id = mailTree.viewState.selected;
@@ -3945,6 +4123,31 @@ export async function startShell(surface, nextApi, nextHost, result) {
       ui.helpSearchHistory = rows;
       persistLayout();
     },
+    savedSearches: ui.helpSavedSearches,
+    onSavedSearches(rows) {
+      ui.helpSavedSearches = rows;
+      persistLayout();
+    },
+    prompt(spec) {
+      if (!widgets || !widgets.dialogs) {
+        return Promise.resolve("");
+      }
+      return widgets.dialogs.prompt(spec);
+    },
+    openIconWizard: wizardForCaller,
+    iconLibraries: () => ui.iconLibraries,
+    iconRecent: () => ui.iconRecent,
+    swatches: () => ui.colorSwatches,
+    iconConfirm(opts) {
+      if (!widgets) {
+        return Promise.resolve(false);
+      }
+      return widgets.dialogs.confirm(opts);
+    },
+    iconSearch: (body) => searchIcons(body),
+    pickFile: pickIconFile,
+    storePng: (bytes, transform) => storeRenderedPng(api, bytes, transform),
+    storeSvg: (svg) => storeSvgText(api, svg),
     onPersist(treeId, patch) {
       ui.trees = ui.trees || {};
       ui.trees[treeId] = { ...(ui.trees[treeId] || {}), ...patch };
@@ -3981,6 +4184,22 @@ export async function startShell(surface, nextApi, nextHost, result) {
     swatches: () => ui.colorSwatches,
     pickFile: pickIconFile,
     storePng: (bytes, transform) => storeRenderedPng(api, bytes, transform),
+    searchHistory: ui.accountsSearchHistory,
+    onSearchHistory(rows) {
+      ui.accountsSearchHistory = rows;
+      persistLayout();
+    },
+    savedSearches: ui.accountsSavedSearches,
+    onSavedSearches(rows) {
+      ui.accountsSavedSearches = rows;
+      persistLayout();
+    },
+    prompt(spec) {
+      if (!widgets || !widgets.dialogs) {
+        return Promise.resolve("");
+      }
+      return widgets.dialogs.prompt(spec);
+    },
   });
   scaleTables();
   logSettings = createLogSettings(api, mountRoot, {
@@ -3998,6 +4217,13 @@ export async function startShell(surface, nextApi, nextHost, result) {
     onRecent(next) {
       ui.iconRecentMax = next;
       ui.iconRecent = Array.isArray(ui.iconRecent) ? ui.iconRecent.slice(0, next) : [];
+      dirty = true;
+      return flushUiSave();
+    },
+    motionMs: () => ui.motionMs,
+    onMotion(next) {
+      ui.motionMs = next;
+      applyMotion(next, mountRoot);
       dirty = true;
       return flushUiSave();
     },
@@ -4084,9 +4310,28 @@ export async function startShell(surface, nextApi, nextHost, result) {
       toolbar: mailToolbar ? mailToolbar.searchHost : null,
       menu: widgets && widgets.menus,
       tooltips: widgets && widgets.tooltips,
-      savedHost: mountRoot.querySelector("#mail-saved"),
       history: ui.searchHistory,
       saved: ui.savedSearches,
+      onSaved(rows) {
+        ui.savedSearches = rows;
+        if (mailTreeStrip && typeof mailTreeStrip.setSaved === "function") {
+          mailTreeStrip.setSaved(rows);
+        }
+      },
+      openIconWizard: wizardForCaller,
+      iconLibraries: () => ui.iconLibraries,
+      iconRecent: () => ui.iconRecent,
+      swatches: () => ui.colorSwatches,
+      iconConfirm(opts) {
+        if (!widgets) {
+          return Promise.resolve(false);
+        }
+        return widgets.dialogs.confirm(opts);
+      },
+      iconSearch: (body) => searchIcons(body),
+      pickFile: pickIconFile,
+      storePng: (bytes, transform) => storeRenderedPng(api, bytes, transform),
+      storeSvg: (svg) => storeSvgText(api, svg),
       searchOptions: ui.searchOptions,
       uiBlob: () => ui,
       currentMailbox: () => (mailList && typeof mailList.mailboxId === "function" ? mailList.mailboxId() : ""),
@@ -4130,6 +4375,9 @@ export async function startShell(surface, nextApi, nextHost, result) {
         return undefined;
       },
       ...tableStore(),
+      iconLabels() {
+        return ui.iconLabels;
+      },
       mailboxOf(id) {
         if (!mailTree || typeof mailTree.getNode !== "function") {
           return { role: "", swatch: "" };

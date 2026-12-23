@@ -113,6 +113,7 @@ test("an icon export is the saved overrides", () => {
   const parsed = JSON.parse(text);
   expect(parsed.kind).toBe("pavillion.icons");
   expect(Object.keys(parsed.icons)).toEqual(["nav.contacts"]);
+  expect(parsed.labels).toEqual({});
   expect(text.endsWith("\n")).toBe(true);
   expect(iconOverridesFromText(text)["nav.contacts"]).toContain("fa-star");
   expect(iconOverridesFromText('{"kind":"other","icons":{}}')).toBeNull();
@@ -145,6 +146,12 @@ test("an icon export is the saved overrides", () => {
     "nav.contacts": '<i class="fa-solid fa-star"></i>',
   }));
   expect(older.libraries).toBeNull();
+  expect(older.labels).toEqual({});
+  const unlabeled = iconPackFromText(JSON.stringify({
+    kind: "pavillion.icons",
+    icons: { "nav.contacts": '<i class="fa-solid fa-star"></i>' },
+  }));
+  expect(unlabeled.labels).toBeNull();
   const two = iconPackFromText(JSON.stringify({
     kind: "pavillion.icons",
     icons: {},
@@ -371,7 +378,7 @@ test("a Material library pick stores a ligature span", async () => {
   face.value = "outlined";
   face.dispatchEvent(new Event("change"));
   const search = dialog.querySelector(".pav-module-search");
-  expect(search.placeholder).toBe("🔍 Search Material Symbols");
+  expect(search.placeholder).toBe("Search Material Symbols");
   search.dispatchEvent(new Event("input"));
   await waitSearch();
   const hit = dialog.querySelector('.pav-icon-hit[aria-label="Inbox"]');
@@ -392,13 +399,17 @@ test("the preview stack is the theme, then dark and light", async () => {
   const acceptEdge = css.match(/\.pav-icon-bar button\.pav-dialog-ok,[\s\S]*?\n\}/);
   expect(acceptEdge[0]).toContain("border-left:");
   expect(acceptEdge[0]).not.toContain("border-right");
-  expect(css).toMatch(/\.pav-icon-bar button\.pav-icon-close \{\s*border-right:/);
+  expect(css).toMatch(/\.pav-icon-bar button\.pav-dialog-ok,[\s\S]*?width:\s*var\(--pav-bar-cell\);/);
+  expect(css).not.toMatch(/\.pav-icon-bar button\.pav-icon-close \{\s*border-right:/);
   expect(css).toMatch(/\.pav-icon-flags \{[^}]*border-right:/);
   expect(css).toMatch(/\.pav-icon-flags > button\.pav-icon-menu \{[^}]*border-right:\s*0/);
   expect(css).toMatch(/\.pav-icon-theme-label\s*\{[^}]*border-top:/);
   expect(css).toMatch(/\.pav-icon-theme-label\s*\{[^}]*border-bottom:/);
   expect(css).toMatch(/\.pav-icon-label\s*\{[^}]*color:\s*var\(--pav-accent\)/);
   expect(css).toMatch(/\.pav-icon-bar button\.pav-icon-menu\s*\{[^}]*border-right:/);
+  expect(css).toMatch(/\.pav-icon-bar button\.help-jump \{[^}]*width:\s*var\(--pav-bar-cell\);/);
+  expect(css).toMatch(/\.pav-icon-bar button\.help-jump \{[^}]*border-left:/);
+  expect(css).toMatch(/\.pav-icon-bar button:not\(\.pav-scroll-arrow\):where\(:not\(\.pav-search-glass\).*?:not\(\.help-jump\)\)/);
   expect(css).toMatch(/\.pav-icon-toolsbar > \.pav-icon-toolset\s*\{[^}]*min-width:\s*max-content/);
   expect(css).not.toMatch(/background:\s*(?:white|black)\b/);
   const parent = document.createElement("div");
@@ -453,12 +464,18 @@ test("the preview stack is the theme, then dark and light", async () => {
   expect(bars[2].querySelector('[aria-pressed="true"]').textContent).toBe("Font Awesome");
   expect(dialog.querySelector(".pav-icon-work .pav-module-search")).toBeNull();
   const iconSearch = bars[3].querySelector(".pav-module-search");
+  const iconSearchHost = bars[3].querySelector(".pav-search");
   expect(iconSearch).not.toBeNull();
-  expect(iconSearch.placeholder).toBe("🔍 Search Font Awesome");
-  expect(iconSearch.previousElementSibling.classList.contains("pav-module-spacer")).toBe(true);
-  expect(iconSearch.nextElementSibling.classList.contains("help-jump")).toBe(true);
-  expect(iconSearch.nextElementSibling.getAttribute("data-help-section")).toBe("fontawesome");
-  expect(buttonNamed(dialog, "Search")).toBeUndefined();
+  expect(iconSearch.placeholder).toBe("Search Font Awesome");
+  expect(iconSearchHost.previousElementSibling.classList.contains("pav-module-spacer")).toBe(true);
+  expect(iconSearchHost.nextElementSibling.classList.contains("help-jump")).toBe(true);
+  expect(iconSearchHost.nextElementSibling.getAttribute("data-help-section")).toBe("fontawesome");
+  expect(iconSearchHost.querySelector(".pav-search-glass").getAttribute("aria-label")).toBe("Search");
+  expect(iconSearchHost.querySelector(".pav-search-glass .icon").classList.contains("fa-fw")).toBe(true);
+  expect(iconSearchHost.querySelector(".pav-search-clear")).not.toBeNull();
+  expect(iconSearchHost.querySelector(".pav-search-history-toggle")).toBeNull();
+  expect(iconSearchHost.querySelector(".pav-search-options-toggle")).toBeNull();
+  expect([...dialog.querySelectorAll("button")].some((node) => node.textContent === "Search")).toBe(false);
   expect([...dialog.querySelectorAll("label")].some((node) => !node.closest("[hidden]") && node.childNodes[0].textContent === "Size")).toBe(false);
   expect(dialog.querySelector('[aria-label="Result size"]')).toBeNull();
   const flags = buttonNamed(dialog, "Flags");
@@ -913,7 +930,7 @@ test("a kit that cannot draw an icon leaves that hit out", async () => {
     });
     const dialog = parent.querySelector("dialog");
     expect(dialog.querySelector(".pav-icon-crumb-group").textContent).toBe("Nav");
-    expect(dialog.querySelector(".pav-icon-crumb-name").textContent).toBe("Contacts");
+    expect(dialog.querySelector(".pav-icon-crumb-name").value).toBe("Contacts");
     expect(dialog.querySelector(".pav-icon-crumb-key").textContent).toBe("nav.contacts");
     expect(dialog.querySelector(".pav-icon-crumb-format").textContent).toBe("Font Awesome");
     dialog.querySelector(".pav-module-search").dispatchEvent(new Event("input"));

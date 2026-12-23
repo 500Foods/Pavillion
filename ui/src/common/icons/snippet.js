@@ -1104,6 +1104,24 @@ export function dropOverride(icons, key) {
 
 const ICON_EXPORT_KIND = "pavillion.icons";
 
+function labelMapFrom(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {};
+  }
+  const known = new Set(REGISTRY.map((entry) => entry.key));
+  const out = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!known.has(key) || typeof value !== "string") {
+      continue;
+    }
+    const trimmed = value.replace(/\s+/g, " ").trim().slice(0, 80);
+    if (trimmed !== "") {
+      out[key] = trimmed;
+    }
+  }
+  return out;
+}
+
 function iconMapFrom(raw) {
   const known = new Set(REGISTRY.map((entry) => entry.key));
   const out = {};
@@ -1126,7 +1144,7 @@ function iconMapFrom(raw) {
 /* Saved overrides, and the libraries table when one is passed. A key equal
    to its shipped default is still included when it is stored. Recent icons
    and the theme are not. One Font Awesome row is left on. */
-export function iconOverrideDocument(icons, libraries) {
+export function iconOverrideDocument(icons, libraries, labels) {
   const map = icons && typeof icons === "object" ? icons : {};
   const out = {};
   for (const entry of REGISTRY) {
@@ -1135,7 +1153,15 @@ export function iconOverrideDocument(icons, libraries) {
       out[entry.key] = value;
     }
   }
-  const body = { kind: ICON_EXPORT_KIND, icons: out };
+  const labelMap = labels && typeof labels === "object" ? labels : {};
+  const labelOut = {};
+  for (const entry of REGISTRY) {
+    const value = labelMap[entry.key];
+    if (typeof value === "string" && value.trim() !== "") {
+      labelOut[entry.key] = value.trim();
+    }
+  }
+  const body = { kind: ICON_EXPORT_KIND, icons: out, labels: labelOut };
   if (Array.isArray(libraries)) {
     body.libraries = singleFontAwesome(libraries).map((entry) => libraryRecord(entry));
   }
@@ -1156,14 +1182,17 @@ export function iconPackFromText(text) {
     return null;
   }
   const icons = iconMapFrom(parsed.icons);
+  const labels = Object.prototype.hasOwnProperty.call(parsed, "labels")
+    ? labelMapFrom(parsed.labels)
+    : null;
   if (!Object.prototype.hasOwnProperty.call(parsed, "libraries")) {
-    return { icons, libraries: null, error: "" };
+    return { icons, labels, libraries: null, error: "" };
   }
   const libraries = importedLibraries(parsed.libraries);
   if (typeof libraries === "string") {
-    return { icons: null, libraries: null, error: libraries };
+    return { icons: null, labels: null, libraries: null, error: libraries };
   }
-  return { icons, libraries, error: "" };
+  return { icons, labels, libraries, error: "" };
 }
 
 /* Null when the file is not an icon export. An empty object clears overrides.

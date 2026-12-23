@@ -1,11 +1,13 @@
 import { formatInstant } from "../formats.js";
 import { postStatus } from "../common/status.js";
 import { keepSelected, shownIds } from "../common/row-select.js";
-import { createFilterStrip } from "../common/filter-strip.js";
+import { createFilterStrip, wrapFilterCaret } from "../common/filter-strip.js";
+import { createSearch, mountSearchOnBar, clampSearchHistory } from "../common/search.js";
+import { clampSavedSearches, dropSavedSearch, editSavedSearchIcon, paintSavedSearchOptions, promptSavedName, putSavedSearch, savedByQuery } from "../common/saved-searches.js";
 import { hasMarks, marksOf, toggleMark } from "../common/marks.js";
 import { bindRowMenu } from "../common/radial-menu.js";
 import { createTable, INDICATOR_WIDTH } from "../common/table.js";
-import { iconClass } from "../common/icons/registry.js";
+import { appliedIcons, iconClass, iconNode } from "../common/icons/registry.js";
 import { storeSvgText } from "../common/icons/panel.js";
 import { accountSwatch } from "./account-icon.js";
 import { moduleFooter, moduleToolbar, mountBar, paintFooterNav, tableNavAction } from "../common/module-bar.js";
@@ -35,6 +37,9 @@ export function createAccountsView(api, root, options = {}) {
   let query = "";
   let markPressed = [];
   let strip = null;
+  let accountSearch = null;
+  let savedSearches = clampSavedSearches(options.savedSearches);
+  let searchHistory = clampSearchHistory(options.searchHistory);
   let rowMenu = null;
   let filterToggle = null;
   /* K-Q10: an unsaved form keeps its last verified Test and sends it on Add. */
@@ -774,6 +779,10 @@ export function createAccountsView(api, root, options = {}) {
       chevron.className = "pav-filter-chevron help-filter-chevron";
       chevron.setAttribute("aria-label", "Toggle filter panel");
       chevron.setAttribute("aria-pressed", "false");
+      chevron.dataset.pavTip = "Toggle filter panel";
+      chevron.dataset.pavTipSide = "left";
+      const chevronIcon = iconNode("ui.disclosure", { icons: appliedIcons(), documentRef: document });
+      wrapFilterCaret(chevron, chevronIcon);
       toolbar.insertBefore(chevron, toolbar.firstChild);
       if (panel) {
         filterToggle = { chevron, panel };
@@ -786,6 +795,14 @@ export function createAccountsView(api, root, options = {}) {
     }
     if (panel) {
       strip = createFilterStrip(panel, {
+        savedSearches: () => savedSearches,
+        onSaved(item) {
+          query = item.query;
+          if (accountSearch) {
+            accountSearch.setValue(item.query);
+          }
+          applySearch(item.query);
+        },
         onChange(pressed) {
           markPressed = pressed;
           applyAccountFilter();
@@ -811,6 +828,12 @@ export function createAccountsView(api, root, options = {}) {
           const id = row.dataset.rowId || "";
           const account = accounts.find((item) => item && item.id === id);
           return account ? { id, marks: marksOf(account) } : null;
+        },
+        onSelect(row) {
+          const id = row.dataset.rowId || "";
+          if (id) {
+            selectAccount(id);
+          }
         },
         selectedRow() {
           return selectedId ? treeEl.querySelector(".tabulator-row.tabulator-selected") || treeEl.querySelector(`[data-row-id="${selectedId}"]`) : null;
@@ -845,6 +868,53 @@ export function createAccountsView(api, root, options = {}) {
     }
   }
 
+  function persistAccountSearch() {
+    if (typeof options.onSavedSearches === "function") {
+      options.onSavedSearches(savedSearches);
+    }
+    if (strip && typeof strip.setSaved === "function") {
+      strip.setSaved(savedSearches);
+    }
+    if (accountSearch && typeof accountSearch.refreshHistory === "function") {
+      accountSearch.refreshHistory();
+    }
+  }
+
+  async function saveAccountSearch(queryText) {
+    const text = typeof queryText === "string" ? queryText.trim() : "";
+    if (text === "") {
+      return;
+    }
+    if (savedByQuery(savedSearches, text)) {
+      savedSearches = dropSavedSearch(savedSearches, text);
+      persistAccountSearch();
+      return;
+    }
+    const name = await promptSavedName(options.prompt, text);
+    if (name === "") {
+      return;
+    }
+    savedSearches = putSavedSearch(savedSearches, text, name);
+    persistAccountSearch();
+  }
+
+  async function editAccountSearchIcon(queryText) {
+    savedSearches = await editSavedSearchIcon({
+      query: queryText,
+      saved: savedSearches,
+      prompt: options.prompt,
+      parent: root,
+      openIconWizard: options.openIconWizard,
+      libraries: options.iconLibraries,
+      recent: options.iconRecent,
+      swatches: options.swatches,
+      confirm: options.iconConfirm,
+      storePng: options.storePng,
+      pickFile: options.pickFile,
+    });
+    persistAccountSearch();
+  }
+
   function bindBars() {
     toolbarEl = mountBar(root.querySelector("#accounts-toolbar"), moduleToolbar({
       title: "Accounts",
@@ -854,8 +924,57 @@ export function createAccountsView(api, root, options = {}) {
         { id: "account-clone", action: "clone", icon: iconClass("accounts.clone"), text: "Clone", label: "Clone the selected account", onClick: cloneSelected },
         { id: "account-delete", action: "delete", icon: iconClass("accounts.delete"), text: "Delete", label: "Delete the selected account", onClick: () => void removeSelected() },
       ],
-      search: { id: "accounts-search", label: "Search accounts", placeholder: "Search accounts", onInput: applySearch },
     }, document));
+    accountSearch = createSearch({
+      id: "accounts-search",
+      label: "Search accounts",
+      placeholder: "Search accounts",
+      history: true,
+      entries: searchHistory,
+      live: true,
+      debounce: 0,
+      runOnLive: false,
+      onInput: applySearch,
+      onHistory(rows) {
+        searchHistory = clampSearchHistory(rows);
+        if (typeof options.onSearchHistory === "function") {
+          options.onSearchHistory(searchHistory);
+        }
+      },
+      onRun(value) {
+        accountSearch.remember(value);
+        applySearch(value);
+      },
+      paintOptions(menu, close) {
+        paintSavedSearchOptions(menu, close, {
+          saved: () => savedSearches,
+          onSave() {
+            return saveAccountSearch(accountSearch ? accountSearch.field.value : query);
+          },
+          onRun(item) {
+            query = item.query;
+            if (accountSearch) {
+              accountSearch.setValue(item.query);
+            }
+            applySearch(item.query);
+          },
+          onIcon(item) {
+            return editAccountSearchIcon(item.query);
+          },
+          onDrop(item) {
+            savedSearches = dropSavedSearch(savedSearches, item.query);
+            persistAccountSearch();
+          },
+        });
+      },
+    }, document);
+    mountSearchOnBar(toolbarEl, accountSearch);
+    accountSearch.field.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && accountSearch.field.value !== "") {
+        accountSearch.setValue("");
+        applySearch("");
+      }
+    });
     footerEl = mountBar(root.querySelector("#accounts-footer"), moduleFooter({
       label: "Account actions",
       noun: "account",
@@ -1943,6 +2062,10 @@ export function createAccountsView(api, root, options = {}) {
       sizePane(currentColumns());
     },
     destroy() {
+      if (accountSearch) {
+        accountSearch.stop();
+        accountSearch = null;
+      }
       if (strip) {
         strip.stop();
         strip = null;

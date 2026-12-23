@@ -3,9 +3,13 @@ import { libraryExtras } from "./common/iconhosts.js";
 import { normalizeFormats } from "./formats.js";
 import { normalizeFilter } from "./log/filter.js";
 import { clampSearchHistory } from "./common/search.js";
+import { clampSavedSearches } from "./common/saved-searches.js";
 import { clampUndo } from "./common/undo.js";
 import { clampSession } from "./shell/session.js";
 import { themeNameOk } from "./theme-catalog.js";
+import { labelsOf } from "./common/icons/labels.js";
+import { marksMapOf } from "./common/marks.js";
+import { motionMsOf } from "./common/motion.js";
 
 /* bar is the default side of the divider. toggle false is a row with no checkbox.
    chord is the default digit, or "" for none. Settings cannot be stored off. */
@@ -42,7 +46,7 @@ function defaultFeatures() {
 }
 
 export const DEFAULT_UI = {
-  nav: { width: 320, min: 200, max: 500 },
+  nav: { width: 320, min: 36, max: 1000, hidden: false },
   mail: { split: 0.5, min: 0.25, max: 0.75 },
   contacts: { split: 0.5, min: 0.25, max: 0.75 },
   files: { split: 0.5, min: 0.25, max: 0.75 },
@@ -81,6 +85,8 @@ export const DEFAULT_UI = {
     wrap: false,
   },
   icons: {},
+  iconLabels: {},
+  iconMarks: {},
   trees: {},
   features: defaultFeatures(),
   fontawesome_kit: "4a6b47ce22",
@@ -121,6 +127,8 @@ const KNOWN = new Set([
   "assetPane",
   "zoom",
   "icons",
+  "iconLabels",
+  "iconMarks",
   "fontawesome_kit",
   "fonts",
   "activity",
@@ -144,11 +152,22 @@ const KNOWN = new Set([
   "iconResultZoom",
   "iconBenchZoom",
   "iconEditorZoom",
+  "radialZoom",
+  "motionMs",
   "iconFlagBox",
   "accountStamp",
   "searchHistory",
   "helpSearchHistory",
+  "accountsSearchHistory",
+  "iconsSearchHistory",
+  "librariesSearchHistory",
+  "assetsSearchHistory",
   "savedSearches",
+  "helpSavedSearches",
+  "accountsSavedSearches",
+  "iconsSavedSearches",
+  "librariesSavedSearches",
+  "assetsSavedSearches",
   "searchOptions",
   "undo",
 ]);
@@ -225,6 +244,22 @@ function panePx(src, fallback) {
   width = Math.round(Math.min(max, Math.max(min, width)));
   const out = { width, min, max };
   copyUnknown(out, raw, ["width", "min", "max"]);
+  return out;
+}
+
+/* Nav bounds come from the J Lock. A stored min or max is ignored, so an
+   old profile with max 500 can still open to 1000. */
+function navOf(src, fallback) {
+  const raw = isObject(src) ? src : {};
+  const min = fallback.min;
+  const max = fallback.max;
+  let width = finite(raw.width);
+  if (width === null) {
+    width = fallback.width;
+  }
+  width = Math.round(Math.min(max, Math.max(min, width)));
+  const out = { width, min, max, hidden: raw.hidden === true };
+  copyUnknown(out, raw, ["width", "min", "max", "hidden"]);
   return out;
 }
 
@@ -405,6 +440,15 @@ function librariesOf(raw) {
   }));
 }
 
+/* Radial is 50% to 300%, steps of 5%. A missing or non-numeric value is 100%. */
+export function radialZoomOf(raw) {
+  if (raw === undefined || raw === null || raw === "" || !Number.isFinite(Number(raw))) {
+    return 1;
+  }
+  const pct = Math.min(300, Math.max(50, Math.round(Number(raw) * 100)));
+  return (Math.round(pct / 5) * 5) / 100;
+}
+
 function recentMaxOf(raw) {
   const number = typeof raw === "number" ? raw : Number.parseInt(raw, 10);
   if (!Number.isFinite(number)) {
@@ -497,7 +541,7 @@ export function clampUi(raw) {
   const rail = railOf(src.rail);
   const zoom = zoomOf(src.zoom);
   const out = {
-    nav: panePx(src.nav, DEFAULT_UI.nav),
+    nav: navOf(src.nav, DEFAULT_UI.nav),
     trees: treesOf(src.trees),
     mail: paneSplit(src.mail, DEFAULT_UI.mail),
     contacts: paneSplit(src.contacts, DEFAULT_UI.contacts),
@@ -509,6 +553,8 @@ export function clampUi(raw) {
     assetPane: paneSplit(src.assetPane, DEFAULT_UI.assetPane, true),
     zoom,
     icons: iconsOf(src.icons),
+    iconLabels: labelsOf(src.iconLabels),
+    iconMarks: marksMapOf(src.iconMarks),
     iconRecentMax: recentMaxOf(src.iconRecentMax),
     iconRecent: recentOf(src.iconRecent, recentMaxOf(src.iconRecentMax)),
     colorSwatches: swatchesOf(src.colorSwatches),
@@ -525,6 +571,8 @@ export function clampUi(raw) {
     iconEditorZoom: src.iconEditorZoom === undefined || src.iconEditorZoom === null || src.iconEditorZoom === "" || !Number.isFinite(Number(src.iconEditorZoom))
       ? 1
       : colorZoomOf(src.iconEditorZoom),
+    radialZoom: radialZoomOf(src.radialZoom),
+    motionMs: motionMsOf(src.motionMs),
     fontawesome_kit: typeof src.fontawesome_kit === "string" ? src.fontawesome_kit : DEFAULT_UI.fontawesome_kit,
     fonts: fontsOf(src.fonts),
     activity: activityOf(src.activity),
@@ -563,6 +611,10 @@ export function clampUi(raw) {
   }
   out.searchHistory = clampSearchHistory(src.searchHistory);
   out.helpSearchHistory = clampSearchHistory(src.helpSearchHistory);
+  out.accountsSearchHistory = clampSearchHistory(src.accountsSearchHistory);
+  out.iconsSearchHistory = clampSearchHistory(src.iconsSearchHistory);
+  out.librariesSearchHistory = clampSearchHistory(src.librariesSearchHistory);
+  out.assetsSearchHistory = clampSearchHistory(src.assetsSearchHistory);
   out.searchOptions = {
     caseSensitive: Boolean(src.searchOptions && src.searchOptions.caseSensitive === true),
     includeArchive: !(src.searchOptions && src.searchOptions.includeArchive === false),
@@ -572,21 +624,12 @@ export function clampUi(raw) {
       : "auto",
   };
   out.undo = clampUndo(src.undo);
-  out.savedSearches = [];
-  if (Array.isArray(src.savedSearches)) {
-    for (const item of src.savedSearches) {
-      if (!item || typeof item !== "object") {
-        continue;
-      }
-      const name = typeof item.name === "string" ? item.name.trim() : "";
-      const query = typeof item.query === "string" ? item.query.trim() : "";
-      const id = typeof item.id === "string" && item.id.trim() !== "" ? item.id.trim() : `s${out.savedSearches.length + 1}`;
-      if (name === "" || query === "" || out.savedSearches.some((row) => row.id === id)) {
-        continue;
-      }
-      out.savedSearches.push({ id, name, query });
-    }
-  }
+  out.savedSearches = clampSavedSearches(src.savedSearches);
+  out.helpSavedSearches = clampSavedSearches(src.helpSavedSearches);
+  out.accountsSavedSearches = clampSavedSearches(src.accountsSavedSearches);
+  out.iconsSavedSearches = clampSavedSearches(src.iconsSavedSearches);
+  out.librariesSavedSearches = clampSavedSearches(src.librariesSavedSearches);
+  out.assetsSavedSearches = clampSavedSearches(src.assetsSavedSearches);
   for (const key of Object.keys(src)) {
     if (!KNOWN.has(key)) {
       out[key] = src[key];

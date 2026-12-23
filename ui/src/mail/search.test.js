@@ -27,6 +27,9 @@ test("saved searches keep a name and a query", () => {
     { id: "a", name: "Unread", query: "is:unread" },
     { id: "s2", name: "Hello", query: "hello" },
   ]);
+  expect(clampSaved([
+    { id: "b", name: "Star", query: "star", icon: '<i class="fa-solid fa-star"></i>' },
+  ])).toEqual([{ id: "b", name: "Star", query: "star", icon: '<i class="fa-solid fa-star"></i>' }]);
 });
 
 test("the query field mounts on the toolbar host", () => {
@@ -121,6 +124,47 @@ test("Search server asks search.run and history drops the oldest at 64 KB", asyn
   expect(history.hidden).toBe(false);
   expect(history.lastElementChild.className).toBe("pav-search-history-clear");
   expect(history.lastElementChild.textContent).toBe("Clear history");
+  search.stop();
+  pane.remove();
+});
+
+test("Search server sends the stored mark for a saved label and keeps the typed label", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const run = vi.fn(() => Promise.resolve({
+    accountId: null,
+    total: 0,
+    messages: [],
+    serverPending: false,
+  }));
+  const persisted = [];
+  const search = createMailSearch({ search: { run } }, pane, {
+    showLocal: () => Promise.resolve(),
+    showServer() {},
+    uiBlob: () => ({ iconLabels: { "filter.briefcase": "Project" } }),
+    onPersist(patch) {
+      persisted.push(patch);
+    },
+  });
+  const field = pane.querySelector("#mail-query");
+  field.value = "Project";
+  field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await tick();
+  pane.querySelector(".pav-search-options-toggle").click();
+  const server = [...pane.querySelectorAll(".pav-search-option")].find((row) => row.textContent === "Search server");
+  server.click();
+  await tick();
+  expect(run).toHaveBeenCalledWith({
+    query: "briefcase",
+    server: true,
+    limit: 1000,
+    caseSensitive: false,
+    includeArchive: true,
+    includeJunk: true,
+  });
+  expect(field.value).toBe("Project");
+  expect(pane.querySelector(".mail-search-title").textContent).toBe("Search: Project");
+  expect(persisted.at(-1).searchHistory[0].query).toBe("Project");
   search.stop();
   pane.remove();
 });

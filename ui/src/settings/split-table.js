@@ -6,6 +6,7 @@ import { createTable, INDICATOR_WIDTH } from "../common/table.js";
 import { appliedIcons, iconNode } from "../common/icons/registry.js";
 import { openColumnChooser } from "../common/column-chooser.js";
 import { moduleFooter, moduleToolbar, mountBar, navTarget, paintFooterNav, tableNavAction } from "../common/module-bar.js";
+import { createSearch, mountSearchOnBar } from "../common/search.js";
 
 export function cleanHidden(hidden, chooser) {
   const allowed = new Set((chooser || []).filter((column) => !column.locked).map((column) => column.field));
@@ -349,7 +350,7 @@ export function mountModuleTable(root, spec) {
     query = String(value || "");
     if (table) {
       const needle = query.trim();
-      table.setFilter(needle === "" ? null : (row) => spec.match(row, needle));
+      table.setFilter((row) => spec.match(row, needle));
     }
     ensureSelected();
     paintNav();
@@ -451,15 +452,14 @@ export function mountModuleTable(root, spec) {
       if (typeof table.setScale === "function") {
         table.setScale(tableScale.width, tableScale.font);
       }
-      if (query.trim() !== "") {
-        table.setFilter((row) => spec.match(row, query.trim()));
-      }
+      table.setFilter((row) => spec.match(row, query.trim()));
       if (!treeEl.dataset.keys) {
         treeEl.dataset.keys = "1";
         treeEl.addEventListener("keydown", onTreeKey);
       }
     } else {
       table.setData(rows);
+      table.setFilter((row) => spec.match(row, query.trim()));
     }
     table.select(spec.getSelected(), { reveal: created ? !pinnedScroll(openingScroll) : false });
     ensureSelected();
@@ -477,13 +477,45 @@ export function mountModuleTable(root, spec) {
     title: spec.title,
     iconKey: spec.iconKey,
     actions: spec.actions || [],
-    search: {
+    search: spec.searchShared ? undefined : {
       id: spec.searchId,
       label: spec.searchLabel,
       placeholder: spec.searchPlaceholder || spec.searchLabel,
       onInput: applySearch,
     },
   }, doc));
+  if (spec.searchShared) {
+    const searchCtl = createSearch({
+      id: spec.searchId,
+      label: spec.searchLabel,
+      placeholder: spec.searchPlaceholder || spec.searchLabel,
+      history: true,
+      entries: typeof spec.searchHistory === "function" ? spec.searchHistory() : spec.searchHistory,
+      live: true,
+      debounce: 0,
+      runOnLive: false,
+      onInput: applySearch,
+      onHistory(rows) {
+        if (typeof spec.onSearchHistory === "function") {
+          spec.onSearchHistory(rows);
+        }
+      },
+      onRun(value) {
+        searchCtl.remember(value);
+        applySearch(value);
+      },
+      paintOptions: typeof spec.paintSearchOptions === "function"
+        ? (menu, close) => spec.paintSearchOptions(menu, close)
+        : undefined,
+    }, doc);
+    mountSearchOnBar(toolbarEl, searchCtl);
+    searchCtl.field.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && searchCtl.field.value !== "") {
+        searchCtl.setValue("");
+        applySearch("");
+      }
+    });
+  }
   footerEl = mountBar(root.querySelector(`#${ids.footer}`), moduleFooter({
     label: spec.footerLabel || `${spec.title} actions`,
     noun: spec.noun,
@@ -502,6 +534,17 @@ export function mountModuleTable(root, spec) {
     paint,
     reselect,
     navigate,
+    applySearch,
+    expandAll() {
+      if (table && typeof table.expandAll === "function") {
+        table.expandAll();
+      }
+    },
+    collapseAll() {
+      if (table && typeof table.collapseAll === "function") {
+        table.collapseAll();
+      }
+    },
     setZoom(widthScale, fontScale) {
       tableScale = { width: widthScale, font: fontScale };
       if (table && typeof table.setScale === "function") {

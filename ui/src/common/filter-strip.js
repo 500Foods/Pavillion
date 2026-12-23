@@ -1,12 +1,14 @@
 /* Shared filter strip. It reads marks. It does not write them. */
 
 import { appliedIcons, iconNode } from "./icons/registry.js";
+import { appliedLabels, iconLabel } from "./icons/labels.js";
 import { MARK_LABELS, MARKS } from "./marks.js";
+import { clampSavedSearches, paintSavedChipIcon } from "./saved-searches.js";
 
 const TOP = [
   { id: "all", label: "All", icon: "filter.all" },
-  { id: "expand", label: "Expand all", icon: "filter.expand" },
   { id: "collapse", label: "Collapse all", icon: "filter.collapse" },
+  { id: "expand", label: "Expand all", icon: "filter.expand" },
 ];
 
 function paint(button, key, doc) {
@@ -21,7 +23,11 @@ function paint(button, key, doc) {
 export function createFilterStrip(panel, options = {}) {
   const doc = (panel && panel.ownerDocument) || globalThis.document;
   const tips = options.tooltips || null;
+  const tipSide = options.tipSide === "right" ? "right" : "left";
   const pressed = new Set();
+  let savedRows = clampSavedSearches(typeof options.savedSearches === "function"
+    ? options.savedSearches()
+    : options.savedSearches);
 
   panel.replaceChildren();
   panel.classList.add("pav-filter-panel");
@@ -39,11 +45,14 @@ export function createFilterStrip(panel, options = {}) {
       button.dataset.mark = mark;
     }
     button.setAttribute("aria-pressed", spec.id === "all" ? "true" : "false");
-    button.setAttribute("aria-label", spec.label);
-    button.dataset.pavTip = spec.label;
+    const label = iconLabel(spec.icon, appliedLabels()) || spec.label;
+    button.setAttribute("aria-label", label);
+    button.dataset.pavTip = label;
+    button.dataset.pavTipSide = tipSide;
+    button.dataset.pavIconLabel = label;
     paint(button, spec.icon, doc);
     if (tips && typeof tips.bind === "function") {
-      tips.bind(button, spec.label);
+      tips.bind(button, label);
     }
     strip.append(button);
     return button;
@@ -59,7 +68,41 @@ export function createFilterStrip(panel, options = {}) {
   for (const name of MARKS) {
     chip({ id: name, label: MARK_LABELS[name], icon: `filter.${name}` }, name);
   }
+  const savedLine = doc.createElement("div");
+  savedLine.className = "pav-filter-line";
+  savedLine.setAttribute("aria-hidden", "true");
+  strip.append(savedLine);
   panel.append(strip);
+
+  function savedList() {
+    if (typeof options.savedSearches === "function") {
+      return clampSavedSearches(options.savedSearches());
+    }
+    return savedRows;
+  }
+
+  function paintSaved() {
+    for (const old of [...strip.querySelectorAll("[data-saved]")]) {
+      old.remove();
+    }
+    for (const item of savedList()) {
+      const button = doc.createElement("button");
+      button.type = "button";
+      button.className = "pav-filter-chip pav-filter-saved";
+      button.dataset.filter = `saved:${item.id}`;
+      button.dataset.saved = item.id;
+      button.setAttribute("aria-pressed", "false");
+      button.setAttribute("aria-label", item.query);
+      button.dataset.pavTip = item.query;
+      button.dataset.pavTipSide = tipSide;
+      paintSavedChipIcon(button, item.icon, doc);
+      if (tips && typeof tips.bind === "function") {
+        tips.bind(button, item.query);
+      }
+      strip.append(button);
+    }
+  }
+  paintSaved();
 
   function paintPressed() {
     for (const button of strip.querySelectorAll(".pav-filter-chip")) {
@@ -86,6 +129,13 @@ export function createFilterStrip(panel, options = {}) {
       return;
     }
     const id = button.dataset.filter;
+    if (button.dataset.saved) {
+      const item = savedList().find((row) => row.id === button.dataset.saved);
+      if (item && typeof options.onSaved === "function") {
+        options.onSaved(item);
+      }
+      return;
+    }
     if (id === "all") {
       pressed.clear();
       paintPressed();
@@ -131,10 +181,54 @@ export function createFilterStrip(panel, options = {}) {
       paintPressed();
       emit();
     },
+    setSaved(next) {
+      savedRows = clampSavedSearches(next);
+      paintSaved();
+    },
     stop() {
       strip.removeEventListener("click", onClick);
     },
   };
+}
+
+export function refreshFilterLabels(root, labels, bind) {
+  if (!root || typeof root.querySelectorAll !== "function") {
+    return;
+  }
+  for (const button of root.querySelectorAll(".pav-filter-chip")) {
+    const id = button.dataset.filter;
+    if (!id || button.dataset.saved) {
+      continue;
+    }
+    const next = iconLabel(`filter.${id}`, labels);
+    if (next === "") {
+      continue;
+    }
+    button.setAttribute("aria-label", next);
+    button.dataset.pavTip = next;
+    button.dataset.pavIconLabel = next;
+    if (typeof bind === "function") {
+      bind(button, next);
+    }
+  }
+}
+
+export function wrapFilterCaret(button, icon) {
+  if (!button) {
+    return null;
+  }
+  const doc = button.ownerDocument;
+  let caret = button.querySelector(".pav-filter-caret");
+  if (!caret) {
+    caret = doc.createElement("span");
+    caret.className = "pav-filter-caret";
+    caret.setAttribute("aria-hidden", "true");
+    button.append(caret);
+  }
+  if (icon) {
+    caret.replaceChildren(icon);
+  }
+  return caret;
 }
 
 export function bindFilterToggle(chevron, panel) {

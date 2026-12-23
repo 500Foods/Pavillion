@@ -9,7 +9,7 @@
   --pav-tree-zoom: 1;
   --pav-tree-font-size: 0.8125rem;
   --pav-tree-row-radius: 0.25rem;
-  --pav-tree-transition-duration: 250ms;
+  --pav-tree-transition-duration: var(--pav-motion, 600ms);
   --pav-tree-bg: transparent;
   --pav-tree-bg-hover: var(--pav-surface-button);
   --pav-tree-bg-selected: var(--pav-surface-button-active);

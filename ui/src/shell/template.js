@@ -30,14 +30,20 @@ export const shellMarkup = `<div class="shell">
           <button type="button" data-section="argent" data-rail="argent" aria-pressed="false" aria-label="Argent" hidden>
             <i class="icon fa-solid fa-coins" data-icon-key="nav.argent" data-icon-definition="fa-solid fa-coins" aria-hidden="true"></i>
           </button>
+          <button type="button" class="nav-rail-toggle" hidden aria-label="Sections" aria-expanded="false" aria-haspopup="true">
+            <i class="icon fa-solid fa-bars" data-icon-key="ui.menu" data-icon-definition="fa-solid fa-bars" aria-hidden="true"></i>
+          </button>
+          <div class="nav-rail-menu" hidden role="menu" aria-label="Sections"></div>
         </div>
         <div class="nav-body">
           <div data-nav="mail">
-            <div id="mail-saved" class="mail-saved" hidden></div>
-            <div class="mail-nav-head">
-              <button type="button" id="mail-tree-filter-toggle" class="pav-filter-chevron help-filter-chevron" aria-label="Toggle filter panel" aria-pressed="false">
-                <i class="icon fa-solid fa-chevron-right" data-icon-key="ui.disclosure" data-icon-definition="fa-solid fa-chevron-right" aria-hidden="true"></i>
+            <div class="button-bar pav-module-toolbar mail-nav-head" role="toolbar" aria-label="Mailboxes">
+              <button type="button" id="mail-tree-filter-toggle" class="pav-filter-chevron help-filter-chevron" aria-label="Toggle filter panel" aria-pressed="false" data-pav-tip="Toggle filter panel" data-pav-tip-side="right">
+                <span class="pav-filter-caret" aria-hidden="true">
+                  <i class="icon fa-solid fa-chevron-right" data-icon-key="ui.disclosure" data-icon-definition="fa-solid fa-chevron-right" aria-hidden="true"></i>
+                </span>
               </button>
+              <div class="help-filter-separator" aria-hidden="true"></div>
             </div>
             <div class="mail-nav-split">
               <div class="pav-filter-panel" id="mail-tree-filter-panel" aria-hidden="true"></div>
@@ -107,23 +113,32 @@ export const shellMarkup = `<div class="shell">
             <span class="update-badge" hidden></span>
           </button>
           <button type="button" data-section="help" data-rail="help" aria-pressed="false" aria-label="Help">
-            <i class="icon fa-solid fa-circle-question" data-icon-key="nav.help" data-icon-definition="fa-solid fa-circle-question" aria-hidden="true"></i>
+            <i class="icon fa-solid fa-circle-question fa-fw" data-icon-key="nav.help" data-icon-definition="fa-solid fa-circle-question" aria-hidden="true"></i>
           </button>
+          <button type="button" class="nav-rail-toggle" hidden aria-label="Tools" aria-expanded="false" aria-haspopup="true">
+            <i class="icon fa-solid fa-bars" data-icon-key="ui.menu" data-icon-definition="fa-solid fa-bars" aria-hidden="true"></i>
+          </button>
+          <div class="nav-rail-menu" hidden role="menu" aria-label="Tools"></div>
         </div>
         <button type="button" class="nav-resize" id="nav-resize" aria-label="Resize navigation"></button>
       </nav>
       <div class="workspace">
         <div class="tabs button-bar">
+          <button type="button" class="tabs-nav-toggle pav-filter-chevron" id="nav-toggle" aria-pressed="true" aria-label="Hide navigation" data-pav-tip="Hide navigation">
+            <span class="pav-filter-caret" aria-hidden="true">
+              <i class="icon fa-solid fa-chevron-right" data-icon-key="ui.disclosure" data-icon-definition="fa-solid fa-chevron-right" aria-hidden="true" draggable="false"></i>
+            </span>
+          </button>
           <div class="tabs-main" role="tablist" aria-label="Open views">
             <div id="tablist"></div>
             <div class="tabs-spacer" data-tauri-drag-region></div>
           </div>
           <p class="tabs-message" id="tabs-message" role="status" aria-live="polite" hidden></p>
           <button type="button" class="tabs-history" id="undo" aria-label="Nothing to undo" aria-disabled="true" data-pav-tip="Nothing to undo">
-            <i class="icon fa-solid fa-rotate-left" data-icon-key="ui.undo" data-icon-definition="fa-solid fa-rotate-left" draggable="false" aria-hidden="true"></i>
+            <i class="icon fa-solid fa-rotate-left fa-fw" data-icon-key="ui.undo" data-icon-definition="fa-solid fa-rotate-left" draggable="false" aria-hidden="true"></i>
           </button>
           <button type="button" class="tabs-history" id="redo" aria-label="Nothing to redo" aria-disabled="true" data-pav-tip="Nothing to redo">
-            <i class="icon fa-solid fa-rotate-right" data-icon-key="ui.redo" data-icon-definition="fa-solid fa-rotate-right" draggable="false" aria-hidden="true"></i>
+            <i class="icon fa-solid fa-rotate-right fa-fw" data-icon-key="ui.redo" data-icon-definition="fa-solid fa-rotate-right" draggable="false" aria-hidden="true"></i>
           </button>
         </div>
         <p class="banner" id="banner" hidden></p>
@@ -179,7 +194,7 @@ export const shellMarkup = `<div class="shell">
               <span class="settings-bar-title"><i class="icon fa-solid fa-sliders fa-fw" data-icon-key="settings.nav.features" aria-hidden="true"></i>Features</span>
               <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="features" aria-label="Help for Features">
-                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body">
@@ -192,7 +207,7 @@ export const shellMarkup = `<div class="shell">
               <span class="settings-bar-title"><i class="icon fa-solid fa-magnifying-glass fa-fw" data-icon-key="settings.nav.zoom" aria-hidden="true"></i>Zooms</span>
               <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="zoom" aria-label="Help for Zooms">
-                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body">
@@ -281,13 +296,17 @@ export const shellMarkup = `<div class="shell">
                 <input type="range" min="1" max="3" step="0.05" value="1" />
                 <span class="zoom-value">100%</span>
               </label>
+              <label class="zoom" data-zoom="radialZoom"><span class="zoom-label">Radial</span>
+                <input type="range" min="0.5" max="3" step="0.05" value="1" />
+                <span class="zoom-value">100%</span>
+              </label>
               <div class="zoom zoom-wheel">
                 <span class="zoom-label">Wheel</span>
                 <button type="button" class="zoom-wheel-switch" id="zoom-wheel" role="switch" aria-checked="false">Away zooms in</button>
                 <span class="zoom-value" aria-hidden="true"></span>
               </div>
             </div>
-            <p class="muted">Shell multiplies every row below except Color picker, Icon Wizard, Icon results, Icon tools, and Icon editor. Those five run from 100% to 300% and follow that control wherever it opens. Tables is the list on the left of Accounts, Icons, Libraries, and Assets. Details is the form on the right of Accounts, Libraries, and Assets. The Icons editor uses Icon Wizard. Icon results is the search grid inside that editor. Icon tools is the column of PNG and SVG controls. Icon editor is the picture beside that column. Settings is the body of the other settings pages, including this one. Scrollbars is the thickness of every bar, from 20% to 200%. Button bars covers the navigation, the main tabs, the log bars, the Help search bar, and the bars on settings pages. Hold Ctrl and roll the wheel over a button bar, the nav, the calendar, a mail pane, a table, a form, a settings page, the log, the Help index, or the Help page to change that row by 5%. The same wheel on a scrollbar changes Scrollbars. A wheel on the page under the bar still changes that page. The wheel leaves Shell alone. The row name and the percent show at the right of the tab bar, for example Button bars: 90%. The line fades in, stays a few seconds, and fades out. Away zooms in unless the switch says toward.</p>
+            <p class="muted">Shell multiplies every row below except Color picker, Icon Wizard, Icon results, Icon tools, Icon editor, and Radial. Color picker, Icon Wizard, Icon results, Icon tools, and Icon editor run from 100% to 300%. Radial runs from 50% to 300%. Those six follow that control wherever it opens. Tables is the list on the left of Accounts, Icons, Libraries, and Assets. Details is the form on the right of Accounts, Libraries, and Assets. The Icons editor uses Icon Wizard. Icon results is the search grid inside that editor. Icon tools is the column of PNG and SVG controls. Icon editor is the picture beside that column. Settings is the body of the other settings pages, including this one. Scrollbars is the thickness of every bar, from 20% to 200%. Button bars covers the navigation, the main tabs, the log bars, the Help search bar, and the bars on settings pages. Hold Ctrl and roll the wheel over a button bar, the nav, the calendar, a mail pane, a table, a form, a settings page, the log, the Help index, or the Help page to change that row by 5%. The same wheel on a scrollbar changes Scrollbars. A wheel on the page under the bar still changes that page. The wheel leaves Shell alone. The row name and the percent show at the right of the tab bar, for example Button bars: 90%. The line fades in, stays a few seconds, and fades out. Away zooms in unless the switch says toward.</p>
             <p class="muted" id="profile-name"></p>
             </div>
           </div>
@@ -296,7 +315,7 @@ export const shellMarkup = `<div class="shell">
               <span class="settings-bar-title"><i class="icon fa-solid fa-scroll fa-fw" data-icon-key="settings.nav.log" aria-hidden="true"></i>Logs</span>
               <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="log" aria-label="Help for Logs">
-                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body log-settings">
@@ -317,7 +336,7 @@ export const shellMarkup = `<div class="shell">
           <div data-settings="limits" hidden>
             <div class="button-bar pav-module-toolbar" id="limits-toolbar" role="toolbar" aria-label="Limits">
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="limits" aria-label="Help for Limits">
-                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body">
@@ -370,6 +389,10 @@ export const shellMarkup = `<div class="shell">
                   <input id="limits-recent" type="number" min="1" max="48" step="1" value="12" inputmode="numeric" />
                   <span class="zoom-value">icons</span>
                 </label>
+                <label class="zoom"><span class="zoom-label">Motion</span>
+                  <input id="limits-motion" type="number" min="0" max="2500" step="1" value="600" inputmode="numeric" />
+                  <span class="zoom-value">ms</span>
+                </label>
               </div>
               <div class="limits-check">
                 <button type="button" id="limits-measure">Check sizes</button>
@@ -394,14 +417,14 @@ export const shellMarkup = `<div class="shell">
                   </tr>
                 </tfoot>
               </table>
-              <p class="muted">Database is message text, contacts, and calendars. Document is attachments and files. They stay on this machine up to these sizes. Beside each one is what is on disk now, and the free space on the volume that holds this storage. Each account lists how many of those entries are on the server, and their size. The Total row adds each column on its own. Database and Document are not added together. Database counts messages, contacts, and events. Document counts attachments and files. A size is shown after Check sizes has split mail into message text and attachments. A contact, calendar, or file size that was not reported is left out. A progress bar and Cancel show while that runs, and the line beside the button is when it last finished. Message list is how many messages a folder shows, newest first. It starts at 10000 and is a whole number from 1 to 10000. It is not a disk size. Inline text starts at 2 MB and is a whole number from 1 to 1048576. A plain-text message within that size is included whole. A larger one stays in its file, and a cut-off copy is not shown. HTML stays in its file. Remote image starts at 10 MB and is a whole number from 1 to 20. Remote images starts at 500 and is a whole number from 1 to 1000. Remote images total starts at 50 MB and is a whole number from 1 to 100. Image timeout starts at 8 s and is a whole number from 1 to 16. Image set starts at 20 s and is a whole number from 1 to 40. Those five are how Load fetches pictures in a letter. A picture past the saved count, size, or total stays blank. Requests per server starts at 6 and requests per account starts at 2. Each is a whole number from 1 to 32, and the account number is not saved above the server number. When one account is the only one using a server, it may use the full server number. Recent icons is how many Icon Wizard picks are kept, from 1 to 48, starting at 12. Apply saves these limits. The next finished sync drops the oldest opened message text and documents that are over a limit. Drafts, flagged messages, and mail waiting to send stay. Contacts and calendars stay. The log size cap is on Logs.</p>
+              <p class="muted">Database is message text, contacts, and calendars. Document is attachments and files. They stay on this machine up to these sizes. Beside each one is what is on disk now, and the free space on the volume that holds this storage. Each account lists how many of those entries are on the server, and their size. The Total row adds each column on its own. Database and Document are not added together. Database counts messages, contacts, and events. Document counts attachments and files. A size is shown after Check sizes has split mail into message text and attachments. A contact, calendar, or file size that was not reported is left out. A progress bar and Cancel show while that runs, and the line beside the button is when it last finished. Message list is how many messages a folder shows, newest first. It starts at 10000 and is a whole number from 1 to 10000. It is not a disk size. Inline text starts at 2 MB and is a whole number from 1 to 1048576. A plain-text message within that size is included whole. A larger one stays in its file, and a cut-off copy is not shown. HTML stays in its file. Remote image starts at 10 MB and is a whole number from 1 to 20. Remote images starts at 500 and is a whole number from 1 to 1000. Remote images total starts at 50 MB and is a whole number from 1 to 100. Image timeout starts at 8 s and is a whole number from 1 to 16. Image set starts at 20 s and is a whole number from 1 to 40. Those five are how Load fetches pictures in a letter. A picture past the saved count, size, or total stays blank. Requests per server starts at 6 and requests per account starts at 2. Each is a whole number from 1 to 32, and the account number is not saved above the server number. When one account is the only one using a server, it may use the full server number. Recent icons is how many Icon Wizard picks are kept, from 1 to 48, starting at 12. Motion is how long the radial menu, the filter bars, and tree and table sections take to open or close, from 0 to 2500 ms, starting at 600. 0 is instant. Apply saves these limits. The next finished sync drops the oldest opened message text and documents that are over a limit. Drafts, flagged messages, and mail waiting to send stay. Contacts and calendars stay. The log size cap is on Logs.</p>
             </div>
             <div class="button-bar pav-module-footer" id="limits-footer" role="toolbar" aria-label="Limits actions"></div>
           </div>
           <div data-settings="mail" hidden>
             <div class="button-bar pav-module-toolbar" id="mail-toolbar" role="toolbar" aria-label="Mail">
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="mail" aria-label="Help for Mail">
-                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body">
@@ -421,7 +444,7 @@ export const shellMarkup = `<div class="shell">
               <span class="settings-bar-title"><i class="icon fa-solid fa-palette fa-fw" data-icon-key="settings.nav.theme" aria-hidden="true"></i>Themes</span>
               <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="theme" aria-label="Help for Themes">
-                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
               </button>
             </div>
             <div class="theme-head">
@@ -448,7 +471,7 @@ export const shellMarkup = `<div class="shell">
               <span class="settings-bar-title"><i class="icon fa-solid fa-font fa-fw" data-icon-key="settings.nav.fonts" aria-hidden="true"></i>Fonts</span>
               <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="fonts" aria-label="Help for Fonts">
-                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body">
@@ -478,7 +501,7 @@ export const shellMarkup = `<div class="shell">
           <div data-settings="formats" hidden>
             <div class="button-bar pav-module-toolbar" id="formats-toolbar" role="toolbar" aria-label="Formats">
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="formats" aria-label="Help for Formats">
-                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body" id="formats-body"></div>
@@ -487,12 +510,13 @@ export const shellMarkup = `<div class="shell">
           <div data-settings="icons" hidden>
             <div class="button-bar pav-module-toolbar" id="icons-toolbar" role="toolbar" aria-label="Icons">
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="icons" aria-label="Help for Icons">
-                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body">
               <div class="settings-split">
                 <div class="settings-tree-pane" id="icons-tree-pane">
+                  <div class="pav-filter-panel" id="icons-filter-panel" aria-hidden="true"></div>
                   <div id="icons-tree" class="settings-tree"></div>
                 </div>
                 <button type="button" class="split-resize" data-split="iconPane" aria-label="Resize icon panes"></button>
@@ -504,7 +528,7 @@ export const shellMarkup = `<div class="shell">
           <div data-settings="libraries" hidden>
             <div class="button-bar pav-module-toolbar" id="libraries-toolbar" role="toolbar" aria-label="Libraries">
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="libraries" aria-label="Help for Libraries">
-                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body">
@@ -521,7 +545,7 @@ export const shellMarkup = `<div class="shell">
           <div data-settings="assets" hidden>
             <div class="button-bar pav-module-toolbar" id="assets-toolbar" role="toolbar" aria-label="Assets">
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="assets" aria-label="Help for Assets">
-                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body">
@@ -540,7 +564,7 @@ export const shellMarkup = `<div class="shell">
                <span class="settings-bar-title"><i class="icon fa-solid fa-window-restore fa-fw" data-icon-key="settings.nav.tabs" aria-hidden="true"></i>Tabs</span>
                <span class="log-bar-spacer"></span>
                <button type="button" class="help-jump" data-help-page="tabs" data-help-section="restore" aria-label="Help for Tabs">
-                 <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
+                 <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
                </button>
              </div>
              <div class="settings-body">
@@ -559,7 +583,7 @@ export const shellMarkup = `<div class="shell">
           <div data-settings="accounts" hidden>
             <div class="button-bar pav-module-toolbar" id="accounts-toolbar" role="toolbar" aria-label="Accounts">
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="accounts" aria-label="Help for Accounts">
-                <i class="icon fa-solid fa-circle-question" aria-hidden="true"></i>
+                <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
               </button>
             </div>
             <div class="settings-body">

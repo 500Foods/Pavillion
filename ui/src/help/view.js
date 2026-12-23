@@ -1,11 +1,12 @@
 import { iconClass, iconNode } from "../common/icons/registry.js";
-import { createFilterStrip } from "../common/filter-strip.js";
+import { createFilterStrip, wrapFilterCaret } from "../common/filter-strip.js";
 import { marksOf, toggleMark } from "../common/marks.js";
 import { bindRowMenu } from "../common/radial-menu.js";
 import { formatTokenTables } from "../formats.js";
 import { helpPages } from "./pages.js";
 import { moduleToolbar, moduleFooter, mountBar } from "../common/module-bar.js";
 import { createSearch } from "../common/search.js";
+import { clampSavedSearches, dropSavedSearch, editSavedSearchIcon, paintSavedSearchOptions, promptSavedName, putSavedSearch, savedByQuery } from "../common/saved-searches.js";
 import { createTreeController } from "../tree/tree.js";
 
 let tokenSearchText = "";
@@ -115,6 +116,28 @@ export function createHelpView(root, pages = helpPages, options = {}) {
           helpSearch.remember(value);
         }
       },
+      paintOptions(menu, close) {
+        paintSavedSearchOptions(menu, close, {
+          saved: () => savedSearches,
+          onSave() {
+            return saveHelpSearch(helpSearch ? helpSearch.field.value : query);
+          },
+          onRun(item) {
+            query = item.query;
+            if (helpSearch) {
+              helpSearch.setValue(item.query);
+            }
+            apply();
+          },
+          onIcon(item) {
+            return editHelpSearchIcon(item.query);
+          },
+          onDrop(item) {
+            savedSearches = dropSavedSearch(savedSearches, item.query);
+            persistHelpSaved();
+          },
+        });
+      },
     }, doc);
     const back = toolbarHost.querySelector("#help-back");
     if (back) {
@@ -142,10 +165,10 @@ export function createHelpView(root, pages = helpPages, options = {}) {
   chevron.className = "help-filter-chevron pav-filter-chevron";
   chevron.setAttribute("aria-label", "Toggle filter panel");
   chevron.setAttribute("aria-pressed", "false");
+  chevron.dataset.pavTip = "Toggle filter panel";
+  chevron.dataset.pavTipSide = "left";
   const chevronIcon = iconNode("ui.disclosure", { icons: iconMap(), documentRef: doc });
-  if (chevronIcon) {
-    chevron.append(chevronIcon);
-  }
+  wrapFilterCaret(chevron, chevronIcon);
   if (titleSpan && titleSpan.parentNode) {
     titleSpan.parentNode.insertBefore(chevron, titleSpan);
   }
@@ -187,6 +210,7 @@ export function createHelpView(root, pages = helpPages, options = {}) {
   const helpMarks = new Map();
   let filtering = false;
   let strip = null;
+  let savedSearches = clampSavedSearches(options.savedSearches);
   let rowMenu = null;
   let snapshot = null;
   let showArticle = true;
@@ -547,6 +571,55 @@ export function createHelpView(root, pages = helpPages, options = {}) {
     paintArticle();
   }
 
+  function persistHelpSaved() {
+    if (typeof options.onSavedSearches === "function") {
+      options.onSavedSearches(savedSearches);
+    }
+    if (strip && typeof strip.setSaved === "function") {
+      strip.setSaved(savedSearches);
+    }
+    if (helpSearch && typeof helpSearch.refreshHistory === "function") {
+      helpSearch.refreshHistory();
+    }
+  }
+
+  async function saveHelpSearch(queryText) {
+    const text = typeof queryText === "string" ? queryText.trim() : "";
+    if (text === "") {
+      return;
+    }
+    if (savedByQuery(savedSearches, text)) {
+      savedSearches = dropSavedSearch(savedSearches, text);
+      persistHelpSaved();
+      return;
+    }
+    const name = await promptSavedName(options.prompt, text);
+    if (name === "") {
+      return;
+    }
+    savedSearches = putSavedSearch(savedSearches, text, name);
+    persistHelpSaved();
+  }
+
+  async function editHelpSearchIcon(queryText) {
+    savedSearches = await editSavedSearchIcon({
+      query: queryText,
+      saved: savedSearches,
+      prompt: options.prompt,
+      parent: root,
+      openIconWizard: options.openIconWizard,
+      libraries: options.iconLibraries,
+      recent: options.iconRecent,
+      swatches: options.swatches,
+      confirm: options.iconConfirm,
+      search: options.iconSearch,
+      storeSvg: options.storeSvg,
+      storePng: options.storePng,
+      pickFile: options.pickFile,
+    });
+    persistHelpSaved();
+  }
+
   function onInput() {
     query = search.value;
     apply();
@@ -586,6 +659,10 @@ export function createHelpView(root, pages = helpPages, options = {}) {
     event.stopPropagation();
     const nodeId = button.dataset.nodeId;
     if (!nodeId) {
+      return;
+    }
+    if (event.detail > 1) {
+      wrappedSelect(nodeId);
       return;
     }
     const disclosure = button.querySelector(".tree-row-disclosure");
@@ -650,6 +727,16 @@ export function createHelpView(root, pages = helpPages, options = {}) {
   if (filterPanel) {
     strip = createFilterStrip(filterPanel, {
       tooltips: options.tooltips,
+      savedSearches: () => savedSearches,
+      onSaved(item) {
+        query = item.query;
+        if (helpSearch) {
+          helpSearch.setValue(item.query);
+        } else if (search) {
+          search.value = item.query;
+        }
+        apply();
+      },
       onChange(pressed) {
         markPressed = pressed;
         apply();
@@ -674,6 +761,12 @@ export function createHelpView(root, pages = helpPages, options = {}) {
           return null;
         }
         return { id: page.id, marks: helpMarks.get(page.id) || [] };
+      },
+      onSelect(row) {
+        const nodeId = row.dataset.nodeId || "";
+        if (nodeId) {
+          wrappedSelect(nodeId);
+        }
       },
       selectedRow() {
         const id = tree.viewState.selected;

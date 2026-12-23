@@ -26,7 +26,7 @@ test("the shell uses the menu, tooltip, toast, and link dialog", async () => {
   const api = createApi(transport);
   await mount(el, api, { hostServices: { setRootFontSize() {} } });
   const root = el.querySelector(".pav-root");
-  const buttons = [...root.querySelectorAll(".nav-buttons button")];
+  const buttons = [...root.querySelectorAll(".nav-buttons button[data-rail]")];
   expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
     "Mail",
     "Contacts",

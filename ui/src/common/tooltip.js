@@ -72,7 +72,15 @@ function tipAnchor(host) {
   return child || host;
 }
 
-function place(tip, anchor) {
+function tipSideOf(host) {
+  if (!(host instanceof Element)) {
+    return "";
+  }
+  const side = host.getAttribute("data-pav-tip-side");
+  return side === "left" || side === "right" ? side : "";
+}
+
+function place(tip, anchor, host) {
   const view = tip.ownerDocument.defaultView;
   if (!view) {
     return;
@@ -94,9 +102,42 @@ function place(tip, anchor) {
   const box = tip.getBoundingClientRect();
   const width = view.innerWidth || box.width;
   const height = view.innerHeight || box.height;
+  const prefer = tipSideOf(host);
   let left = rect.left + (rect.width - box.width) / 2;
   let top = rect.top - box.height - gap;
   let side = "top";
+  if (prefer === "left" || prefer === "right") {
+    side = prefer;
+    left = prefer === "left" ? rect.left - box.width - gap : rect.right + gap;
+    top = rect.top + (rect.height - box.height) / 2;
+    if (side === "left" && left < margin) {
+      side = "right";
+      left = rect.right + gap;
+    } else if (side === "right" && left + box.width > width - margin) {
+      side = "left";
+      left = rect.left - box.width - gap;
+    }
+    if (top + box.height > height - margin) {
+      top = Math.max(margin, height - box.height - margin);
+    }
+    if (top < margin) {
+      top = margin;
+    }
+    if (box.width > 0) {
+      left = Math.max(margin, Math.min(left, width - box.width - margin));
+    }
+    const padHeight = Math.max(0, box.height - border * 2);
+    let shift = rect.top + rect.height / 2 - top - border;
+    if (padHeight > 0) {
+      const inset = Math.min(Math.max(radius - border, 0) + arrow, padHeight / 2);
+      shift = Math.max(inset, Math.min(shift, padHeight - inset));
+    }
+    tip.dataset.side = side;
+    tip.style.setProperty("--pav-tooltip-shift", `${Math.round(shift)}px`);
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+    return;
+  }
   if (top < margin) {
     side = "bottom";
     top = rect.bottom + gap;
@@ -184,7 +225,7 @@ export function createTooltip(root) {
       parts.push(tip.id);
       next.setAttribute("aria-describedby", parts.join(" "));
     }
-    place(tip, tipAnchor(next));
+    place(tip, tipAnchor(next), next);
   }
 
   function onOver(event) {

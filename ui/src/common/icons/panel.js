@@ -1,7 +1,8 @@
 /* Settings → Icons. The registry table, with the Wizard in the right pane.
    Overrides save on Accept. Cancel never writes the blob. */
 import { dropIconPaint } from "../iconsan.js";
-import { REGISTRY, iconClass, iconNode, registryEntry, resolveIcon } from "./registry.js";
+import { REGISTRY, appliedIcons, iconClass, iconNode, registryEntry, resolveIcon } from "./registry.js";
+import { iconLabel, putLabel, savedLabel } from "./labels.js";
 import { libraryLoadSignature } from "../iconhosts.js";
 import { postStatus } from "../status.js";
 import { readAssetBytes } from "./bytes.js";
@@ -9,16 +10,22 @@ import { assetId, dropOverride, iconFormat, iconFormatLabel, iconOverrideDocumen
 import { openIconWizard, utf8Base64 } from "./wizard.js";
 import { growWeights } from "../column-widths.js";
 import { ensureSplit, mountModuleTable } from "../../settings/split-table.js";
+import { createFilterStrip, wrapFilterCaret } from "../filter-strip.js";
+import { clampSavedSearches, dropSavedSearch, editSavedSearchIcon, paintSavedSearchOptions, promptSavedName, putSavedSearch, savedByQuery } from "../saved-searches.js";
+import { clampSearchHistory } from "../search.js";
+import { hasMarks, marksMapOf, marksOf } from "../marks.js";
+import { bindRowMenu } from "../radial-menu.js";
 
 const CHOOSER = [
   { field: "fallback", title: "Default" },
   { field: "glyph", title: "Icon", locked: true },
   { field: "name", title: "Name", locked: true },
+  { field: "label", title: "Label" },
   { field: "format", title: "Icon Format" },
   { field: "key", title: "Key" },
 ];
 
-const WIDTH_FIELDS = ["fallback", "glyph", "format"];
+const WIDTH_FIELDS = ["fallback", "glyph", "label", "format"];
 
 export async function storeSvgText(api, svg) {
   return api.asset.put({ mime: "image/svg+xml", kind: "svg", base64: utf8Base64(svg) });
@@ -50,6 +57,10 @@ export function mountIconsPanel(root, ctx) {
   let editor = null;
   let generation = 0;
   let view = null;
+  let markPressed = [];
+  let savedSearches = clampSavedSearches(ui().iconsSavedSearches);
+  let searchHistory = clampSearchHistory(ui().iconsSearchHistory);
+  let strip = null;
   const assetKinds = new Map();
 
   function kindFor(html) {
@@ -75,9 +86,11 @@ export function mountIconsPanel(root, ctx) {
         id: entry.key,
         key: entry.key,
         name: entry.label,
+        label: savedLabel(ui().iconLabels, entry.key),
         set: entry.section,
-        fallback: resolved.source !== "override",
+        fallback: resolved.source !== "override" && savedLabel(ui().iconLabels, entry.key) === "",
         format: iconFormatLabel(iconFormat(resolved.html, kindFor(resolved.html))),
+        marks: marksOf({ marks: marksMapOf(ui().iconMarks)[entry.key] || [] }),
       };
     });
   }
@@ -86,10 +99,116 @@ export function mountIconsPanel(root, ctx) {
     return REGISTRY.find((entry) => entry.key === id) || null;
   }
 
-  async function applyResult(entry, html) {
+  async function persistIconsSearch() {
+    ui().iconsSavedSearches = savedSearches;
+    ui().iconsSearchHistory = searchHistory;
+    if (typeof ctx.saveNow === "function") {
+      await ctx.saveNow();
+    }
+    if (strip && typeof strip.setSaved === "function") {
+      strip.setSaved(savedSearches);
+    }
+  }
+
+  function runIconsSaved(item) {
+    const field = root.querySelector("#icons-search");
+    if (field) {
+      field.value = item.query;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    if (view && typeof view.applySearch === "function") {
+      view.applySearch(item.query);
+    }
+  }
+
+  async function saveIconsSearch(query) {
+    const text = typeof query === "string" ? query.trim() : "";
+    if (text === "") {
+      return;
+    }
+    if (savedByQuery(savedSearches, text)) {
+      savedSearches = dropSavedSearch(savedSearches, text);
+      await persistIconsSearch();
+      return;
+    }
+    const name = await promptSavedName(ctx.prompt, text);
+    if (name === "") {
+      return;
+    }
+    savedSearches = putSavedSearch(savedSearches, text, name);
+    await persistIconsSearch();
+  }
+
+  async function editIconsSearchIcon(query) {
+    savedSearches = await editSavedSearchIcon({
+      query,
+      saved: savedSearches,
+      prompt: ctx.prompt,
+      parent: root,
+      openIconWizard: typeof ctx.openIconWizard === "function"
+        ? ctx.openIconWizard
+        : (parent, opts) => openIconWizard(parent, {
+          ...opts,
+          search: ctx.search,
+          libraries: ui().iconLibraries || [],
+          recent: ui().iconRecent || [],
+          swatches: typeof ctx.swatches === "function" ? ctx.swatches() : [],
+          confirm: ctx.confirm,
+          pickFile: ctx.pickFile,
+          storePng: ctx.storePng,
+          storeSvg: async (svg) => storeSvgText(ctx.api, svg),
+        }),
+      libraries: ui().iconLibraries || [],
+      recent: ui().iconRecent || [],
+      swatches: typeof ctx.swatches === "function" ? ctx.swatches() : [],
+      confirm: ctx.confirm,
+      pickFile: ctx.pickFile,
+      storePng: ctx.storePng,
+      storeSvg: async (svg) => storeSvgText(ctx.api, svg),
+    });
+    await persistIconsSearch();
+  }
+
+  function paintIconsSearchOptions(menu, close) {
+    paintSavedSearchOptions(menu, close, {
+      saved: () => savedSearches,
+      onSave() {
+        const field = root.querySelector("#icons-search");
+        return saveIconsSearch(field ? field.value : "");
+      },
+      onRun(item) {
+        runIconsSaved(item);
+      },
+      onIcon(item) {
+        return editIconsSearchIcon(item.query);
+      },
+      onDrop(item) {
+        savedSearches = dropSavedSearch(savedSearches, item.query);
+        return persistIconsSearch();
+      },
+    });
+  }
+
+  async function saveLabel(entry, value) {
+    ui().iconLabels = putLabel(ui().iconLabels, entry.key, value);
+    await ctx.saveNow();
+    paintRows();
+    if (typeof ctx.repaint === "function") {
+      ctx.repaint();
+    }
+    if (selectedId === entry.key && editor && typeof editor.setLabel === "function" && !(typeof editor.isDirty === "function" && editor.isDirty())) {
+      editor.setLabel(iconLabel(entry.key, ui().iconLabels));
+    }
+  }
+
+  async function applyResult(entry, html, label) {
     const had = Object.prototype.hasOwnProperty.call(ui().icons || {}, entry.key);
     const previous = had ? ui().icons[entry.key] : "";
+    const previousLabel = savedLabel(ui().iconLabels, entry.key);
     ui().icons = putOverride(ui().icons, entry.key, html);
+    if (label !== undefined) {
+      ui().iconLabels = putLabel(ui().iconLabels, entry.key, label);
+    }
     ui().iconRecent = pushRecent(ui().iconRecent, html, ui().iconRecentMax);
     dropIconPaint(previous);
     dropIconPaint(html);
@@ -99,10 +218,11 @@ export function mountIconsPanel(root, ctx) {
       ctx.repaint();
     }
     if (typeof ctx.toast === "function") {
-      ctx.toast(`${entry.label} updated.`, {
+      ctx.toast(`${iconLabel(entry.key, ui().iconLabels)} updated.`, {
         action: "Undo",
         onAction: () => {
           ui().icons = had ? putOverride(ui().icons, entry.key, previous) : dropOverride(ui().icons, entry.key);
+          ui().iconLabels = putLabel(ui().iconLabels, entry.key, previousLabel);
           dropIconPaint(html);
           ctx.saveNow();
           if (typeof ctx.repaint === "function") {
@@ -135,7 +255,9 @@ export function mountIconsPanel(root, ctx) {
     const resolved = resolveIcon(entry.key, { icons: ui().icons, themeHtml: themeHtml(entry) });
     const pending = openIconWizard(pane, {
       embed: true,
-      title: entry.label,
+      title: iconLabel(entry.key, ui().iconLabels),
+      label: iconLabel(entry.key, ui().iconLabels),
+      shippedLabel: entry.label,
       section: entry.section,
       key: entry.key,
       history: typeof ctx.history === "function" ? ctx.history() : ctx.history,
@@ -144,6 +266,11 @@ export function mountIconsPanel(root, ctx) {
       kindFor: (html) => kindFor(html),
       readAsset: ctx.api ? (id) => readAssetBytes(ctx.api, id) : undefined,
       defaultHtml: entry.default,
+      onAccept: async (result) => {
+        if (result && result.html) {
+          await applyResult(entry, result.html, result.label);
+        }
+      },
       smallChrome: entry.smallChrome,
       recent: ui().iconRecent || [],
       libraries: ui().iconLibraries || [],
@@ -180,7 +307,7 @@ export function mountIconsPanel(root, ctx) {
       }
       editor = null;
       if (result && result.html) {
-        await applyResult(entry, result.html);
+        await applyResult(entry, result.html, result.label);
       }
       if (gen !== generation) {
         return;
@@ -201,7 +328,7 @@ export function mountIconsPanel(root, ctx) {
       const ask = typeof ctx.confirm === "function" ? ctx.confirm : () => Promise.resolve(true);
       const ok = await ask({
         title: "Discard icon changes?",
-        text: "Closing leaves the saved icon unchanged.",
+        text: "Closing leaves the saved icon and label unchanged.",
         okLabel: "Discard",
       });
       if (!ok) {
@@ -296,6 +423,39 @@ export function mountIconsPanel(root, ctx) {
         },
       },
       {
+        title: "Label",
+        field: "label",
+        width: saved.label || 120,
+        ...(saved.label ? { lockWidth: true } : {}),
+        minWidth: 80,
+        resizable: true,
+        formatter: (cell) => {
+          const data = cell.getRow().getData();
+          const input = documentRef.createElement("input");
+          input.type = "text";
+          input.className = "pav-icon-label-edit";
+          input.value = cell.getValue() || "";
+          input.maxLength = 80;
+          input.setAttribute("aria-label", `Label for ${data.name || data.key || "icon"}`);
+          input.addEventListener("pointerdown", (event) => {
+            event.stopPropagation();
+          });
+          input.addEventListener("click", (event) => {
+            event.stopPropagation();
+          });
+          input.addEventListener("keydown", (event) => {
+            event.stopPropagation();
+          });
+          input.addEventListener("change", () => {
+            const entry = entryOf(data.id);
+            if (entry) {
+              void saveLabel(entry, input.value);
+            }
+          });
+          return input;
+        },
+      },
+      {
         title: "Icon Format",
         field: "format",
         width: saved.format || 160,
@@ -359,7 +519,7 @@ export function mountIconsPanel(root, ctx) {
     }
     try {
       const libraries = Array.isArray(ui().iconLibraries) ? ui().iconLibraries : [];
-      await write({ path: String(path), text: iconOverrideDocument(ui().icons, libraries) });
+      await write({ path: String(path), text: iconOverrideDocument(ui().icons, libraries, ui().iconLabels) });
       postStatus("Exported");
     } catch {
       toast("Could not export icons.");
@@ -407,8 +567,8 @@ export function mountIconsPanel(root, ctx) {
     const ok = await ask({
       title: "Import icons?",
       text: withLibraries
-        ? "Replace saved icon changes and the libraries with this file?"
-        : "Replace saved icon changes with this file?",
+        ? "Replace saved icons, labels, and the libraries with this file?"
+        : "Replace saved icons and labels with this file?",
       okLabel: "Import",
     });
     if (!ok) {
@@ -418,8 +578,12 @@ export function mountIconsPanel(root, ctx) {
       editor.abandon();
     }
     const previousIcons = ui().icons;
+    const previousLabels = ui().iconLabels;
     const previousLibraries = ui().iconLibraries;
     ui().icons = pack.icons;
+    if (pack.labels) {
+      ui().iconLabels = pack.labels;
+    }
     if (withLibraries) {
       ui().iconLibraries = pack.libraries;
     }
@@ -427,6 +591,7 @@ export function mountIconsPanel(root, ctx) {
     const saved = await ctx.saveNow();
     if (saved === false) {
       ui().icons = previousIcons;
+      ui().iconLabels = previousLabels;
       ui().iconLibraries = previousLibraries;
       return;
     }
@@ -449,7 +614,7 @@ export function mountIconsPanel(root, ctx) {
     const ask = typeof ctx.confirm === "function" ? ctx.confirm : () => Promise.resolve(true);
     const ok = await ask({
       title: "Revert all icons?",
-      text: "Every saved icon returns to its theme or shipped default.",
+      text: "Every saved icon and label returns to its theme or shipped default.",
       okLabel: "Revert all",
       danger: true,
     });
@@ -460,6 +625,7 @@ export function mountIconsPanel(root, ctx) {
       editor.abandon();
     }
     ui().icons = {};
+    ui().iconLabels = {};
     dropIconPaint();
     await ctx.saveNow();
     if (typeof ctx.repaint === "function") {
@@ -488,7 +654,17 @@ export function mountIconsPanel(root, ctx) {
     noun: "icon",
     searchId: "icons-search",
     searchLabel: "Search icons",
-    searchPlaceholder: "🔍 Search icons",
+    searchPlaceholder: "Search icons",
+    searchShared: true,
+    searchHistory: () => searchHistory,
+    onSearchHistory(rows) {
+      searchHistory = clampSearchHistory(rows);
+      ui().iconsSearchHistory = searchHistory;
+      if (typeof ctx.saveNow === "function") {
+        void ctx.saveNow();
+      }
+    },
+    paintSearchOptions: paintIconsSearchOptions,
     empty: "No icons.",
     chooserLabel: "Icon columns",
     chooser: CHOOSER,
@@ -500,10 +676,12 @@ export function mountIconsPanel(root, ctx) {
     getRows: rows,
     match(row, needle) {
       const q = needle.toLowerCase();
-      return row.name.toLowerCase().includes(q)
+      const text = row.name.toLowerCase().includes(q)
+        || String(row.label || "").toLowerCase().includes(q)
         || row.key.toLowerCase().includes(q)
         || row.set.toLowerCase().includes(q)
         || String(row.format || "").toLowerCase().includes(q);
+      return text && hasMarks(row, markPressed);
     },
     getSelected: () => selectedId,
     onSelect: (id) => {
@@ -552,6 +730,7 @@ export function mountIconsPanel(root, ctx) {
     tableScroll: ctx.tableScroll,
     saveTableScroll: ctx.saveTableScroll,
   });
+  bindIconsStrip();
 
   const openingScroll = typeof ctx.tableScroll === "function" ? ctx.tableScroll("icons") : null;
   const pinned = Boolean(openingScroll && (openingScroll.top > 0 || openingScroll.left > 0));
@@ -564,6 +743,107 @@ export function mountIconsPanel(root, ctx) {
     if (view) {
       view.paint();
     }
+  }
+
+  function bindIconsStrip() {
+    const pane = root.querySelector("#icons-tree-pane");
+    const toolbar = root.querySelector("#icons-toolbar");
+    let panel = root.querySelector("#icons-filter-panel");
+    if (pane && !panel) {
+      panel = doc.createElement("div");
+      panel.id = "icons-filter-panel";
+      panel.className = "pav-filter-panel";
+      panel.setAttribute("aria-hidden", "true");
+      pane.insertBefore(panel, pane.firstChild);
+    }
+    if (toolbar && !toolbar.querySelector("#icons-filter-toggle")) {
+      const chevron = doc.createElement("button");
+      chevron.type = "button";
+      chevron.id = "icons-filter-toggle";
+      chevron.className = "pav-filter-chevron help-filter-chevron";
+      chevron.setAttribute("aria-label", "Toggle filter panel");
+      chevron.setAttribute("aria-pressed", "false");
+      chevron.dataset.pavTip = "Toggle filter panel";
+      chevron.dataset.pavTipSide = "left";
+      const chevronIcon = iconNode("ui.disclosure", { icons: appliedIcons(), documentRef: doc });
+      wrapFilterCaret(chevron, chevronIcon);
+      toolbar.insertBefore(chevron, toolbar.firstChild);
+      if (panel) {
+        chevron.addEventListener("click", () => {
+          const open = chevron.getAttribute("aria-pressed") !== "true";
+          chevron.setAttribute("aria-pressed", open ? "true" : "false");
+          panel.setAttribute("aria-hidden", open ? "false" : "true");
+        });
+      }
+      if (!toolbar.querySelector(".help-filter-separator")) {
+        const separator = doc.createElement("div");
+        separator.className = "help-filter-separator";
+        separator.setAttribute("aria-hidden", "true");
+        toolbar.insertBefore(separator, chevron.nextSibling);
+      }
+    }
+    if (panel) {
+      strip = createFilterStrip(panel, {
+        tooltips: ctx.tooltips,
+        savedSearches: () => savedSearches,
+        onSaved(item) {
+          runIconsSaved(item);
+        },
+        onChange(pressed) {
+          markPressed = pressed;
+          paintRows();
+        },
+        onExpand() {
+          if (view && typeof view.expandAll === "function") {
+            view.expandAll();
+          }
+        },
+        onCollapse() {
+          if (view && typeof view.collapseAll === "function") {
+            view.collapseAll();
+          }
+        },
+      });
+    }
+    const treeEl = root.querySelector("#icons-tree");
+    if (treeEl) {
+      bindRowMenu(treeEl, {
+        rowSelector: ".tabulator-row, [data-row-id]",
+        rowData(row) {
+          const id = row.dataset.rowId || "";
+          const found = rows().find((item) => item.id === id);
+          return found ? { id, marks: marksOf(found) } : null;
+        },
+        onSelect(row) {
+          const id = row.dataset.rowId || "";
+          if (id) {
+            void choose(id);
+          }
+        },
+        selectedRow() {
+          return selectedId
+            ? treeEl.querySelector(".tabulator-row.tabulator-selected") || treeEl.querySelector(`[data-row-id="${selectedId}"]`)
+            : null;
+        },
+        onMark(data, name, on) {
+          void setIconMark(data.id, name, on);
+        },
+      });
+    }
+  }
+
+  async function setIconMark(id, name, on) {
+    const map = marksMapOf(ui().iconMarks);
+    const have = map[id] || [];
+    const next = on ? [...new Set([...have, name])] : have.filter((item) => item !== name);
+    if (next.length > 0) {
+      map[id] = next;
+    } else {
+      delete map[id];
+    }
+    ui().iconMarks = map;
+    await ctx.saveNow();
+    paintRows();
   }
 
   void (async () => {

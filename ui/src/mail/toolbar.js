@@ -1,42 +1,20 @@
-/* Mail workspace toolbar (Q-2). Filter chevron, folder path, placeholder
-   actions, a host for the query field, and the Help jump. */
+/* Mail workspace toolbar (Q-2). Filter chevron, folder path, a host for
+   the query field, and the Help jump. Reply, Forward, Mark, and Actions
+   wait for N-5. */
 
 import { appliedIcons, iconNode } from "../common/icons/registry.js";
-import { createFilterStrip } from "../common/filter-strip.js";
-
-const ACTIONS = [
-  {
-    id: "mail-reply",
-    label: "Reply",
-    icon: "mail.toolbar.reply",
-    items: ["Reply", "Reply all"],
-  },
-  {
-    id: "mail-forward",
-    label: "Forward",
-    icon: "mail.toolbar.forward",
-    items: ["Forward"],
-  },
-  {
-    id: "mail-mark",
-    label: "Mark",
-    icon: "mail.toolbar.mark",
-    items: ["Mark read", "Mark unread", "Flag"],
-  },
-  {
-    id: "mail-actions",
-    label: "Actions",
-    icon: "mail.toolbar.actions",
-    items: ["Move", "Archive", "Delete"],
-  },
-];
+import { createFilterStrip, wrapFilterCaret } from "../common/filter-strip.js";
 
 function paintIcon(button, key, documentRef) {
   const icon = iconNode(key, { icons: appliedIcons(), documentRef });
   if (icon) {
     icon.setAttribute("aria-hidden", "true");
     icon.draggable = false;
-    button.append(icon);
+    if (button.classList.contains("pav-filter-chevron")) {
+      wrapFilterCaret(button, icon);
+    } else {
+      button.append(icon);
+    }
   }
 }
 
@@ -56,7 +34,6 @@ export function mailboxPath(tree, mailboxId) {
 
 export function createMailToolbar(bar, panel, options = {}) {
   const doc = bar.ownerDocument || globalThis.document;
-  const menu = options.menu || null;
   const tips = options.tooltips || null;
 
   bar.replaceChildren();
@@ -71,6 +48,7 @@ export function createMailToolbar(bar, panel, options = {}) {
   chevron.setAttribute("aria-label", "Toggle filter panel");
   chevron.setAttribute("aria-pressed", "false");
   chevron.dataset.pavTip = "Toggle filter panel";
+  chevron.dataset.pavTipSide = "left";
   paintIcon(chevron, "mail.filter.chevron", doc);
   if (tips && typeof tips.bind === "function") {
     tips.bind(chevron, "Toggle filter panel");
@@ -84,9 +62,6 @@ export function createMailToolbar(bar, panel, options = {}) {
   path.className = "mail-toolbar-path";
   path.id = "mail-toolbar-path";
 
-  const actions = doc.createElement("div");
-  actions.className = "mail-toolbar-actions";
-
   const searchHost = doc.createElement("div");
   searchHost.className = "mail-toolbar-search";
   searchHost.id = "mail-toolbar-search";
@@ -99,34 +74,12 @@ export function createMailToolbar(bar, panel, options = {}) {
   help.setAttribute("aria-label", "Help for Mail");
   help.dataset.pavTip = "Help for Mail";
   const helpIcon = doc.createElement("i");
-  helpIcon.className = "icon fa-solid fa-circle-question";
+  helpIcon.className = "icon fa-solid fa-circle-question fa-fw";
   helpIcon.setAttribute("aria-hidden", "true");
   helpIcon.draggable = false;
   help.append(helpIcon);
 
-  for (const spec of ACTIONS) {
-    const button = doc.createElement("button");
-    button.type = "button";
-    button.id = spec.id;
-    button.className = "pav-labeled-action";
-    button.dataset.pavTip = spec.label;
-    button.setAttribute("aria-label", spec.label);
-    button.setAttribute("aria-haspopup", "menu");
-    paintIcon(button, spec.icon, doc);
-    button.append(` ${spec.label}`);
-    button.addEventListener("click", () => {
-      if (!menu || typeof menu.open !== "function") {
-        return;
-      }
-      menu.open(button, spec.items.map((label) => ({ label, disabled: true })));
-    });
-    if (tips && typeof tips.bind === "function") {
-      tips.bind(button, spec.label);
-    }
-    actions.append(button);
-  }
-
-  bar.append(chevron, separator, path, actions, searchHost, help);
+  bar.append(chevron, separator, path, searchHost, help);
 
   let strip = null;
   if (panel) {
@@ -184,4 +137,3 @@ export function createMailToolbar(bar, panel, options = {}) {
     },
   };
 }
-

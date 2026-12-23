@@ -2,6 +2,9 @@
 import { iconClass } from "../common/icons/registry.js";
 import { keepSelected } from "../common/row-select.js";
 import { ensureSplit, mountModuleTable } from "./split-table.js";
+import { clampSavedSearches, dropSavedSearch, editSavedSearchIcon, paintSavedSearchOptions, promptSavedName, putSavedSearch, savedByQuery } from "../common/saved-searches.js";
+import { clampSearchHistory } from "../common/search.js";
+import { storeSvgText } from "../common/icons/panel.js";
 
 const CHOOSER = [
   { field: "kindLabel", title: "Kind" },
@@ -38,6 +41,64 @@ export function mountAssetsPanel(root, ctx) {
   let failed = "";
   let selectedId = null;
   let view = null;
+  const ui = () => (ctx && ctx.ui) || {};
+  let savedSearches = clampSavedSearches(ui().assetsSavedSearches);
+  let searchHistory = clampSearchHistory(ui().assetsSearchHistory);
+
+  async function persistAssetsSearch() {
+    ui().assetsSavedSearches = savedSearches;
+    ui().assetsSearchHistory = searchHistory;
+    if (typeof ctx.saveNow === "function") {
+      await ctx.saveNow();
+    }
+  }
+
+  function runAssetsSaved(item) {
+    const field = root.querySelector("#assets-search");
+    if (field) {
+      field.value = item.query;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    if (view && typeof view.applySearch === "function") {
+      view.applySearch(item.query);
+    }
+  }
+
+  async function saveAssetsSearch(query) {
+    const text = typeof query === "string" ? query.trim() : "";
+    if (text === "") {
+      return;
+    }
+    if (savedByQuery(savedSearches, text)) {
+      savedSearches = dropSavedSearch(savedSearches, text);
+      await persistAssetsSearch();
+      return;
+    }
+    const name = await promptSavedName(ctx.prompt, text);
+    if (name === "") {
+      return;
+    }
+    savedSearches = putSavedSearch(savedSearches, text, name);
+    await persistAssetsSearch();
+  }
+
+  async function editAssetsSearchIcon(query) {
+    savedSearches = await editSavedSearchIcon({
+      query,
+      saved: savedSearches,
+      prompt: ctx.prompt,
+      parent: root,
+      openIconWizard: ctx.openIconWizard,
+      libraries: ui().iconLibraries || [],
+      recent: ui().iconRecent || [],
+      swatches: typeof ctx.swatches === "function" ? ctx.swatches() : [],
+      confirm: ctx.confirm,
+      pickFile: ctx.pickFile,
+      storePng: ctx.storePng,
+      storeSvg: async (svg) => storeSvgText(ctx.api, svg),
+    });
+    await persistAssetsSearch();
+  }
 
   function rows() {
     return assets.map((asset) => ({
@@ -233,6 +294,35 @@ export function mountAssetsPanel(root, ctx) {
     noun: "asset",
     searchId: "assets-search",
     searchLabel: "Search assets",
+    searchPlaceholder: "Search assets",
+    searchShared: true,
+    searchHistory: () => searchHistory,
+    onSearchHistory(rows) {
+      searchHistory = clampSearchHistory(rows);
+      ui().assetsSearchHistory = searchHistory;
+      if (typeof ctx.saveNow === "function") {
+        void ctx.saveNow();
+      }
+    },
+    paintSearchOptions(menu, close) {
+      paintSavedSearchOptions(menu, close, {
+        saved: () => savedSearches,
+        onSave() {
+          const field = root.querySelector("#assets-search");
+          return saveAssetsSearch(field ? field.value : "");
+        },
+        onRun(item) {
+          runAssetsSaved(item);
+        },
+        onIcon(item) {
+          return editAssetsSearchIcon(item.query);
+        },
+        onDrop(item) {
+          savedSearches = dropSavedSearch(savedSearches, item.query);
+          return persistAssetsSearch();
+        },
+      });
+    },
     empty: "No icon assets.",
     chooserLabel: "Asset columns",
     chooser: CHOOSER,

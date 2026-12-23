@@ -278,7 +278,7 @@
   --pav-table-indicator: #800000;
   --pav-table-check-size: 1.35em;
   --pav-table-divider: #c9a8a8;
-  --pav-table-header-pad-y: 0.2em;
+  --pav-table-header-pad-y: calc(0.2em - 1.5px);
   --pav-table-header-pad-x: 0.4em;
   --pav-mail-bar: 0.35em;
   --pav-mail-swatch: #800000;

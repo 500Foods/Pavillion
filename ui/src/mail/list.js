@@ -10,8 +10,10 @@ import { cleanPlace } from "../common/table-place.js";
 import { iconClass } from "../common/icons/registry.js";
 import { keepSelected, shownIds } from "../common/row-select.js";
 import { hasMarks, marksOf, toggleMark } from "../common/marks.js";
+import { queryWithMarkLabels } from "../common/icons/labels.js";
 import { bindRowMenu } from "../common/radial-menu.js";
 import { createTable } from "../common/table.js";
+import { openColumnChooser } from "../common/column-chooser.js";
 import { formatInstant } from "../formats.js";
 
 const SWATCH = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
@@ -22,6 +24,7 @@ const SWATCH = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const FIXED_FIELDS = ["receivedAt", "flags", "hasAttachment"];
 const GROW_FIELDS = ["from", "subject", "preview"];
 const GROW_FALLBACK = { from: 2, subject: 3, preview: 2 };
+const MAIL_HIDEABLE = ["from", "subject", "preview", "receivedAt", "flags", "hasAttachment"];
 
 /* Groups of three digits. Locale-independent, so 10000 is always 10,000. */
 function groupDigits(n) {
@@ -140,15 +143,69 @@ export function createMailList(api, pane, options = {}) {
     return [...cols].sort((a, b) => (rank.has(a.field) ? rank.get(a.field) : 1000) - (rank.has(b.field) ? rank.get(b.field) : 1000));
   }
 
+  function storedMailField(field) {
+    return field === addressField ? "from" : field;
+  }
+
+  function hiddenColumns() {
+    const raw = typeof options.tableHidden === "function" ? options.tableHidden("mail") : [];
+    if (!Array.isArray(raw)) {
+      return [];
+    }
+    return raw.filter((field) => MAIL_HIDEABLE.includes(field));
+  }
+
+  function mailChooser() {
+    return [
+      { field: addressField, title: addressTitle },
+      { field: "subject", title: "Subject" },
+      { field: "preview", title: "Preview" },
+      { field: "receivedAt", title: "Time" },
+      { field: "flags", title: "Flags" },
+      { field: "hasAttachment", title: "Attachment" },
+    ];
+  }
+
+  function chooseColumns(anchor) {
+    openColumnChooser(anchor, {
+      label: "Mail columns",
+      placement: "below-right",
+      columns: mailChooser(),
+      hidden: hiddenColumns().map((field) => (field === "from" ? addressField : field)),
+      onChange(hidden, field) {
+        const next = (hidden || []).map((name) => storedMailField(name)).filter((name) => MAIL_HIDEABLE.includes(name));
+        if (field === null) {
+          if (typeof options.saveTableWidths === "function") {
+            options.saveTableWidths("mail", {});
+          }
+          if (typeof options.saveTableOrder === "function") {
+            options.saveTableOrder("mail", []);
+          }
+        }
+        if (typeof options.saveTableHidden === "function") {
+          options.saveTableHidden("mail", next);
+        }
+        if (table) {
+          for (const column of mailChooser()) {
+            table.setColumnVisible(column.field, !next.includes(storedMailField(column.field)));
+          }
+        }
+      },
+    });
+  }
+
   function columns() {
     const saved = savedWidths();
     const share = growWeights(savedGrow(), GROW_FIELDS, GROW_FALLBACK);
+    const hidden = new Set(hiddenColumns());
+    const shown = (field) => !hidden.has(storedMailField(field));
     const fixed = (field, width, minWidth, extra) => ({
       headerSort: false,
       field,
       width: saved[field] || width,
       minWidth,
       ...(saved[field] ? { lockWidth: true } : {}),
+      visible: shown(field),
       ...extra,
     });
     return applyOrder([
@@ -176,6 +233,7 @@ export function createMailList(api, pane, options = {}) {
         headerSort: false,
         widthGrow: share.from,
         minWidth: 96,
+        visible: shown(addressField),
         formatter: (cell) => textCell(cell, doc),
       },
       {
@@ -184,6 +242,7 @@ export function createMailList(api, pane, options = {}) {
         headerSort: false,
         widthGrow: share.subject,
         minWidth: 120,
+        visible: shown("subject"),
         formatter: (cell) => textCell(cell, doc),
       },
       {
@@ -192,6 +251,7 @@ export function createMailList(api, pane, options = {}) {
         headerSort: false,
         widthGrow: share.preview,
         minWidth: 80,
+        visible: shown("preview"),
         formatter: (cell) => textCell(cell, doc),
       },
       fixed("receivedAt", 108, 72, {
@@ -318,6 +378,8 @@ export function createMailList(api, pane, options = {}) {
         rowId: "id",
         select: true,
         filter: true,
+        indicator: true,
+        onIndicatorHeader: chooseColumns,
         scroll: placeMatches ? scroll : null,
         onScroll(pos) {
           savePlace({ selected, top: pos.top, left: pos.left });
@@ -333,17 +395,7 @@ export function createMailList(api, pane, options = {}) {
           return marks.join(" ");
         },
         onRowClick(data) {
-          host.focus();
-          const id = data && typeof data.id === "string" ? data.id : "";
-          if (id === "") {
-            return;
-          }
-          selected = id;
-          savePlace({ selected });
-          if (table) {
-            table.select(selected);
-          }
-          publish(selected);
+          chooseMessage(data && typeof data.id === "string" ? data.id : "");
         },
         onColumnResized(field, width) {
           if (typeof options.saveTableWidths !== "function") {
@@ -431,6 +483,19 @@ export function createMailList(api, pane, options = {}) {
     return options.onSelect(stored === "" ? "" : wireId(stored));
   }
 
+  function chooseMessage(id) {
+    host.focus();
+    if (typeof id !== "string" || id === "") {
+      return;
+    }
+    selected = id;
+    savePlace({ selected });
+    if (table) {
+      table.select(selected);
+    }
+    publish(selected);
+  }
+
   function rowIds(rows) {
     return shownIds((Array.isArray(rows) ? rows : []).map((row) => (row && typeof row.id === "string" ? row.id : "")));
   }
@@ -451,6 +516,9 @@ export function createMailList(api, pane, options = {}) {
       rowData(row) {
         const id = row.dataset.rowId || "";
         return shown.find((item) => item && item.id === id) || null;
+      },
+      onSelect(row) {
+        chooseMessage(row.dataset.rowId || "");
       },
       selectedRow() {
         if (!selected) {
@@ -659,7 +727,8 @@ export function createMailList(api, pane, options = {}) {
     if (data) {
       return Promise.resolve(paintReply(data, mine));
     }
-    const view = { kind: "search", query: searchQuery };
+    const labels = typeof options.iconLabels === "function" ? options.iconLabels() : options.iconLabels;
+    const view = { kind: "search", query: queryWithMarkLabels(searchQuery, labels) };
     if (flags && typeof flags === "object") {
       view.caseSensitive = flags.caseSensitive === true;
       view.includeArchive = flags.includeArchive !== false;

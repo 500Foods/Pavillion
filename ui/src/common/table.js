@@ -30,6 +30,7 @@
 import { appliedIcons, iconClass, iconNode } from "./icons/registry.js";
 import { marksOf } from "./marks.js";
 import { paintRowMarks } from "./radial-menu.js";
+import { motionDuration } from "./motion.js";
 import { cleanScroll } from "./table-place.js";
 
 let loading = null;
@@ -269,8 +270,138 @@ function layoutColumns(columns) {
   return ensureGrow(columns.map(prepareColumn));
 }
 
+function groupRowElements(group) {
+  const rows = group && typeof group.getRows === "function" ? group.getRows() : [];
+  const out = [];
+  for (const row of rows) {
+    const node = row && typeof row.getElement === "function" ? row.getElement() : null;
+    if (node) {
+      out.push(node);
+    }
+  }
+  return out;
+}
+
+function clearGroupAnim(rowEl) {
+  rowEl.classList.remove("pav-group-anim");
+  rowEl.style.maxHeight = "";
+  rowEl.style.overflow = "";
+  delete rowEl.dataset.pavGroupHeight;
+}
+
+function animView(documentRef) {
+  return (documentRef && documentRef.defaultView) || globalThis;
+}
+
+function cancelGroupAnim(anims, key, documentRef) {
+  if (!anims || !key) {
+    return;
+  }
+  const anim = anims.get(key);
+  if (!anim) {
+    return;
+  }
+  if (anim.timer) {
+    animView(documentRef).clearTimeout(anim.timer);
+  }
+  for (const rowEl of anim.rows || []) {
+    clearGroupAnim(rowEl);
+  }
+  anims.delete(key);
+}
+
+function cancelAllGroupAnims(anims, documentRef) {
+  if (!anims) {
+    return;
+  }
+  for (const key of [...anims.keys()]) {
+    cancelGroupAnim(anims, key, documentRef);
+  }
+}
+
+function groupIsCollapsing(anims, key) {
+  const anim = key && anims ? anims.get(key) : null;
+  return Boolean(anim && anim.open === false);
+}
+
+function setGroupOpen(group, open, documentRef, anims, key) {
+  if (!group || typeof group.show !== "function" || typeof group.hide !== "function") {
+    return;
+  }
+  cancelGroupAnim(anims, key, documentRef);
+  const ms = motionDuration(documentRef);
+  const header = typeof group.getElement === "function" ? group.getElement() : null;
+  if (!open && header) {
+    header.classList.remove("tabulator-group-visible");
+  }
+  if (ms <= 0) {
+    if (open) {
+      group.show();
+    } else {
+      group.hide();
+    }
+    return;
+  }
+  if (!open) {
+    const rows = groupRowElements(group);
+    if (rows.length === 0) {
+      group.hide();
+      return;
+    }
+    for (const rowEl of rows) {
+      rowEl.classList.add("pav-group-anim");
+      rowEl.style.overflow = "hidden";
+      rowEl.style.maxHeight = `${rowEl.offsetHeight}px`;
+    }
+    void rows[0].offsetHeight;
+    for (const rowEl of rows) {
+      rowEl.style.maxHeight = "0px";
+    }
+    const timer = animView(documentRef).setTimeout(() => {
+      if (anims && key) {
+        anims.delete(key);
+      }
+      group.hide();
+      for (const rowEl of rows) {
+        clearGroupAnim(rowEl);
+      }
+    }, ms);
+    if (anims && key) {
+      anims.set(key, { timer, rows, open: false });
+    }
+    return;
+  }
+  group.show();
+  const rows = groupRowElements(group);
+  if (rows.length === 0) {
+    return;
+  }
+  for (const rowEl of rows) {
+    const height = rowEl.offsetHeight;
+    rowEl.classList.add("pav-group-anim");
+    rowEl.style.overflow = "hidden";
+    rowEl.dataset.pavGroupHeight = String(height);
+    rowEl.style.maxHeight = "0px";
+  }
+  void rows[0].offsetHeight;
+  for (const rowEl of rows) {
+    rowEl.style.maxHeight = `${rowEl.dataset.pavGroupHeight}px`;
+  }
+  const timer = animView(documentRef).setTimeout(() => {
+    if (anims && key) {
+      anims.delete(key);
+    }
+    for (const rowEl of rows) {
+      clearGroupAnim(rowEl);
+    }
+  }, ms);
+  if (anims && key) {
+    anims.set(key, { timer, rows, open: true });
+  }
+}
+
 /* The Tabulator options for a createTable call (exported for tests). */
-export function tabulatorOptions(options, data, gate, documentRef = globalThis.document) {
+export function tabulatorOptions(options, data, gate, documentRef = globalThis.document, closedGroups = null) {
   const allColumns = options.indicator
     ? [indicatorColumn(gate.stateOf || (() => null), options.rowId || "id", documentRef, options.onIndicatorHeader), ...(options.columns || [])]
     : options.columns || [];
@@ -287,7 +418,13 @@ export function tabulatorOptions(options, data, gate, documentRef = globalThis.d
     placeholder: options.placeholder || "",
     columnDefaults: { resizable: "header", ...(sortable ? { headerSortTristate: true } : {}) },
     ...(sortable ? { headerSortElement: (_column, dir) => sortIcon(dir, documentRef) } : {}),
-    ...(options.groupBy ? { groupBy: options.groupBy, groupStartOpen: true, groupToggleElement: "header" } : {}),
+    ...(options.groupBy ? {
+      groupBy: options.groupBy,
+      groupStartOpen: closedGroups
+        ? (value) => !closedGroups.has(String(value))
+        : true,
+      groupToggleElement: "header",
+    } : {}),
     ...(typeof options.groupHeader === "function"
       ? { groupHeader: (value, count, rows) => options.groupHeader(value, count, rows) }
       : {}),
@@ -308,6 +445,8 @@ export function createTable(el, options) {
   let table = null;
   let built = false;
   let destroyed = false;
+  const closedGroups = new Set();
+  const groupAnims = new Map();
   let data = options.data || [];
   let current = null;
   let filterFn = null;
@@ -719,12 +858,96 @@ export function createTable(el, options) {
   function reformat(id) {
     if (built && options.indicator && rowPresent(id)) {
       const row = table.getRow(id);
-      if (row) {
+      if (row && typeof row.reformat === "function") {
         row.reformat();
       }
     }
   }
   const documentRef = el.ownerDocument || globalThis.document;
+
+  function onGroupClick(event) {
+    if (!built || !options.groupBy || !(event.target instanceof Element)) {
+      return;
+    }
+    const header = event.target.closest(".tabulator-group");
+    if (!header || !el.contains(header) || typeof table.getGroups !== "function") {
+      return;
+    }
+    const group = table.getGroups().find((item) => item && typeof item.getElement === "function" && item.getElement() === header);
+    if (!group || typeof group.isVisible !== "function") {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const open = !groupIntendedOpen(group);
+    rememberGroup(group, open);
+    setGroupOpen(group, open, documentRef, groupAnims, groupKey(group));
+  }
+
+  function groupIntendedOpen(group) {
+    const key = groupKey(group);
+    if (key && closedGroups.has(key)) {
+      return false;
+    }
+    if (group && typeof group.isVisible === "function") {
+      return Boolean(group.isVisible());
+    }
+    return true;
+  }
+
+  function groupKey(group) {
+    if (!group) {
+      return "";
+    }
+    if (typeof group.getKey === "function") {
+      const key = group.getKey();
+      if (key !== undefined && key !== null && String(key) !== "") {
+        return String(key);
+      }
+    }
+    if (typeof group.getElement === "function") {
+      const header = group.getElement();
+      if (header) {
+        const titled = header.querySelector(".pav-group-title, .tabulator-group-title");
+        const text = titled && titled.textContent ? titled.textContent.trim() : String(header.textContent || "").trim();
+        if (text !== "") {
+          return text;
+        }
+      }
+    }
+    return "";
+  }
+
+  function rememberGroup(group, open) {
+    const key = groupKey(group);
+    if (key === "") {
+      return;
+    }
+    if (open) {
+      closedGroups.delete(key);
+    } else {
+      closedGroups.add(key);
+    }
+  }
+
+  function restoreClosedGroups(force) {
+    if (!built || !options.groupBy || closedGroups.size === 0 || typeof table.getGroups !== "function") {
+      return;
+    }
+    for (const group of table.getGroups()) {
+      const key = groupKey(group);
+      if (!key || !closedGroups.has(key)) {
+        continue;
+      }
+      if (!force && groupIsCollapsing(groupAnims, key)) {
+        continue;
+      }
+      cancelGroupAnim(groupAnims, key, documentRef);
+      if (typeof group.isVisible === "function" && group.isVisible() && typeof group.hide === "function") {
+        group.hide();
+      }
+    }
+  }
 
   function applyGroupOrder() {
     if (built && typeof options.groupOrder === "function") {
@@ -1122,16 +1345,20 @@ export function createTable(el, options) {
     }
     register(lib, modulesFor(options));
     const initial = data;
-    table = new lib.Tabulator(el, tabulatorOptions(options, initial, gate, documentRef));
+    table = new lib.Tabulator(el, tabulatorOptions(options, initial, gate, documentRef, closedGroups));
     table.on("tableBuilt", () => {
       built = true;
       armGutter();
+      if (options.groupBy) {
+        el.addEventListener("click", onGroupClick, true);
+      }
       if (widthScale !== 1 || fontScale !== 1) {
         applyScale();
       }
       if (data !== initial) {
         /* setData arrived while the table was building. */
         void table.replaceData(data).then(() => {
+          restoreClosedGroups(true);
           markSelected();
           rendered();
         });
@@ -1140,6 +1367,7 @@ export function createTable(el, options) {
         table.setFilter(filterFn);
       }
       applyGroupOrder();
+      restoreClosedGroups(true);
       markSelected();
       rendered();
       settleScroll();
@@ -1152,6 +1380,7 @@ export function createTable(el, options) {
     /* A full redraw puts the holder back at the top. Write the saved
        position again until the user moves the list. */
     table.on("renderComplete", () => {
+      restoreClosedGroups(false);
       relayout();
       if (restoring) {
         pumpRestore();
@@ -1264,6 +1493,7 @@ export function createTable(el, options) {
         const epoch = holdScroll(keep);
         applyGroupOrder();
         pending = table.replaceData(next).then(() => {
+          restoreClosedGroups(true);
           markSelected();
           rendered();
           if (epoch !== 0 && epoch === scrollEpoch) {
@@ -1490,29 +1720,39 @@ export function createTable(el, options) {
       return Math.max(1, Math.floor(holder.clientHeight / height));
     },
     expandAll() {
+      cancelAllGroupAnims(groupAnims, documentRef);
+      closedGroups.clear();
       if (built && options.groupBy && typeof table.getGroups === "function") {
         for (const group of table.getGroups()) {
-          if (group && typeof group.show === "function") {
-            group.show();
+          if (group && typeof group.isVisible === "function" && group.isVisible()) {
+            continue;
           }
+          setGroupOpen(group, true, documentRef, groupAnims, groupKey(group));
         }
       }
     },
     collapseAll() {
+      cancelAllGroupAnims(groupAnims, documentRef);
       if (built && options.groupBy && typeof table.getGroups === "function") {
         for (const group of table.getGroups()) {
-          if (group && typeof group.hide === "function") {
-            group.hide();
+          rememberGroup(group, false);
+          if (group && typeof group.isVisible === "function" && !group.isVisible()) {
+            continue;
           }
+          setGroupOpen(group, false, documentRef, groupAnims, groupKey(group));
         }
       }
     },
     destroy() {
       destroyed = true;
       stopRestore();
+      cancelAllGroupAnims(groupAnims, documentRef);
       if (showObserver) {
         showObserver.disconnect();
         showObserver = null;
+      }
+      if (options.groupBy) {
+        el.removeEventListener("click", onGroupClick, true);
       }
       if (table) {
         table.destroy();

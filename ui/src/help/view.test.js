@@ -196,6 +196,8 @@ test("the Help chevron toggles the filter panel and rotates", async () => {
     const chevronIcon = chevron.querySelector("[data-icon-key]");
     expect(chevronIcon.getAttribute("data-icon-key")).toBe("ui.disclosure");
     expect(chevronIcon.className).toContain("fa-chevron-right");
+    expect(chevron.querySelector(".pav-filter-caret")).not.toBeNull();
+    expect(chevron.querySelector(".pav-filter-caret").contains(chevronIcon)).toBe(true);
     /* chevron is the first child, followed by the separator and the title */
     expect(bar.firstElementChild).toBe(chevron);
     expect(chevron.previousElementSibling).toBeNull();
@@ -208,6 +210,9 @@ test("the Help chevron toggles the filter panel and rotates", async () => {
     expect(panel).not.toBeNull();
     expect(panel.getAttribute("aria-hidden")).toBe("true");
     expect(chevron.getAttribute("aria-pressed")).toBe("false");
+    expect(chevron.dataset.pavTipSide).toBe("left");
+    const chips = [...panel.querySelectorAll(".pav-filter-chip")].map((button) => button.dataset.filter);
+    expect(chips.slice(0, 3)).toEqual(["all", "collapse", "expand"]);
 
     chevron.click();
     expect(chevron.getAttribute("aria-pressed")).toBe("true");

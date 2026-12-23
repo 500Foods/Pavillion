@@ -36,7 +36,7 @@ vi.mock("tabulator-tables", () => {
     }
     getRow(id) {
       const rows = this.options.data || [];
-      return rows.some((row) => row.id === id) ? { id } : null;
+      return rows.some((row) => row.id === id) ? { id, reformat() {} } : null;
     }
     getRows() {
       return (this.options.data || []).map((row) => ({ getIndex: () => row.id }));
@@ -173,6 +173,7 @@ test("the mail list shows the folder columns as text and reloads for that accoun
   expect(table.options.selectableRows).toBe(1);
   expect(typeof table.handlers.rowClick).toBe("function");
   expect(table.options.columns.map((item) => item.field)).toEqual([
+    "__pav_indicator",
     "swatch",
     "from",
     "subject",

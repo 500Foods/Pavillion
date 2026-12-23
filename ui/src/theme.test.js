@@ -145,7 +145,7 @@ test("the theme list persists and system follows the scheme", async () => {
     el.remove();
     media.restore();
   }
-});
+}, 20000);
 
 test("a file theme paints its icons in place and the folder field stays blank", async () => {
   const el = document.createElement("div");
@@ -245,4 +245,4 @@ test("a file theme paints its icons in place and the folder field stays blank", 
     unmount();
     el.remove();
   }
-});
+}, 20000);

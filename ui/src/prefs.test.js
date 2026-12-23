@@ -123,6 +123,24 @@ test("a missing session restores, and an empty tab list stays empty", () => {
   });
 });
 
+test("nav width ignores a stored min and max, and keeps a hidden flag", () => {
+  const blank = clampUi({});
+  expect(blank.nav).toEqual({ width: 320, min: 36, max: 1000, hidden: false });
+  expect(clampUi({ nav: { width: 800, min: 200, max: 500 } }).nav).toEqual({
+    width: 800,
+    min: 36,
+    max: 1000,
+    hidden: false,
+  });
+  expect(clampUi({ nav: { width: 1200, min: 200, max: 500, hidden: true } }).nav).toEqual({
+    width: 1000,
+    min: 36,
+    max: 1000,
+    hidden: true,
+  });
+  expect(clampUi({ nav: { width: 10 } }).nav.width).toBe(36);
+});
+
 test("log zoom snaps and the activity view defaults to log", () => {
   const blank = clampUi({});
   expect(blank.zoom.log).toBe(1);
@@ -283,6 +301,16 @@ test("the color picker zoom starts at 200% and steps by 5%", () => {
   expect(clampUi({ iconEditorZoom: 1.33 }).iconEditorZoom).toBe(1.35);
   expect(clampUi({ iconEditorZoom: 9 }).iconEditorZoom).toBe(3);
   expect(clampUi({ iconEditorZoom: "nope" }).iconEditorZoom).toBe(1);
+  expect(clampUi({}).radialZoom).toBe(1);
+  expect(clampUi({ radialZoom: 1.33 }).radialZoom).toBe(1.35);
+  expect(clampUi({ radialZoom: 9 }).radialZoom).toBe(3);
+  expect(clampUi({ radialZoom: 0.2 }).radialZoom).toBe(0.5);
+  expect(clampUi({ radialZoom: 0.52 }).radialZoom).toBe(0.5);
+  expect(clampUi({ radialZoom: "nope" }).radialZoom).toBe(1);
+  expect(clampUi({}).motionMs).toBe(600);
+  expect(clampUi({ motionMs: -4 }).motionMs).toBe(0);
+  expect(clampUi({ motionMs: 9000 }).motionMs).toBe(2500);
+  expect(clampUi({ motionMs: "nope" }).motionMs).toBe(600);
   expect(clampUi({}).iconFlagBox).toBeUndefined();
   expect(clampUi({ iconFlagBox: { width: 10, height: 10 } }).iconFlagBox).toEqual({ width: 160, height: 120 });
   expect(clampUi({ iconFlagBox: { width: 900, height: 900 } }).iconFlagBox).toEqual({ width: 360, height: 880 });
@@ -327,4 +355,19 @@ test("search history and saved searches clamp", () => {
   expect(clampUi({
     savedSearches: [{ id: "a", name: " Unread ", query: " is:unread " }, { name: "", query: "x" }],
   }).savedSearches).toEqual([{ id: "a", name: "Unread", query: "is:unread" }]);
+  expect(clampUi({
+    helpSavedSearches: [{ id: "h", name: "Zoom", query: "zoom", icon: '<i class="fa-solid fa-star"></i>' }],
+  }).helpSavedSearches).toEqual([{ id: "h", name: "Zoom", query: "zoom", icon: '<i class="fa-solid fa-star"></i>' }]);
+  expect(clampUi({}).accountsSearchHistory).toEqual([]);
+  expect(clampUi({}).iconsSavedSearches).toEqual([]);
+  expect(clampUi({}).librariesSavedSearches).toEqual([]);
+  expect(clampUi({}).assetsSearchHistory).toEqual([]);
+  expect(clampUi({}).iconLabels).toEqual({});
+  expect(clampUi({
+    iconLabels: { "filter.briefcase": "  Project  ", "nav.mail": "", bad: 3 },
+  }).iconLabels).toEqual({ "filter.briefcase": "Project" });
+  expect(clampUi({}).iconMarks).toEqual({});
+  expect(clampUi({
+    iconMarks: { "nav.mail": ["heart", "nope", "heart"], "filter.briefcase": ["star"], bad: "x" },
+  }).iconMarks).toEqual({ "nav.mail": ["heart"], "filter.briefcase": ["star"] });
 });

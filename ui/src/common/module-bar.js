@@ -14,7 +14,8 @@ function iconClassName(specIcon) {
     part === "fa-solid" || part === "fa-regular" || part === "fa-light" || part === "fa-thin"
     || part === "fa-sharp" || part === "fa-sharp-duotone" || part === "fa-brands" || part === "fa-duotone"
   ));
-  return full ? `icon ${text}` : `icon fa-solid ${text}`;
+  const base = full ? `icon ${text}` : `icon fa-solid ${text}`;
+  return base.split(/\s+/).includes("fa-fw") ? base : `${base} fa-fw`;
 }
 
 function iconButton(spec, documentRef) {

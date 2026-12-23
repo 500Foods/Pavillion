@@ -33,6 +33,7 @@ test("the footer always starts with Refresh, then the navigator", () => {
   const bar = moduleFooter({ noun: "row", onRefresh, onNav, end: [{ action: "export", label: "Export" }] });
   const nav = [...bar.querySelectorAll(".pav-module-nav button")];
   expect(nav.map((b) => b.dataset.moduleAction || b.dataset.step)).toEqual(["refresh", "first", "prev", "next", "last"]);
+  expect(nav[0].querySelector("i").className).toContain("fa-fw");
   expect(nav[1].getAttribute("aria-label")).toBe("First row");
   nav[0].click();
   expect(onRefresh).toHaveBeenCalledOnce();

@@ -109,7 +109,7 @@ test("suite cells start hidden, and hiding Mail removes that cell and its home",
   for (const name of ["mail", "contacts", "calendars", "tasks", "files", "notes", "argent", "bots", "github"]) {
     expect(root.querySelector(`[data-section="${name}"]`).hidden).toBe(true);
   }
-  const bottom = [...root.querySelectorAll(".nav > .nav-buttons")[1].querySelectorAll("button")];
+  const bottom = [...root.querySelectorAll(".nav > .nav-buttons")[1].querySelectorAll("button[data-rail]")];
   expect(bottom.map((node) => node.getAttribute("aria-label"))).toEqual([
     "Grok Bots",
     "GitHub",
@@ -318,8 +318,8 @@ test("a saved order puts Settings on top and Calendars on the bottom", async () 
     },
   });
   const bars = root.querySelectorAll(".nav > .nav-buttons");
-  const top = [...bars[0].querySelectorAll("button")].map((node) => node.dataset.rail);
-  const bottom = [...bars[1].querySelectorAll("button")].map((node) => node.dataset.rail);
+  const top = [...bars[0].querySelectorAll("button[data-rail]")].map((node) => node.dataset.rail);
+  const bottom = [...bars[1].querySelectorAll("button[data-rail]")].map((node) => node.dataset.rail);
   expect(top[0]).toBe("settings");
   expect(bottom[0]).toBe("calendars");
   expect(bottom[1]).toBe("bots");
@@ -358,7 +358,7 @@ test("dragging Calendars below the divider moves that button to the bottom rail"
   document.dispatchEvent(pointer("pointermove", 1000));
   document.dispatchEvent(pointer("pointerup", 1000));
   const bottom = root.querySelectorAll(".nav > .nav-buttons")[1];
-  const labels = [...bottom.querySelectorAll("button")].map((node) => node.dataset.rail);
+  const labels = [...bottom.querySelectorAll("button[data-rail]")].map((node) => node.dataset.rail);
   expect(labels[labels.length - 1]).toBe("calendars");
   expect(root.querySelector('[data-rail="calendars"]').parentElement).toBe(bottom);
   const order = [...list.children].map((node) => node.dataset.railKey || "divider");
@@ -397,14 +397,14 @@ test("dragging a rail icon left reorders that bar and does not open it", async (
   const bars = root.querySelectorAll(".nav > .nav-buttons");
   box(bars[0], 0, 0, 200, 40);
   box(bars[1], 0, 400, 200, 40);
-  const visible = [...bars[0].querySelectorAll("button")].filter((node) => !node.hidden);
+  const visible = [...bars[0].querySelectorAll("button[data-rail]")].filter((node) => !node.hidden);
   visible.forEach((node, i) => box(node, i * 40, 0, 40, 40));
   const files = root.querySelector('[data-rail="files"]');
   files.dispatchEvent(pointerAt("pointerdown", 130, 20));
   files.dispatchEvent(pointerAt("pointermove", 10, 20));
   files.dispatchEvent(pointerAt("pointerup", 10, 20));
   files.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-  const top = [...bars[0].querySelectorAll("button")].map((node) => node.dataset.rail);
+  const top = [...bars[0].querySelectorAll("button[data-rail]")].map((node) => node.dataset.rail);
   expect(top[0]).toBe("files");
   expect(top.indexOf("tasks")).toBeGreaterThan(top.indexOf("calendars"));
   expect(root.querySelector('[data-section="mail"]').getAttribute("aria-pressed")).toBe("true");
@@ -421,18 +421,18 @@ test("dragging a rail icon onto the other bar keeps hidden buttons in place", as
   const bars = root.querySelectorAll(".nav > .nav-buttons");
   box(bars[0], 0, 0, 200, 40);
   box(bars[1], 0, 400, 200, 40);
-  const topVisible = [...bars[0].querySelectorAll("button")].filter((node) => !node.hidden);
-  const bottomVisible = [...bars[1].querySelectorAll("button")].filter((node) => !node.hidden);
+  const topVisible = [...bars[0].querySelectorAll("button[data-rail]")].filter((node) => !node.hidden);
+  const bottomVisible = [...bars[1].querySelectorAll("button[data-rail]")].filter((node) => !node.hidden);
   topVisible.forEach((node, i) => box(node, i * 40, 0, 40, 40));
   bottomVisible.forEach((node, i) => box(node, i * 40, 400, 40, 40));
   const calendars = root.querySelector('[data-rail="calendars"]');
   calendars.dispatchEvent(pointerAt("pointerdown", 90, 20));
   calendars.dispatchEvent(pointerAt("pointermove", 10, 420));
   calendars.dispatchEvent(pointerAt("pointerup", 10, 420));
-  const bottom = [...bars[1].querySelectorAll("button")].map((node) => node.dataset.rail);
+  const bottom = [...bars[1].querySelectorAll("button[data-rail]")].map((node) => node.dataset.rail);
   expect(bottom.slice(0, 3)).toEqual(["bots", "github", "calendars"]);
   expect(root.querySelector('[data-rail="calendars"]').parentElement).toBe(bars[1]);
-  expect([...bars[0].querySelectorAll("button")].some((node) => node.dataset.rail === "calendars")).toBe(false);
+  expect([...bars[0].querySelectorAll("button[data-rail]")].some((node) => node.dataset.rail === "calendars")).toBe(false);
   const order = [...root.querySelector("#feature-list").children].map((node) => node.dataset.railKey || "divider");
   expect(order.indexOf("calendars")).toBeGreaterThan(order.indexOf("divider"));
   expect(order.indexOf("github")).toBeLessThan(order.indexOf("calendars"));
@@ -486,11 +486,11 @@ test("a rail press under 4 px does not reorder", async () => {
   box(bars[0], 0, 0, 200, 40);
   box(bars[1], 0, 400, 200, 40);
   const files = root.querySelector('[data-rail="files"]');
-  const before = [...bars[0].querySelectorAll("button")].map((node) => node.dataset.rail);
+  const before = [...bars[0].querySelectorAll("button[data-rail]")].map((node) => node.dataset.rail);
   files.dispatchEvent(pointerAt("pointerdown", 130, 20));
   files.dispatchEvent(pointerAt("pointermove", 132, 21));
   files.dispatchEvent(pointerAt("pointerup", 132, 21));
-  expect([...bars[0].querySelectorAll("button")].map((node) => node.dataset.rail)).toEqual(before);
+  expect([...bars[0].querySelectorAll("button[data-rail]")].map((node) => node.dataset.rail)).toEqual(before);
   files.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
   expect(root.querySelector('[data-section="files"]').getAttribute("aria-pressed")).toBe("true");
 });

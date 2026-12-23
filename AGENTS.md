@@ -98,6 +98,7 @@ Gmail or Microsoft OAuth, Exchange, POP3, multi-user, settings sync, telemetry, 
 | Paths, profile, secrets | `docs/B-CONFIG.md` |
 | Threads, `pav_log` | `docs/C-CORE.md` |
 | Theme, UI rules | `docs/D-UI.md` |
+| Filter strip, shared search, new tab or tree view | `docs/UI-FILTER.md` |
 | CSP, pane, FFI, icons | `docs/F-HARDEN.md` |
 | Platform and ABI | `docs/G-LAYERS.md` |
 | Shell, tabs, rail | `docs/J-TABS.md` |

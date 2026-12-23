@@ -17,6 +17,9 @@ import {
 import { growWeights } from "../common/column-widths.js";
 import { keepSelected } from "../common/row-select.js";
 import { ensureSplit, mountModuleTable } from "./split-table.js";
+import { clampSavedSearches, dropSavedSearch, editSavedSearchIcon, paintSavedSearchOptions, promptSavedName, putSavedSearch, savedByQuery } from "../common/saved-searches.js";
+import { clampSearchHistory } from "../common/search.js";
+import { storeSvgText } from "../common/icons/panel.js";
 
 const CHOOSER = [
   { field: "on", title: "On" },
@@ -60,10 +63,67 @@ export function mountLibrariesPanel(root, ctx) {
     split: "libraryPane",
     splitLabel: "Resize library panes",
   });
-  const ui = () => ctx.ui;
+  const ui = () => (ctx && ctx.ui) || {};
   let selectedId = null;
   let drafting = false;
   let view = null;
+  let savedSearches = clampSavedSearches(ui().librariesSavedSearches);
+  let searchHistory = clampSearchHistory(ui().librariesSearchHistory);
+
+  async function persistLibrariesSearch() {
+    ui().librariesSavedSearches = savedSearches;
+    ui().librariesSearchHistory = searchHistory;
+    if (typeof ctx.saveNow === "function") {
+      await ctx.saveNow();
+    }
+  }
+
+  function runLibrariesSaved(item) {
+    const field = root.querySelector("#libraries-search");
+    if (field) {
+      field.value = item.query;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    if (view && typeof view.applySearch === "function") {
+      view.applySearch(item.query);
+    }
+  }
+
+  async function saveLibrariesSearch(query) {
+    const text = typeof query === "string" ? query.trim() : "";
+    if (text === "") {
+      return;
+    }
+    if (savedByQuery(savedSearches, text)) {
+      savedSearches = dropSavedSearch(savedSearches, text);
+      await persistLibrariesSearch();
+      return;
+    }
+    const name = await promptSavedName(ctx.prompt, text);
+    if (name === "") {
+      return;
+    }
+    savedSearches = putSavedSearch(savedSearches, text, name);
+    await persistLibrariesSearch();
+  }
+
+  async function editLibrariesSearchIcon(query) {
+    savedSearches = await editSavedSearchIcon({
+      query,
+      saved: savedSearches,
+      prompt: ctx.prompt,
+      parent: root,
+      openIconWizard: ctx.openIconWizard,
+      libraries: ui().iconLibraries || [],
+      recent: ui().iconRecent || [],
+      swatches: typeof ctx.swatches === "function" ? ctx.swatches() : [],
+      confirm: ctx.confirm,
+      pickFile: ctx.pickFile,
+      storePng: ctx.storePng,
+      storeSvg: async (svg) => storeSvgText(ctx.api, svg),
+    });
+    await persistLibrariesSearch();
+  }
 
   const form = doc.createElement("div");
   form.className = "settings-form";
@@ -438,6 +498,35 @@ export function mountLibrariesPanel(root, ctx) {
     noun: "library",
     searchId: "libraries-search",
     searchLabel: "Search libraries",
+    searchPlaceholder: "Search libraries",
+    searchShared: true,
+    searchHistory: () => searchHistory,
+    onSearchHistory(rows) {
+      searchHistory = clampSearchHistory(rows);
+      ui().librariesSearchHistory = searchHistory;
+      if (typeof ctx.saveNow === "function") {
+        void ctx.saveNow();
+      }
+    },
+    paintSearchOptions(menu, close) {
+      paintSavedSearchOptions(menu, close, {
+        saved: () => savedSearches,
+        onSave() {
+          const field = root.querySelector("#libraries-search");
+          return saveLibrariesSearch(field ? field.value : "");
+        },
+        onRun(item) {
+          runLibrariesSaved(item);
+        },
+        onIcon(item) {
+          return editLibrariesSearchIcon(item.query);
+        },
+        onDrop(item) {
+          savedSearches = dropSavedSearch(savedSearches, item.query);
+          return persistLibrariesSearch();
+        },
+      });
+    },
     empty: "No libraries yet.",
     chooserLabel: "Library columns",
     chooser: CHOOSER,

@@ -77,6 +77,9 @@ export function createRailDrag(root, handlers) {
     if (!button || button.hidden || !nav.contains(button) || !button.closest(".nav-buttons")) {
       return;
     }
+    if (button.closest(".nav-rail-menu") || nav.classList.contains("is-rail-compact")) {
+      return;
+    }
     const startX = event.clientX;
     const startY = event.clientY;
     let moving = false;

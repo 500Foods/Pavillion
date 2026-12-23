@@ -74,7 +74,21 @@ function accountMark(query) {
 }
 
 /* options: { id, label, placeholder, history, options, live, debounce,
-   onInput(value), onRun(value), onHistory(rows), paintOptions(menu, close) } */
+   onInput(value), onRun(value), onHistory(rows), paintOptions(menu, close),
+   onSave(query), onIcon(query), savedOf(query) } */
+
+export function mountSearchOnBar(bar, control) {
+  if (!bar || !control || !control.root) {
+    return control;
+  }
+  const jump = bar.querySelector(".help-jump");
+  if (jump) {
+    bar.insertBefore(control.root, jump);
+  } else {
+    bar.append(control.root);
+  }
+  return control;
+}
 export function createSearch(options = {}, documentRef = globalThis.document) {
   const doc = documentRef;
   const root = doc.createElement("div");
@@ -168,10 +182,6 @@ export function createSearch(options = {}, documentRef = globalThis.document) {
     history.forEach((row, index) => {
       const item = doc.createElement("div");
       const pick = doc.createElement("button");
-      const when = doc.createElement("span");
-      const mark = doc.createElement("span");
-      const pin = doc.createElement("button");
-      const remove = doc.createElement("button");
       item.className = "pav-search-history-row";
       if (index === active) {
         item.classList.add("is-active");
@@ -180,23 +190,6 @@ export function createSearch(options = {}, documentRef = globalThis.document) {
       pick.className = "pav-search-history-pick";
       pick.setAttribute("role", "option");
       pick.textContent = row.query;
-      when.className = "pav-search-history-when";
-      when.textContent = historyWhen(row.at);
-      mark.className = "pav-search-history-account";
-      mark.textContent = accountMark(row.query);
-      pin.type = "button";
-      pin.className = "pav-search-history-pin";
-      pin.setAttribute("aria-label", row.pinned ? "Unpin search" : "Pin search");
-      pin.dataset.pavTip = row.pinned ? "Unpin search" : "Pin search";
-      paintIcon(pin, "ui.search.pin", doc);
-      if (row.pinned) {
-        pin.classList.add("is-pinned");
-      }
-      remove.type = "button";
-      remove.className = "pav-search-history-remove";
-      remove.setAttribute("aria-label", "Remove search");
-      remove.dataset.pavTip = "Remove search";
-      paintIcon(remove, "ui.cancel", doc);
       pick.addEventListener("click", () => {
         field.value = row.query;
         paintClear();
@@ -204,24 +197,7 @@ export function createSearch(options = {}, documentRef = globalThis.document) {
         field.focus();
         runNow();
       });
-      pin.addEventListener("click", (event) => {
-        event.stopPropagation();
-        row.pinned = !row.pinned;
-        history = clampSearchHistory(history);
-        persistHistory();
-        paintHistory();
-      });
-      remove.addEventListener("click", (event) => {
-        event.stopPropagation();
-        history = history.filter((itemRow) => itemRow.query !== row.query);
-        persistHistory();
-        paintHistory();
-      });
-      item.append(pick, when);
-      if (mark.textContent !== "") {
-        item.append(mark);
-      }
-      item.append(pin, remove);
+      item.append(pick);
       historyDrop.append(item);
     });
     const wipe = doc.createElement("button");
@@ -390,6 +366,9 @@ export function createSearch(options = {}, documentRef = globalThis.document) {
       optionsBtn.classList.toggle("is-modified", modified);
     },
     closeMenus,
+    refreshHistory() {
+      paintHistory();
+    },
     stop() {
       if (timer) {
         clearTimeout(timer);

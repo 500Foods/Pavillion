@@ -27,19 +27,14 @@ test("the mail toolbar opens the shared filter strip and paints the path", () =>
   const bar = document.createElement("div");
   const panel = document.createElement("div");
   document.body.append(bar, panel);
-  const opened = [];
-  const toolbar = createMailToolbar(bar, panel, {
-    menu: {
-      open(anchor, items) {
-        opened.push({ id: anchor.id, items });
-      },
-    },
-  });
+  const toolbar = createMailToolbar(bar, panel);
   expect(bar.querySelector("#mail-filter-toggle")).not.toBeNull();
-  expect(bar.querySelector("#mail-reply").textContent).toContain("Reply");
-  expect(bar.querySelector("#mail-forward").textContent).toContain("Forward");
-  expect(bar.querySelector("#mail-mark").textContent).toContain("Mark");
-  expect(bar.querySelector("#mail-actions").textContent).toContain("Actions");
+  expect(bar.querySelector("#mail-filter-toggle").dataset.pavTipSide).toBe("left");
+  expect(panel.querySelector('[data-filter="collapse"]').nextElementSibling.dataset.filter).toBe("expand");
+  expect(bar.querySelector("#mail-reply")).toBeNull();
+  expect(bar.querySelector("#mail-forward")).toBeNull();
+  expect(bar.querySelector("#mail-mark")).toBeNull();
+  expect(bar.querySelector("#mail-actions")).toBeNull();
   expect(bar.querySelector("#mail-toolbar-search")).toBe(toolbar.searchHost);
   expect(bar.lastElementChild.classList.contains("help-jump")).toBe(true);
   expect(bar.lastElementChild.dataset.helpPage).toBe("mail");
@@ -55,11 +50,6 @@ test("the mail toolbar opens the shared filter strip and paints the path", () =>
   expect(panel.querySelector('[data-filter="all"]').getAttribute("aria-pressed")).toBe("false");
   toolbar.setPath(["Foods", "Inbox"]);
   expect(bar.querySelector("#mail-toolbar-path").textContent).toBe("Foods>Inbox");
-  bar.querySelector("#mail-reply").click();
-  expect(opened).toEqual([{
-    id: "mail-reply",
-    items: [{ label: "Reply", disabled: true }, { label: "Reply all", disabled: true }],
-  }]);
   toolbar.stop();
   bar.remove();
   panel.remove();

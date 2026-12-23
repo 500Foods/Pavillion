@@ -354,7 +354,9 @@ test("Settings → Limits shows the defaults, saves them, and keeps the help jum
     "Requests per server",
     "Requests per account",
     "Recent icons",
+    "Motion",
   ]);
+  expect(pane.querySelector("#limits-motion").value).toBe("600");
   expect(pane.querySelector("#limits-list-rows").value).toBe("10000");
   expect(pane.querySelector("#limits-remote-image").value).toBe("10");
   expect(pane.querySelector("#limits-remote-count").value).toBe("500");
@@ -458,6 +460,43 @@ test("Apply writes the recent icon cap when the field is present", async () => {
   await settings.apply();
   expect(caps).toEqual([1, 48]);
   expect(transport.seen.filter((item) => item.cmd === "prefs.set").pop().args.cache.listRows).toBe(10000);
+  settings.destroy();
+});
+
+test("Apply writes the motion duration when the field is present", async () => {
+  const transport = mockTransport();
+  const root = document.createElement("div");
+  // html-ok: static test fixture, not outside data.
+  root.innerHTML = `
+    <div id="limits-toolbar" class="button-bar"></div>
+    <input id="limits-bodies" type="number" value="2048" />
+    <input id="limits-blobs" type="number" value="4096" />
+    <input id="limits-list-rows" type="number" value="10000" />
+    <input id="limits-motion" type="number" min="0" max="2500" value="600" />
+    <div id="limits-footer" class="button-bar"></div>`;
+  document.body.append(root);
+  const times = [];
+  const settings = createLimitsSettings(createApi(transport), root, {
+    motionMs: () => 600,
+    onMotion(next) {
+      times.push(next);
+      return Promise.resolve(true);
+    },
+  });
+  await settings.refresh();
+  const motion = root.querySelector("#limits-motion");
+  expect(motion.value).toBe("600");
+  motion.value = "0";
+  await settings.apply();
+  expect(times).toEqual([0]);
+  expect(motion.value).toBe("0");
+  motion.value = "9000";
+  await settings.apply();
+  expect(times).toEqual([0, 2500]);
+  expect(motion.value).toBe("2500");
+  motion.value = "nope";
+  motion.dispatchEvent(new Event("blur"));
+  expect(motion.value).toBe("2500");
   settings.destroy();
 });
 

@@ -3,6 +3,7 @@ import { colorZoomOf, mountColoris, pickerZoomAfter } from "../coloris.js";
 import { zoomStatus } from "../status.js";
 import { paintIcon, removedText, sanitizeIconHtml } from "../iconsan.js";
 import { SYSTEM_ICONS, iconNode } from "./registry.js";
+import { cleanLabel } from "./labels.js";
 import {
   FA_FLAG_GROUPS,
   PNG_RENDER,
@@ -36,16 +37,13 @@ import {
   wrapRange,
 } from "./snippet.js";
 import { renderPngBytes } from "./bytes.js";
+import { createSearch } from "../search.js";
 
 /* "alarm-clock" is shown as "Alarm Clock" until a catalog label replaces it. */
 function faWords(name) {
   return String(name || "").split("-").filter(Boolean).map((part) => {
     return part.charAt(0).toUpperCase() + part.slice(1);
   }).join(" ");
-}
-
-function searchPlaceholder(text) {
-  return `🔍 ${text}`;
 }
 
 const MODE_LABELS = {
@@ -263,7 +261,7 @@ export function openIconWizard(parent, options = {}) {
     return iconFormat(html, kind);
   }
   const maxBytes = Number.isInteger(options.maxBytes) ? options.maxBytes : 8192;
-  const current = typeof options.current === "string" ? options.current : "";
+  let current = typeof options.current === "string" ? options.current : "";
   const defaultHtml = typeof options.defaultHtml === "string" ? options.defaultHtml : "";
   let shelf = shelfFor(current, options.assetKind);
   if (!shelves.some((item) => item.id === shelf)) {
@@ -368,7 +366,27 @@ export function openIconWizard(parent, options = {}) {
       title.append(crumbPart("pav-icon-crumb-group pav-icon-label", options.section, true));
       crumbSep();
     }
-    title.append(crumbPart("pav-icon-crumb-name", options.title || "Icon", false));
+    const shippedLabel = typeof options.shippedLabel === "string" && options.shippedLabel !== ""
+      ? options.shippedLabel
+      : (options.title || "Icon");
+    let startLabel = typeof options.label === "string" && options.label !== ""
+      ? options.label
+      : shippedLabel;
+    let labelInput = null;
+    if (options.key) {
+      labelInput = doc.createElement("input");
+      labelInput.type = "text";
+      labelInput.className = "pav-icon-crumb-name pav-icon-label-field";
+      labelInput.value = startLabel;
+      labelInput.maxLength = 80;
+      labelInput.setAttribute("aria-label", "Label");
+      labelInput.addEventListener("keydown", (event) => {
+        event.stopPropagation();
+      });
+      title.append(labelInput);
+    } else {
+      title.append(crumbPart("pav-icon-crumb-name", options.title || "Icon", false));
+    }
     if (options.key) {
       crumbSep();
       title.append(crumbPart("pav-icon-crumb-key", options.key, false));
@@ -646,8 +664,28 @@ export function openIconWizard(parent, options = {}) {
       return pngHtml;
     }
 
+    function labelValue() {
+      if (!labelInput) {
+        return undefined;
+      }
+      return labelInput.value;
+    }
+
+    function labelDirty() {
+      if (!labelInput) {
+        return false;
+      }
+      const next = cleanLabel(labelInput.value);
+      const start = cleanLabel(startLabel);
+      const shipped = cleanLabel(shippedLabel);
+      const nextSaved = next === "" || next === shipped ? "" : next;
+      const startSaved = start === "" || start === shipped ? "" : start;
+      return nextSaved !== startSaved;
+    }
+
     function isDirty() {
-      return edited && (Boolean(image.svg.source) || Boolean(pngBytes) || activeHtml() !== current);
+      return (edited && (Boolean(image.svg.source) || Boolean(pngBytes) || activeHtml() !== current))
+        || labelDirty();
     }
 
     function paintSquare(html, live) {
@@ -1001,13 +1039,18 @@ export function openIconWizard(parent, options = {}) {
       family.value = library.family;
       refillStyles();
       library.style = style.value;
-      const search = doc.createElement("input");
-      search.type = "search";
-      search.className = "pav-module-search";
-      search.placeholder = searchPlaceholder("Search Font Awesome");
-      search.setAttribute("aria-label", "Search Font Awesome");
-      search.spellcheck = false;
-      search.autocomplete = "off";
+      const searchCtl = createSearch({
+        label: "Search Font Awesome",
+        placeholder: "Search Font Awesome",
+        history: false,
+        live: true,
+        runOnLive: false,
+        debounce: 0,
+        onInput() {
+          scheduleSearch(500);
+        },
+      }, doc);
+      const search = searchCtl.field;
       const searchSpacer = doc.createElement("span");
       searchSpacer.className = "pav-module-spacer";
       const helpBtn = doc.createElement("button");
@@ -1350,9 +1393,6 @@ export function openIconWizard(parent, options = {}) {
           void runSearch();
         }, delay);
       }
-      search.addEventListener("input", () => {
-        scheduleSearch(500);
-      });
       search.addEventListener("keydown", (event) => {
         if (event.key === "Enter") {
           event.preventDefault();
@@ -1535,16 +1575,16 @@ export function openIconWizard(parent, options = {}) {
       addToolset("fa", familyField, styleField, flagsWrap, foundryBtn);
       addToolset("other", libraryField, materialField);
       addToolset("tone", fieldLabel(doc, "Color", color));
-      barTools.append(searchSpacer, search, helpBtn);
+      barTools.append(searchSpacer, searchCtl.root, helpBtn);
       syncSearchChrome = () => {
         const libraryOn = shelf === "fa" || shelf === "other";
         searchSpacer.hidden = !libraryOn;
-        search.hidden = !libraryOn;
+        searchCtl.root.hidden = !libraryOn;
         const picked = libSelect.options[libSelect.selectedIndex];
         const prompt = shelf === "fa"
           ? "Search Font Awesome"
           : (picked && picked.textContent ? `Search ${picked.textContent}` : "Search icons");
-        search.placeholder = searchPlaceholder(prompt);
+        search.placeholder = prompt;
         search.setAttribute("aria-label", prompt);
         helpBtn.dataset.shelfOn = libraryOn ? "true" : "false";
         helpBtn.hidden = !libraryOn || options.showHelp === false;
@@ -2694,7 +2734,32 @@ export function openIconWizard(parent, options = {}) {
         paintSquare(html, true);
         return;
       }
-      finish({ html });
+      const value = labelInput ? { html, label: labelValue() } : { html };
+      if (embed) {
+        if (typeof options.onAccept === "function") {
+          await options.onAccept(value);
+        }
+        current = html;
+        if (value.label !== undefined) {
+          startLabel = value.label === "" ? shippedLabel : value.label;
+          if (labelInput) {
+            labelInput.value = startLabel;
+          }
+        }
+        edited = false;
+        pngBytes = null;
+        image.svg.source = "";
+        foundryText = current;
+        pinned = current;
+        if (mode === "svg") {
+          svgHtml = current;
+        }
+        if (mode === "png") {
+          pngHtml = current;
+        }
+        return;
+      }
+      finish(value);
     }
 
     function notchesFrom(event, read, write) {
@@ -2727,7 +2792,7 @@ export function openIconWizard(parent, options = {}) {
       if (isDirty() && typeof options.confirm === "function") {
         const ok = await options.confirm({
           title: "Discard icon changes?",
-          text: "Closing leaves the saved icon unchanged.",
+          text: "Closing leaves the saved icon and label unchanged.",
           okLabel: "Discard",
         });
         if (!ok) {
@@ -2758,6 +2823,13 @@ export function openIconWizard(parent, options = {}) {
 
     control.isDirty = () => isDirty();
     control.abandon = () => finish(null);
+    control.setLabel = (next) => {
+      const text = typeof next === "string" && next !== "" ? next : shippedLabel;
+      startLabel = text;
+      if (labelInput) {
+        labelInput.value = text;
+      }
+    };
 
     if (modes.includes("library")) {
       pages.library = libraryPage();
@@ -2947,6 +3019,7 @@ export function openIconWizard(parent, options = {}) {
   if (embed) {
     pending.isDirty = () => control.isDirty();
     pending.abandon = () => control.abandon();
+    pending.setLabel = (next) => control.setLabel(next);
   }
   return pending;
 }

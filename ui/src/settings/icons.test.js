@@ -95,6 +95,8 @@ vi.mock("../common/table.js", async (importOriginal) => {
       ids: () => grouped(rowsNow).flatMap((entry) => entry[1].map((row) => row[rowKey])),
       setColumnVisible() {},
       setColumnWidth() {},
+      expandAll() {},
+      collapseAll() {},
       widths() {
         return el.pavWidths || {};
       },
@@ -162,13 +164,14 @@ test("Icons groups the registry, checks defaults, and searches by name", () => {
   expect(host.querySelector('[data-row-id="nav.update"] .pav-icon-format').textContent).toBe("Font Awesome");
   expect(host.querySelector('.pav-icon-wizard .pav-icon-mode[aria-pressed="true"]').textContent).toBe("PNG");
   expect(host.querySelector(".pav-icon-crumb-group").textContent).toBe("Nav");
-  expect(host.querySelector(".pav-icon-crumb-name").textContent).toBe("Mail");
+  expect(host.querySelector(".pav-icon-crumb-name").value).toBe("Mail");
   expect(host.querySelector(".pav-icon-crumb-key").textContent).toBe("nav.mail");
   expect(host.querySelector(".pav-icon-crumb-format").textContent).toBe("PNG");
   expect(host.querySelector(".pav-icon-wizard.is-embedded")).not.toBeNull();
   expect(host.querySelector(".pav-icon-close")).toBeNull();
   const search = host.querySelector("#icons-search");
-  expect(search.placeholder).toBe("🔍 Search icons");
+  expect(search.placeholder).toBe("Search icons");
+  expect(host.querySelector("#icons-toolbar .pav-search")).not.toBeNull();
   expect(search.getAttribute("aria-label")).toBe("Search icons");
   search.value = "PNG";
   search.dispatchEvent(new Event("input", { bubbles: true }));
@@ -178,6 +181,65 @@ test("Icons groups the registry, checks defaults, and searches by name", () => {
   search.dispatchEvent(new Event("input", { bubbles: true }));
   expect(host.querySelector('[data-row-id="nav.mail"]')).toBeNull();
   expect(host.querySelector('[data-row-id="mail.list.flag"] .pav-icon-name').textContent).toBe("Flag");
+  host.remove();
+});
+
+test("Icons has a search field and the Accounts filter strip", async () => {
+  const ui = {
+    icons: {},
+    iconLabels: {},
+    iconMarks: { "nav.mail": ["heart"] },
+    iconRecent: [],
+    iconRecentMax: 12,
+    iconLibraries: [],
+  };
+  const host = document.createElement("div");
+  document.body.append(host);
+  mountIconsPanel(host, iconCtx(ui));
+  expect(host.querySelector("#icons-search")).not.toBeNull();
+  expect(host.querySelector("#icons-filter-toggle")).not.toBeNull();
+  expect(host.querySelector("#icons-filter-panel")).not.toBeNull();
+  const chips = [...host.querySelectorAll("#icons-filter-panel .pav-filter-chip")].map((chip) => chip.dataset.filter);
+  expect(chips).toEqual(["all", "collapse", "expand", "heart", "star", "bookmark", "tag", "clock", "briefcase"]);
+  expect(host.querySelectorAll("#icons-filter-panel .pav-filter-line")).toHaveLength(2);
+  host.querySelector('#icons-filter-panel [data-filter="heart"]').click();
+  expect(host.querySelector('[data-row-id="nav.mail"]')).not.toBeNull();
+  expect(host.querySelector('[data-row-id="nav.update"]')).toBeNull();
+  host.querySelector('#icons-filter-panel [data-filter="all"]').click();
+  expect(host.querySelector('[data-row-id="nav.update"]')).not.toBeNull();
+  host.remove();
+});
+
+test("a table label saves, an empty label uses the name, and Revert all clears it", async () => {
+  const ui = {
+    icons: {},
+    iconLabels: {},
+    iconRecent: [],
+    iconRecentMax: 12,
+    iconLibraries: [],
+  };
+  const host = document.createElement("div");
+  document.body.append(host);
+  mountIconsPanel(host, iconCtx(ui));
+  host.querySelector('[data-row-id="filter.briefcase"]').click();
+  await flush();
+  const input = host.querySelector('[data-row-id="filter.briefcase"] .pav-icon-label-edit');
+  expect(input).not.toBeNull();
+  expect(input.value).toBe("");
+  expect(host.querySelector('[data-row-id="filter.briefcase"] .pav-icon-default').dataset.default).toBe("1");
+  input.value = "Project";
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  await flush();
+  expect(ui.iconLabels["filter.briefcase"]).toBe("Project");
+  expect(host.querySelector('[data-row-id="filter.briefcase"] .pav-icon-label-edit').value).toBe("Project");
+  expect(host.querySelector('[data-row-id="filter.briefcase"] .pav-icon-default').dataset.default).toBeUndefined();
+  expect(host.querySelector(".pav-icon-crumb-name").value).toBe("Project");
+  host.querySelector("#icons-search").value = "Project";
+  host.querySelector("#icons-search").dispatchEvent(new Event("input", { bubbles: true }));
+  expect(host.querySelector('[data-row-id="filter.briefcase"]')).not.toBeNull();
+  buttonNamed(host, "Revert all").click();
+  await flush();
+  expect(ui.iconLabels["filter.briefcase"]).toBeUndefined();
   host.remove();
 });
 
@@ -215,6 +277,7 @@ test("Accept stores only that key, a clean Cancel does not ask, and Revert all c
   await flush();
   expect(Object.keys(ui.icons)).toEqual(["nav.update"]);
   expect(ui.icons["nav.update"]).toContain("fa-up-down");
+  expect(host.querySelector(".pav-icon-wizard")).toBe(wizard);
   expect(saves.at(-1)["nav.update"]).toContain("fa-up-down");
   expect(saves.at(-1)["nav.help"]).toBeUndefined();
 
@@ -298,11 +361,12 @@ test("Import and Export move the saved icon changes", async () => {
   }
   expect(text).toContain("nav.contacts");
   expect(text).toContain('"libraries"');
+  expect(text).toContain('"labels"');
   expect(text).not.toContain("fa-gear");
   ui.icons = {};
   buttonNamed(host, "Import").click();
   await flush();
-  expect(confirms.at(-1).text).toBe("Replace saved icon changes and the libraries with this file?");
+  expect(confirms.at(-1).text).toBe("Replace saved icons, labels, and the libraries with this file?");
   expect(ui.icons["nav.contacts"]).toContain("fa-star");
   expect(saves.at(-1)["nav.contacts"]).toContain("fa-star");
   host.remove();
@@ -329,7 +393,7 @@ test("switching icons asks once after an edit", async () => {
   await flush();
   expect(asked).toBe(1);
   expect(host.querySelector(".pav-icon-crumb-group").textContent).toBe("Nav");
-  expect(host.querySelector(".pav-icon-crumb-name").textContent).toBe("Update");
+  expect(host.querySelector(".pav-icon-crumb-name").value).toBe("Update");
   expect(host.querySelector(".pav-icon-crumb-key").textContent).toBe("nav.update");
   expect(host.querySelector(".pav-icon-crumb-format").textContent).toBe("Font Awesome");
   host.remove();
@@ -539,7 +603,7 @@ test("the column chooser names columns, and every data column resizes and can mo
   const icons = iconsHost.querySelector("#icons-tree").pavTableOptions;
   expect(icons.movable).toBe(true);
   expect(icons.columns.every((column) => column.resizable === true)).toBe(true);
-  expect(icons.columns.map((column) => column.field)).toEqual(["fallback", "glyph", "name", "format", "key"]);
+  expect(icons.columns.map((column) => column.field)).toEqual(["fallback", "glyph", "name", "label", "format", "key"]);
   expect(icons.columns.find((column) => column.field === "format").width).toBe(160);
   expect(icons.columns.find((column) => column.field === "glyph").width).toBe(80);
   const iconAnchor = document.createElement("button");

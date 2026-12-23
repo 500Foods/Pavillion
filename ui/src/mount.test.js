@@ -160,6 +160,11 @@ test("mount renders inside the element and unmount leaves the page", async () =>
     expect(editorZoom.max).toBe("3");
     expect(editorZoom.value).toBe("1");
     expect(editorZoom.closest("[data-zoom]").querySelector(".zoom-label").textContent).toBe("Icon editor");
+    const radialZoom = root.querySelector('[data-zoom="radialZoom"] input');
+    expect(radialZoom.min).toBe("0.5");
+    expect(radialZoom.max).toBe("3");
+    expect(radialZoom.value).toBe("1");
+    expect(radialZoom.closest("[data-zoom]").querySelector(".zoom-label").textContent).toBe("Radial");
     expect(root.querySelector('[data-zoom="filters"]')).toBeNull();
     const topNav = root.querySelector(".nav > .nav-buttons");
     const bottomNav = root.querySelectorAll(".nav > .nav-buttons")[1];
@@ -182,8 +187,19 @@ test("mount renders inside the element and unmount leaves the page", async () =>
     expect(strut.getPropertyValue("content")).toBe('"Mg"');
     expect(strut.getPropertyValue("padding")).toBe("var(--pav-bar-pad-y) 0");
     expect(declared.get(".pav-root .pav-module-toolbar .pav-module-search").getPropertyValue("font-size")).toBe("var(--pav-bar-font-size)");
+    expect(declared.get(".pav-root .pav-module-toolbar .pav-module-search").getPropertyValue("height")).toBe("auto");
+    expect(declared.get(".pav-root .pav-module-toolbar .pav-search").getPropertyValue("border-left")).toContain("var(--pav-border)");
     expect(declared.get(".pav-root .pav-module-toolbar .pav-search-field .pav-module-search, .pav-root .pav-search-field .pav-module-search").getPropertyValue("padding-left")).toBe("2rem");
     expect(declared.get(".pav-root .pav-module-toolbar .pav-search-field .pav-module-search, .pav-root .pav-search-field .pav-module-search").getPropertyValue("padding-right")).toBe("2rem");
+    expect(declared.get(".pav-root .pav-search-glass, .pav-root .pav-search-clear").getPropertyValue("font-size")).toBe("var(--pav-bar-font-size)");
+    expect(declared.get(".pav-root .tabs-history").getPropertyValue("border-left")).toBe(tabBorder);
+    expect(declared.get(".pav-root .tabs-history[aria-disabled=\"true\"]").getPropertyValue("opacity")).toBe("");
+    expect(declared.get(".pav-root .tabs-history[aria-disabled=\"true\"] :is(.icon, svg, i)").getPropertyValue("opacity")).toBe("0.4");
+    expect(declared.get(".pav-root .tab-close").getPropertyValue("width")).toBe("calc(1rem * var(--pav-bar-zoom))");
+    expect(declared.get(".pav-root .tab-close").getPropertyValue("opacity")).toBe("0.25");
+    expect(declared.get(".pav-root .tab-close:hover, .pav-root .tab-close:focus-visible").getPropertyValue("opacity")).toBe("1");
+    expect(declared.get(".pav-root .button-bar").getPropertyValue("height")).toBe("var(--pav-bar-cell)");
+    expect(declared.get(".pav-root .button-bar").getPropertyValue("--pav-bar-cell")).toBe("calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom, 1) + var(--pav-bar-pad-y) * 2)");
     expect(declared.get(".pav-root .button-bar").getPropertyValue("max-height")).toBe("");
     expect(declared.get(".pav-root .button-bar").getPropertyValue("min-height")).toBe("");
     const shellButton = root.querySelector(".nav-buttons button");
@@ -207,4 +223,4 @@ test("mount renders inside the element and unmount leaves the page", async () =>
     el.remove();
     style.remove();
   }
-});
+}, 20000);

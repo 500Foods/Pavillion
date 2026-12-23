@@ -338,9 +338,9 @@ test("toolbar button rules leave scrollbar arrows at the bar thickness", () => {
   const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../public/styles/widgets.css"), "utf8");
   expect(css).toMatch(/\.pav-icon-bar \{[^}]*overflow-x:\s*auto;/);
   expect(css).toMatch(/\.pav-icon-bar \{[^}]*overflow-y:\s*hidden;/);
-  expect(css).toContain(".pav-root .pav-icon-bar button:not(.pav-scroll-arrow) {");
-  expect(css).toContain(".pav-root .pav-icon-bar button:not(.pav-scroll-arrow):not(.help-jump):not(.pav-dialog-ok):not(.pav-dialog-cancel):not(.pav-icon-close):not(.pav-icon-flag-clear):has(> :is(img, svg, i)) {");
-  expect(css).toContain(".pav-root .pav-icon-bar button:not(.pav-scroll-arrow):not(.help-jump):not(.pav-dialog-ok):not(.pav-dialog-cancel):not(.pav-icon-close):not(.pav-icon-flag-clear) :is(img, svg, i, .icon) {");
+  expect(css).toContain(".pav-root .pav-icon-bar button:not(.pav-scroll-arrow):where(:not(.pav-search-glass):not(.pav-search-clear):not(.pav-search-history-toggle):not(.pav-search-options-toggle):not(.help-jump)) {");
+  expect(css).toContain(".pav-root .pav-icon-bar button:not(.pav-scroll-arrow):not(.help-jump):not(.pav-dialog-ok):not(.pav-dialog-cancel):not(.pav-icon-close):not(.pav-icon-flag-clear):not(.pav-search-glass):not(.pav-search-clear):not(.pav-search-history-toggle):not(.pav-search-options-toggle):has(> :is(img, svg, i)) {");
+  expect(css).toContain(".pav-root .pav-icon-bar button:not(.pav-scroll-arrow):not(.help-jump):not(.pav-dialog-ok):not(.pav-dialog-cancel):not(.pav-icon-close):not(.pav-icon-flag-clear):not(.pav-search-glass):not(.pav-search-clear):not(.pav-search-history-toggle):not(.pav-search-options-toggle) :is(img, svg, i, .icon) {");
 });
 
 test("an arrow steps one row and holding repeats", () => {
