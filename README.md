@@ -123,15 +123,15 @@ The license is [MIT](LICENSE.md). Third-party notices (including LGPL runtimes i
 
 <!--CLOC-START -->
 ```cloc
-Last updated at 2026-12-22 03:08:30 UTC
+Last updated at 2026-12-23 02:39:45 UTC
 -------------------------------------------------------------------------------
 Language                     files          blank        comment           code
 -------------------------------------------------------------------------------
 C                              272          23037           4715         436100
 C/C++ Header                   288           6352           6973         241386
-JavaScript                     162           3133           1317          52481
-Markdown                        42           3388              2           7836
-CSS                              7            817             93           5867
+JavaScript                     169           3284           1345          55490
+Markdown                        42           3410              2           8010
+CSS                              7            850            100           6163
 JSON                            15              0              0           2767
 Bourne Shell                    15            136            249           2107
 Rust                             7            147            137           1996
@@ -144,7 +144,7 @@ TOML                             2             11              9             64
 Text                             2              9              0             61
 Linker Script                    1              0              6              9
 -------------------------------------------------------------------------------
-SUM:                           877          37489          13773         753327
+SUM:                           884          37695          13808         756806
 -------------------------------------------------------------------------------
 52 Files were skipped (duplicate, binary, or without source code):
   png: 21
