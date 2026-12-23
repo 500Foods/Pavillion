@@ -399,6 +399,11 @@ export const shellMarkup = `<div class="shell">
                   <input id="limits-remote-set" type="number" min="1" max="40" step="1" value="20" inputmode="numeric" />
                   <span class="zoom-value">s</span>
                 </label>
+                <label class="zoom"><span class="zoom-label">Reading speed</span>
+                  <input id="limits-reading-wpm" type="number" min="50" max="1000" step="1" value="250" inputmode="numeric" />
+                  <span class="zoom-value">wpm</span>
+                  <span class="limits-used">Word count and reading grade are calculated the first time a message is stored.</span>
+                </label>
                 <label class="zoom"><span class="zoom-label">Requests per server</span>
                   <input id="limits-server" type="number" min="1" max="32" step="1" value="6" inputmode="numeric" />
                 </label>

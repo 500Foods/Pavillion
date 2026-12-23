@@ -253,7 +253,7 @@ test("a table label saves, an empty label uses the name, and Revert all clears i
   host.remove();
 });
 
-test("Accept stores only that key, a clean Cancel does not ask, and Revert all clears it", async () => {
+test("Save stores only that key, a clean Cancel does not ask, and Revert all clears it", async () => {
   const ui = {
     icons: {},
     iconRecent: [],
@@ -265,7 +265,7 @@ test("Accept stores only that key, a clean Cancel does not ask, and Revert all c
   let asked = 0;
   const host = document.createElement("div");
   document.body.append(host);
-  mountIconsPanel(host, iconCtx(ui, {
+  const panel = mountIconsPanel(host, iconCtx(ui, {
     saveNow() {
       saves.push(structuredClone(ui.icons));
       return Promise.resolve(true);
@@ -274,27 +274,40 @@ test("Accept stores only that key, a clean Cancel does not ask, and Revert all c
       asked += 1;
       return true;
     },
-    search: async () => [{ name: "up-down", label: "Up down" }],
+    search: async () => [{ name: "star", label: "Star" }],
   }));
   host.querySelector('[data-row-id="nav.update"]').click();
   let wizard = host.querySelector(".pav-icon-wizard");
+  expect(wizard.querySelector(".pav-dialog-ok")).toBeNull();
+  expect(wizard.querySelector(".pav-dialog-cancel")).toBeNull();
+  expect(wizard.querySelector('[aria-label="Icon Format"] .pav-module-search')).not.toBeNull();
+  expect(wizard.querySelector(".pav-icon-toolsbar .pav-module-search")).toBeNull();
+  expect(panel.draftState()).toEqual({ save: false, cancel: false, saveTip: "Save" });
   const iconSearch = wizard.querySelector(".pav-module-search");
-  iconSearch.value = "up";
+  iconSearch.value = "star";
   iconSearch.dispatchEvent(new Event("input"));
   await new Promise((resolve) => setTimeout(resolve, 600));
-  wizard.querySelector(".pav-icon-hit").click();
-  buttonNamed(wizard, "Accept").click();
+  const hit = wizard.querySelector(".pav-icon-hit");
+  hit.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  await flush();
+  expect(ui.icons["nav.update"]).toBeUndefined();
+  hit.click();
+  expect(panel.draftState().save).toBe(true);
+  expect(panel.draftState().cancel).toBe(true);
+  await panel.save();
   await flush();
   expect(Object.keys(ui.icons)).toEqual(["nav.update"]);
-  expect(ui.icons["nav.update"]).toContain("fa-up-down");
+  expect(ui.icons["nav.update"]).toContain("fa-star");
   expect(host.querySelector(".pav-icon-wizard")).toBe(wizard);
-  expect(saves.at(-1)["nav.update"]).toContain("fa-up-down");
+  expect(saves.at(-1)["nav.update"]).toContain("fa-star");
   expect(saves.at(-1)["nav.help"]).toBeUndefined();
+  expect(panel.draftState()).toEqual({ save: false, cancel: false, saveTip: "Save" });
 
   asked = 0;
   host.querySelector('[data-row-id="nav.help"]').click();
   wizard = host.querySelector(".pav-icon-wizard");
-  buttonNamed(wizard, "Cancel").click();
+  expect(panel.draftState().cancel).toBe(false);
+  await panel.cancel();
   await flush();
   expect(asked).toBe(0);
   expect(ui.icons["nav.help"]).toBeUndefined();

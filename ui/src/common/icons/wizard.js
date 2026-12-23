@@ -340,6 +340,15 @@ export function openIconWizard(parent, options = {}) {
       return false;
     },
     abandon() {},
+    canAccept() {
+      return false;
+    },
+    accept() {
+      return Promise.resolve();
+    },
+    cancel() {
+      return Promise.resolve();
+    },
   };
 
   const pending = new Promise((resolve) => {
@@ -482,11 +491,35 @@ export function openIconWizard(parent, options = {}) {
       }
       return el;
     }
-    const acceptBtn = actionIcon("ui.check", "Accept", "pav-dialog-ok");
-    const cancelBtn = actionIcon("ui.cancel", "Cancel", "pav-dialog-cancel");
+    const acceptBtn = embed
+      ? { disabled: true }
+      : actionIcon("ui.check", "Accept", "pav-dialog-ok");
+    const cancelBtn = embed
+      ? null
+      : actionIcon("ui.cancel", "Cancel", "pav-dialog-cancel");
+    function noteDraft() {
+      if (typeof options.onDraftChange === "function") {
+        options.onDraftChange();
+      }
+    }
+    function setAccept(disabled) {
+      acceptBtn.disabled = Boolean(disabled);
+      noteDraft();
+    }
+    function markEdited() {
+      edited = true;
+      noteDraft();
+    }
     const spacer = doc.createElement("div");
     spacer.className = "pav-module-spacer";
-    barPresets.append(presetDefault, presetScroll, spacer, acceptBtn, cancelBtn);
+    if (embed) {
+      barPresets.append(presetDefault, presetScroll, spacer);
+    } else {
+      barPresets.append(presetDefault, presetScroll, spacer, acceptBtn, cancelBtn);
+    }
+    if (labelInput) {
+      labelInput.addEventListener("input", noteDraft);
+    }
 
     const barSource = doc.createElement("div");
     barSource.className = "button-bar pav-module-toolbar pav-icon-bar";
@@ -698,16 +731,16 @@ export function openIconWizard(parent, options = {}) {
       const painted = paintIcon(html || "", doc);
       if (!html) {
         note.textContent = needsFoundry(library) && mode === "library" ? "Open in Custom" : "";
-        acceptBtn.disabled = true;
+        setAccept(true);
         return;
       }
       if (!painted.ok || bytesOf(html) > maxBytes) {
         note.textContent = painted.ok ? "The icon is over the size limit." : removedText(painted.removed);
-        acceptBtn.disabled = true;
+        setAccept(true);
         return;
       }
       note.textContent = "";
-      acceptBtn.disabled = false;
+      setAccept(false);
       const node = painted.fragment.firstElementChild;
       if (node) {
         square.append(node);
@@ -823,7 +856,7 @@ export function openIconWizard(parent, options = {}) {
       pngBytes = next;
       pngBitmap = null;
       pngSurface = null;
-      edited = true;
+      markEdited();
       if (previews.png) {
         previews.png();
       }
@@ -905,7 +938,7 @@ export function openIconWizard(parent, options = {}) {
       assetLoad = ticket;
       if (typeof options.readAsset !== "function") {
         note.textContent = "Could not load that icon.";
-        acceptBtn.disabled = true;
+        setAccept(true);
         return;
       }
       let bytes;
@@ -916,7 +949,7 @@ export function openIconWizard(parent, options = {}) {
           return;
         }
         note.textContent = err instanceof Error ? err.message : "Could not load that icon.";
-        acceptBtn.disabled = true;
+        setAccept(true);
         return;
       }
       if (ticket !== assetLoad) {
@@ -939,7 +972,7 @@ export function openIconWizard(parent, options = {}) {
     }
 
     function applySnippet(html) {
-      edited = true;
+      markEdited();
       foundryText = html;
       if (foundry) {
         foundry.set(html);
@@ -964,7 +997,7 @@ export function openIconWizard(parent, options = {}) {
 
     function loadSnippet(html) {
       dropChosen();
-      edited = true;
+      markEdited();
       const id = assetId(html);
       const kind = id && typeof options.kindFor === "function" ? String(options.kindFor(html) || "") : "";
       if (id && kind !== "svg") {
@@ -1292,10 +1325,12 @@ export function openIconWizard(parent, options = {}) {
           caption.textContent = label;
           hit.append(caption);
           hit.addEventListener("click", () => chooseHit(row, hit));
-          hit.addEventListener("dblclick", () => {
-            chooseHit(row, hit);
-            accept();
-          });
+          if (!embed) {
+            hit.addEventListener("dblclick", () => {
+              chooseHit(row, hit);
+              accept();
+            });
+          }
           grid.append(hit);
           shown += 1;
         }
@@ -1327,7 +1362,7 @@ export function openIconWizard(parent, options = {}) {
         syncSearchChrome();
       };
       const refresh = () => {
-        edited = true;
+        markEdited();
         pinned = "";
         syncLibrary();
         paintSquare(activeHtml(), true);
@@ -1554,7 +1589,7 @@ export function openIconWizard(parent, options = {}) {
         zoomStatus("Icon results", next);
       }, { passive: false });
       foundryBtn.addEventListener("click", () => {
-        edited = true;
+        markEdited();
         const nested = foundryFromLibrary(library);
         foundryText = nested;
         if (foundry) {
@@ -1575,7 +1610,7 @@ export function openIconWizard(parent, options = {}) {
       addToolset("fa", familyField, styleField, flagsWrap, foundryBtn);
       addToolset("other", libraryField, materialField);
       addToolset("tone", fieldLabel(doc, "Color", color));
-      barTools.append(searchSpacer, searchCtl.root, helpBtn);
+      barSource.append(searchSpacer, searchCtl.root, helpBtn);
       syncSearchChrome = () => {
         const libraryOn = shelf === "fa" || shelf === "other";
         searchSpacer.hidden = !libraryOn;
@@ -1603,7 +1638,7 @@ export function openIconWizard(parent, options = {}) {
       host.className = "pav-icon-editor";
       const preview = button(doc, "Preview", "pav-icon-tool");
       preview.addEventListener("click", () => {
-        edited = true;
+        markEdited();
         foundryText = foundry ? foundry.value() : foundryText;
         paintSquare(foundryText, true);
       });
@@ -1624,7 +1659,7 @@ export function openIconWizard(parent, options = {}) {
       barTools.append(tools);
       page.append(host);
       mountFoundry(host, foundryText, (value) => {
-        edited = true;
+        markEdited();
         foundryText = value;
       }).then((editor) => {
         foundry = editor;
@@ -1637,7 +1672,7 @@ export function openIconWizard(parent, options = {}) {
         const next = fn(text, foundry.range(), foundry.cursor());
         foundry.set(next);
         foundryText = next;
-        edited = true;
+        markEdited();
       }
       return page;
     }
@@ -1848,7 +1883,7 @@ export function openIconWizard(parent, options = {}) {
         if (next === null) {
           return;
         }
-        edited = true;
+        markEdited();
         transform.scale = next;
         scale.value = String(next);
         if (!fromBox) {
@@ -1862,7 +1897,7 @@ export function openIconWizard(parent, options = {}) {
         if (next === null) {
           return;
         }
-        edited = true;
+        markEdited();
         transform.rotate = next;
         rotate.value = String(next);
         if (!fromBox) {
@@ -1886,7 +1921,7 @@ export function openIconWizard(parent, options = {}) {
         const baked = bakeSvg(image.svg.source, { ...image.svg, crop: true }, doc);
         if (!baked.ok) {
           note.textContent = removedText(baked.removed);
-          acceptBtn.disabled = true;
+          setAccept(true);
           vector.replaceChildren();
           return;
         }
@@ -1894,7 +1929,7 @@ export function openIconWizard(parent, options = {}) {
         vector.replaceChildren();
         if (!painted.ok) {
           note.textContent = removedText(painted.removed);
-          acceptBtn.disabled = true;
+          setAccept(true);
           return;
         }
         const node = painted.fragment.firstElementChild;
@@ -1934,7 +1969,7 @@ export function openIconWizard(parent, options = {}) {
               return;
             }
             note.textContent = err instanceof Error ? err.message : "Could not read the PNG.";
-            acceptBtn.disabled = true;
+            setAccept(true);
             return;
           }
         }
@@ -1949,7 +1984,7 @@ export function openIconWizard(parent, options = {}) {
           return;
         }
         note.textContent = "";
-        acceptBtn.disabled = false;
+        setAccept(false);
       }
       function fillChannels() {
         const hex = iconHex(fillColor.value);
@@ -2070,7 +2105,7 @@ export function openIconWizard(parent, options = {}) {
           }
         }
         pushPngUndo(before, label);
-        edited = true;
+        markEdited();
         preview();
       }
       async function paintAt(event, modeName) {
@@ -2267,18 +2302,18 @@ export function openIconWizard(parent, options = {}) {
         return iconHex(text);
       }
       flipH.addEventListener("click", () => {
-        edited = true;
+        markEdited();
         transform.flipH = !transform.flipH;
         preview();
       });
       flipV.addEventListener("click", () => {
-        edited = true;
+        markEdited();
         transform.flipV = !transform.flipV;
         preview();
       });
       turn.addEventListener("click", () => {
         const next = finiteRotate((Number(rotateBox.value) || 0) + 90);
-        edited = true;
+        markEdited();
         showRotate(next);
         preview();
       });
@@ -2295,7 +2330,7 @@ export function openIconWizard(parent, options = {}) {
         showRotate(next === null ? transform.rotate : next);
       });
       mask.addEventListener("change", () => {
-        edited = true;
+        markEdited();
         transform.mask = iconMask(mask.value);
         preview();
       });
@@ -2304,7 +2339,7 @@ export function openIconWizard(parent, options = {}) {
         if (!next || next === transform.background) {
           return;
         }
-        edited = true;
+        markEdited();
         transform.background = next;
         preview();
       });
@@ -2317,7 +2352,7 @@ export function openIconWizard(parent, options = {}) {
         if (next === transform.color) {
           return;
         }
-        edited = true;
+        markEdited();
         transform.color = next;
         preview();
       });
@@ -2405,7 +2440,7 @@ export function openIconWizard(parent, options = {}) {
         const next = dragOffset(drag, event.clientX - drag.x, event.clientY - drag.y, rect.width, rect.height);
         transform.tx = next.tx;
         transform.ty = next.ty;
-        edited = true;
+        markEdited();
         preview();
       });
       function endDrag(event) {
@@ -2462,7 +2497,7 @@ export function openIconWizard(parent, options = {}) {
           return;
         }
         showScale(scaleFromNotches(transform.scale, steps));
-        edited = true;
+        markEdited();
         preview();
       }, { passive: false });
       tools.addEventListener("wheel", (event) => {
@@ -2617,7 +2652,7 @@ export function openIconWizard(parent, options = {}) {
           picked = await options.pickFile(kind);
         } catch (err) {
           note.textContent = err instanceof Error ? err.message : "Could not import the file.";
-          acceptBtn.disabled = true;
+          setAccept(true);
           return;
         }
         if (!picked) {
@@ -2630,12 +2665,12 @@ export function openIconWizard(parent, options = {}) {
           image.png.originalId = picked.id || "";
         }
       }
-      edited = true;
+      markEdited();
       if (kind === "svg") {
         image.svg.source = text;
         if (!text) {
           note.textContent = "Load an SVG.";
-          acceptBtn.disabled = true;
+          setAccept(true);
           return;
         }
         if (previews.svg) {
@@ -2645,7 +2680,7 @@ export function openIconWizard(parent, options = {}) {
       }
       if (!bytes) {
         note.textContent = "Load a PNG.";
-        acceptBtn.disabled = true;
+        setAccept(true);
         return;
       }
       assetLoad += 1;
@@ -2660,13 +2695,13 @@ export function openIconWizard(parent, options = {}) {
     async function commitSvg() {
       if (!image.svg.source) {
         note.textContent = "Load an SVG.";
-        acceptBtn.disabled = true;
+        setAccept(true);
         return false;
       }
       const baked = bakeSvg(image.svg.source, { ...image.svg, crop: true }, doc);
       if (!baked.ok) {
         note.textContent = removedText(baked.removed);
-        acceptBtn.disabled = true;
+        setAccept(true);
         return false;
       }
       if (typeof options.storeSvg !== "function") {
@@ -2683,7 +2718,7 @@ export function openIconWizard(parent, options = {}) {
         return true;
       } catch (err) {
         note.textContent = err instanceof Error ? err.message : "Could not store the SVG.";
-        acceptBtn.disabled = true;
+        setAccept(true);
         return false;
       }
     }
@@ -2692,7 +2727,7 @@ export function openIconWizard(parent, options = {}) {
       pngGeneration += 1;
       if (!pngBytes) {
         note.textContent = "Load a PNG.";
-        acceptBtn.disabled = true;
+        setAccept(true);
         return false;
       }
       if (typeof options.storePng !== "function") {
@@ -2709,7 +2744,7 @@ export function openIconWizard(parent, options = {}) {
         return true;
       } catch (err) {
         note.textContent = err instanceof Error ? err.message : "Could not store the PNG.";
-        acceptBtn.disabled = true;
+        setAccept(true);
         return false;
       }
     }
@@ -2730,7 +2765,7 @@ export function openIconWizard(parent, options = {}) {
       const checked = sanitizeIconHtml(html, doc);
       if (!html || !checked.ok || bytesOf(html) > maxBytes) {
         note.textContent = !checked.ok ? removedText(checked.removed) : "The icon is over the size limit.";
-        acceptBtn.disabled = true;
+        setAccept(true);
         paintSquare(html, true);
         return;
       }
@@ -2747,6 +2782,7 @@ export function openIconWizard(parent, options = {}) {
           }
         }
         edited = false;
+        noteDraft();
         pngBytes = null;
         image.svg.source = "";
         foundryText = current;
@@ -2824,6 +2860,9 @@ export function openIconWizard(parent, options = {}) {
 
     control.isDirty = () => isDirty();
     control.abandon = () => finish(null);
+    control.canAccept = () => !acceptBtn.disabled;
+    control.accept = () => accept();
+    control.cancel = () => requestClose();
     control.setLabel = (next) => {
       const text = typeof next === "string" && next !== "" ? next : shippedLabel;
       startLabel = text;
@@ -2921,8 +2960,10 @@ export function openIconWizard(parent, options = {}) {
       event.preventDefault();
       event.stopPropagation();
     }, { passive: false });
-    acceptBtn.addEventListener("click", accept);
-    cancelBtn.addEventListener("click", () => requestClose());
+    if (!embed) {
+      acceptBtn.addEventListener("click", accept);
+      cancelBtn.addEventListener("click", () => requestClose());
+    }
     if (!embed) {
       closeBtn.addEventListener("click", () => requestClose());
     }
@@ -3021,6 +3062,9 @@ export function openIconWizard(parent, options = {}) {
     pending.isDirty = () => control.isDirty();
     pending.abandon = () => control.abandon();
     pending.setLabel = (next) => control.setLabel(next);
+    pending.canAccept = () => control.canAccept();
+    pending.accept = () => control.accept();
+    pending.cancel = () => control.cancel();
   }
   return pending;
 }

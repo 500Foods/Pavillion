@@ -186,7 +186,9 @@ test("a selected message is text plus the sandboxed html url", async () => {
   pane.querySelector(".mail-reader-reveal").click();
   expect(pane.querySelector(".mail-reader-reveal").getAttribute("aria-expanded")).toBe("true");
   expect(pane.querySelector(".mail-reader-more").textContent).toContain("bea@example.test");
-  expect(pane.querySelector(".mail-reader-more").textContent).toContain("Bcc");
+  expect(pane.querySelector(".mail-reader-more").textContent).toContain("Cc");
+  expect(pane.querySelector(".mail-reader-more").textContent).not.toContain("Bcc");
+  expect(pane.querySelector(".mail-reader-more").textContent).not.toContain("Reply-To");
   expect(pane.querySelector(".mail-reader-more").textContent).not.toContain("list.example");
   expect(pane.querySelector(".mail-reader-more").textContent).not.toContain("To");
 
@@ -374,7 +376,7 @@ test("header and source fill only after those tabs open", async () => {
     expect(pane.querySelector(".mail-reader-zoom").dataset.zoom).toBe("mailHeader");
     pane.querySelector(".mail-reader-tab[data-view='source']").click();
     await vi.waitFor(() => {
-      expect(pane.querySelector(".mail-reader-source").textContent).toBe("<p>Visible hello</p>");
+      expect(pane.querySelector(".mail-reader-source").textContent).toBe("<p>\n  Visible hello\n</p>");
     });
     expect(fetched).toEqual(["pav-html://header/3", "pav-html://source/3"]);
     expect(pane.querySelector(".mail-reader-zoom").dataset.zoom).toBe("mailSource");
@@ -582,6 +584,8 @@ test("the reader footer shows loading and message statistics", async () => {
     "msg:foods/a1:e1": {
       ...htmlMessage,
       size: 4096,
+      wordCount: 14,
+      readingGrade: 6,
       htmlUrl: null,
       headerUrl: "pav-html://header/5",
       sourceUrl: null,
@@ -596,12 +600,66 @@ test("the reader footer shows loading and message statistics", async () => {
   expect(pane.querySelector(".mail-reader-load-label")).toBeNull();
   api.release("msg:foods/a1:e1");
   await pending;
-  expect(footer.querySelector(".mail-footer-info").textContent).toBe("");
-  expect(footer.querySelector(".mail-footer-stats").textContent).toContain("4 kb");
-  expect(footer.querySelector(".mail-footer-stats").textContent).toMatch(/\d+ words/);
+  expect(footer.querySelector(".mail-footer-info").textContent).toMatch(/^Message loaded in \d+(\.\d)?s$/);
+  expect(footer.querySelector(".mail-footer-stats").textContent).toBe("4 kb · 14 · 2 files · Grade 6 · 1m");
   reader.stop();
   pane.remove();
   footer.remove();
+});
+
+test("hovering a letter link shows the address on the footer", async () => {
+  const pane = document.createElement("div");
+  const footer = document.createElement("div");
+  document.body.append(pane, footer);
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  const reader = createMailReader(pane, { api, footer, confirm: () => Promise.resolve(false) });
+  await reader.open("msg:foods/a1:e1");
+  const frame = [...pane.querySelectorAll("iframe.html-pane")].find((node) =>
+    (node.getAttribute("src") || "").startsWith("pav-html://mail/3"),
+  );
+  expect(frame).toBeTruthy();
+  window.dispatchEvent(new MessageEvent("message", {
+    data: { pav: "view", kind: "ready" },
+    origin: "null",
+    source: frame.contentWindow,
+  }));
+  await vi.waitFor(() => {
+    expect(footer.querySelector(".mail-footer-info").textContent).toMatch(/^Message loaded in \d+(\.\d)?s$/);
+  });
+  const loaded = footer.querySelector(".mail-footer-info").textContent;
+  window.dispatchEvent(new MessageEvent("message", {
+    data: { pav: "view", kind: "hover", href: "pav-link://mail/0" },
+    origin: "null",
+    source: frame.contentWindow,
+  }));
+  expect(footer.querySelector(".mail-footer-info").textContent).toBe("https://example.test/a");
+  window.dispatchEvent(new MessageEvent("message", {
+    data: { pav: "view", kind: "hover", href: "" },
+    origin: "null",
+    source: frame.contentWindow,
+  }));
+  expect(footer.querySelector(".mail-footer-info").textContent).toBe(loaded);
+  reader.stop();
+  pane.remove();
+  footer.remove();
+});
+
+test("the expanded header shows Reply-To when that list is present", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const api = fakeApi({
+    "msg:foods/a1:e1": {
+      ...htmlMessage,
+      replyTo: [{ name: "Desk", email: "desk@example.test" }],
+    },
+  });
+  const reader = createMailReader(pane, { api, confirm: () => Promise.resolve(false) });
+  await reader.open("msg:foods/a1:e1");
+  pane.querySelector(".mail-reader-reveal").click();
+  expect(pane.querySelector(".mail-reader-more").textContent).toContain("Reply-To");
+  expect(pane.querySelector(".mail-reader-more").textContent).toContain("desk@example.test");
+  reader.stop();
+  pane.remove();
 });
 
 test("the attachments tab uses the shared navigator", async () => {

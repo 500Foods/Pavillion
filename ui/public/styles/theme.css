@@ -660,6 +660,17 @@
   border-right: 1px solid var(--pav-border);
 }
 
+/* One line between the list and the reader. The 6px handle sits on that line. */
+.pav-root .mail-workspace > .split-resize {
+  border: 0;
+  margin: 0 -3px;
+  position: relative;
+  z-index: 2;
+  appearance: none;
+  box-shadow: none;
+  background: transparent;
+}
+
 .pav-root #mail-detail-footer {
   align-items: center;
   gap: var(--pav-bar-pad-x);
@@ -1083,11 +1094,11 @@
 
 .pav-root .mail-reader-tools,
 .pav-root .mail-reader-side {
-  display: flex;
+  display: grid;
   flex: none;
-  flex-direction: column;
+  grid-template-rows: 1.6rem 1.6rem 1.6rem;
+  align-content: start;
   align-self: stretch;
-  justify-content: space-evenly;
   gap: 0;
   padding: 0.35rem 0.35rem 0.35rem 0.45rem;
 }
@@ -1140,13 +1151,19 @@
 }
 
 .pav-root .mail-reader-head {
+  display: grid;
   flex: 1;
   min-width: 0;
   margin: 0;
-  padding: 0.55rem 0.8rem 0.35rem 0.7rem;
+  padding: 0.35rem 0.8rem 0.35rem 0.7rem;
+  grid-template-rows: 1.6rem 1.6rem 1.6rem auto;
+  align-content: start;
 }
 
 .pav-root .mail-reader-subject {
+  display: flex;
+  align-items: center;
+  min-height: 1.6rem;
   margin: 0;
   font-size: 1.05rem;
   font-weight: 600;
@@ -1154,7 +1171,10 @@
 
 .pav-root .mail-reader-from,
 .pav-root .mail-reader-date {
-  margin: 0.2rem 0 0;
+  display: flex;
+  align-items: center;
+  min-height: 1.6rem;
+  margin: 0;
 }
 
 .pav-root .mail-reader-more {
@@ -1222,7 +1242,7 @@
 }
 
 .pav-root .mail-reader-tab[aria-selected="true"] {
-  box-shadow: inset 0 -2px 0 var(--pav-text);
+  background: var(--pav-surface-button-active);
   font-weight: 600;
 }
 
@@ -2210,7 +2230,11 @@
   padding: 0.55rem 0.75rem;
 }
 
-.pav-root .log-switch button[aria-selected="true"],
+.pav-root .log-switch button[aria-selected="true"] {
+  background: var(--pav-surface-button-active);
+  font-weight: 600;
+}
+
 .pav-root .log-menu-button[aria-expanded="true"] {
   background: var(--pav-surface-button-active);
 }

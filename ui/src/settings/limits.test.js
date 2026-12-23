@@ -351,6 +351,7 @@ test("Settings → Limits shows the defaults, saves them, and keeps the help jum
     "Remote images total",
     "Image timeout",
     "Image set",
+    "Reading speed",
     "Requests per server",
     "Requests per account",
     "Recent icons",
@@ -363,6 +364,7 @@ test("Settings → Limits shows the defaults, saves them, and keeps the help jum
   expect(pane.querySelector("#limits-remote-total").value).toBe("50");
   expect(pane.querySelector("#limits-remote-sec").value).toBe("8");
   expect(pane.querySelector("#limits-remote-set").value).toBe("20");
+  expect(pane.querySelector("#limits-reading-wpm").value).toBe("250");
   expect([...pane.querySelectorAll(".limits-kind")].map((node) => node.textContent)).toEqual([
     "(Mail, Contacts, Calendars)",
     "(Attachments, Files)",
@@ -387,6 +389,7 @@ test("Settings → Limits shows the defaults, saves them, and keeps the help jum
       remoteImagesMb: 50,
       remoteImageSec: 8,
       remoteImagesSec: 20,
+      readingWpm: 250,
     },
   });
   expect((await api.prefs.get()).cache).toEqual({ bodiesMb: 100, blobsMb: 50, listRows: 10000, inlineMb: 2 });
@@ -548,6 +551,7 @@ test("Apply writes the Load caps and clamps them", async () => {
     remoteImagesMb: 50,
     remoteImageSec: 8,
     remoteImagesSec: 20,
+    readingWpm: 250,
   });
   settings.destroy();
 });

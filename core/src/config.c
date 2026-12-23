@@ -298,7 +298,8 @@ static int fill_mail(json_t *prefs, PavProfile *profile, char *err, size_t err_l
         fill_mail_int(mail, "remoteImageCount", PAV_REMOTE_IMAGE_COUNT_DEFAULT, &filled, err, err_len) != 0 ||
         fill_mail_int(mail, "remoteImagesMb", PAV_REMOTE_IMAGES_MB_DEFAULT, &filled, err, err_len) != 0 ||
         fill_mail_int(mail, "remoteImageSec", PAV_REMOTE_IMAGE_SEC_DEFAULT, &filled, err, err_len) != 0 ||
-        fill_mail_int(mail, "remoteImagesSec", PAV_REMOTE_IMAGES_SEC_DEFAULT, &filled, err, err_len) != 0) {
+        fill_mail_int(mail, "remoteImagesSec", PAV_REMOTE_IMAGES_SEC_DEFAULT, &filled, err, err_len) != 0 ||
+        fill_mail_int(mail, "readingWpm", PAV_READING_WPM_DEFAULT, &filled, err, err_len) != 0) {
         return -1;
     }
     if (cfg_int_range(mail, "remoteImageMb", PAV_REMOTE_IMAGE_MB_DEFAULT, PAV_REMOTE_IMAGE_MB_MIN,
@@ -310,7 +311,9 @@ static int fill_mail(json_t *prefs, PavProfile *profile, char *err, size_t err_l
         cfg_int_range(mail, "remoteImageSec", PAV_REMOTE_IMAGE_SEC_DEFAULT, PAV_REMOTE_IMAGE_SEC_MIN,
                       PAV_REMOTE_IMAGE_SEC_MAX, 0, &profile->remote_image_sec, err, err_len) != 0 ||
         cfg_int_range(mail, "remoteImagesSec", PAV_REMOTE_IMAGES_SEC_DEFAULT, PAV_REMOTE_IMAGES_SEC_MIN,
-                      PAV_REMOTE_IMAGES_SEC_MAX, 0, &profile->remote_images_sec, err, err_len) != 0) {
+                      PAV_REMOTE_IMAGES_SEC_MAX, 0, &profile->remote_images_sec, err, err_len) != 0 ||
+        cfg_int_range(mail, "readingWpm", PAV_READING_WPM_DEFAULT, PAV_READING_WPM_MIN, PAV_READING_WPM_MAX, 0,
+                      &profile->reading_wpm, err, err_len) != 0) {
         return -1;
     }
     if (filled) {

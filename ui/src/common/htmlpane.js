@@ -592,7 +592,7 @@ function fitDelta(value) {
   return value;
 }
 
-export function createHtmlPane(el, { onLoading, onLoad } = {}) {
+export function createHtmlPane(el, { onLoading, onLoad, onHover } = {}) {
   fitSizeCache.clear();
   el.addEventListener("scroll", placeCover);
   let frame = null;
@@ -695,7 +695,16 @@ export function createHtmlPane(el, { onLoading, onLoad } = {}) {
       return;
     }
     const data = event.data;
-    if (!data || typeof data !== "object" || Array.isArray(data) || data.pav !== "view") {
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      return;
+    }
+    if (data.pav === "view" && data.kind === "hover") {
+      if (typeof onHover === "function") {
+        onHover(typeof data.href === "string" ? data.href : "");
+      }
+      return;
+    }
+    if (data.pav !== "view") {
       return;
     }
     if (data.kind === "ready") {
@@ -1529,6 +1538,12 @@ export function createHtmlPane(el, { onLoading, onLoad } = {}) {
     }
     const data = event.data;
     if (!data || typeof data !== "object" || Array.isArray(data) || data.pav !== "fit") {
+      return;
+    }
+    if (data.kind === "hover") {
+      if (typeof onHover === "function") {
+        onHover(typeof data.href === "string" ? data.href : "");
+      }
       return;
     }
     if (data.kind === "again") {

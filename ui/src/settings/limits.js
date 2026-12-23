@@ -3,7 +3,8 @@
    Message list, and Inline text. Load caps are preferences.mail
    remoteImageMb, remoteImageCount, remoteImagesMb, remoteImageSec, and
    remoteImagesSec, labeled Remote image, Remote images, Remote images
-   total, Image timeout, and Image set.
+   total, Image timeout, and Image set. Reading speed is
+   preferences.mail.readingWpm, 50 to 1000, default 250.
    Requests per server and Requests per account are
    preferences.sync.maxInFlightPerServer and maxInFlightPerAccount.
    Refresh reloads them. Apply writes them through prefs.set. The page
@@ -46,6 +47,7 @@ const LOAD_FIELDS = [
   { id: "limits-remote-total", key: "remoteImagesMb", def: 50, min: 1, max: 100 },
   { id: "limits-remote-sec", key: "remoteImageSec", def: 8, min: 1, max: 16 },
   { id: "limits-remote-set", key: "remoteImagesSec", def: 20, min: 1, max: 40 },
+  { id: "limits-reading-wpm", key: "readingWpm", def: 250, min: 50, max: 1000 },
 ];
 const MB = 1024 * 1024;
 const GB = 1024 * 1024 * 1024;

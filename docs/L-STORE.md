@@ -144,6 +144,15 @@ ALTER TABLE activity ADD COLUMN keywords TEXT NOT NULL DEFAULT '{}';
 
 `008_activity_marks.sql` is `user_version` 8. Do not edit `001_accounts.sql`. A finished activity already stored reads as `{}`. Log and watchdog marks live in `log.db`, not in this file.
 
+### Schema v9 (Andrew, 2026-12-23)
+
+```sql
+ALTER TABLE body_cache ADD COLUMN word_count INT;
+ALTER TABLE body_cache ADD COLUMN reading_grade INT;
+```
+
+`009_body_stats.sql` is `user_version` 9. Do not edit `002_mail.sql`. A body already stored reads as missing stats until the next store or the next `message.get` fills them. `word_count` is the stored word count. `reading_grade` is the Flesch–Kincaid grade, or NULL when that estimate is not made. The N Lock owns when those values are written.
+
 ### Schema v3 (L-3)
 
 ```sql
@@ -313,3 +322,4 @@ None. L-Q1 was answered on 2026-10-21: keep 2048 MB of bodies and 4096 MB of blo
 - 2026-12-21 Not a phase. Settings → Limits also edits the five Load caps in `preferences.mail`. The N Lock owns the defaults and the ranges.
 - 2026-12-21 Not a phase. Schema v6 adds `body_cache.store_version`. Missing or 0 is the older JMAP body cache. Current is 1. `006_store_version.sql` is `user_version` 6. The L Lock was written first. `make test`: 291 Unity, 2 Rust, 588 Vitest, exit 0. Stamp stays `0.73.0`. Q-2 stays in progress. The agent does not commit.
 - 2026-12-21 Not a phase. Schema v7 adds `mailbox.keywords` and `help_mark`. `007_marks.sql` is `user_version` 7. The L Lock was written first. `make test`: 293 Unity, 2 Rust, 597 Vitest, exit 0. Stamp stays `0.74.0`. M-6 was not started. The agent does not commit.
+- 2026-12-23 Not a phase. Schema v9 adds `body_cache.word_count` and `body_cache.reading_grade`. `009_body_stats.sql` is `user_version` 9. The L Lock was written first. `make test`: 301 Unity, 2 Rust, 654 Vitest, exit 0. The window is Andrew's. Stamp stays `0.76.0`. M-6 was not started. The agent does not commit.

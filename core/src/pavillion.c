@@ -1682,7 +1682,8 @@ int pav_core_prefs_get_data(json_t **data, PavError *err) {
             json_object_set_new(mail, "remoteImageCount", json_integer(profile->remote_image_count)) != 0 ||
             json_object_set_new(mail, "remoteImagesMb", json_integer(profile->remote_images_mb)) != 0 ||
             json_object_set_new(mail, "remoteImageSec", json_integer(profile->remote_image_sec)) != 0 ||
-            json_object_set_new(mail, "remoteImagesSec", json_integer(profile->remote_images_sec)) != 0) {
+            json_object_set_new(mail, "remoteImagesSec", json_integer(profile->remote_images_sec)) != 0 ||
+            json_object_set_new(mail, "readingWpm", json_integer(profile->reading_wpm)) != 0) {
             json_decref(cache);
             json_decref(mail);
             json_decref(obj);
@@ -2081,11 +2082,13 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
     int remote_images_mb = 0;
     int remote_image_sec = 0;
     int remote_images_sec = 0;
+    int reading_wpm = 0;
     int remote_image_mb_set = 0;
     int remote_image_count_set = 0;
     int remote_images_mb_set = 0;
     int remote_image_sec_set = 0;
     int remote_images_sec_set = 0;
+    int reading_wpm_set = 0;
     int sync_set = 0;
     int flight_server = PAV_NET_PER_SERVER_CAP;
     int flight_account = PAV_NET_PER_ACCOUNT_CAP;
@@ -2267,6 +2270,12 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
                         return -1;
                     }
                     remote_images_sec_set = 1;
+                } else if (strcmp(mail_key, "readingWpm") == 0) {
+                    if (take_mail_int(mail_value, &reading_wpm, "readingWpm", PAV_READING_WPM_MIN, PAV_READING_WPM_MAX,
+                                      err) != 0) {
+                        return -1;
+                    }
+                    reading_wpm_set = 1;
                 } else {
                     snprintf(buf, sizeof(buf), "unknown preference mail.%s", mail_key);
                     pav_error_set(err, "bad_args", buf, 0);
@@ -2329,7 +2338,8 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
     profile_touched = window_touched || timezone != NULL || week_start != NULL || time_format != NULL ||
                       theme != NULL || density != NULL || bodies_set || blobs_set || list_set || inline_set ||
                       css_extra_set || message_theme_set || remote_image_mb_set || remote_image_count_set ||
-                      remote_images_mb_set || remote_image_sec_set || remote_images_sec_set || sync_set;
+                      remote_images_mb_set || remote_image_sec_set || remote_images_sec_set || reading_wpm_set ||
+                      sync_set;
     if (profile_touched && window_touched &&
         pav_profile_write_shell(profile, &shell, PAV_PREFS_WINDOW, errbuf, sizeof(errbuf)) != 0) {
         return fail_profile(err, errbuf);
@@ -2364,6 +2374,7 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
          write_mail_int(profile, "remoteImageSec", remote_image_sec, errbuf, sizeof(errbuf)) != 0) ||
         (remote_images_sec_set &&
          write_mail_int(profile, "remoteImagesSec", remote_images_sec, errbuf, sizeof(errbuf)) != 0) ||
+        (reading_wpm_set && write_mail_int(profile, "readingWpm", reading_wpm, errbuf, sizeof(errbuf)) != 0) ||
         (sync_set &&
          (write_sync_int(profile, "maxInFlightPerServer", flight_server, errbuf, sizeof(errbuf)) != 0 ||
           write_sync_int(profile, "maxInFlightPerAccount", flight_account, errbuf, sizeof(errbuf)) != 0))) {
@@ -2398,6 +2409,9 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
     }
     if (remote_images_sec_set) {
         profile->remote_images_sec = remote_images_sec;
+    }
+    if (reading_wpm_set) {
+        profile->reading_wpm = reading_wpm;
     }
     if (bodies_set || blobs_set) {
         pav_cache_set_limits(profile->bodies_mb, profile->blobs_mb);

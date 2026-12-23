@@ -57,6 +57,7 @@ test("Settings → Mail saves extra properties and drops an unsaved edit on Refr
     remoteImagesMb: 50,
     remoteImageSec: 8,
     remoteImagesSec: 20,
+    readingWpm: 250,
   });
   field.value = "position";
   pane.querySelector('[data-module-action="refresh"]').click();

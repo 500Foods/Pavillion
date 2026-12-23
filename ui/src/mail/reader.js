@@ -6,10 +6,12 @@ import { createHtmlPane, setMailMessagePaint } from "../common/htmlpane.js";
 import { lastWatchdogOp, noteWatchdogOp } from "../watchdog/beat.js";
 import { appliedIcons, iconNode } from "../common/icons/registry.js";
 import { createTable } from "../common/table.js";
+import { openColumnChooser } from "../common/column-chooser.js";
+import { clampWidth } from "../common/column-widths.js";
 import { dbNavigator, mountBar, navTarget, paintFooterNav } from "../common/module-bar.js";
 import { saveListExport } from "../common/list-export.js";
 import { formatInstant } from "../formats.js";
-import { textStats } from "./text-stats.js";
+import { prettyHtml } from "./pretty-html.js";
 
 const SELECT_MESSAGE = "Select a message.";
 
@@ -153,25 +155,70 @@ export function formatAttachSize(size) {
   return `${groupDigits(shown)} mb`;
 }
 
-function messageStats(record) {
-  const parts = [];
-  const text = !record.textOmitted && typeof record.text === "string" ? record.text : "";
-  const hasText = text.trim() !== "";
-  // htmlBytes describes the sanitized viewing, not the original email.
-  if (Number.isSafeInteger(record.size) && record.size > 0) {
-    parts.push(`Size: ${formatAttachSize(record.size)}`);
-  } else if (hasText) {
-    parts.push(`Text size: ${formatAttachSize(new TextEncoder().encode(text).length)}`);
+function formatLoadTime(ms) {
+  const sec = Math.max(0, ms) / 1000;
+  if (sec < 10) {
+    return `Message loaded in ${sec.toFixed(1)}s`;
   }
-  if (hasText) {
-    const { words, grade } = textStats(text);
-    parts.push(`${groupDigits(words)} ${words === 1 ? "word" : "words"}`);
-    if (grade !== null) {
-      parts.push(`Reading Level: Grade ${grade} (est.)`);
-    }
+  return `Message loaded in ${Math.round(sec)}s`;
+}
+
+function readingWpmOf(value) {
+  return Number.isInteger(value) && value >= 50 && value <= 1000 ? value : 250;
+}
+
+function messageStats(record, wpm) {
+  const parts = [];
+  const words = Number.isSafeInteger(record.wordCount) && record.wordCount > 0 ? record.wordCount : 0;
+  const files = Array.isArray(record.files) ? record.files.length : 0;
+  const rate = readingWpmOf(wpm);
+  if (Number.isSafeInteger(record.size) && record.size > 0) {
+    parts.push(formatAttachSize(record.size));
+  }
+  if (words > 0) {
+    parts.push(groupDigits(words));
+  }
+  if (files === 1) {
+    parts.push("1 file");
+  } else if (files > 1) {
+    parts.push(`${groupDigits(files)} files`);
+  }
+  if (Number.isInteger(record.readingGrade) && record.readingGrade > 0) {
+    parts.push(`Grade ${record.readingGrade}`);
+  }
+  if (words > 0) {
+    parts.push(`${Math.max(1, Math.ceil(words / rate))}m`);
   }
   return parts.join(" · ");
 }
+
+function attachIconKey(mime) {
+  const type = typeof mime === "string" ? mime.toLowerCase() : "";
+  if (type.startsWith("image/")) {
+    return "mail.attach.image";
+  }
+  if (type === "application/pdf") {
+    return "mail.attach.pdf";
+  }
+  if (type.includes("spreadsheet") || type.includes("excel") || type === "text/csv") {
+    return "mail.attach.sheet";
+  }
+  if (type.includes("zip") || type.includes("compressed") || type.includes("tar") || type.includes("gzip")) {
+    return "mail.attach.archive";
+  }
+  if (type.startsWith("audio/")) {
+    return "mail.attach.audio";
+  }
+  if (type.startsWith("video/")) {
+    return "mail.attach.video";
+  }
+  if (type.startsWith("text/")) {
+    return "mail.attach.text";
+  }
+  return "tab.file";
+}
+
+const ATTACH_FIELDS = ["preview", "name", "mime", "sizeText"];
 
 function rowidFromUrl(url) {
   if (typeof url !== "string") {
@@ -252,7 +299,7 @@ export function createMailReader(pane, options = {}) {
     status.className = "mail-footer-info";
     status.setAttribute("role", "status");
     stats.className = "mail-footer-stats";
-    stats.title = "Word count and estimated English reading level (Flesch–Kincaid) use the plain text.";
+    stats.title = "Size, word count, attachments, estimated English reading grade, and reading time.";
     footer.replaceChildren(status, stats);
   }
   if (footer) {
@@ -263,7 +310,7 @@ export function createMailReader(pane, options = {}) {
   top.className = "mail-reader-top";
   const tools = doc.createElement("div");
   tools.className = "mail-reader-tools";
-  const revealBtn = toolButton(doc, "mail-reader-reveal", "Cc and Bcc", "mail.reveal");
+  const revealBtn = toolButton(doc, "mail-reader-reveal", "Cc, Bcc, and Reply-To", "mail.reveal");
   revealBtn.setAttribute("aria-expanded", "false");
   const ownTab = toolButton(doc, "mail-reader-own-tab", "Open in a tab", "mail.ownTab");
   const palette = toolButton(doc, "mail-reader-palette", "Palette", "mail.palette");
@@ -383,22 +430,61 @@ export function createMailReader(pane, options = {}) {
 
   let notice = "";
   let coverLoading = false;
+  let loadStarted = 0;
+  let loadLabel = "";
+  let hoverUrl = "";
+  let readingWpm = 250;
+  let attachScale = { width: 1, font: 1 };
+  function leftFooter() {
+    if (notice) {
+      return notice;
+    }
+    if (coverLoading) {
+      return "Loading message";
+    }
+    if (hoverUrl) {
+      return hoverUrl;
+    }
+    return loadLabel;
+  }
   function setStatus(message) {
     notice = message;
     if (!footer) {
       status.className = message === SELECT_MESSAGE ? "mail-reader-empty" : "mail-reader-status";
       status.hidden = !message;
     }
-    status.textContent = message || (coverLoading ? "Loading message" : "");
+    status.textContent = footer ? leftFooter() : (message || (coverLoading ? "Loading message" : ""));
   }
 
   function onLoading(active) {
     coverLoading = active;
+    if (!active && loadStarted > 0) {
+      loadLabel = formatLoadTime(Date.now() - loadStarted);
+      loadStarted = 0;
+    }
+    if (active) {
+      hoverUrl = "";
+    }
+    setStatus(notice);
+  }
+
+  function onHover(href) {
+    hoverUrl = typeof href === "string" ? href : "";
+    if (hoverUrl.startsWith("pav-link://") && current) {
+      const match = /^pav-link:\/\/([^/]+)\/(\d+)$/.exec(hoverUrl);
+      if (match && match[1] === current.paneId) {
+        const index = Number(match[2]);
+        if (Number.isInteger(index) && index >= 0 && index < current.links.length) {
+          hoverUrl = current.links[index];
+        }
+      }
+    }
     setStatus(notice);
   }
 
   const paneWidget = createHtmlPane(frameHost, {
     ...(footer ? { onLoading } : {}),
+    onHover,
     onLoad(active) {
       if (!active && lastWatchdogOp() === "message open") {
         noteWatchdogOp("idle");
@@ -524,14 +610,18 @@ export function createMailReader(pane, options = {}) {
     attachNav = null;
     paintMessageFooter();
     if (stats && current) {
-      stats.textContent = messageStats(current);
+      stats.textContent = messageStats(current, readingWpm);
     }
+    setStatus(notice);
   }
 
   /* jsdom has no layout and the reader tests read this node's text. The window
      mounts a read-only CodeMirror view of the same text. */
   function showCode(slot, value) {
-    const docText = typeof value === "string" ? value : "";
+    let docText = typeof value === "string" ? value : "";
+    if (slot.lang === "html") {
+      docText = prettyHtml(docText);
+    }
     const host = slot.host;
     if (typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent)) {
       dropEditor(slot);
@@ -556,8 +646,7 @@ export function createMailReader(pane, options = {}) {
       import("@codemirror/view"),
       import("@codemirror/language"),
       lang === "html" ? import("@codemirror/lang-html") : Promise.resolve(null),
-      lang === "header" ? import("./header-lang.js") : Promise.resolve(null),
-    ]).then(([{ EditorState }, { EditorView }, language, htmlMod, headerMod]) => {
+    ]).then(([{ EditorState }, { EditorView }, language, htmlMod]) => {
       if (token !== slot.token || host.hidden || !host.isConnected) {
         return;
       }
@@ -580,11 +669,6 @@ export function createMailReader(pane, options = {}) {
       ];
       if (lang === "html" && htmlMod) {
         extensions.unshift(htmlMod.html());
-      }
-      if (lang === "header" && headerMod) {
-        extensions.unshift(headerMod.headerLanguage());
-      }
-      if (lang === "html" || lang === "header") {
         extensions.push(language.syntaxHighlighting(language.defaultHighlightStyle, { fallback: true }));
       }
       slot.view = new EditorView({
@@ -612,7 +696,7 @@ export function createMailReader(pane, options = {}) {
       img.alt = "";
       wrap.append(img);
     } else {
-      const icon = iconNode("tab.file", { documentRef: doc, icons: appliedIcons() });
+      const icon = iconNode(attachIconKey(row.mime), { documentRef: doc, icons: appliedIcons() });
       if (icon) {
         icon.draggable = false;
         icon.setAttribute("draggable", "false");
@@ -620,6 +704,75 @@ export function createMailReader(pane, options = {}) {
       }
     }
     return wrap;
+  }
+
+  function attachHidden() {
+    const raw = typeof options.tableHidden === "function" ? options.tableHidden("attachments") : [];
+    if (!Array.isArray(raw)) {
+      return [];
+    }
+    return raw.filter((field) => ATTACH_FIELDS.includes(field));
+  }
+
+  function attachWidths() {
+    const raw = typeof options.tableWidths === "function" ? options.tableWidths("attachments") : {};
+    return raw && typeof raw === "object" ? raw : {};
+  }
+
+  function attachOrder(cols) {
+    const raw = typeof options.tableOrder === "function" ? options.tableOrder("attachments") : [];
+    if (!Array.isArray(raw) || raw.length === 0) {
+      return cols;
+    }
+    const rank = new Map();
+    raw.forEach((field, index) => {
+      if (!rank.has(field)) {
+        rank.set(field, index);
+      }
+    });
+    return [...cols].sort((a, b) => (rank.has(a.field) ? rank.get(a.field) : 1000) - (rank.has(b.field) ? rank.get(b.field) : 1000));
+  }
+
+  function chooseAttachColumns(anchor) {
+    openColumnChooser(anchor, {
+      label: "Attachment columns",
+      placement: "below-right",
+      columns: [
+        { field: "preview", title: "Preview" },
+        { field: "name", title: "Filename" },
+        { field: "mime", title: "Type" },
+        { field: "sizeText", title: "Size" },
+      ],
+      hidden: attachHidden(),
+      onChange(hidden, field) {
+        const next = (hidden || []).filter((name) => ATTACH_FIELDS.includes(name));
+        if (field === null) {
+          if (typeof options.saveTableWidths === "function") {
+            options.saveTableWidths("attachments", {});
+          }
+          if (typeof options.saveTableOrder === "function") {
+            options.saveTableOrder("attachments", []);
+          }
+        }
+        if (typeof options.saveTableHidden === "function") {
+          options.saveTableHidden("attachments", next);
+        }
+        if (attachTable) {
+          for (const name of ATTACH_FIELDS) {
+            attachTable.setColumnVisible(name, !next.includes(name));
+          }
+        }
+      },
+    });
+  }
+
+  function paintAttachScale() {
+    if (attachTable && typeof attachTable.setScale === "function") {
+      attachTable.setScale(attachScale.width, attachScale.font);
+    }
+    if (attachTable && typeof attachTable.refit === "function") {
+      void attachTable.refit();
+    }
   }
 
   function showAttachTable(rows) {
@@ -656,20 +809,56 @@ export function createMailReader(pane, options = {}) {
       }
       return;
     }
+    const saved = attachWidths();
+    const hidden = new Set(attachHidden());
+    const shown = (field) => !hidden.has(field);
     attachTable = createTable(files, {
       id: "attachments",
-      columns: [
-        { title: "Preview", field: "preview", headerSort: false, formatter: previewCell, width: 72 },
-        { title: "Filename", field: "name", widthGrow: 2 },
-        { title: "Type", field: "mime", widthGrow: 1 },
-        { title: "Size", field: "sizeText", headerSort: false },
-      ],
+      columns: attachOrder([
+        {
+          title: "Preview",
+          field: "preview",
+          headerSort: false,
+          formatter: previewCell,
+          width: saved.preview || 72,
+          visible: shown("preview"),
+          ...(saved.preview ? { lockWidth: true } : {}),
+        },
+        { title: "Filename", field: "name", widthGrow: 2, visible: shown("name") },
+        { title: "Type", field: "mime", widthGrow: 1, visible: shown("mime") },
+        {
+          title: "Size",
+          field: "sizeText",
+          headerSort: false,
+          width: saved.sizeText || 88,
+          visible: shown("sizeText"),
+          ...(saved.sizeText ? { lockWidth: true } : {}),
+        },
+      ]),
       data: rows,
       rowId: "id",
       select: true,
+      indicator: true,
+      onIndicatorHeader: chooseAttachColumns,
       onRowClick: (row) => selectAttach(row.id),
       onRender: () => paintAttachNav(),
+      onColumnResized(field, width) {
+        if (typeof options.saveTableWidths !== "function") {
+          return;
+        }
+        const kept = clampWidth(width);
+        if (kept === null) {
+          return;
+        }
+        options.saveTableWidths("attachments", { ...attachWidths(), [field]: kept });
+      },
+      onColumnMoved(order) {
+        if (typeof options.saveTableOrder === "function") {
+          options.saveTableOrder("attachments", order);
+        }
+      },
     });
+    paintAttachScale();
     if (!attachSelected && rows[0]) {
       selectAttach(rows[0].id);
     } else if (attachSelected) {
@@ -757,7 +946,11 @@ export function createMailReader(pane, options = {}) {
       .then((prefs) => {
         const theme = prefs && prefs.mail ? prefs.mail.messageTheme : null;
         storedTheme = theme === "light" || theme === "dark" ? theme : null;
+        readingWpm = readingWpmOf(prefs && prefs.mail ? prefs.mail.readingWpm : 250);
         paintMessageTheme();
+        if (stats && current) {
+          stats.textContent = messageStats(current, readingWpm);
+        }
       })
       .catch(() => {
         paintMessageTheme();
@@ -843,6 +1036,9 @@ export function createMailReader(pane, options = {}) {
     fetching = false;
     view = "message";
     messageId = "";
+    loadStarted = 0;
+    loadLabel = "";
+    hoverUrl = "";
     loadingRemote = false;
     trusted = false;
     paintTrust();
@@ -880,6 +1076,9 @@ export function createMailReader(pane, options = {}) {
   }
 
   function addField(title, value) {
+    if (typeof value !== "string" || value === "") {
+      return;
+    }
     const term = doc.createElement("dt");
     term.textContent = title;
     const desc = doc.createElement("dd");
@@ -1039,12 +1238,11 @@ export function createMailReader(pane, options = {}) {
     more.replaceChildren();
     addField("Cc", addressText(record.cc));
     addField("Bcc", addressText(record.bcc));
+    addField("Reply-To", addressText(record.replyTo));
     more.hidden = true;
     revealBtn.setAttribute("aria-expanded", "false");
     dropTable();
-    if (stats) {
-      stats.textContent = messageStats(record);
-    }
+    hoverUrl = "";
     loadingRemote = false;
     loadBtn.disabled = false;
     const headerUrl = typeof record.headerUrl === "string" && record.headerUrl.startsWith("pav-html:") ? record.headerUrl : "";
@@ -1061,6 +1259,8 @@ export function createMailReader(pane, options = {}) {
       plain: typeof record.text === "string" ? record.text : "",
       text: typeof record.text === "string" ? record.text : "",
       size: Number.isSafeInteger(record.size) ? record.size : 0,
+      wordCount: Number.isSafeInteger(record.wordCount) ? record.wordCount : 0,
+      readingGrade: Number.isInteger(record.readingGrade) ? record.readingGrade : null,
       textOmitted: record.textOmitted === true,
       headerUrl,
       sourceUrl,
@@ -1075,6 +1275,9 @@ export function createMailReader(pane, options = {}) {
        A later selection keeps the tab already chosen when that tab can show. */
     view = tabForMessage(view, htmlUrl, sourceUrl);
     applyView();
+    if (stats) {
+      stats.textContent = messageStats(current, readingWpm);
+    }
   }
 
   function fail(mine, error) {
@@ -1267,6 +1470,7 @@ export function createMailReader(pane, options = {}) {
       paintMessageTheme();
     },
     noteZoom() {
+      paintAttachScale();
       if (!current || frameHost.hidden) {
         return;
       }
@@ -1278,6 +1482,13 @@ export function createMailReader(pane, options = {}) {
         return;
       }
       paneWidget.repaintZoom();
+    },
+    setAttachZoom(widthScale, fontScale) {
+      attachScale = {
+        width: Number.isFinite(widthScale) && widthScale > 0 ? widthScale : 1,
+        font: Number.isFinite(fontScale) && fontScale > 0 ? fontScale : 1,
+      };
+      paintAttachScale();
     },
     open: openMessage,
     stop() {
@@ -1316,6 +1527,9 @@ export function createMailReader(pane, options = {}) {
       /* Keep the tab and fade the old frame, but retire the old message's
          actions and statistics while the new selection waits on get. */
       current = null;
+      loadStarted = Date.now();
+      loadLabel = "";
+      hoverUrl = "";
       setStatus("");
       if (stats) {
         stats.textContent = "";

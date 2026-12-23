@@ -301,8 +301,14 @@ function paintMailDetailZoom(reason) {
     paintCssZoom(element, plain);
   }
   const files = ui.zoom.shell * ui.zoom.mailAttachments;
-  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-files, #panel-mail .mail-reader-nofiles")) {
+  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-files")) {
+    element.style.removeProperty("zoom");
+  }
+  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-nofiles")) {
     paintCssZoom(element, files);
+  }
+  if (mailReader && typeof mailReader.setAttachZoom === "function") {
+    mailReader.setAttachZoom(files, ui.zoom.mailAttachments);
   }
   const header = ui.zoom.shell * ui.zoom.mailHeader;
   for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-header")) {
@@ -1418,8 +1424,15 @@ function repaintFormatSurfaces() {
 }
 
 function activeEditor() {
-  const pane = mountRoot?.querySelector('[data-settings="accounts"]');
-  return pane && !pane.closest("[hidden]") ? accountsView : null;
+  const accounts = mountRoot?.querySelector('[data-settings="accounts"]');
+  if (accounts && !accounts.closest("[hidden]")) {
+    return accountsView;
+  }
+  const icons = mountRoot?.querySelector('[data-settings="icons"]');
+  if (icons && !icons.closest("[hidden]")) {
+    return iconsPanel;
+  }
+  return null;
 }
 
 function paintDraftActions() {
@@ -2236,6 +2249,7 @@ function applyHomeContext(entry) {
         if (iconsPanel) {
           iconsPanel.paintRows();
         }
+        paintDraftActions();
       }
       if (ctx.heading === "libraries") {
         ensureLibrariesPanel();
@@ -2875,6 +2889,7 @@ function bindSettings() {
         if (iconsPanel) {
           iconsPanel.paintRows();
         }
+        paintDraftActions();
       }
       if (button.dataset.heading === "libraries") {
         ensureLibrariesPanel();
@@ -3004,6 +3019,7 @@ function iconPageCtx() {
       }
       return widgets.dialogs.confirm(opts);
     },
+    onDraftChange: paintDraftActions,
     toast(text, opts) {
       if (widgets) {
         widgets.toaster.toast(text, opts);
@@ -3087,6 +3103,7 @@ function ensureIconsPanel() {
   }
   iconsPanel = mountIconsPanel(mountRoot, iconPageCtx());
   scaleTables();
+  paintDraftActions();
 }
 
 function ensureLibrariesPanel() {
@@ -4426,6 +4443,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
         paintZoomSliders();
         paintMailDetailZoom();
       },
+      ...tableStore(),
     });
     /* Prefs applied zoom before this body existed. Paint it now. */
     applyZoomKey("mailDetail");

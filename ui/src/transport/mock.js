@@ -51,6 +51,7 @@ function defaultPrefs() {
       remoteImagesMb: 50,
       remoteImageSec: 8,
       remoteImagesSec: 20,
+      readingWpm: 250,
     },
     sync: { maxInFlightPerServer: 6, maxInFlightPerAccount: 2 },
   };
@@ -92,6 +93,7 @@ const MAIL_LOAD = {
   remoteImagesMb: { min: 1, max: 100, def: 50 },
   remoteImageSec: { min: 1, max: 16, def: 8 },
   remoteImagesSec: { min: 1, max: 40, def: 20 },
+  readingWpm: { min: 50, max: 1000, def: 250 },
 };
 
 function storedMailInt(current, key) {
@@ -118,6 +120,7 @@ function takeMail(value, current) {
     remoteImagesMb: storedMailInt(current, "remoteImagesMb"),
     remoteImageSec: storedMailInt(current, "remoteImageSec"),
     remoteImagesSec: storedMailInt(current, "remoteImagesSec"),
+    readingWpm: storedMailInt(current, "readingWpm"),
   };
   for (const key of keys) {
     if (key !== "cssExtra" && key !== "messageTheme" && !Object.prototype.hasOwnProperty.call(MAIL_LOAD, key)) {
@@ -421,6 +424,9 @@ export function mockTransport() {
         attachments: [],
         isDraft: false,
         identityHint: null,
+        size: 0,
+        wordCount: 0,
+        readingGrade: null,
       };
     }
     if (cmd === "message.print") {

@@ -173,11 +173,11 @@ export const helpPages = [
     page: "mail",
     section: "reader",
     paragraphs: [
-      "Choose a message to see the sender, subject and date. You can show Cc and Bcc to see any other recipients listed in your copy.",
+      "Choose a message to see the sender, subject and date. You can show Cc, Bcc and Reply-To to see any other recipients listed in your copy. A row is left out when that list is empty.",
       "If a message is hard to read, try the sun or moon to switch between light and dark backgrounds. Pavillion remembers your choice. Some messages specify their own colors, so you may find the Plain tab easier to read.",
       "The shield turns on Trust this message for the current viewing only. It doesn’t let the message run scripts or change how Pavillion opens the next message.",
       "Offline? You can still open messages that have already downloaded. If a message isn’t on this computer yet, try again when you’re connected.",
-      "While a message is opening, Loading message appears under the reader. The right side of that bar shows the size, word count, and an estimated English reading grade when Pavillion has the plain text.",
+      "While a message is opening, Loading message appears under the reader. When the letter is on screen, that left side keeps how long the open took. Hovering a link shows the address there, and leaving the link puts the load time back. The right side shows the size, the word count, how many files are attached, an estimated English reading grade, and the reading time. A part that is zero is left out. Reading time uses Reading speed on Settings → Limits.",
       "Closing the Mail tab clears the open message. Opening Mail again shows the message that was selected.",
     ],
   },
@@ -191,9 +191,9 @@ export const helpPages = [
     page: "mail",
     section: "reader-tabs",
     paragraphs: [
-      "Message shows the sender’s layout. Plain shows just the text when the sender included a plain-text copy. Attachments shows a preview, name, type and size for each file. Below that list, the same navigator as the message list moves through the files. Add, Clone and Delete stay unavailable until those actions exist. The summary row under the files shows how many are listed.",
+      "Message shows the sender’s layout. Plain shows just the text when the sender included a plain-text copy. Attachments shows a preview, name, type and size for each file. A picture with a Content-ID shows a thumbnail. Other files show a type icon. The selected tab has a filled background and a bold label. The wide button at the top left of that list chooses the columns. Below that list, the same navigator as the message list moves through the files. Add, Clone and Delete stay unavailable until those actions exist. The summary row under the files shows how many are listed.",
       "Pavillion keeps the same tab open when you move to the next message. If you’re looking for a particular file, stay on Attachments as you browse. To zoom in, hold Ctrl and scroll over the part you want to enlarge.",
-      "For technical details, Header shows how the message was addressed and delivered, and Source shows the saved HTML. Translate currently shows the original message.",
+      "For technical details, Header shows how the message was addressed and delivered, as plain text. Source shows the saved HTML, laid out so the tags are easier to read. Translate currently shows the original message.",
     ],
   },
   {
@@ -388,7 +388,7 @@ export const helpPages = [
     section: "limits",
     paragraphs: [
       "Limits sets how much Pavillion keeps on this computer. Database is message text, contacts, and calendars, and it starts at 2048 MB. Document is attachments and files, and it starts at 4096 MB. Beside each one you can see how much is used and how much space is free. Check sizes reads the mail and file sizes. Apply saves these limits.",
-      "You can also limit the number of messages in a folder list, the size of messages and pictures, and how many requests Pavillion sends at once. Motion controls how quickly menus and panels open. Set it to 0 for an instant change.",
+      "You can also limit the number of messages in a folder list, the size of messages and pictures, and how many requests Pavillion sends at once. Reading speed is how many words a minute the reading time assumes. It starts at 250. The word count and the reading grade are calculated the first time a message is stored. Motion controls how quickly menus and panels open. Set it to 0 for an instant change.",
     ],
   },
   {
@@ -484,7 +484,7 @@ export const helpPages = [
     page: "settings",
     section: "icons",
     paragraphs: [
-      "If a button is hard to recognize, you can change its picture or the label you see when you point at it. Search by name, label or icon set. Select the result and edit the Label column or use the Icon Wizard on the right. The navigator sits under the list. Import, Export and Revert all sit under the Wizard. The summary row under the list shows how many icons are listed, after search and filters.",
+      "If a button is hard to recognize, you can change its picture or the label you see when you point at it. Search by name, label or icon set. Select the result and edit the Label column or use the Icon Wizard on the right. Save beside Undo and Redo keeps the Wizard change. Cancel discards it. The navigator sits under the list. Import, Export and Revert all sit under the Wizard. The summary row under the list shows how many icons are listed, after search and filters.",
       "Your choice appears everywhere that button is used, even if you switch themes. A check in Default means you’re still using the original picture and label.",
       "To narrow the list, open the filter panel and choose a mark. All clears the filters and search without removing your marks. For a closer look at the icons, use Ctrl and the mouse wheel. Settings → Zooms lets you choose Away or Toward for zooming in.",
     ],
@@ -499,7 +499,7 @@ export const helpPages = [
     page: "settings",
     section: "wizard",
     paragraphs: [
-      "Choose an icon from Font Awesome or another library, or load your own PNG or SVG picture. Try the Dark and Light previews to make sure it’s easy to see on both backgrounds. Accept saves your changes and keeps the Wizard open.",
+      "Choose an icon from Font Awesome or another library, or load your own PNG or SVG picture. Search sits on the Icon Format row. Try the Dark and Light previews to make sure it’s easy to see on both backgrounds. On Settings → Icons, Save beside Undo and Redo keeps your changes and leaves the Wizard open. The account icon popup still uses Accept.",
       "If you’d like to experiment, use Export under the Wizard to save a copy of your icons and labels first. Revert all resets every icon and label, including ones you changed earlier. Import brings back the set you exported.",
     ],
   },
@@ -716,7 +716,7 @@ export const helpPages = [
     section: "views",
     paragraphs: [
       "Waiting for a message? Open Activity to see if Pavillion is still checking for mail. Switch to Logs to see what happened earlier, including any trouble connecting to your mail server. Watchdogs lists times when the window, the page, or a background thread stopped answering for a few seconds.",
-      "Activities, Logs, and Watchdogs share a tab. Search sits on the right of that tab row, with a line to the left of the magnifying glass. The arrow at the left opens the filter strip for the view you are on. The next time you open the tab, you’ll see whichever view you used last.",
+      "Activities, Logs, and Watchdogs share a tab. The selected tab has a filled background and a bold label. Search sits on the right of that tab row, with a line to the left of the magnifying glass. The arrow at the left opens the filter strip for the view you are on. The next time you open the tab, you’ll see whichever view you used last.",
       "Each view is a table. The first column header opens the column chooser. Each value has its own column, so you can sort on it. The summary row under the table shows how many rows are listed, after search and filters. Right-click a row to set a mark, or to cancel, dismiss, copy, save, print, or reload, depending on the view. An unused slot on that circle stays empty. The navigator under the table moves through the rows. Add, Clone, and Delete are not on these footers.",
     ],
   },
@@ -893,7 +893,7 @@ export const helpPages = [
     page: "developer",
     section: "status-line",
     paragraphs: [
-      "The tab bar's right end is #tabs-message, then #draft-save, #draft-cancel, #undo and #redo. postStatus writes the message. Save and Cancel use ui.save and ui.cancel. The history buttons use ui.undo and ui.redo. Each is one Button bars cell wide. An inert button is grayscale at 25% opacity. Ctrl+Z and Ctrl+Shift+Z call the same stack. PNG pen, line, fill, and erase are the entries this sitting records. The line is hidden until a message arrives. Clicking Update writes Update Started, then Updated in and a short duration. Saving an account writes Account saved. Copy writes Copied.",
+      "The tab bar's right end is #tabs-message, then #draft-save, #draft-cancel, #undo and #redo. postStatus writes the message. Save and Cancel use ui.save and ui.cancel. Settings → Accounts and Settings → Icons supply those actions. The history buttons use ui.undo and ui.redo. Each is one Button bars cell wide. An inert button is grayscale at 25% opacity. Ctrl+Z and Ctrl+Shift+Z call the same stack. PNG pen, line, fill, and erase are the entries this sitting records. The line is hidden until a message arrives. Clicking Update writes Update Started, then Updated in and a short duration. Saving an account writes Account saved. Copy writes Copied.",
     ],
   },
   {
@@ -920,7 +920,7 @@ export const helpPages = [
     section: "icon-tables",
     paragraphs: [
       "Settings → Icons, Libraries, and Assets use the same Tabulator module as Accounts (ui/src/settings/split-table.js) and the same database navigator. Those splits put the navigator under the table and the record actions on the right footer. The column chooser opens from the row-indicator header. The table ids are icons, libraries, and assets. The splits are iconPane, libraryPane, and assetPane. A library change of URL or enabled reloads the window after prefs.ui.set. The shipped hosts are kit.fontawesome.com, code.iconify.design, fonts.googleapis.com, and cdn.jsdelivr.net. Those tables have no bottomCalc of their own, so createTable puts the shown-row count on the first titled data column.",
-      "The Wizard search is the shared search control. Its placeholder is Search Font Awesome. The help icon is a .help-jump with data-help-section fontawesome. PNG and SVG hide the fourth toolbar. Undo and Redo keep up to 30 copies of the PNG bytes for pen, line, fill, and erase. Accept still stores the asset.",
+      "The Wizard search is the shared search control on the Icon Format row. Its placeholder is Search Font Awesome. The help icon is a .help-jump with data-help-section fontawesome. PNG and SVG hide the fourth toolbar. Undo and Redo keep up to 30 copies of the PNG bytes for pen, line, fill, and erase. The embedded Wizard has no Check or X. Tab-bar Save stores the asset. The account-icon popup still Accepts.",
     ],
   },
   {
@@ -985,7 +985,7 @@ export const helpPages = [
     page: "developer",
     section: "sync-body",
     paragraphs: [
-      "message.get takes {id, allowRemote, trusted, headers}. id is msg:<ra_id>:<emailId>. HTML is not in the reply. htmlUrl is pav-html://mail/<rowid>. The sanitizer is lexbor plus the CSS filter. trusted true serves the cached trusted file. allowRemote true sanitizes the raw HTML again with remote addresses kept. A fetched body at the current store version opens with no network call, unless a Content-ID picture is still missing. Choosing another message cancels the open that is still running.",
+      "message.get takes {id, allowRemote, trusted, headers}. id is msg:<ra_id>:<emailId>. HTML is not in the reply. htmlUrl is pav-html://mail/<rowid>. The reply also carries size, wordCount, and readingGrade. Those last two are stored when the body is stored, from the plain part when it has a visible character, otherwise from the search-index extract. A stored body whose stats are missing is counted once on the next open. The sanitizer is lexbor plus the CSS filter. trusted true serves the cached trusted file. allowRemote true sanitizes the raw HTML again with remote addresses kept. A fetched body at the current store version opens with no network call, unless a Content-ID picture is still missing. Choosing another message cancels the open that is still running.",
     ],
   },
   {
@@ -1151,7 +1151,7 @@ export const helpPages = [
     page: "developer",
     section: "store",
     paragraphs: [
-      "Opening a profile migrates the database before the activity list is loaded. A fresh file is user_version 7. Message bodies and attachments are files under the profile blobs directory, mode 0600. One writer thread owns the only write connection. Reads use two read-only connections. The page does not talk to the database.",
+      "Opening a profile migrates the database before the activity list is loaded. A fresh file is user_version 9. body_cache holds word_count and reading_grade for a stored body. Message bodies and attachments are files under the profile blobs directory, mode 0600. One writer thread owns the only write connection. Reads use two read-only connections. The page does not talk to the database.",
       "The untrusted sanitized HTML is body-san:<rowid>. The trusted sanitized HTML is body-trusted:<rowid>. Both are written when the body is stored. Trusted viewing is still sanitized.",
     ],
   },

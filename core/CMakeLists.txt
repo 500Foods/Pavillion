@@ -110,6 +110,7 @@ add_library(pavillion_core STATIC
      src/message_list.c
      src/mime.c
      src/body.c
+     src/text_stats.c
      src/work.c
      src/remote_view.c
      src/account_test.c

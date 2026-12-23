@@ -20,6 +20,7 @@
 #include "pav_mime.h"
 #include "pav_net.h"
 #include "pav_sanitize.h"
+#include "pav_text_stats.h"
 #include "pav_platform.h"
 #include "pav_sync.h"
 #include "pav_work.h"
@@ -38,6 +39,8 @@
 #define BODY_CAP 1024
 #define SLOT_MAX 32
 #define BODY_PROGRESS_MS 5000
+
+static char *read_file_all(const char *path, size_t *out_n);
 #define BODY_WAVE_MAX 8
 #define FLIGHT_MAX 8
 #define RECENT_MS (30LL * 24LL * 3600LL * 1000LL)
@@ -659,6 +662,9 @@ typedef struct StoreCtx {
     const char *state;
     const char *old_body;
     const char *index_body;
+    int word_count;
+    int reading_grade;
+    int grade_null;
 } StoreCtx;
 
 static int store_job(void *ctx, sqlite3 *db) {
@@ -685,14 +691,18 @@ static int store_job(void *ctx, sqlite3 *db) {
     stmt = NULL;
     if (pav_db_prepare(db, "body.cache",
                        "INSERT INTO body_cache (email_rowid, text_plain_path, html_raw_path, html_sanitized_path, "
-                       "has_remote, sanitizer_version, fetched_at, store_version) VALUES (?, ?, ?, NULL, 0, 0, ?, ?) "
+                       "has_remote, sanitizer_version, fetched_at, store_version, word_count, reading_grade) "
+                       "VALUES (?, ?, ?, NULL, 0, 0, ?, ?, ?, ?) "
                        "ON CONFLICT(email_rowid) DO UPDATE SET text_plain_path = excluded.text_plain_path, "
                        "html_raw_path = excluded.html_raw_path, html_sanitized_path = NULL, has_remote = 0, "
-                       "sanitizer_version = 0, fetched_at = excluded.fetched_at, store_version = excluded.store_version",
+                       "sanitizer_version = 0, fetched_at = excluded.fetched_at, store_version = excluded.store_version, "
+                       "word_count = excluded.word_count, reading_grade = excluded.reading_grade",
                        &stmt) != 0 ||
         pav_db_bind_int64(stmt, 1, s->rowid) != 0 || pav_db_bind_text(stmt, 2, s->text_path) != 0 ||
         pav_db_bind_text(stmt, 3, s->html_path) != 0 || pav_db_bind_int64(stmt, 4, s->now_ms) != 0 ||
-        pav_db_bind_int(stmt, 5, s->store_version) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+        pav_db_bind_int(stmt, 5, s->store_version) != 0 || pav_db_bind_int(stmt, 6, s->word_count) != 0 ||
+        (s->grade_null ? pav_db_bind_null(stmt, 7) : pav_db_bind_int(stmt, 7, s->reading_grade)) != 0 ||
+        pav_db_step(stmt) != SQLITE_DONE) {
         return -1;
     }
     stmt = NULL;
@@ -767,6 +777,32 @@ static int index_visible(const char *text) {
         }
     }
     return 0;
+}
+
+static void stats_from_text(const char *text, int *words, int *grade, int *grade_null) {
+    int g = -1;
+
+    *words = 0;
+    *grade = 0;
+    *grade_null = 1;
+    if (text == NULL || pav_text_stats(text, words, &g) != 0) {
+        *words = 0;
+        return;
+    }
+    if (g >= 1) {
+        *grade = g;
+        *grade_null = 0;
+    }
+}
+
+static const char *stats_source(const char *plain, const char *index_body) {
+    if (index_visible(plain)) {
+        return plain;
+    }
+    if (index_visible(index_body)) {
+        return index_body;
+    }
+    return "";
 }
 
 static char *index_cap(const char *text) {
@@ -970,6 +1006,7 @@ static int store_doc(int64_t rowid, const char *ra, const PavMimeDoc *doc, int h
         ctx.old_body = old_body;
         ctx.index_body = index_body;
         ctx.blob_ids = blob_ids;
+        stats_from_text(stats_source(doc->text, index_body), &ctx.word_count, &ctx.reading_grade, &ctx.grade_null);
     }
     rc = pav_db_call(store_job, &ctx);
     blob_ids_free(blob_ids, doc->part_n);
@@ -1326,6 +1363,10 @@ typedef struct MailRow {
     int has_remote;
     int san_version;
     int store_version;
+    int word_count;
+    int reading_grade;
+    int stats_missing;
+    int grade_null;
 } MailRow;
 
 static void mail_row_free(MailRow *row) {
@@ -1364,7 +1405,7 @@ static int load_row(const char *wire_id, MailRow *row) {
         "e.cc_json, e.bcc_json, e.reply_to_json, e.sent_at, e.received_at, e.draft, e.body_state, "
         "e.list_id, e.auth_summary, r.account_id, r.jmap_account_id, s.session_json, "
         "b.text_plain_path, b.html_raw_path, b.html_sanitized_path, b.has_remote, b.sanitizer_version, "
-        "e.size, b.store_version "
+        "e.size, b.store_version, b.word_count, b.reading_grade "
         "FROM email e JOIN remote_account r ON r.id = e.ra_id "
         "LEFT JOIN account_state s ON s.account_id = r.account_id "
         "LEFT JOIN body_cache b ON b.email_rowid = e.rowid "
@@ -1413,6 +1454,10 @@ static int load_row(const char *wire_id, MailRow *row) {
     row->san_version = sqlite3_column_type(stmt, 24) == SQLITE_NULL ? 0 : sqlite3_column_int(stmt, 24);
     row->size = sqlite3_column_type(stmt, 25) == SQLITE_NULL ? 0 : sqlite3_column_int64(stmt, 25);
     row->store_version = sqlite3_column_type(stmt, 26) == SQLITE_NULL ? 0 : sqlite3_column_int(stmt, 26);
+    row->stats_missing = sqlite3_column_type(stmt, 27) == SQLITE_NULL;
+    row->word_count = row->stats_missing ? 0 : sqlite3_column_int(stmt, 27);
+    row->grade_null = sqlite3_column_type(stmt, 28) == SQLITE_NULL;
+    row->reading_grade = row->grade_null ? 0 : sqlite3_column_int(stmt, 28);
     pav_db_read_end(read);
     if (strcmp(row->body_state, "fetched") == 0) {
         int text_ok = row->text_path == NULL || pav_exists(row->text_path);
@@ -1619,6 +1664,54 @@ static void html_ready_clear(HtmlReady *ready) {
     json_decref(ready->links);
     json_decref(ready->link_texts);
     memset(ready, 0, sizeof(*ready));
+}
+
+typedef struct StatsSave {
+    int64_t rowid;
+    int word_count;
+    int reading_grade;
+    int grade_null;
+} StatsSave;
+
+static int stats_save_job(void *ctx, sqlite3 *db) {
+    StatsSave *s = ctx;
+    sqlite3_stmt *stmt = NULL;
+
+    if (pav_db_prepare(db, "body.stats",
+                       "UPDATE body_cache SET word_count = ?, reading_grade = ? WHERE email_rowid = ?", &stmt) != 0 ||
+        pav_db_bind_int(stmt, 1, s->word_count) != 0 ||
+        (s->grade_null ? pav_db_bind_null(stmt, 2) : pav_db_bind_int(stmt, 2, s->reading_grade)) != 0 ||
+        pav_db_bind_int64(stmt, 3, s->rowid) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+        return -1;
+    }
+    return 0;
+}
+
+static void ensure_body_stats(MailRow *row) {
+    char *plain = NULL;
+    char *index_body = NULL;
+    StatsSave save;
+    const char *source;
+
+    if (row == NULL || !row->cache || !row->stats_missing) {
+        return;
+    }
+    if (row->text_path != NULL && row->text_path[0] != '\0') {
+        plain = read_file_all(row->text_path, NULL);
+    }
+    (void)pav_fts_indexed_body_read(row->rowid, &index_body);
+    source = stats_source(plain, index_body);
+    memset(&save, 0, sizeof(save));
+    save.rowid = row->rowid;
+    stats_from_text(source, &save.word_count, &save.reading_grade, &save.grade_null);
+    row->word_count = save.word_count;
+    row->reading_grade = save.reading_grade;
+    row->grade_null = save.grade_null;
+    if (pav_db_call(stats_save_job, &save) == 0) {
+        row->stats_missing = 0;
+    }
+    free(plain);
+    free(index_body);
 }
 
 static char *read_file_all(const char *path, size_t *out_n) {
@@ -2430,6 +2523,18 @@ static const char k_nav_script_fmt[] =
     "parent.postMessage({pav:\"view\",kind:\"ready\"},\"*\");}"
     "})();</script>";
 
+/* Link hover for the reader footer. Kept apart so each literal stays under
+   the 4095-byte ISO C99 limit. No "</", so the element cannot close early. */
+static const char k_nav_hover_js[] =
+    "function linkOf(n){while(n&&!(n.nodeType===1&&n.tagName&&n.tagName.toUpperCase()===\"A\"))n=n.parentNode;"
+    "return n&&n.nodeType===1?n:null;}"
+    "document.addEventListener(\"mouseover\",function(e){var n=linkOf(e.target);if(!n||!n.getAttribute)return;"
+    "var h=n.getAttribute(\"href\")||\"\";if(h.length>2048)h=h.slice(0,2048);"
+    "parent.postMessage({pav:\"view\",kind:\"hover\",href:h},\"*\");},true);"
+    "document.addEventListener(\"mouseout\",function(e){var n=linkOf(e.target);if(!n)return;"
+    "var r=linkOf(e.relatedTarget);if(r===n)return;"
+    "parent.postMessage({pav:\"view\",kind:\"hover\",href:\"\"},\"*\");},true);";
+
 /* Tooltip listeners, kept in a second string so each literal stays under
    the 4095-byte ISO C99 limit. No "</", so the element cannot close early. */
 static const char k_nav_tip_js[] =
@@ -2967,8 +3072,9 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
             static const char k_nav_ready_js[] =
                 "if(document.readyState!==\"loading\")ready();else document.addEventListener(\"DOMContentLoaded\",ready);"
                 "window.addEventListener(\"load\",function(){try{if(typeof paintBars===\"function\")paintBars();}catch(e){}});";
-            size_t extra = strlen(k_nav_tip_js) + strlen(k_nav_bar_js) + strlen(k_nav_inset_js) +
-                           strlen(k_nav_theme_js) + strlen(k_nav_drag_js) + strlen(k_nav_ready_js);
+            size_t extra = strlen(k_nav_hover_js) + strlen(k_nav_tip_js) + strlen(k_nav_bar_js) +
+                           strlen(k_nav_inset_js) + strlen(k_nav_theme_js) + strlen(k_nav_drag_js) +
+                           strlen(k_nav_ready_js);
             size_t cap = strlen(k_nav_script_fmt) + extra + 32;
             char *end;
 
@@ -2987,16 +3093,19 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
                 return -1;
             }
             memmove(end + extra, end, strlen(end) + 1);
-            memcpy(end, k_nav_tip_js, strlen(k_nav_tip_js));
-            memcpy(end + strlen(k_nav_tip_js), k_nav_bar_js, strlen(k_nav_bar_js));
-            memcpy(end + strlen(k_nav_tip_js) + strlen(k_nav_bar_js), k_nav_inset_js, strlen(k_nav_inset_js));
-            memcpy(end + strlen(k_nav_tip_js) + strlen(k_nav_bar_js) + strlen(k_nav_inset_js),
+            memcpy(end, k_nav_hover_js, strlen(k_nav_hover_js));
+            memcpy(end + strlen(k_nav_hover_js), k_nav_tip_js, strlen(k_nav_tip_js));
+            memcpy(end + strlen(k_nav_hover_js) + strlen(k_nav_tip_js), k_nav_bar_js, strlen(k_nav_bar_js));
+            memcpy(end + strlen(k_nav_hover_js) + strlen(k_nav_tip_js) + strlen(k_nav_bar_js),
+                   k_nav_inset_js, strlen(k_nav_inset_js));
+            memcpy(end + strlen(k_nav_hover_js) + strlen(k_nav_tip_js) + strlen(k_nav_bar_js) +
+                       strlen(k_nav_inset_js),
                    k_nav_theme_js, strlen(k_nav_theme_js));
-            memcpy(end + strlen(k_nav_tip_js) + strlen(k_nav_bar_js) + strlen(k_nav_inset_js) +
-                       strlen(k_nav_theme_js),
+            memcpy(end + strlen(k_nav_hover_js) + strlen(k_nav_tip_js) + strlen(k_nav_bar_js) +
+                       strlen(k_nav_inset_js) + strlen(k_nav_theme_js),
                    k_nav_drag_js, strlen(k_nav_drag_js));
-            memcpy(end + strlen(k_nav_tip_js) + strlen(k_nav_bar_js) + strlen(k_nav_inset_js) +
-                       strlen(k_nav_theme_js) + strlen(k_nav_drag_js),
+            memcpy(end + strlen(k_nav_hover_js) + strlen(k_nav_tip_js) + strlen(k_nav_bar_js) +
+                       strlen(k_nav_inset_js) + strlen(k_nav_theme_js) + strlen(k_nav_drag_js),
                    k_nav_ready_js, strlen(k_nav_ready_js));
             script_n += (int)extra;
         }
@@ -3230,7 +3339,12 @@ static int build_reply(const char *wire_id, MailRow *row, const HtmlReady *html,
         json_object_set_new(obj, "textOmitted", omitted ? json_true() : json_false()) != 0 ||
         json_object_set_new(obj, "attachments", attachments) != 0 ||
         json_object_set_new(obj, "isDraft", row->draft ? json_true() : json_false()) != 0 ||
-        json_object_set_new(obj, "identityHint", hint != NULL ? json_string(hint) : json_null()) != 0) {
+        json_object_set_new(obj, "identityHint", hint != NULL ? json_string(hint) : json_null()) != 0 ||
+        json_object_set_new(obj, "size", json_integer(row->size > 0 ? row->size : 0)) != 0 ||
+        json_object_set_new(obj, "wordCount", json_integer(row->word_count > 0 ? row->word_count : 0)) != 0 ||
+        json_object_set_new(obj, "readingGrade",
+                            row->grade_null || row->reading_grade < 1 ? json_null()
+                                                                     : json_integer(row->reading_grade)) != 0) {
         free(text);
         free(hint);
         json_decref(obj);
@@ -4474,6 +4588,7 @@ int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {
             }
         }
     }
+    ensure_body_stats(&row);
     {
         HtmlReady ready;
 

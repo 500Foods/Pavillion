@@ -37,6 +37,9 @@ typedef struct PavShellPrefs {
 #define PAV_REMOTE_IMAGES_SEC_DEFAULT 20
 #define PAV_REMOTE_IMAGES_SEC_MIN 1
 #define PAV_REMOTE_IMAGES_SEC_MAX 40
+#define PAV_READING_WPM_DEFAULT 250
+#define PAV_READING_WPM_MIN 50
+#define PAV_READING_WPM_MAX 1000
 
 typedef struct PavIndex {
     int schema;
@@ -82,6 +85,7 @@ typedef struct PavProfile {
     int remote_images_mb;    /* preferences.mail.remoteImagesMb, default 50 */
     int remote_image_sec;    /* preferences.mail.remoteImageSec, default 8 */
     int remote_images_sec;   /* preferences.mail.remoteImagesSec, default 20 */
+    int reading_wpm;         /* preferences.mail.readingWpm, default 250 */
     int cache_filled;  /* parse inserted a missing cache key or preferences.mail key */
     size_t account_count;
     char resolved_logs[4096];

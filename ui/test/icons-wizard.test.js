@@ -458,13 +458,14 @@ test("the preview stack is the theme, then dark and light", async () => {
   expect(accept.querySelector("[data-icon-key]").dataset.iconKey).toBe("ui.check");
   expect(cancel.getAttribute("aria-label")).toBe("Cancel");
   expect(cancel.querySelector("[data-icon-key]").dataset.iconKey).toBe("ui.cancel");
-  expect([...bars[2].querySelectorAll("button")].map((node) => node.textContent)).toEqual([
+  expect([...bars[2].querySelectorAll("button.pav-icon-mode")].map((node) => node.textContent)).toEqual([
     "Font Awesome", "Other Library", "PNG", "SVG", "Custom",
   ]);
   expect(bars[2].querySelector('[aria-pressed="true"]').textContent).toBe("Font Awesome");
   expect(dialog.querySelector(".pav-icon-work .pav-module-search")).toBeNull();
-  const iconSearch = bars[3].querySelector(".pav-module-search");
-  const iconSearchHost = bars[3].querySelector(".pav-search");
+  expect(bars[3].querySelector(".pav-module-search")).toBeNull();
+  const iconSearch = bars[2].querySelector(".pav-module-search");
+  const iconSearchHost = bars[2].querySelector(".pav-search");
   expect(iconSearch).not.toBeNull();
   expect(iconSearch.placeholder).toBe("Search Font Awesome");
   expect(iconSearchHost.previousElementSibling.classList.contains("pav-module-spacer")).toBe(true);

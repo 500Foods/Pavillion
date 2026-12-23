@@ -81,13 +81,14 @@ $(LIB): core/CMakeLists.txt core/include/pavillion.h core/include/pav_config.h \
 	core/src/sync.c core/src/sync_email.c core/src/sync_delta.c core/include/pav_sync.h \
 	core/src/message_list.c \
 	core/src/mime.c core/include/pav_mime.h \
-	core/src/body.c core/src/work.c core/include/pav_work.h core/src/remote_view.c core/include/pav_body.h \
+	core/src/body.c core/src/text_stats.c core/include/pav_text_stats.h core/src/work.c core/include/pav_work.h core/src/remote_view.c core/include/pav_body.h \
 	core/src/migrations/003_headers.sql \
 	core/src/migrations/004_icons.sql \
 	core/src/migrations/005_icon_family.sql \
 	core/src/migrations/006_store_version.sql \
 		core/src/migrations/007_marks.sql \
 		core/src/migrations/008_activity_marks.sql \
+		core/src/migrations/009_body_stats.sql \
 	core/include/pav_icon.h core/src/icon_hosts.c core/src/icon_asset.c \
 	core/src/icon_mark.h core/embed_bytes.cmake ui/public/mark.png \
 	core/src/account_test.c \

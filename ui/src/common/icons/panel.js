@@ -1,5 +1,5 @@
 /* Settings → Icons. The registry table, with the Wizard in the right pane.
-   Overrides save on Accept. Cancel never writes the blob. */
+   Overrides save on tab-bar Save. Cancel never writes the blob. */
 import { dropIconPaint } from "../iconsan.js";
 import { REGISTRY, appliedIcons, iconClass, iconNode, registryEntry, resolveIcon } from "./registry.js";
 import { iconLabel, putLabel, savedLabel } from "./labels.js";
@@ -294,6 +294,7 @@ export function mountIconsPanel(root, ctx) {
       maxBytes: 8192,
       search: ctx.search,
       confirm: ctx.confirm,
+      onDraftChange: noteDraft,
       swatches: typeof ctx.swatches === "function" ? ctx.swatches() : ctx.swatches,
       storeSvg: async (svg) => remember(await storeSvgText(ctx.api, svg), "svg"),
       storePng: typeof ctx.storePng === "function"
@@ -315,7 +316,9 @@ export function mountIconsPanel(root, ctx) {
         return;
       }
       mountEditor(entryOf(selectedId));
+      noteDraft();
     });
+    noteDraft();
   }
 
   async function choose(id, choice) {
@@ -351,6 +354,7 @@ export function mountIconsPanel(root, ctx) {
       view.reselect(reveal);
     }
     mountEditor(entryOf(id));
+    noteDraft();
   }
 
   function checkCell(documentRef, on) {
@@ -884,9 +888,44 @@ export function mountIconsPanel(root, ctx) {
     }
   })();
 
+  function noteDraft() {
+    if (typeof ctx.onDraftChange === "function") {
+      ctx.onDraftChange();
+    }
+  }
+
+  function draftState() {
+    const dirty = Boolean(editor && typeof editor.isDirty === "function" && editor.isDirty());
+    const valid = Boolean(editor && typeof editor.canAccept === "function" && editor.canAccept());
+    return {
+      save: dirty && valid,
+      cancel: dirty,
+      saveTip: "Save",
+    };
+  }
+
+  async function save() {
+    if (!editor || typeof editor.accept !== "function") {
+      return;
+    }
+    await editor.accept();
+    noteDraft();
+  }
+
+  async function cancel() {
+    if (!editor || typeof editor.cancel !== "function") {
+      return;
+    }
+    await editor.cancel();
+    noteDraft();
+  }
+
   return {
     paintRows,
     registryEntry,
+    draftState,
+    save,
+    cancel,
     setZoom(width, font) {
       if (view && typeof view.setZoom === "function") {
         view.setZoom(width, font);
