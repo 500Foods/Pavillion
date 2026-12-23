@@ -10,11 +10,11 @@ A working reference, not a Lock. The locks that own filtering live in their lett
 This page collects the conventions every module should follow when it lets the
 user narrow a list of rows, so all tree views and all Tabulator views filter the
 same way. A later tab view or tree view copies this page. It does not invent a
-second search field or a second filter strip.
+second search field, a second filter strip, or a second footer layout.
 
 ## Status
 
-The shared strip and the radial menu are on the Mail list, the mailbox tree, Help, Accounts, and Icons. Mail, Help, Accounts, Icons, Libraries, and Assets use the shared search control, with history and options. Libraries and Assets have that search and do not yet have the filter strip. Files will pick up both when it gets a search field. The Icon Wizard catalog search uses the field alone, with the same glass, placeholder size, and clear icon as the shared search. Logs and Activity keep the plain field.
+The shared strip and the radial menu are on the Mail list, the mailbox tree, Help, Accounts, and Icons. From I-3 they are also on Activities, Logs, and Watchdogs. Mail, Help, Accounts, Icons, Libraries, Assets, and from I-3 Activities, Logs, and Watchdogs use the shared search control, with history and options. Libraries and Assets have that search and do not yet have the filter strip. Files will pick up both when it gets a search field. The Icon Wizard catalog search uses the field alone, with the same glass, placeholder size, and clear icon as the shared search.
 
 ## The pattern
 
@@ -30,7 +30,8 @@ the Q Lock, not that substring.
 
 - On a Tabulator table, the search field is the shared search control on the
   module toolbar. The column chooser opens from the row-indicator header, not
-  from a second toolbar button. The field sets `table.setFilter(fn)` from the
+  from a second toolbar button. From I-3, Activities, Logs, and Watchdogs use
+  that same first column and chooser. The field sets `table.setFilter(fn)` from the
   typed value. Empty groups disappear.
 - On a plain-DOM tree, the shared strip sits in a panel opened by a chevron
   on the module bar, or on the mailbox Button bars header. Star and Heart on
@@ -48,8 +49,9 @@ the Q Lock, not that substring.
 - Icons: name, label, key, set, or Icon Format.
 - Libraries and Assets: the columns that view already matches.
 - Files: name and path.
-- Activity: the Action column and the account label.
-- Log: severity level, subsystem, and a text search over the UTC file line.
+- Activities: Action, account number, account name, title, detail, and error. Pressed marks also apply.
+- Logs: severity level, subsystem, and a text search over the display line. Pressed marks also apply.
+- Watchdogs: side, name, last JS operation, and the other shown columns. Pressed marks also apply.
 - Mail list, mailbox tree, Help, Accounts, and Icons: rows that already carry every pressed mark. All clears those marks.
 
 ### Persistence
@@ -67,6 +69,9 @@ needs its own keys in the F Lock and the B Lock first.
 | Icons | `preferences.ui.iconsSearchHistory` | `preferences.ui.iconsSavedSearches` |
 | Libraries | `preferences.ui.librariesSearchHistory` | `preferences.ui.librariesSavedSearches` |
 | Assets | `preferences.ui.assetsSearchHistory` | `preferences.ui.assetsSavedSearches` |
+| Activities | `preferences.ui.activitySearchHistory` | `preferences.ui.activitySavedSearches` |
+| Logs | `preferences.ui.logSearchHistory` | `preferences.ui.logSavedSearches` |
+| Watchdogs | `preferences.ui.watchdogSearchHistory` | `preferences.ui.watchdogSavedSearches` |
 
 A history entry is `{query, at, pinned}`, at most 20, newest first. A saved
 search is `{ id, name, query, icon? }`. A missing icon means `ui.search.glass`.
@@ -78,7 +83,7 @@ live in memory only.
 
 Filtering hides rows; it does not renumber them. The selected row stays
 selected when it survives, and the keyboard navigator walks only the shown
-rows. The module footer's Refresh, First, Previous, Next, and Last operate on
+rows. The module footer's navigator operates on
 the shown rows, not the underlying data.
 
 ## Adding a new tab view or tree view
@@ -86,14 +91,14 @@ the shown rows, not the underlying data.
 Copy an existing view. Accounts and Icons are the table examples. Help is the
 tree example. Do not draw a private search field or a private chip row.
 
-1. **Toolbar and footer.** Build them with `moduleToolbar` and `moduleFooter` in `ui/src/common/module-bar.js`. Every Button bars toolbar has the same height. A single-icon button is one Button bars cell wide, the bar height. A Font Awesome glyph on that button carries `fa-fw`. A line sits on a side that has neither a line nor the window edge, and adjacent icon buttons share one line. The search field fills the bar and does not grow it.
-2. **Shared search.** Call `createSearch` in `ui/src/common/search.js`, then `mountSearchOnBar`. A module-wide search paired with a tab view or a tree view uses history and options. Pass `history: true`, the stored entries, `onHistory`, `onRun`, and `paintOptions`. The Wizard catalog search passes `history: false` and no options. That field uses the same glass, placeholder size, and clear icon as the shared search. Logs and Activity keep the plain field.
+1. **Toolbar and footer.** Build them with `moduleToolbar` and `dbNavigator` in `ui/src/common/module-bar.js`. A split table view copies the footer layout below. Every Button bars toolbar has the same height. A single-icon button is one Button bars cell wide, the bar height. A Font Awesome glyph on that button carries `fa-fw`. A line sits on a side that has neither a line nor the window edge, and adjacent icon buttons share one line. The search field fills the bar and does not grow it.
+2. **Shared search.** Call `createSearch` in `ui/src/common/search.js`, then `mountSearchOnBar`. A module-wide search paired with a tab view or a tree view uses history and options. Pass `history: true`, the stored entries, `onHistory`, `onRun`, and `paintOptions`. The Wizard catalog search passes `history: false` and no options. That field uses the same glass, placeholder size, and clear icon as the shared search. From I-3, Activities, Logs, and Watchdogs use the shared field. A vertical line sits to the left of the magnifying glass, including on the Activity tab row.
 3. **Options menu.** For every view except Mail, call `paintSavedSearchOptions` in `ui/src/common/saved-searches.js`. That paints Save this search, then the saved-search rows. A row shows the icon, the name, a Wizard button, and remove. A click on the name runs the search. The Wizard popup is the same one Accounts opens: `openIconWizard` on the module, filled by the shell. Mail keeps the Q Lock options, then the same saved-search rows at the bottom.
 4. **History.** Each history row is the query. Clear history sits at the bottom. Write history when a search runs. Clamp with `clampSearchHistory`.
 5. **Filter strip, when the view has marks or groups.** Put a chevron on the left of the toolbar (`pav-filter-chevron help-filter-chevron`, `ui.disclosure`). Wrap the glyph with `wrapFilterCaret`. Put a 1px separator after the chevron. Put the panel as the first child of the content flex row, id `#<view>-filter-panel`, class `pav-filter-panel`, `aria-hidden="true"` while closed. Call `createFilterStrip(panel, options)` and `bindFilterToggle(chevron, panel)`. Tooltip side is left, except the mailbox nav, which uses right.
 6. **Strip callbacks.** `onChange(pressed, action)` receives the selected marks and the clicked filter id. All sends `([], "all")` before calling the optional `onAll`. If the same function filters both marks and text, clear the search when `action === "all"` and redraw once, as Help does. Otherwise use `onAll` to clear the linked search. The mailbox strip also clears the Mail search. Calling `strip.clear()` resets only the mark filters and sends no action id. `onExpand` and `onCollapse` call the tree or `table.expandAll` / `table.collapseAll`. `savedSearches` returns that view's list. `onSaved(item)` runs that query. After the saved list changes, call `strip.setSaved(next)`.
-7. **Marks.** The strip reads marks. It does not write them. `bindRowMenu` in `ui/src/common/radial-menu.js` opens the radial menu. Right-click, double-click, and Shift-click first select the row. A mark write goes through the owning record: mail and mailbox `keywords`, account `keywords`, Help `help_mark`, Icons `preferences.ui.iconMarks`.
-8. **Settings tables.** Icons, Libraries, and Assets use `mountModuleTable` in `ui/src/settings/split-table.js`. Pass `searchShared: true`, `searchHistory`, `onSearchHistory`, and `paintSearchOptions`. Accounts still builds its own table and uses the same search and strip pieces.
+7. **Marks.** The strip reads marks. It does not write them. `bindRowMenu` in `ui/src/common/radial-menu.js` opens the radial menu. Right-click, double-click, and Shift-click first select the row. A mark write goes through the owning record: mail and mailbox `keywords`, account `keywords`, Help `help_mark`, Icons `preferences.ui.iconMarks`, and from I-3 activity `keywords`, log `keywords`, and watchdog `keywords`.
+8. **Settings tables.** Icons, Libraries, and Assets use `mountModuleTable` in `ui/src/settings/split-table.js`. Pass `searchShared: true`, `searchHistory`, `onSearchHistory`, and `paintSearchOptions`. Accounts still builds its own table and uses the same search and strip pieces. All four split the footer the same way.
 9. **Prefs.** Clamp the new history and saved-search keys in `ui/src/prefs.js`. Load and save them from the shell. A new key is a Lock change first.
 10. **Help and tests.** Update the user Help page and the Developer pages. Add a Vitest that mounts the view, types in the shared field, opens history and options, and, when the strip is present, presses a mark and Collapse all.
 
@@ -165,14 +170,39 @@ The All button starts its flip after the synchronous clear callbacks return.
 It shares the restart helper and duration with Refresh. Keep the animation on
 `.pav-filter-flip` so a replacement icon inherits the current position.
 
+## Split table footer
+
+A Tabulator split shares one full-width toolbar and splits the solid footer at the pane divider. Copy Accounts, or Icons for a settings table. Do not put one full-width footer under the whole split.
+
+```
+toolbar
+split
+  left pane (column)
+    list (table, and the filter strip when that view has one)
+    navigator footer
+  split-resize
+  right pane (column)
+    detail
+    detail footer
+```
+
+- The left footer is `dbNavigator`. Order: First record, Previous page, Previous record, a blank space, Reload, Add, Clone, Delete, Export, Settings, a blank space, Next record, Next page, Last record. The two blanks share the spare width equally. A navigator action that this table will never run is hidden. An action that depends on the current selection stays visible and disables when it cannot run. Activities, Logs, and Watchdogs hide Add, Clone, and Delete.
+- The right footer is `detailFooter`. It belongs to the selected record: status, Save, Delete, Print, Import, Export, or the other actions that record owns. An empty solid bar is allowed when that pane has no actions.
+- Record and module actions that are not the navigator leave the list footer and the form. Icons Import, Export, and Revert all sit on the Icons right footer. Libraries Save sits on the Libraries right footer. Assets Delete sits on the Assets right footer, and also stays on the navigator.
+- Mail is the list-and-reader split: the navigator under the list, status and statistics under the reader. Mail Attachments is the exception: that table lives in the reader, so the same navigator sits under that table while the tab is selected.
+- Both footers are `.button-bar` rows with the solid `--pav-surface-canvas` ground. The divider meets the toolbar and both footers. Tables keep `fitColumns` and never show a horizontal bar.
+- Every Tabulator table has a summary row under the rows. Unless the table already names `bottomCalc`, the first titled data column after the row indicator shows the count of currently shown rows, with thousands separators.
+- Contacts (S-2), Files (U-1), Tasks (X-2), and Notes (Y-2) copy this split when those screens land. Calendar grids stay plain DOM.
+
 ## Applying it to a table
 
-A settings table that already uses `mountModuleTable` passes `searchShared: true` and the history and options callbacks. A table that builds itself still uses `createTable` and `table.setFilter`.
+A settings table that already uses `mountModuleTable` passes `searchShared: true` and the history and options callbacks. A table that builds itself still uses `createTable` and `table.setFilter`. Pass `id`, the short table name. `createTable` uses it for the watchdog breadcrumb `table <id> <rows>` and the table TRACE lines. A missing id becomes `table`. Do not paint a hidden table: keep the rows in memory, and paint once when the view is shown. Several paints in the same turn become one `replaceData`.
 
 ```
 import { createTable } from "../common/table.js";
 
 const table = createTable(el, {
+  id: "files",
   columns: [...],
   data: rows,
   select: true,
@@ -232,7 +262,7 @@ Applying a mark is a radial menu on the row, two clicks, with no mode to remembe
 
 - There is no hover icon on the row.
 - Right-click, double-click, Shift-click, or the Menu key opens the radial menu, centered on the pointer. Shift+F10 does the same as the Menu key. Right-click, double-click, and Shift-click first select that row.
-- The twelve icons sit on a clock. The six marks sit at 9, 10, 11, 12, 1, and 2. The six actions sit at 3, 4, 5, 6, 7, and 8. Hovering an icon scales it 25% larger. The resting icon circles touch, and their borders are tangent. Each icon circle is opaque, including a disabled action. An opaque disc of the same color sits under the ring and passes through the center of each icon circle. The radial menu has no tooltips. Hovering or focusing an icon writes that icon's name in the center of the ring, as plain text about 2 px smaller than the body text. A disabled action shows its name the same way. Radial zoom scales the whole menu, including the icon glyphs. The menu starts at opacity 0, rotated 90° counterclockwise, and scaled to 10%. After that pose is drawn, it fades in, rotates to 0, and scales to 100% over the Motion duration. When the pointer leaves the outer edge, it spins back, shrinks, and fades out over that same duration, and it stays in the page until that time has passed. Reduced motion skips the fade, the turn, and the scale. A click inside the circle that is not on an icon closes it.
+- The twelve icons sit on a clock. The six marks sit at 9, 10, 11, 12, 1, and 2. The six actions sit at 3, 4, 5, 6, 7, and 8. An unused slot keeps the empty circle, with no icon and no hint. Hovering or focusing an enabled icon scales it 25% larger. An unused slot and a disabled action do not scale. The resting icon circles touch, and their borders are tangent. Each icon circle is opaque, including a disabled action. An opaque disc of the same color sits under the ring and passes through the center of each icon circle. The radial menu has no tooltips. Hovering or focusing an icon writes that icon's name in the center of the ring, as plain text about 2 px smaller than the body text. A disabled assigned action keeps its dimmed icon and shows its name the same way. Radial zoom scales the whole menu, including the icon glyphs. The menu starts at opacity 0, rotated 90° counterclockwise, and scaled to 10%. After that pose is drawn, it fades in, rotates to 0, and scales to 100% over the Motion duration. When the pointer leaves the outer edge, it spins back, shrinks, and fades out over that same duration, and it stays in the page until that time has passed. Reduced motion skips the fade, the turn, and the scale. A click inside the circle that is not on an icon closes it.
 - Each mark toggles. A mark that is on has a highlighted ring inside its circle border, so the resting borders stay tangent. Opening the menu again on that row shows the same rings. The row shows the marks that are on.
 - The placeholders are Move, Copy, Reply, Forward, Delete, and Reload (`row.move`, `row.copy`, `row.reply`, `row.forward`, `row.delete`, `row.reload`). A screen may put Export in one of those slots when that screen is built. The placeholders have no commands yet.
 - A tab view or a tree view that shows at least one row always has a selected row. The Menu key opens the radial menu on that row. An empty view has no selection. When the view first has rows and none is stored, the first shown row is selected. When the selected row is filtered out or removed, the next shown row is selected, or the previous shown row when the missing row was last. A collapsed tree row is not shown: if the selected node is inside a closed branch, the nearest shown ancestor is selected. On the Mail list, that selection opens the message. Selecting the message already open in the reading pane does not load it again.
@@ -253,3 +283,15 @@ The strip is `ui/src/common/filter-strip.js`. The radial menu is `ui/src/common/
 - Every Button bars toolbar shares one height. A search field with `height: 0` hid the Icons field. Pin the bar height, and let the field fill it.
 - Grouped-table open state has one owner: the closed-group set, and `groupStartOpen` reads that set. Tabulator already has `groupToggleElement: "header"`. Extra restore loops, a delayed `hide()`, and uncancelled Motion timers fought each other. A collapsing group is treated as closed. Expand all cancels leftover timers. After a redraw, a closed group is hidden immediately. The rows still animate. Mock tests hid this because hide/show was synchronous and Motion was 0.
 - `mountModuleTable` already mounts the shared search when `searchShared` is true. The filter strip is still mounted by the view, the same way Accounts and Icons do it. Libraries and Assets have the search and not the strip.
+
+## Lessons learned (2026-12-23)
+
+- A Tabulator split has two footers. One full-width footer under the whole split left Icons, Libraries, and Assets unlike Mail and Accounts. The navigator belongs under the table. The right footer belongs to the selected record.
+- Actions that belong to the record or the module leave the list footer and the form. A later view that leaves Save or Delete on the form, or Import on the navigator bar, drifts.
+- `ensureSplit` and the page template have to build the same two panes. A test host with no template still needs the list footer and the detail footer.
+- Mail Attachments is the exception: that table is in the reader, so its navigator replaces the reader footer while that tab is selected.
+
+## Lessons learned (2026-12-23 cleanup after I-3)
+
+- Pass `id` to `createTable`. The watchdog breadcrumb and the table TRACE lines use that name. A later table that omits it is recorded as `table`.
+- A hidden table does not need a live `replaceData`. Activities keeps the rows while that tab is hidden and paints once when it is shown. Several `activity.changed` events in the same turn paint once.

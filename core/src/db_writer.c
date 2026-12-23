@@ -3,6 +3,7 @@
 #include "pav_db.h"
 
 #include "pav_platform.h"
+#include "pav_watchdog.h"
 #include "pavillion.h"
 
 #include <pthread.h>
@@ -274,13 +275,17 @@ static void collect(DbJob **batch, int *n) {
 }
 
 static void *writer_main(void *arg) {
+    int slot;
+
     (void)arg;
+    slot = pav_watchdog_register("writer");
     pthread_mutex_lock(&g_mu);
     g_pragma_rc = apply_pragmas(g_write);
     g_ready = 1;
     pthread_cond_broadcast(&g_cv);
     pthread_mutex_unlock(&g_mu);
     if (g_pragma_rc != 0) {
+        pav_watchdog_unregister(slot);
         return NULL;
     }
     for (;;) {
@@ -289,7 +294,7 @@ static void *writer_main(void *arg) {
 
         pthread_mutex_lock(&g_mu);
         while (!g_stop && (g_hold || g_head == NULL)) {
-            pthread_cond_wait(&g_cv, &g_mu);
+            pav_watchdog_idle(slot, &g_cv, &g_mu);
         }
         if (g_stop && g_head == NULL) {
             pthread_mutex_unlock(&g_mu);
@@ -298,13 +303,16 @@ static void *writer_main(void *arg) {
         g_in_batch = 1;
         collect(batch, &n);
         pthread_mutex_unlock(&g_mu);
+        pav_watchdog_beat(slot);
         run_batch(batch, n);
         pthread_mutex_lock(&g_mu);
         g_in_batch = 0;
         pthread_cond_broadcast(&g_cv);
         pthread_mutex_unlock(&g_mu);
         fire_done(batch, n);
+        pav_watchdog_beat(slot);
     }
+    pav_watchdog_unregister(slot);
     return NULL;
 }
 

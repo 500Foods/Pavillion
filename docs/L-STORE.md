@@ -136,6 +136,14 @@ CREATE TABLE help_mark (id TEXT PRIMARY KEY, keywords TEXT NOT NULL);
 
 `007_marks.sql` is `user_version` 7. Do not edit `001_accounts.sql`. A mailbox already stored reads as `{}`. `email.keywords` already holds a message's marks. A Help page mark lives in `help_mark` because the page source is shipped. The six mark names are `heart`, `star`, `bookmark`, `tag`, `clock`, and `briefcase`.
 
+### Schema v8 (I-3, Andrew 2026-12-23)
+
+```sql
+ALTER TABLE activity ADD COLUMN keywords TEXT NOT NULL DEFAULT '{}';
+```
+
+`008_activity_marks.sql` is `user_version` 8. Do not edit `001_accounts.sql`. A finished activity already stored reads as `{}`. Log and watchdog marks live in `log.db`, not in this file.
+
 ### Schema v3 (L-3)
 
 ```sql

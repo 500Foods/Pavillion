@@ -1,6 +1,6 @@
 /* Settings → Assets. Icon assets in an Accounts-style table. */
-import { iconClass } from "../common/icons/registry.js";
 import { keepSelected } from "../common/row-select.js";
+import { detailFooter, mountBar } from "../common/module-bar.js";
 import { ensureSplit, mountModuleTable } from "./split-table.js";
 import { clampSavedSearches, dropSavedSearch, editSavedSearchIcon, paintSavedSearchOptions, promptSavedName, putSavedSearch, savedByQuery } from "../common/saved-searches.js";
 import { clampSearchHistory } from "../common/search.js";
@@ -30,6 +30,7 @@ export function mountAssetsPanel(root, ctx) {
   ensureSplit(root, {
     toolbar: "assets-toolbar",
     footer: "assets-footer",
+    detailFooter: "assets-detail-footer",
     tree: "assets-tree",
     pane: "assets-tree-pane",
     form: "assets-form",
@@ -119,6 +120,7 @@ export function mountAssetsPanel(root, ctx) {
     if (!pane) {
       return;
     }
+    paintDelete();
     pane.replaceChildren();
     if (failed) {
       const note = doc.createElement("p");
@@ -149,12 +151,6 @@ export function mountAssetsPanel(root, ctx) {
     const ident = doc.createElement("p");
     ident.className = "muted";
     ident.textContent = asset.id;
-    const del = doc.createElement("button");
-    del.type = "button";
-    del.textContent = "Delete";
-    del.addEventListener("click", () => {
-      void removeSelected();
-    });
     box.append(title, preview, meta, ident);
     if (warn) {
       const over = doc.createElement("p");
@@ -162,11 +158,14 @@ export function mountAssetsPanel(root, ctx) {
       over.textContent = "Icon assets are over 128 MB.";
       box.append(over);
     }
-    const actions = doc.createElement("div");
-    actions.className = "settings-form-actions";
-    actions.append(del);
-    box.append(actions);
     pane.append(box);
+  }
+
+  function paintDelete() {
+    const del = root.querySelector("#asset-detail-delete");
+    if (del) {
+      del.disabled = !selected();
+    }
   }
 
   async function refresh() {
@@ -285,6 +284,7 @@ export function mountAssetsPanel(root, ctx) {
     ids: {
       toolbar: "assets-toolbar",
       footer: "assets-footer",
+      detailFooter: "assets-detail-footer",
       tree: "assets-tree",
       pane: "assets-tree-pane",
     },
@@ -354,24 +354,14 @@ export function mountAssetsPanel(root, ctx) {
       }
       paintForm();
     },
-    actions: [
-      {
-        id: "asset-delete",
-        action: "delete",
-        icon: iconClass("accounts.delete"),
-        text: "Delete",
-        label: "Delete the selected asset",
-        onClick: () => void removeSelected(),
-      },
-    ],
+    api: ctx.api,
+    host: ctx.host,
+    menu: ctx.menu,
+    records: {
+      delete: { id: "asset-delete", onClick: () => void removeSelected() },
+    },
     onRefresh: () => {
       void refresh();
-    },
-    onPaintNav({ toolbar }) {
-      const button = toolbar && toolbar.querySelector("#asset-delete");
-      if (button) {
-        button.disabled = !selected();
-      }
     },
     tableHidden: ctx.tableHidden,
     saveTableHidden: ctx.saveTableHidden,
@@ -384,6 +374,20 @@ export function mountAssetsPanel(root, ctx) {
     tableScroll: ctx.tableScroll,
     saveTableScroll: ctx.saveTableScroll,
   });
+  mountBar(root.querySelector("#assets-detail-footer"), detailFooter({
+    actions: [
+      {
+        id: "asset-detail-delete",
+        iconKey: "module.delete",
+        text: "Delete",
+        label: "Delete",
+        onClick: () => {
+          void removeSelected();
+        },
+      },
+    ],
+  }, doc));
+  paintDelete();
 
   return {
     refresh,

@@ -1,6 +1,5 @@
 /* Settings → Libraries. Shipped families, grouped, with Add and Remove.
    A change to the address or enabled reloads the window after the save. */
-import { iconClass } from "../common/icons/registry.js";
 import {
   LIBRARY_CATALOG,
   catalogById,
@@ -16,6 +15,7 @@ import {
 } from "../common/iconhosts.js";
 import { growWeights } from "../common/column-widths.js";
 import { keepSelected } from "../common/row-select.js";
+import { detailFooter, mountBar } from "../common/module-bar.js";
 import { ensureSplit, mountModuleTable } from "./split-table.js";
 import { clampSavedSearches, dropSavedSearch, editSavedSearchIcon, paintSavedSearchOptions, promptSavedName, putSavedSearch, savedByQuery } from "../common/saved-searches.js";
 import { clampSearchHistory } from "../common/search.js";
@@ -57,6 +57,7 @@ export function mountLibrariesPanel(root, ctx) {
   ensureSplit(root, {
     toolbar: "libraries-toolbar",
     footer: "libraries-footer",
+    detailFooter: "libraries-detail-footer",
     tree: "libraries-tree",
     pane: "libraries-tree-pane",
     form: "libraries-form",
@@ -157,9 +158,6 @@ export function mountLibrariesPanel(root, ctx) {
   const enabledLabel = doc.createElement("label");
   enabledLabel.className = "settings-check";
   enabledLabel.append(enabledInput, doc.createTextNode(" Enabled"));
-  const saveBtn = doc.createElement("button");
-  saveBtn.type = "button";
-  saveBtn.textContent = "Save";
   const error = doc.createElement("p");
   error.className = "pav-icon-note";
   const note = doc.createElement("p");
@@ -177,9 +175,6 @@ export function mountLibrariesPanel(root, ctx) {
 
   const kitField = field("Kit id", kitInput);
   const addressField = field("Address", address);
-  const actions = doc.createElement("div");
-  actions.className = "settings-form-actions";
-  actions.append(saveBtn);
   form.append(
     title,
     field("Name", nameInput),
@@ -188,7 +183,6 @@ export function mountLibrariesPanel(root, ctx) {
     kitField,
     addressField,
     enabledLabel,
-    actions,
     error,
     note,
   );
@@ -249,6 +243,13 @@ export function mountLibrariesPanel(root, ctx) {
     syncGroupFields();
   }
 
+  function paintSave() {
+    const saveBtn = root.querySelector("#library-save");
+    if (saveBtn) {
+      saveBtn.disabled = !drafting && !selected();
+    }
+  }
+
   function paintForm() {
     const pane = root.querySelector("#libraries-form");
     if (!pane) {
@@ -257,6 +258,7 @@ export function mountLibrariesPanel(root, ctx) {
     if (drafting) {
       showForm();
       title.textContent = "Add library";
+      paintSave();
       return;
     }
     const entry = selected();
@@ -266,6 +268,7 @@ export function mountLibrariesPanel(root, ctx) {
       empty.className = "settings-empty";
       empty.textContent = "Select a library, or add one.";
       pane.append(empty);
+      paintSave();
       return;
     }
     showForm();
@@ -273,6 +276,7 @@ export function mountLibrariesPanel(root, ctx) {
     nameInput.value = entry.name || "";
     paintEntry(entry);
     error.textContent = "";
+    paintSave();
   }
 
   function startDraft() {
@@ -283,6 +287,27 @@ export function mountLibrariesPanel(root, ctx) {
     fillStyles(LIBRARY_CATALOG[0], "classic-solid");
     kitInput.value = "";
     enabledInput.checked = true;
+    error.textContent = "";
+    syncGroupFields();
+    if (view) {
+      view.reselect();
+    }
+    paintForm();
+    nameInput.focus();
+  }
+
+  function cloneSelected() {
+    const entry = selected();
+    if (!entry) {
+      return;
+    }
+    drafting = true;
+    selectedId = null;
+    nameInput.value = entry.name || "Font Awesome";
+    groupInput.value = entry.group || "fontawesome";
+    fillStyles(catalogById(groupInput.value) || LIBRARY_CATALOG[0], entry.style || "classic-solid");
+    kitInput.value = entry.group === "fontawesome" ? (fontAwesomeKitId(entry.url) || "") : "";
+    enabledInput.checked = false;
     error.textContent = "";
     syncGroupFields();
     if (view) {
@@ -471,10 +496,6 @@ export function mountLibrariesPanel(root, ctx) {
   });
   styleInput.addEventListener("change", syncGroupFields);
   kitInput.addEventListener("input", syncGroupFields);
-  saveBtn.addEventListener("click", () => {
-    void saveForm();
-  });
-
   if (!selectedId) {
     const savedId = typeof ctx.tableSelected === "function" ? ctx.tableSelected("libraries") : "";
     const entries = list();
@@ -489,6 +510,7 @@ export function mountLibrariesPanel(root, ctx) {
     ids: {
       toolbar: "libraries-toolbar",
       footer: "libraries-footer",
+      detailFooter: "libraries-detail-footer",
       tree: "libraries-tree",
       pane: "libraries-tree-pane",
     },
@@ -562,29 +584,14 @@ export function mountLibrariesPanel(root, ctx) {
         view.reselect();
       }
     },
-    actions: [
-      {
-        id: "library-add",
-        action: "add",
-        icon: iconClass("accounts.add"),
-        text: "Add",
-        label: "Add a library",
-        onClick: () => startDraft(),
-      },
-      {
-        id: "library-delete",
-        action: "delete",
-        icon: iconClass("accounts.delete"),
-        text: "Remove",
-        label: "Remove the selected library",
-        onClick: () => void removeSelected(),
-      },
-    ],
-    onPaintNav({ toolbar }) {
-      const button = toolbar && toolbar.querySelector("#library-delete");
-      if (button) {
-        button.disabled = !selected();
-      }
+    api: ctx.api,
+    host: ctx.host,
+    menu: ctx.menu,
+    canAdd: true,
+    records: {
+      add: { id: "library-add", onClick: () => startDraft() },
+      clone: { id: "library-clone", onClick: () => cloneSelected() },
+      delete: { id: "library-delete", onClick: () => void removeSelected() },
     },
     tableHidden: ctx.tableHidden,
     saveTableHidden: ctx.saveTableHidden,
@@ -597,6 +604,19 @@ export function mountLibrariesPanel(root, ctx) {
     tableScroll: ctx.tableScroll,
     saveTableScroll: ctx.saveTableScroll,
   });
+  mountBar(root.querySelector("#libraries-detail-footer"), detailFooter({
+    actions: [
+      {
+        id: "library-save",
+        iconKey: "ui.save",
+        text: "Save",
+        label: "Save",
+        onClick: () => {
+          void saveForm();
+        },
+      },
+    ],
+  }, doc));
   paintForm();
 
   return {

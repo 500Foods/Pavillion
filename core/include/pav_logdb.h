@@ -56,6 +56,14 @@ int pav_logdb_session_started(sqlite3 *db, int64_t id, int64_t *started);
 int pav_logdb_walk(sqlite3 *db, const PavLogQuery *q, PavLogLineFn fn, void *ctx);
 /* The newest session id below current, or 0 when there is none. */
 int pav_logdb_previous_session(sqlite3 *db, int64_t current, int64_t *out);
+/* Newest first. Caller owns *json_array. */
+int pav_logdb_watchdog_list(sqlite3 *db, int limit, char **json_out);
+/* keywords JSON for one log seq, or "{}" when the row is missing. */
+int pav_logdb_log_keywords(sqlite3 *db, int64_t seq, char *out, size_t out_len);
+/* Sets one mark on a log or watchdog row. missing is 1 when the row is absent.
+   Caller frees *keywords. */
+int pav_logdb_set_mark(sqlite3 *db, const char *kind, int64_t id, const char *mark, int on, char **keywords,
+                       int *missing);
 
 /* Defined in pavillion.c. Runs fn on the log thread with the open log.db and
    the current session id, and returns what fn returns. -2 when log.db is not

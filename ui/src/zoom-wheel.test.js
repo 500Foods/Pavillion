@@ -1,11 +1,22 @@
 /**
  * @vitest-environment jsdom
  */
-import { expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { stubTableLayout } from "./activity/jsdom-layout.js";
 import { createApi } from "./api.js";
 import { STATUS_FADE_MS, STATUS_HOLD_MS } from "./common/status.js";
 import { mount, unmount } from "./index.js";
 import { mockTransport } from "./transport/mock.js";
+
+let restoreLayout = null;
+beforeEach(() => {
+  restoreLayout = stubTableLayout();
+});
+afterEach(() => {
+  unmount();
+  if (restoreLayout) restoreLayout();
+  document.body.replaceChildren();
+});
 
 function wheel(target, { deltaY = -120, deltaMode = 0, ctrlKey = true } = {}) {
   const event = new WheelEvent("wheel", {
@@ -120,7 +131,7 @@ test("ctrl wheel steps the pane under the pointer and the switch flips direction
     expect(scale("navButtons").value).toBe("1.1");
 
     const logBar = document.querySelector(".log-topbar");
-    const editor = document.querySelector(".log-editor");
+    const editor = document.querySelector("[data-activity-pane='log']");
     expect(editor).not.toBeNull();
     wheel(logBar);
     expect(scale("navButtons").value).toBe("1.15");

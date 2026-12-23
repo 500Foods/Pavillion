@@ -1,106 +1,21 @@
-import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType } from "@codemirror/view";
-import { LOG_LEVELS, SESSIONS, VIEW_LEVEL_NAMES, countMatches, levelsAtOrAbove, lineVisible, normalizeFilter, queryArgs } from "./filter.js";
+import { LOG_LEVELS, SESSIONS, VIEW_LEVEL_NAMES, levelsAtOrAbove, lineVisible, normalizeFilter, queryArgs } from "./filter.js";
 import { fromLocalInput, inRange, normalizeRange, rangeBounds, rangeWidened, toLocalInput } from "./range.js";
 import { iconClass } from "../common/icons/registry.js";
 import { postStatus } from "../common/status.js";
 import { formatInstant } from "../formats.js";
-import { fileLine, parseFileLine, screenLine } from "./format.js";
+import { localStamp, screenLine } from "./format.js";
+import { includesText, mountListPane, textCell } from "../activity/list-pane.js";
+import { hasMarks, marksOf, toggleMark } from "../common/marks.js";
 
-const LEVELS = new Set(LOG_LEVELS);
 /* One log.query page of history (H-4). Save uses the core's page cap. */
 export const HISTORY_PAGE = 2000;
 const EXPORT_PAGE = 10000;
-const zoneEffect = StateEffect.define();
 
-class LocalTimeWidget extends WidgetType {
-  constructor(label, utc) {
-    super();
-    this.label = label;
-    this.utc = utc;
+function messageOf(err) {
+  if (err instanceof Error) {
+    return err.message;
   }
-
-  eq(other) {
-    return other.label === this.label && other.utc === this.utc;
-  }
-
-  toDOM() {
-    const span = document.createElement("span");
-    span.className = "pav-log-fields";
-    span.textContent = this.label;
-    span.title = this.utc;
-    return span;
-  }
-}
-
-/* H-4: the divider drawn where the session changes between two adjacent
-   lines. Screen only; never part of the document, Copy, Save, or Print. */
-class SessionWidget extends WidgetType {
-  constructor(label) {
-    super();
-    this.label = label;
-  }
-
-  eq(other) {
-    return other.label === this.label;
-  }
-
-  toDOM() {
-    const row = document.createElement("div");
-    row.className = "pav-log-session";
-    row.setAttribute("role", "separator");
-    row.textContent = this.label;
-    return row;
-  }
-}
-
-/* The document is the screen line (Formats timeSeconds, level, subsystem,
-   message). Each line gets its level class and the UTC stamp as its title.
-   A UTC file line (older callers, tests) is still drawn through the
-   local-time widget. levels, when present, names the level of each screen
-   line so a time wider than 12 characters still colors the line. */
-export function buildLogDecorations(state, timeZone, stamps = [], sessions = [], sessionLabel = null, levels = null) {
-  const builder = new RangeSetBuilder();
-  const separators = [];
-  for (let number = 1; number <= state.doc.lines; number += 1) {
-    const line = state.doc.line(number);
-    const parsed = parseFileLine(line.text);
-    if (!parsed || !LEVELS.has(parsed.level) || parsed.ts.length !== 24) {
-      const here = sessions[number - 1];
-      const before = sessions[number - 2];
-      if (number > 1 && here != null && before != null && here !== before) {
-        separators.push(Decoration.widget({
-          widget: new SessionWidget(sessionLabel ? sessionLabel(here) : `Session ${here}`),
-          block: true,
-          side: -1,
-        }).range(line.from));
-      }
-      const listed = Array.isArray(levels) ? levels[number - 1] : undefined;
-      const level = typeof listed === "string" && LEVELS.has(listed)
-        ? listed
-        : line.text.slice(14, 19).trim();
-      if (LEVELS.has(level)) {
-        const utc = typeof stamps[number - 1] === "string" ? stamps[number - 1] : "";
-        builder.add(line.from, line.from, Decoration.line({
-          class: `pav-log-level-${level}`,
-          attributes: utc ? { title: utc } : {},
-        }));
-      }
-      continue;
-    }
-    builder.add(line.from, line.from, Decoration.line({
-      class: `pav-log-level-${parsed.level}`,
-      attributes: { title: parsed.ts },
-    }));
-    builder.add(line.from, line.to, Decoration.replace({
-      widget: new LocalTimeWidget(screenLine(parsed, timeZone), parsed.ts),
-    }));
-  }
-  const lines = builder.finish();
-  if (separators.length === 0) {
-    return lines;
-  }
-  return lines.update({ add: separators, sort: true });
+  return String(err);
 }
 
 function orderedLines(lines, sinceSeq) {
@@ -115,32 +30,6 @@ function orderedLines(lines, sinceSeq) {
   return fresh;
 }
 
-const LOG_FONT = '"Vanadium Mono", ui-monospace, monospace';
-
-function fontTheme(scale) {
-  const size = Number.isFinite(scale) ? scale : 1;
-  return EditorView.theme({
-    "&": {
-      height: "100%",
-      backgroundColor: "transparent",
-      fontSize: `${0.85 * size}rem`,
-    },
-    ".cm-scroller, .cm-content, .cm-line": {
-      fontFamily: LOG_FONT,
-    },
-    "&.cm-focused": {
-      outline: "none",
-    },
-  });
-}
-
-function messageOf(err) {
-  if (err instanceof Error) {
-    return err.message;
-  }
-  return String(err);
-}
-
 export function createLogView(parent, api, options = {}) {
   let timeZone = options.timeZone || "America/Vancouver";
   let zoom = Number.isFinite(options.zoom) ? options.zoom : 1;
@@ -150,18 +39,8 @@ export function createLogView(parent, api, options = {}) {
   let lastSeq = 0;
   let loaded = [];
   let isOpen = false;
-  let pinning = false;
-  let pinTimer = 0;
   let subsystemKey = null;
-  /* Session choice persists in preferences.ui.log.session (H Lock). */
   let session = filter.session;
-  /* UTC stamp of each document line: the document is the local screen line
-     (H-4 Lock), the stamp is the hover title. */
-  let docStamps = [];
-  /* Level of each document line. The screen time is not a fixed width. */
-  let docLevels = [];
-  /* Session id of each document line, and what log.query said about sessions. */
-  let docSessions = [];
   let currentSession = null;
   const sessionStarts = new Map();
   const sessionOf = (line) => (Number.isInteger(line.session) ? line.session : currentSession);
@@ -174,11 +53,12 @@ export function createLogView(parent, api, options = {}) {
     const stamp = when === "" ? "" : ` · started ${when}`;
     return `Session ${id}${stamp}${id === currentSession ? " (this run)" : ""}`;
   };
-  const show = (entry) => screenLine(entry, timeZone);
   let exhausted = false;
   let olderPending = null;
-  const font = new Compartment();
-  const wrap = new Compartment();
+  let query = filter.text;
+  let markPressed = [];
+  let tableReady = Promise.resolve();
+  const bySeq = new Map();
 
   const menus = [];
 
@@ -269,7 +149,6 @@ export function createLogView(parent, api, options = {}) {
   const subsystemItems = document.createElement("div");
   subsystem.panel.append(subsystemAll.label, subsystemNone.label, rule(), subsystemItems);
 
-  /* Time range (H-4 Lock): 1 h, 3 h, 6 h, 12 h, 24 h, 7 d, All, Custom. */
   const RANGE_LABELS = { "1h": "1 h", "3h": "3 h", "6h": "6 h", "12h": "12 h", "24h": "24 h", "7d": "7 d", all: "All", custom: "Custom" };
   const rangeSelect = document.createElement("select");
   rangeSelect.className = "log-range";
@@ -317,7 +196,6 @@ export function createLogView(parent, api, options = {}) {
       setRange(rangeSelect.value);
       return;
     }
-    /* Custom starts as the range that was showing, up to now. */
     const bounds = currentBounds();
     custom.hidden = false;
     sinceInput.value = toLocalInput(bounds.since !== undefined ? bounds.since : Date.now() - 12 * 3600 * 1000);
@@ -358,35 +236,6 @@ export function createLogView(parent, api, options = {}) {
     }
   });
 
-  const topSpacer = document.createElement("div");
-  topSpacer.className = "log-bar-spacer";
-
-  const search = document.createElement("input");
-  search.type = "search";
-  search.setAttribute("aria-label", "Search the log");
-  search.value = filter.text;
-  search.maxLength = 200;
-  search.placeholder = "Search";
-
-  const gear = addMenu("end");
-  gear.button.classList.add("log-gear");
-  gear.button.setAttribute("aria-label", "Log options");
-  const help = document.createElement("button");
-  help.type = "button";
-  help.className = "help-jump";
-  help.dataset.helpPage = "activity";
-  help.dataset.helpSection = "views";
-  help.setAttribute("aria-label", "Help for Activity");
-  help.dataset.pavTip = "Help for Activity";
-  const helpIcon = document.createElement("i");
-  helpIcon.className = "icon fa-solid fa-circle-question fa-fw";
-  helpIcon.setAttribute("aria-hidden", "true");
-  helpIcon.draggable = false;
-  help.append(helpIcon);
-  const gearIcon = document.createElement("i");
-  gearIcon.className = `icon ${iconClass("log.settings")} fa-fw`;
-  gearIcon.setAttribute("aria-hidden", "true");
-  gear.button.append(gearIcon);
   const follow = checkRow("Follow", (box) => {
     filter.follow = box.checked;
     commit(false);
@@ -398,11 +247,10 @@ export function createLogView(parent, api, options = {}) {
   followBox.checked = filter.follow;
   const wrapRow = checkRow("Wrap", (box) => {
     filter.wrap = box.checked;
-    view.dispatch({ effects: wrap.reconfigure(filter.wrap ? EditorView.lineWrapping : []) });
+    parent.classList.toggle("pav-log-wrap", filter.wrap);
     commit(false);
   });
-  const wrapBox = wrapRow.box;
-  wrapBox.checked = filter.wrap;
+  wrapRow.box.checked = filter.wrap;
   const levelField = document.createElement("label");
   levelField.className = "log-field";
   levelField.append(document.createTextNode("Default level"));
@@ -416,7 +264,6 @@ export function createLogView(parent, api, options = {}) {
   }
   levelSelect.value = VIEW_LEVEL_NAMES.includes(options.logLevel) ? options.logLevel : "info";
   levelSelect.addEventListener("change", () => {
-    /* The default level checks that level and the more severe ones. */
     filter.levels = levelsAtOrAbove(levelSelect.value);
     commit(true);
     if (typeof options.onLogLevel === "function") {
@@ -424,26 +271,6 @@ export function createLogView(parent, api, options = {}) {
     }
   });
   levelField.append(levelSelect);
-  gear.panel.append(follow.label, wrapRow.label, rule(), levelField);
-
-  const refresh = document.createElement("button");
-  refresh.type = "button";
-  refresh.textContent = "Refresh";
-  refresh.addEventListener("click", () => {
-    open().catch((err) => report(err));
-  });
-
-  const status = document.createElement("div");
-  status.className = "log-status";
-  const showing = document.createElement("span");
-  showing.className = "log-count";
-  const matches = document.createElement("span");
-  matches.className = "log-count";
-  matches.setAttribute("aria-live", "polite");
-  status.append(showing, matches);
-
-  const bottomSpacer = document.createElement("div");
-  bottomSpacer.className = "log-bar-spacer";
 
   const copy = document.createElement("button");
   copy.type = "button";
@@ -451,26 +278,54 @@ export function createLogView(parent, api, options = {}) {
   copy.addEventListener("click", () => {
     copyVisible().catch((err) => report(err));
   });
-
   const save = document.createElement("button");
   save.type = "button";
   save.textContent = "Save";
   save.addEventListener("click", () => {
     saveVisible().catch((err) => report(err));
   });
-
   const print = document.createElement("button");
   print.type = "button";
   print.textContent = "Print";
   print.addEventListener("click", () => printVisible());
 
-  const topbar = options.topbar instanceof Element ? options.topbar : null;
-  const bottombar = options.bottombar instanceof Element ? options.bottombar : null;
-  const editorHost = document.createElement("div");
-  editorHost.className = "log-editor pav-log";
-  const sheet = document.createElement("pre");
-  sheet.className = "log-print";
-  const logChrome = [severity.root, subsystem.root, rangeSelect, custom, sessionSelect, topSpacer, search, gear.root];
+  const logChrome = [
+    severity.root, subsystem.root, rangeSelect, custom, sessionSelect,
+    follow.label, wrapRow.label, levelField, copy, save, print,
+  ];
+
+  const list = mountListPane(parent, {
+    noun: "line",
+    label: "Log navigation",
+    tableId: "log",
+    chooserLabel: "Log columns",
+    tableHidden: options.tableHidden,
+    saveTableHidden: options.saveTableHidden,
+    tableWidths: options.tableWidths,
+    saveTableWidths: options.saveTableWidths,
+    tableOrder: options.tableOrder,
+    saveTableOrder: options.saveTableOrder,
+    onRefresh: () => {
+      open().catch((err) => report(err));
+    },
+    rowData(id) {
+      const entry = bySeq.get(id);
+      return entry ? { id, marks: marksOf(entry) } : null;
+    },
+    actions() {
+      return [
+        { id: "copy", label: "Copy", icon: "row.copy", enabled: true, onClick() { copyVisible().catch((err) => report(err)); } },
+        { id: "save", label: "Save", icon: "row.save", enabled: true, onClick() { saveVisible().catch((err) => report(err)); } },
+        { id: "print", label: "Print", icon: "row.print", enabled: true, onClick() { printVisible(); } },
+        { id: "reload", label: "Reload", icon: "row.reload", enabled: true, onClick() { open().catch((err) => report(err)); } },
+      ];
+    },
+    onMark(data, name, on) {
+      void setMark(data.id, name, on);
+    },
+  });
+  parent.classList.add("pav-log");
+  parent.classList.toggle("pav-log-wrap", filter.wrap === true);
 
   function setChrome(shown) {
     for (const el of logChrome) {
@@ -484,24 +339,18 @@ export function createLogView(parent, api, options = {}) {
     }
   }
 
-  if (topbar && bottombar) {
-    topbar.append(severity.root, subsystem.root, rangeSelect, custom, sessionSelect, topSpacer, search, gear.root, help);
-    bottombar.append(refresh, status, bottomSpacer, copy, save, print);
-    parent.replaceChildren(editorHost, sheet);
+  const optionsbar = options.optionsbar instanceof Element ? options.optionsbar : null;
+  if (optionsbar) {
+    for (const el of logChrome) {
+      el.hidden = true;
+    }
+    optionsbar.append(...logChrome);
   } else {
     const localTop = document.createElement("div");
-    localTop.className = "button-bar log-topbar";
-    localTop.append(severity.root, subsystem.root, rangeSelect, custom, sessionSelect, topSpacer, search, gear.root, help);
-    const localBottom = document.createElement("div");
-    localBottom.className = "button-bar log-bottombar";
-    localBottom.append(refresh, status, bottomSpacer, copy, save, print);
-    parent.replaceChildren(localTop, editorHost, sheet, localBottom);
+    localTop.className = "button-bar log-options";
+    localTop.append(...logChrome);
+    parent.insertBefore(localTop, list.root);
   }
-
-  search.addEventListener("input", () => {
-    filter.text = search.value;
-    commit(true);
-  });
 
   function onPointerDown(event) {
     const target = event.target;
@@ -526,74 +375,17 @@ export function createLogView(parent, api, options = {}) {
   paintSubsystems();
   paintRange();
 
-  const decorations = StateField.define({
-    create(state) {
-      return buildLogDecorations(state, timeZone, docStamps, docSessions, sessionLabel, docLevels);
-    },
-    update(value, transaction) {
-      const refresh = transaction.effects.some((effect) => effect.is(zoneEffect));
-      if (transaction.docChanged || refresh) {
-        return buildLogDecorations(transaction.state, timeZone, docStamps, docSessions, sessionLabel, docLevels);
-      }
-      return value;
-    },
-    provide: (field) => EditorView.decorations.from(field),
-  });
-
-  const view = new EditorView({
-    parent: editorHost,
-    state: EditorState.create({
-      doc: "",
-      extensions: [
-        EditorState.readOnly.of(true),
-        EditorView.editable.of(false),
-        EditorView.contentAttributes.of({ "aria-label": "Log", spellcheck: "false" }),
-        EditorView.domEventHandlers({
-          scroll(_event, editor) {
-            if (!pinning && editor.scrollDOM.scrollTop < 40) {
-              loadOlder();
-            }
-            if (pinning || !filter.follow) {
-              return;
-            }
-            const scroller = editor.scrollDOM;
-            const gap = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-            if (gap > 8) {
-              filter.follow = false;
-              followBox.checked = false;
-              commit(false);
-            }
-          },
-        }),
-        decorations,
-        font.of(fontTheme(zoom)),
-        wrap.of(filter.wrap ? EditorView.lineWrapping : []),
-      ],
-    }),
-  });
-
   function report(err) {
     if (typeof options.onError === "function") {
       options.onError(messageOf(err));
     }
   }
 
-  function pinScroll() {
-    pinning = true;
-    if (pinTimer) {
-      window.clearTimeout(pinTimer);
-    }
-    pinTimer = window.setTimeout(() => {
-      pinTimer = 0;
-      pinning = false;
-    }, 80);
-  }
-
   function scrollToEnd() {
-    pinScroll();
-    view.dispatch({
-      effects: EditorView.scrollIntoView(view.state.doc.length, { y: "end" }),
-    });
+    const ids = list.ids();
+    if (ids.length > 0) {
+      list.select(ids[ids.length - 1]);
+    }
   }
 
   function severityText() {
@@ -665,63 +457,51 @@ export function createLogView(parent, api, options = {}) {
 
   function visibleLines() {
     const bounds = currentBounds();
-    return loaded.filter((entry) => lineVisible(entry, filter) && inRange(entry, bounds));
+    return loaded.filter((entry) => lineVisible(entry, { ...filter, text: "" }) && inRange(entry, bounds) && includesText(screenLine(entry, timeZone), query));
   }
 
-  function paintChrome(visible) {
-    const shown = visible.length;
-    showing.textContent = `showing ${shown} of ${loaded.length}`;
-    if (filter.text === "") {
-      matches.textContent = "";
-    } else {
-      const body = shown === 0 ? "" : `${visible.map(fileLine).join("\n")}\n`;
-      const count = countMatches(body, filter.text);
-      matches.textContent = count === 1 ? "1 match" : `${count} matches`;
-    }
-    sheet.textContent = visible.map((entry) => screenLine(entry, timeZone)).join("\n");
+  function tableRows() {
+    bySeq.clear();
+    return visibleLines().map((entry) => {
+      const id = String(entry.seq);
+      bySeq.set(id, entry);
+      return {
+        id,
+        seq: entry.seq,
+        time: localStamp(entry.ts, timeZone),
+        utc: entry.ts,
+        level: entry.level,
+        subsystem: entry.subsystem,
+        text: entry.text,
+        session: entry.session,
+        marks: marksOf(entry),
+        hay: screenLine(entry, timeZone),
+      };
+    });
+  }
+
+  function applyFilter() {
+    list.setFilter((row) => includesText(row.hay, query) && hasMarks(row, markPressed));
+  }
+
+  function paint() {
+    const rows = tableRows();
     paintSeverity();
     paintSubsystems();
-  }
-
-  function replaceAll() {
-    const visible = visibleLines();
-    const text = visible.length === 0 ? "" : `${visible.map(show).join("\n")}\n`;
-    docStamps = visible.map((entry) => entry.ts);
-    docLevels = visible.map((entry) => entry.level);
-    docSessions = visible.map((entry) => entry.session);
-    const end = view.state.doc.length;
-    pinScroll();
-    view.dispatch({
-      changes: { from: 0, to: end, insert: text },
+    tableReady = tableReady.then(() => list.setData(rows)).then(() => {
+      applyFilter();
+      if (filter.follow) {
+        scrollToEnd();
+      }
     });
-    if (filter.follow) {
-      scrollToEnd();
-    }
-    paintChrome(visible);
-  }
-
-  function appendVisible(entries) {
-    const bounds = currentBounds();
-    const fresh = entries.filter((entry) => lineVisible(entry, filter) && inRange(entry, bounds));
-    if (fresh.length > 0) {
-      const chunk = `${fresh.map(show).join("\n")}\n`;
-      docStamps.push(...fresh.map((entry) => entry.ts));
-      docLevels.push(...fresh.map((entry) => entry.level));
-      docSessions.push(...fresh.map((entry) => entry.session));
-      const end = view.state.doc.length;
-      pinScroll();
-      view.dispatch({
-        changes: { from: end, insert: chunk },
-        effects: filter.follow ? EditorView.scrollIntoView(end, { y: "end" }) : undefined,
-      });
-    }
-    paintChrome(visibleLines());
+    return tableReady;
   }
 
   function commit(repaint) {
     filter = normalizeFilter(filter);
+    filter.text = query;
     if (repaint) {
-      replaceAll();
+      paint();
     }
     if (typeof options.onFilter === "function") {
       options.onFilter(normalizeFilter(filter));
@@ -736,14 +516,7 @@ export function createLogView(parent, api, options = {}) {
       lastSeq = 0;
     }
     for (const line of fresh) {
-      const entry = {
-        seq: line.seq,
-        ts: typeof line.ts === "string" ? line.ts : "",
-        level: typeof line.level === "string" ? line.level : "",
-        subsystem: typeof line.subsystem === "string" ? line.subsystem : "",
-        text: typeof line.text === "string" ? line.text : "",
-        session: sessionOf(line),
-      };
+      const entry = toEntry(line);
       if (entry.seq > lastSeq) {
         lastSeq = entry.seq;
       }
@@ -761,6 +534,7 @@ export function createLogView(parent, api, options = {}) {
       subsystem: typeof line.subsystem === "string" ? line.subsystem : "",
       text: typeof line.text === "string" ? line.text : "",
       session: sessionOf(line),
+      marks: marksOf(line),
     };
   }
 
@@ -778,22 +552,9 @@ export function createLogView(parent, api, options = {}) {
     return older;
   }
 
-  function onFind(event) {
-    if (!isOpen) {
-      return;
-    }
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
-      event.preventDefault();
-      search.focus();
-      search.select();
-    }
-  }
-
-  keyTarget.addEventListener("keydown", onFind);
-
   async function copyVisible() {
     const visible = visibleLines();
-    const text = visible.length === 0 ? "" : `${visible.map(show).join("\n")}\n`;
+    const text = visible.length === 0 ? "" : `${visible.map((entry) => screenLine(entry, timeZone)).join("\n")}\n`;
     if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
       try {
         await navigator.clipboard.writeText(text);
@@ -828,7 +589,7 @@ export function createLogView(parent, api, options = {}) {
     if (!path) {
       return;
     }
-    const args = queryArgs(filter, session);
+    const args = queryArgs({ ...filter, text: query }, session);
     const blocks = [];
     let beforeSeq;
     for (;;) {
@@ -859,8 +620,6 @@ export function createLogView(parent, api, options = {}) {
   }
 
   function printVisible() {
-    const visible = visibleLines();
-    sheet.textContent = visible.map((entry) => screenLine(entry, timeZone)).join("\n");
     window.print();
   }
 
@@ -868,9 +627,6 @@ export function createLogView(parent, api, options = {}) {
     return rangeBounds(filter.range);
   }
 
-  /* The newest PAGE lines before the oldest loaded one, from log.db
-     (H-4 Lock). The filter stays client-side, so a page asks for every
-     level and subsystem, within the range and session. */
   function fetchPage(beforeSeq) {
     const args = { ...currentBounds(), session, limit: HISTORY_PAGE };
     if (Number.isFinite(beforeSeq)) {
@@ -892,28 +648,6 @@ export function createLogView(parent, api, options = {}) {
     });
   }
 
-  function prependVisible(entries) {
-    const fresh = entries.filter((entry) => lineVisible(entry, filter) && inRange(entry, currentBounds()));
-    if (fresh.length > 0) {
-      const scroller = view.scrollDOM;
-      const height = scroller.scrollHeight;
-      const top = scroller.scrollTop;
-      pinScroll();
-      docStamps = fresh.map((entry) => entry.ts).concat(docStamps);
-      docLevels = fresh.map((entry) => entry.level).concat(docLevels);
-      docSessions = fresh.map((entry) => entry.session).concat(docSessions);
-      view.dispatch({ changes: { from: 0, insert: `${fresh.map(show).join("\n")}\n` } });
-      /* Keep the line that was on screen where it was. */
-      view.requestMeasure({
-        read: () => scroller.scrollHeight,
-        write: (next) => {
-          scroller.scrollTop = top + (next - height);
-        },
-      });
-    }
-    paintChrome(visibleLines());
-  }
-
   function loadOlder() {
     if (!isOpen || exhausted || olderPending) {
       return olderPending || Promise.resolve();
@@ -927,9 +661,9 @@ export function createLogView(parent, api, options = {}) {
       if (lines.length < HISTORY_PAGE) {
         exhausted = true;
       }
-      prependVisible(rememberOlder(lines));
+      rememberOlder(lines);
+      paint();
     }).catch(() => {
-      /* No log.db (a test sink or no profile): the ring is all there is. */
       if (ticket === generation) {
         exhausted = true;
       }
@@ -939,8 +673,26 @@ export function createLogView(parent, api, options = {}) {
     return olderPending;
   }
 
-  /* syncLog calls this on every tab change. Already open with the same range
-     and session: keep the subscription and the loaded lines (no re-tail). */
+  async function setMark(id, name, on) {
+    const entry = bySeq.get(String(id));
+    if (!entry) {
+      return;
+    }
+    const next = on ? [...new Set([...marksOf(entry), name])] : marksOf(entry).filter((item) => item !== name);
+    entry.marks = next;
+    if (api.mark && typeof api.mark.set === "function") {
+      try {
+        const reply = await api.mark.set({ kind: "log", id: String(entry.seq), mark: name, on });
+        if (reply && Array.isArray(reply.marks)) {
+          entry.marks = marksOf(reply);
+        }
+      } catch {
+        entry.marks = toggleMark(next, name);
+      }
+    }
+    paint();
+  }
+
   let openedKey = null;
   let openPromise = null;
   const openKey = () => JSON.stringify([filter.range, session]);
@@ -975,12 +727,9 @@ export function createLogView(parent, api, options = {}) {
         pending.push(...lines);
         return;
       }
-      appendVisible(remember(lines, false));
+      remember(lines, false);
+      paint();
     });
-    /* This run starts from the ring inside the range. All and Last run read
-       log.db for the saved range first (H-4 Lock): the ring holds only this
-       run, so starting All from it hid earlier sessions until the range
-       changed. With no log.db, All falls back to the ring. */
     const fromRing = () => api.log.tail({}).then((tail) => {
       const bounds = currentBounds();
       return (tail && Array.isArray(tail.lines) ? tail.lines : []).filter((line) => inRange(line, bounds));
@@ -991,18 +740,16 @@ export function createLogView(parent, api, options = {}) {
       }
       return lines;
     });
-    const first = session === "current"
-      ? fromRing()
-      : session === "all" ? fromDb().catch(() => fromRing()) : fromDb();
+    /* I-3: This run also reads log.query so marks come back with the rows. */
+    const first = fromDb().catch(() => fromRing());
     openPromise = first.then((lines) => {
       if (ticket !== generation) {
         return;
       }
       ready = true;
       remember(lines, true);
-      replaceAll();
-      appendVisible(remember(pending, false));
-      view.requestMeasure();
+      remember(pending, false);
+      return paint();
     }).catch((err) => {
       if (ticket === generation && unsubscribe) {
         unsubscribe();
@@ -1026,38 +773,122 @@ export function createLogView(parent, api, options = {}) {
     }
   }
 
+  tableReady = list.build({
+    columns: [
+      {
+        title: "Time",
+        field: "time",
+        width: 120,
+        formatter: (cell) => textCell(cell.getValue()),
+      },
+      {
+        title: "UTC",
+        field: "utc",
+        width: 180,
+        formatter: (cell) => textCell(cell.getValue()),
+      },
+      {
+        title: "Level",
+        field: "level",
+        width: 80,
+        formatter: (cell) => {
+          const span = textCell(cell.getValue());
+          const level = cell.getValue();
+          if (typeof level === "string" && level !== "") {
+            span.className = `pav-log-level-${level}`;
+          }
+          return span;
+        },
+      },
+      {
+        title: "Subsystem",
+        field: "subsystem",
+        width: 110,
+        formatter: (cell) => textCell(cell.getValue()),
+      },
+      {
+        title: "Message",
+        field: "text",
+        widthGrow: 1,
+        formatter: (cell) => textCell(cell.getValue()),
+      },
+    ],
+    data: [],
+    rowId: "id",
+    groupBy: "session",
+    groupHeader: (value) => {
+      const row = document.createElement("div");
+      row.className = "pav-log-session";
+      row.setAttribute("role", "separator");
+      row.textContent = sessionLabel(Number(value));
+      return row;
+    },
+    placeholder: "No log lines.",
+    rowClass: (row) => (row && row.level ? `pav-log-level-${row.level}` : ""),
+    onScroll(pos) {
+      if (pos && pos.top < 40) {
+        void loadOlder();
+      }
+      if (filter.follow && pos && Number.isFinite(pos.top)) {
+        /* Follow turns off when the user leaves the end. The holder height is
+           not known here, so a later live line still follows until they scroll. */
+      }
+    },
+  }).then(() => {
+    list.setScale(zoom, zoom);
+  });
+
   return {
     open: openIfChanged,
     close,
     measure() {
-      view.requestMeasure();
+      const table = list.table();
+      if (table && typeof table.redraw === "function") {
+        table.redraw();
+      }
       if (filter.follow) {
         scrollToEnd();
       }
     },
     setZoom(scale) {
       zoom = Number.isFinite(scale) ? scale : 1;
-      view.dispatch({ effects: font.reconfigure(fontTheme(zoom)) });
+      list.setScale(zoom, zoom);
     },
     setTimeZone(zone) {
       timeZone = zone || "America/Vancouver";
-      replaceAll();
-      paintChrome(visibleLines());
+      paint();
+    },
+    setQuery(next) {
+      query = typeof next === "string" ? next : "";
+      filter.text = query;
+      commit(true);
+    },
+    setMarks(pressed) {
+      markPressed = Array.isArray(pressed) ? pressed : [];
+      applyFilter();
+    },
+    expandAll() {
+      list.expandAll();
+    },
+    collapseAll() {
+      list.collapseAll();
     },
     setChrome,
     loadOlder,
     loadedCount() {
       return loaded.length;
     },
+    copyVisible,
+    saveVisible,
+    printVisible,
     destroy() {
       close();
-      keyTarget.removeEventListener("keydown", onFind);
       keyTarget.removeEventListener("keydown", onEscape);
       pointerTarget.removeEventListener("pointerdown", onPointerDown);
-      if (pinTimer) {
-        window.clearTimeout(pinTimer);
+      for (const el of logChrome) {
+        el.remove();
       }
-      view.destroy();
+      list.destroy();
     },
   };
 }

@@ -1,13 +1,19 @@
 /**
  * @vitest-environment jsdom
  */
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { stubTableLayout } from "./jsdom-layout.js";
 import { createApi } from "../api.js";
 import { mount, unmount } from "../index.js";
 import { mockTransport } from "../transport/mock.js";
 
+let restoreLayout = null;
+beforeEach(() => {
+  restoreLayout = stubTableLayout();
+});
 afterEach(() => {
   unmount();
+  if (restoreLayout) restoreLayout();
   document.body.replaceChildren();
   delete window.matchMedia;
 });
@@ -55,6 +61,11 @@ test("Update calls sync.now and shows the pie before a sync activity is running"
   expect(update.getAttribute("aria-label")).toBe("1 syncing, 25%");
   expect(root.querySelector(".update-badge").hidden).toBe(true);
   expect(update.querySelector(".update-pie").hidden).toBe(false);
+  root.querySelector('[data-section="activity"]').click();
+  root.querySelector('[data-activity-view="activity"]').click();
+  await vi.waitFor(() => {
+    expect(root.querySelector(".activity-account-name")).not.toBeNull();
+  }, { timeout: 4000 });
   const account = root.querySelector(".activity-account-name");
   expect(account.textContent).toBe("Pavillion");
   expect(root.querySelector(".activity-account-num").textContent).toBe("000");
@@ -150,12 +161,12 @@ test("the activity page uses action and account menus instead of the log filters
   await mount(el, createApi(transport), { hostServices: { setRootFontSize() {} } });
   const root = el.querySelector(".pav-root");
   const severity = root.querySelector('[aria-label="Severity"]');
-  const subsystem = root.querySelector('[aria-label="Subsystem"]');
-  const search = root.querySelector('.log-topbar input[type="search"]');
-  const gear = root.querySelector(".log-gear");
+  const search = root.querySelector("#activity-search");
   const action = root.querySelector('[aria-label="Action"]');
-  const account = root.querySelector('.log-topbar [aria-label="Account"]');
+  const account = root.querySelector('.log-options [aria-label="Account"]');
   const options = root.querySelector('[aria-label="Activity options"]');
+  expect(root.querySelector('[data-activity-view="activity"]').textContent).toBe("Activities");
+  expect(root.querySelector('[data-activity-view="watchdog"]').textContent).toBe("Watchdogs");
   expect(severity.closest(".log-menu").hidden).toBe(false);
   expect(severity.textContent).toBe("3 severities");
   expect(action.closest(".log-menu").hidden).toBe(true);
@@ -163,25 +174,22 @@ test("the activity page uses action and account menus instead of the log filters
   const logHelp = root.querySelector(".log-topbar .help-jump");
   expect(logHelp).not.toBeNull();
   expect(root.querySelector(".log-topbar").lastElementChild).toBe(logHelp);
-  expect(search.nextElementSibling.classList.contains("log-menu")).toBe(true);
+  expect(search.placeholder).toBe("Search Logs");
   expect(logHelp.dataset.helpPage).toBe("activity");
+  expect(root.querySelector("#activity-filter-toggle")).not.toBeNull();
 
   root.querySelector('[data-activity-view="activity"]').click();
   expect(severity.closest(".log-menu").hidden).toBe(true);
-  expect(subsystem.closest(".log-menu").hidden).toBe(true);
-  expect(search.hidden).toBe(true);
-  expect(gear.closest(".log-menu").hidden).toBe(true);
   expect(action.closest(".log-menu").hidden).toBe(false);
   expect(action.textContent).toBe("All actions");
   expect(account.closest(".log-menu").hidden).toBe(false);
   expect(account.textContent).toBe("All accounts");
   expect(options.textContent).toBe("Options");
-  expect([...root.querySelectorAll(".log-menu-action")].map((button) => button.textContent)).toEqual([
+  expect([...root.querySelectorAll(".log-options .log-menu-action")].map((button) => button.textContent)).toEqual([
     "Stop all",
     "Clear all",
-    "Expand all",
-    "Collapse all",
   ]);
+  expect(search.placeholder).toBe("Search Activities");
   expect(root.querySelector(".log-topbar").getAttribute("aria-label")).toBe("Activity tools");
   expect(root.querySelector(".activity-bar")).toBeNull();
   expect(logHelp.hidden).toBe(false);
@@ -189,7 +197,7 @@ test("the activity page uses action and account menus instead of the log filters
 
   root.querySelector('[data-activity-view="log"]').click();
   expect(severity.closest(".log-menu").hidden).toBe(false);
-  expect(search.hidden).toBe(false);
+  expect(search.placeholder).toBe("Search Logs");
   expect(action.closest(".log-menu").hidden).toBe(true);
 });
 

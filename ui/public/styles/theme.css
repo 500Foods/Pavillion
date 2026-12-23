@@ -2595,8 +2595,8 @@
   transition: transform 120ms ease;
 }
 
-.pav-root .pav-radial-item:hover,
-.pav-root .pav-radial-item:focus-visible {
+.pav-root .pav-radial-item:not(:disabled):hover,
+.pav-root .pav-radial-item:not(:disabled):focus-visible {
   z-index: 1;
   transform: rotate(var(--pav-radial-angle)) translate(var(--pav-radial-radius)) rotate(calc(-1 * var(--pav-radial-angle))) scale(1.25);
 }
@@ -2821,6 +2821,19 @@
   padding: 0 0.65rem;
 }
 
+.pav-root .log-topbar .pav-search {
+  border-left: calc(1px / var(--pav-bar-zoom)) solid var(--pav-border);
+}
+
+.pav-root .log-topbar .pav-search-field .pav-module-search {
+  width: 16rem;
+  flex: 0 1 16rem;
+  border-left: 0;
+  background: transparent;
+  padding-left: 2rem;
+  padding-right: 2rem;
+}
+
 .pav-root .log-topbar > button.help-jump {
   box-sizing: border-box;
   flex: none;
@@ -2917,11 +2930,33 @@
   white-space: nowrap;
 }
 
+.pav-root .activity-body {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.pav-root .log-options {
+  border-bottom: calc(1px / var(--pav-bar-zoom)) solid var(--pav-border);
+}
+
 .pav-root .log-pane {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+}
+
+.pav-root .log-pane .pav-table,
+.pav-root .activity-table-host {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .pav-root .log-editor {
@@ -2948,11 +2983,25 @@
   color: var(--pav-text);
 }
 
-.pav-root .pav-log .cm-line.pav-log-level-ERROR { color: var(--pav-log-error); }
-.pav-root .pav-log .cm-line.pav-log-level-WARN { color: var(--pav-log-warn); }
-.pav-root .pav-log .cm-line.pav-log-level-INFO { color: var(--pav-log-info); }
-.pav-root .pav-log .cm-line.pav-log-level-DEBUG { color: var(--pav-log-debug); }
-.pav-root .pav-log .cm-line.pav-log-level-TRACE { color: var(--pav-log-debug); }
+.pav-root .pav-log .cm-line.pav-log-level-ERROR,
+.pav-root .pav-log .pav-log-level-ERROR { color: var(--pav-log-error); }
+.pav-root .pav-log .cm-line.pav-log-level-WARN,
+.pav-root .pav-log .pav-log-level-WARN { color: var(--pav-log-warn); }
+.pav-root .pav-log .cm-line.pav-log-level-INFO,
+.pav-root .pav-log .pav-log-level-INFO { color: var(--pav-log-info); }
+.pav-root .pav-log .cm-line.pav-log-level-DEBUG,
+.pav-root .pav-log .pav-log-level-DEBUG { color: var(--pav-log-debug); }
+.pav-root .pav-log .cm-line.pav-log-level-TRACE,
+.pav-root .pav-log .pav-log-level-TRACE { color: var(--pav-log-debug); }
+
+.pav-root .pav-log-session {
+  color: var(--pav-log-debug);
+  border-top: calc(1px / var(--pav-bar-zoom, 1)) solid var(--pav-border);
+}
+
+.pav-root .pav-log-wrap .tabulator-cell {
+  white-space: normal;
+}
 
 .pav-root .pav-log-fields {
   white-space: pre;
@@ -3108,9 +3157,18 @@
 
 .pav-root .activity-view {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+}
+
+.pav-root .activity-view > .button-bar {
+  flex: none;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
 }
 
 .pav-root .activity-bar {
@@ -3188,14 +3246,22 @@
 .pav-root .activity-state-cancelled { color: var(--pav-status-cancelled); }
 .pav-root .activity-state-queued { color: var(--pav-text-muted); }
 
-.pav-root .activity-table progress {
-  width: 6rem;
-  vertical-align: middle;
-  accent-color: var(--pav-status-running);
+.pav-root .pav-progress {
+  position: relative;
+  width: 100%;
+  min-width: 2rem;
+  height: 0.7rem;
+  background: var(--pav-surface-button);
+  border: calc(1px / var(--pav-bar-zoom, 1)) solid var(--pav-border);
+}
+
+.pav-root .pav-progress-bar {
+  height: 100%;
+  background: var(--pav-status-running);
 }
 
 .pav-root .activity-progress-text {
-  margin-left: 0.4rem;
+  margin-left: 0;
 }
 
 .pav-root .activity-action,
@@ -3345,23 +3411,28 @@
 }
 
 .pav-root .accounts-tree-pane,
-.pav-root .accounts-detail {
+.pav-root .accounts-detail,
+.pav-root .settings-tree-pane,
+.pav-root .settings-detail {
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
 
-.pav-root .accounts-detail {
+.pav-root .accounts-detail,
+.pav-root .settings-detail {
   container-type: inline-size;
   flex: 1;
   min-width: 20rem;
 }
 
-.pav-root .accounts-detail .accounts-form-pane {
+.pav-root .accounts-detail .accounts-form-pane,
+.pav-root .settings-detail .settings-form-pane {
   min-width: 0;
 }
 
-.pav-root .accounts-list {
+.pav-root .accounts-list,
+.pav-root .settings-list {
   display: flex;
   flex: 1;
   min-height: 0;
@@ -3920,7 +3991,7 @@
 }
 .pav-root .pav-table .tabulator-tableholder {
   position: relative;
-  overflow-x: auto; /* TABULATOR.md: only when fixed columns cannot fit at a high zoom */
+  overflow-x: hidden; /* growing columns shrink; never a horizontal bar */
   overflow-y: auto;
   background-repeat: no-repeat; /* full-height dividers, painted by table.js */
   width: 100%;
@@ -4412,7 +4483,7 @@
   border-top: calc(1px / var(--pav-bar-zoom)) solid var(--pav-border);
 }
 .pav-root .pav-module-footer.pav-navigator {
-  justify-content: center;
+  justify-content: stretch;
 }
 .pav-root .pav-module-footer:is(.pav-navigator, .pav-detail-footer) {
   background: var(--pav-surface-canvas);
@@ -4423,33 +4494,41 @@
 }
 .pav-root .pav-navigator .pav-module-nav {
   box-sizing: border-box;
+  display: flex;
+  align-items: stretch;
   max-width: 100%;
   container-type: inline-size;
-  width: calc(12 * var(--pav-bar-cell) + 2px);
+  width: 100%;
   border-left: calc(1px / var(--pav-bar-zoom)) solid var(--pav-border);
 }
-.pav-root .pav-module-footer.pav-navigator .pav-module-nav button[data-module-action] {
-  min-width: 0;
+.pav-root .pav-navigator .pav-nav-gap {
   flex: 1 1 0;
+  min-width: 0;
+  align-self: stretch;
+}
+.pav-root .pav-module-footer.pav-navigator .pav-module-nav button[data-module-action],
+.pav-root .pav-module-footer.pav-navigator .pav-module-nav button[data-step] {
+  min-width: 0;
+  flex: 0 0 var(--pav-bar-cell);
   font-size: min(calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom)), 6cqw);
 }
 .pav-root .pav-detail-footer button[hidden] {
   display: none;
 }
-.pav-root #accounts-detail-footer > button:first-child {
+.pav-root .pav-detail-footer > button:first-child {
   border-left: 0;
 }
 @container (max-width: 40rem) {
   .pav-root .pav-detail-footer .pav-action-label {
     display: none;
   }
-  .pav-root #accounts-detail-footer button {
+  .pav-root .pav-detail-footer button {
     flex: 1;
     justify-content: center;
     padding-inline: 0;
     min-width: 0;
   }
-  .pav-root #accounts-detail-footer .pav-module-footer-end {
+  .pav-root .pav-detail-footer .pav-module-footer-end {
     flex: 0 0 60%;
   }
 }

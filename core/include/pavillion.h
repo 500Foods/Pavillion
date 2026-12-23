@@ -144,4 +144,9 @@ int pav_print_pdf_path(char *out, size_t len);
 /* Opens an absolute file path in the system handler. Returns 0, or -1. */
 int pav_open_path(const char *path);
 
+/* H-5 host heartbeats. Safe from the native main thread. */
+void pav_watchdog_host_beat(void);
+void pav_watchdog_set_ui_visible(int visible);
+void pav_watchdog_set_webkit(int responsive);
+
 #endif

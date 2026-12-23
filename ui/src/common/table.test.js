@@ -115,6 +115,8 @@ vi.mock("tabulator-tables", () => {
 import { appliedIcons, setAppliedIcons } from "./icons/registry.js";
 import { applyMotion } from "./motion.js";
 import { createTable, indicatorColumn, INDICATOR_FIELD, INDICATOR_WIDTH, modulesFor, refreshTableMenuIcons, sortIcon, tabulatorOptions } from "./table.js";
+import { bindTableTrace, unbindTableTrace } from "./table-trace.js";
+import { lastWatchdogOp } from "../watchdog/beat.js";
 import { accountColumns } from "../settings/accounts-table.js";
 
 test("a plain table registers the shared modules, fills its element, and loads data once", async () => {
@@ -126,7 +128,7 @@ test("a plain table registers the shared modules, fills its element, and loads d
   await vi.waitFor(() => expect(made.length).toBe(1));
   const t = made[0];
   const { Tabulator } = await import("tabulator-tables");
-  expect(Tabulator.registered).toEqual(["format", "interaction", "resizeTable", "moveColumns", "resizeColumns"]);
+  expect(Tabulator.registered).toEqual(["format", "interaction", "resizeTable", "columnCalcs", "moveColumns", "resizeColumns"]);
   expect(Tabulator.registered).not.toContain("full");
   expect(t.options.layout).toBe("fitColumns");
   expect(t.options.height).toBe("100%");
@@ -662,7 +664,7 @@ test("tabulatorOptions strips download keys unless the Download module is on", a
 
 test("movable columns register MoveColumns, keep the indicator fixed, and report field order", async () => {
   expect(modulesFor({ movable: true, indicator: true, columns: [{ field: "a", headerSort: false }] })).toEqual([
-    "FormatModule", "InteractionModule", "ResizeTableModule", "FrozenColumnsModule", "MoveColumnsModule", "ResizeColumnsModule",
+    "FormatModule", "InteractionModule", "ResizeTableModule", "ColumnCalcsModule", "FrozenColumnsModule", "MoveColumnsModule", "ResizeColumnsModule",
   ]);
   expect(modulesFor({ movable: false, columns: [{ field: "a", headerSort: false }] })).not.toContain("MoveColumnsModule");
   const opts = tabulatorOptions({ movable: true, indicator: true, columns: [{ field: "a", resizable: true, headerSort: false }] }, [], { open: false });
@@ -723,8 +725,30 @@ test("column prep: widthGrow drops its width, lockWidth stays off the wire, and 
   expect(grown.columns[1]).toMatchObject({ field: "b", widthGrow: 1, minWidth: 30 });
   expect(grown.columns[2]).toMatchObject({ field: "c", width: 20, resizable: false });
   expect(modulesFor({ movable: false, columns: [{ field: "a", headerSort: false }] })).toEqual([
-    "FormatModule", "InteractionModule", "ResizeTableModule", "ResizeColumnsModule",
+    "FormatModule", "InteractionModule", "ResizeTableModule", "ColumnCalcsModule", "ResizeColumnsModule",
   ]);
+});
+
+test("a table with no summary gets a shown-row count on the first titled data column", () => {
+  const plain = tabulatorOptions({
+    columns: [
+      { field: "swatch", title: "", headerSort: false },
+      { field: "from", title: "From", headerSort: false },
+    ],
+    indicator: true,
+  }, [], { open: false });
+  expect(plain.columnCalcs).toBe("table");
+  expect(plain.columns.find((column) => column.field === INDICATOR_FIELD).bottomCalc).toBeUndefined();
+  expect(plain.columns.find((column) => column.field === "swatch").bottomCalc).toBeUndefined();
+  const from = plain.columns.find((column) => column.field === "from");
+  expect(from.bottomCalc([], [{ id: "a" }, { id: "b" }])).toBe(2);
+  expect(from.bottomCalcFormatter({ getValue: () => 1200 }).textContent).toBe("1,200");
+
+  const kept = tabulatorOptions({
+    columns: [{ field: "number", title: "#", headerSort: false, bottomCalc: (values) => values.length }],
+  }, [], { open: false });
+  expect(kept.columns[0].bottomCalc(["001", "002"])).toBe(2);
+  expect(kept.columns[0].bottomCalcFormatter).toBeUndefined();
 });
 
 function headerCell(titleWidth) {
@@ -947,7 +971,7 @@ test("several widthGrow columns share the spare by weight, and a dragged one sti
   }
 });
 
-test("a widthGrow column stays at its minimum when the fixed columns leave no spare", async () => {
+test("a widthGrow column shrinks when the fixed columns leave no spare", async () => {
   const view = await mountFilled(
     [
       { field: "date", title: "Date", width: 100, minWidth: 40, headerSort: false },
@@ -962,11 +986,11 @@ test("a widthGrow column stays at its minimum when the fixed columns leave no sp
     200,
   );
   try {
-    expect(view.cols.subject.width).toBe(80);
-    expect(view.cols.date.width + view.cols.size.width + view.cols.subject.width).toBe(260);
+    expect(view.cols.subject.width).toBe(20);
+    expect(view.cols.date.width + view.cols.size.width + view.cols.subject.width).toBe(200);
     view.drag("date", 120);
     expect(view.cols.date.width).toBe(120);
-    expect(view.cols.subject.width).toBe(80);
+    expect(view.cols.subject.width).toBe(0);
   } finally {
     view.handle.destroy();
     view.el.remove();
@@ -1147,4 +1171,77 @@ test("a table built with no box redraws once it is shown", async () => {
   } finally {
     globalThis.ResizeObserver = RealObserver;
   }
+});
+
+test("replaceData writes a named watchdog breadcrumb and TRACE start, and skips TRACE for the log table", async () => {
+  const lines = [];
+  bindTableTrace({
+    log: {
+      client(entry) {
+        lines.push(entry);
+        return Promise.resolve({});
+      },
+    },
+  });
+  const el = document.createElement("div");
+  const handle = createTable(el, { id: "mail", columns: [{ field: "a", headerSort: false }], data: [{ id: "x" }] });
+  await vi.waitFor(() => expect(made.length).toBeGreaterThan(0));
+  const t = made.at(-1);
+  t.handlers.tableBuilt();
+  await handle.setData([{ id: "y" }, { id: "z" }]);
+  expect(lastWatchdogOp()).toBe("idle");
+  expect(lines).toEqual([{ subsystem: "table", level: "trace", message: "replaceData mail rows 2" }]);
+
+  lines.length = 0;
+  const logEl = document.createElement("div");
+  const logHandle = createTable(logEl, { id: "log", columns: [{ field: "a", headerSort: false }], data: [{ id: "x" }] });
+  await vi.waitFor(() => expect(made.at(-1)).not.toBe(t));
+  const logTable = made.at(-1);
+  logTable.handlers.tableBuilt();
+  const pending = logHandle.setData([{ id: "a" }]);
+  expect(lastWatchdogOp()).toBe("table log 1");
+  await pending;
+  expect(lastWatchdogOp()).toBe("idle");
+  expect(lines).toEqual([]);
+  handle.destroy();
+  logHandle.destroy();
+  unbindTableTrace();
+});
+
+test("a slow replaceData writes a TRACE end line with the duration", async () => {
+  const lines = [];
+  bindTableTrace({
+    log: {
+      client(entry) {
+        lines.push(entry);
+        return Promise.resolve({});
+      },
+    },
+  });
+  const el = document.createElement("div");
+  const handle = createTable(el, { id: "activity", columns: [{ field: "a", headerSort: false }], data: [{ id: "x" }] });
+  await vi.waitFor(() => expect(made.length).toBeGreaterThan(0));
+  const t = made.at(-1);
+  t.handlers.tableBuilt();
+  let release;
+  t.replaceData = (data) => {
+    t.replaced.push(data);
+    t.options.data = data;
+    return new Promise((resolve) => {
+      release = resolve;
+    });
+  };
+  const pending = handle.setData([{ id: "a" }, { id: "b" }, { id: "c" }]);
+  expect(lastWatchdogOp()).toBe("table activity 3");
+  expect(lines).toEqual([{ subsystem: "table", level: "trace", message: "replaceData activity rows 3" }]);
+  await new Promise((resolve) => setTimeout(resolve, 260));
+  release();
+  await pending;
+  expect(lastWatchdogOp()).toBe("idle");
+  expect(lines).toHaveLength(2);
+  expect(lines[1].subsystem).toBe("table");
+  expect(lines[1].level).toBe("trace");
+  expect(lines[1].message).toMatch(/^replaceData activity rows 3 \d+ ms$/);
+  handle.destroy();
+  unbindTableTrace();
 });

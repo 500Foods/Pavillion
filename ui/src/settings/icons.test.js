@@ -172,6 +172,9 @@ test("Icons groups the registry, checks defaults, and searches by name", () => {
   const search = host.querySelector("#icons-search");
   expect(search.placeholder).toBe("Search icons");
   expect(host.querySelector("#icons-toolbar .pav-search")).not.toBeNull();
+  expect(host.querySelector("#icons-tree-pane #icons-footer")).not.toBeNull();
+  expect(host.querySelector(".settings-detail #icons-detail-footer")).not.toBeNull();
+  expect(host.querySelector("#icons-footer .pav-module-footer-end")).toBeNull();
   expect(search.getAttribute("aria-label")).toBe("Search icons");
   search.value = "PNG";
   search.dispatchEvent(new Event("input", { bubbles: true }));
@@ -301,11 +304,12 @@ test("Accept stores only that key, a clean Cancel does not ask, and Revert all c
   await flush();
   expect(asked).toBe(1);
   expect(ui.icons["nav.update"]).toBeUndefined();
-  expect(buttonNamed(host, "Revert all").querySelector("i").className).toContain("fa-rotate-left");
-  expect(buttonNamed(host, "Import").querySelector("i").className).toContain("fa-upload");
-  expect(buttonNamed(host, "Export").querySelector("i").className).toContain("fa-download");
+  const pack = host.querySelector("#icons-detail-footer .pav-module-footer-end");
+  expect(buttonNamed(pack, "Revert all").querySelector("i").className).toContain("fa-rotate-left");
+  expect(buttonNamed(pack, "Import").querySelector("i").className).toContain("fa-upload");
+  expect(buttonNamed(pack, "Export").querySelector("i").className).toContain("fa-download");
   for (const name of ["Import", "Export", "Revert all"]) {
-    expect(buttonNamed(host, name).classList.contains("pav-labeled-action")).toBe(true);
+    expect(buttonNamed(pack, name).classList.contains("pav-labeled-action")).toBe(true);
   }
   host.remove();
 });
@@ -358,7 +362,7 @@ test("Import and Export move the saved icon changes", async () => {
   setStatusPoster((line) => posted.push(line));
   let text = "";
   try {
-    buttonNamed(host, "Export").click();
+    buttonNamed(host.querySelector("#icons-detail-footer .pav-module-footer-end"), "Export").click();
     await flush();
     text = files.get("/tmp/pavillion-icons.json");
     expect(text).toContain('"kind": "pavillion.icons"');
@@ -422,6 +426,9 @@ test("a library name or Font Awesome style does not reload, and a new kit does",
     },
   }));
   expect(host.querySelector("#library-fontawesome")).toBeNull();
+  expect(host.querySelector("#libraries-tree-pane #libraries-footer")).not.toBeNull();
+  expect(host.querySelector(".settings-detail #libraries-detail-footer #library-save")).not.toBeNull();
+  expect(host.querySelector("#libraries-form #library-save")).toBeNull();
   expect(host.querySelector("#library-material")).toBeNull();
   expect(host.querySelector('[aria-label="Library URL"]')).toBeNull();
   host.querySelector('[data-row-id="fontawesome"]').click();
@@ -509,7 +516,7 @@ test("import applies the libraries and reloads when one turns on", async () => {
       },
     },
   }));
-  buttonNamed(host, "Export").click();
+  buttonNamed(host.querySelector("#icons-detail-footer .pav-module-footer-end"), "Export").click();
   await flush();
   ui.iconLibraries = defaultLibraries();
   ui.icons = {};
@@ -561,7 +568,10 @@ test("Assets lists on refresh and delete calls the asset command", async () => {
   expect(host.textContent).toContain("Icon assets are over 128 MB.");
   host.querySelector('[data-row-id="a1"]').click();
   expect(host.querySelector("img.settings-asset-preview").getAttribute("src")).toBe("pav-asset://a1");
-  buttonNamed(host.querySelector("#assets-form"), "Delete").click();
+  expect(host.querySelector("#assets-tree-pane #assets-footer")).not.toBeNull();
+  expect(host.querySelector(".settings-detail #assets-detail-footer #asset-detail-delete")).not.toBeNull();
+  expect(host.querySelector("#assets-form button")).toBeNull();
+  buttonNamed(host.querySelector("#assets-detail-footer"), "Delete").click();
   await flush();
   expect(deleted).toEqual(["a1"]);
   host.remove();

@@ -11,6 +11,10 @@ import { createFeatureEditor } from "./shell/features.js";
 import { createRailDrag } from "./shell/rail-drag.js";
 import { NAV_MAX, barZoomOf, createNavRail } from "./shell/nav-rail.js";
 import { createActivityView } from "./activity/view.js";
+import { createActivityChrome } from "./activity/chrome.js";
+import { noteWatchdogOp, startWatchdogBeat, stopWatchdogBeat } from "./watchdog/beat.js";
+import { bindTableTrace, unbindTableTrace } from "./common/table-trace.js";
+import { createWatchdogView } from "./watchdog/view.js";
 import { createUpdatePie } from "./activity/update-pie.js";
 import { createAccountsView } from "./settings/accounts.js";
 import { createLogSettings } from "./settings/log.js";
@@ -256,18 +260,42 @@ function paintActiveMailPath() {
   paintMailPath(mailboxId);
 }
 
-function paintMailDetailZoom() {
+function mailPanelShowing() {
+  const panel = mountRoot && mountRoot.querySelector("#panel-mail");
+  return !!(panel && panel.hidden !== true);
+}
+
+function activityPanelShowing() {
+  const panel = mountRoot && mountRoot.querySelector("#panel-activity");
+  return !!(panel && panel.hidden !== true);
+}
+
+function syncActivityLive() {
+  if (activityView && typeof activityView.setLive === "function") {
+    activityView.setLive(activityPanelShowing());
+  }
+}
+
+function paintMailDetailZoom(reason) {
   if (!mountRoot) {
     return;
-  }
-  for (const pane of mountRoot.querySelectorAll("#panel-mail .pane-detail, #panel-mail .mail-reader-body")) {
-    pane.style.removeProperty("zoom");
   }
   setMailViewScales({
     zoom: ui.zoom.mailDetail,
     shell: ui.zoom.shell,
     scrollbars: ui.zoom.scrollbars,
   });
+  if (!mailPanelShowing()) {
+    return;
+  }
+  if (reason === "shell") {
+    noteWatchdogOp("zoom shell");
+  } else if (typeof reason === "string" && reason !== "") {
+    noteWatchdogOp(`zoom ${reason}`);
+  }
+  for (const pane of mountRoot.querySelectorAll("#panel-mail .pane-detail, #panel-mail .mail-reader-body")) {
+    pane.style.removeProperty("zoom");
+  }
   const plain = ui.zoom.shell * ui.zoom.mailPlain;
   for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-text, #panel-mail .mail-reader-noplain")) {
     paintCssZoom(element, plain);
@@ -315,7 +343,7 @@ function applyZoomKey(key) {
       applyZoom();
       return;
     }
-    paintMailDetailZoom();
+    paintMailDetailZoom(key);
     refreshScrollbars();
     return;
   }
@@ -377,7 +405,7 @@ function applyZoomKey(key) {
   }
   refreshScrollbars();
   if (key === "scrollbars") {
-    paintMailDetailZoom();
+    paintMailDetailZoom("mailDetail");
   }
 }
 
@@ -408,6 +436,12 @@ function scaleTables() {
     if (panel && typeof panel.setZoom === "function") {
       panel.setZoom(width, font);
     }
+  }
+  if (activityView && typeof activityView.setZoom === "function") {
+    activityView.setZoom(width, font);
+  }
+  if (watchdogView && typeof watchdogView.setZoom === "function") {
+    watchdogView.setZoom(width, font);
   }
 }
 
@@ -465,7 +499,7 @@ function applyZoom() {
   }
   scaleTables();
   scaleMailList();
-  paintMailDetailZoom();
+  paintMailDetailZoom("shell");
   refreshScrollbars();
 }
 
@@ -1566,6 +1600,9 @@ async function loadPrefs() {
   ui.iconsSearchHistory = stored.iconsSearchHistory;
   ui.librariesSearchHistory = stored.librariesSearchHistory;
   ui.assetsSearchHistory = stored.assetsSearchHistory;
+  ui.activitySearchHistory = stored.activitySearchHistory;
+  ui.logSearchHistory = stored.logSearchHistory;
+  ui.watchdogSearchHistory = stored.watchdogSearchHistory;
   ui.searchOptions = stored.searchOptions;
   ui.savedSearches = stored.savedSearches;
   ui.helpSavedSearches = stored.helpSavedSearches;
@@ -1573,6 +1610,9 @@ async function loadPrefs() {
   ui.iconsSavedSearches = stored.iconsSavedSearches;
   ui.librariesSavedSearches = stored.librariesSavedSearches;
   ui.assetsSavedSearches = stored.assetsSavedSearches;
+  ui.activitySavedSearches = stored.activitySavedSearches;
+  ui.logSavedSearches = stored.logSavedSearches;
+  ui.watchdogSavedSearches = stored.watchdogSavedSearches;
   ui.undo = stored.undo;
   sessionSnapshot = JSON.stringify(ui.session);
   sessionDirty = false;
@@ -1831,6 +1871,8 @@ let testSerial = 0;
 let navSection = "mail";
 let logView = null;
 let activityView = null;
+let watchdogView = null;
+let activityChrome = null;
 let helpView = null;
 let helpBack = createBackTracker();
 let accountsView = null;
@@ -1943,9 +1985,14 @@ function fillCalendar(today) {
   }
 }
 
+function activityViewName(name) {
+  return name === "activity" || name === "watchdog" ? name : "log";
+}
+
 function setActivityView(name) {
-  forwarder?.navigate(`activity view ${name === "activity" ? "activity" : "log"}`);
-  ui.activity.view = name === "activity" ? "activity" : "log";
+  const view = activityViewName(name);
+  forwarder?.navigate(`activity view ${view}`);
+  ui.activity.view = view;
   paintActivity();
   persistLayout();
   syncLog();
@@ -1962,10 +2009,10 @@ function bindNavAffordances() {
   }
   const activity = mountRoot.querySelector('.nav-buttons [data-section="activity"]');
   widgets.menus.bind(activity, () => {
-    const view = ui.activity.view === "activity" ? "activity" : "log";
+    const view = activityViewName(ui.activity.view);
     return [
       {
-        label: "Activity",
+        label: "Activities",
         current: view === "activity",
         onSelect() {
           setActivityView("activity");
@@ -1982,31 +2029,42 @@ function bindNavAffordances() {
           openHome("activity");
         },
       },
+      {
+        label: "Watchdogs",
+        current: view === "watchdog",
+        onSelect() {
+          setActivityView("watchdog");
+          showNav("activity");
+          openHome("activity");
+        },
+      },
     ];
   });
 }
 
 function paintActivity() {
-  const name = ui.activity.view === "activity" ? "activity" : "log";
+  const name = activityViewName(ui.activity.view);
   for (const button of mountRoot.querySelectorAll("[data-activity-view]")) {
     button.setAttribute("aria-selected", button.dataset.activityView === name ? "true" : "false");
   }
   for (const pane of mountRoot.querySelectorAll("[data-activity-pane]")) {
     pane.hidden = pane.dataset.activityPane !== name;
   }
-  const bottom = mountRoot.querySelector(".log-bottombar");
-  if (bottom) {
-    bottom.hidden = name !== "log";
-  }
   const top = mountRoot.querySelector(".log-topbar");
   if (top) {
-    top.setAttribute("aria-label", name === "activity" ? "Activity tools" : "Log tools");
+    top.setAttribute("aria-label", name === "activity" ? "Activity tools" : name === "watchdog" ? "Watchdog tools" : "Log tools");
   }
   if (logView) {
     logView.setChrome(name === "log");
   }
   if (activityView) {
     activityView.setShown(name === "activity");
+  }
+  if (watchdogView) {
+    watchdogView.setShown(name === "watchdog");
+  }
+  if (activityChrome) {
+    activityChrome.setView(name);
   }
 }
 
@@ -2015,7 +2073,7 @@ function syncLog() {
     return;
   }
   const panel = mountRoot.querySelector("#panel-activity");
-  const show = panel && !panel.hidden && ui.activity.view !== "activity";
+  const show = panel && !panel.hidden && ui.activity.view === "log";
   if (show) {
     logView.setZoom(ui.zoom.log);
     logView.open().then(() => {
@@ -2115,6 +2173,7 @@ function showNav(section) {
   if (navSection === "activity") {
     void kickActivity();
   }
+  syncActivityLive();
 }
 
 /* The activity table is not built until that section is showing. A mail
@@ -2930,6 +2989,7 @@ function iconPageCtx() {
     ui,
     api,
     host,
+    menu: widgets && widgets.menus,
     ...tableStore(),
     saveNow() {
       dirty = true;
@@ -3451,10 +3511,20 @@ export function stopShell() {
     mailTree.destroy();
     mailTree = null;
   }
+  if (activityChrome) {
+    activityChrome.destroy();
+    activityChrome = null;
+  }
   if (activityView) {
     activityView.destroy();
     activityView = null;
   }
+  if (watchdogView) {
+    watchdogView.destroy();
+    watchdogView = null;
+  }
+  stopWatchdogBeat();
+  unbindTableTrace();
   if (motionQuery && onMotion && typeof motionQuery.removeEventListener === "function") {
     motionQuery.removeEventListener("change", onMotion);
   }
@@ -3594,11 +3664,18 @@ export async function startShell(surface, nextApi, nextHost, result) {
     if (change.type === "limit" && widgets) {
       widgets.toaster.toast(`Max tabs is ${change.max}.`);
     }
+    if (change.type === "close" && change.id === "mail:home" && mailReader) {
+      void mailReader.open("");
+    }
     if (change.type === "activate" || change.type === "open" || change.type === "context") {
       const active = tabCtl.list().find((item) => item.active);
       applyHomeContext(active);
       helpBack.note(active);
     }
+    if (mailPanelShowing()) {
+      paintMailDetailZoom();
+    }
+    syncActivityLive();
     paintDraftActions();
     paintHelpBack();
     if (!restoring && change.type !== "limit") {
@@ -3707,8 +3784,9 @@ export async function startShell(surface, nextApi, nextHost, result) {
       }
       showBanner(text);
     },
-    topbar: mountRoot.querySelector(".log-topbar"),
+    optionsbar: mountRoot.querySelector(".log-options"),
     root: mountRoot,
+    ...tableStore(),
   });
   logView = createLogView(mountRoot.querySelector("[data-activity-pane='log']"), api, {
     timeZone,
@@ -3716,8 +3794,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
     filter: ui.log,
     logLevel,
     root: mountRoot,
-    topbar: mountRoot.querySelector(".log-topbar"),
-    bottombar: mountRoot.querySelector(".log-bottombar"),
+    optionsbar: mountRoot.querySelector(".log-options"),
     host,
     onFilter(next) {
       ui.log = next;
@@ -3729,7 +3806,39 @@ export async function startShell(surface, nextApi, nextHost, result) {
     onError(text) {
       showBanner(text);
     },
+    ...tableStore(),
   });
+  watchdogView = createWatchdogView(mountRoot.querySelector("[data-activity-pane='watchdog']"), api, tableStore());
+  activityChrome = createActivityChrome(mountRoot, {
+    view: ui.activity.view,
+    logText: ui.log && typeof ui.log.text === "string" ? ui.log.text : "",
+    activityView,
+    logView,
+    watchdogView,
+    tooltips: widgets && widgets.tooltips,
+    historyOf(key) {
+      return ui[key];
+    },
+    savedOf(key) {
+      return ui[key];
+    },
+    onHistory(key, rows) {
+      ui[key] = rows;
+      persistLayout();
+    },
+    onSaved(key, rows) {
+      ui[key] = rows;
+      persistLayout();
+    },
+    prompt(spec) {
+      if (!widgets || !widgets.dialogs) {
+        return Promise.resolve("");
+      }
+      return widgets.dialogs.prompt(spec);
+    },
+  });
+  bindTableTrace(api);
+  startWatchdogBeat(api);
   paintActivity();
   for (const button of mountRoot.querySelectorAll("[data-activity-view]")) {
     button.addEventListener("click", () => {
@@ -4306,6 +4415,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
       api,
       hostServices: host,
       footer: mountRoot.querySelector("#mail-detail-footer"),
+      menu: widgets && widgets.menus,
       confirm(spec) {
         if (!widgets || !widgets.dialogs) {
           return Promise.resolve(false);
@@ -4495,4 +4605,5 @@ export async function startShell(surface, nextApi, nextHost, result) {
     await kickActivity();
     waitLog("activity", "stop (ready)");
   }
+  syncActivityLive();
 }

@@ -1,9 +1,10 @@
 /* D-10 module bar convention (D-UI.md): every module has a module toolbar
    (title left, actions, search right, buttons right of search) and a
-   module footer (navigator under the list, Refresh always first; record actions
-   under the detail). DOM built with textContent; look on --pav-* in theme.css. */
+   module footer (navigator under the list; record actions under the detail).
+   DOM built with textContent; look on --pav-* in theme.css. */
 
 import { appliedIcons, iconNode } from "./icons/registry.js";
+import { exportMenuItems, settingsMenuItems } from "./list-export.js";
 
 function iconClassName(specIcon) {
   const text = typeof specIcon === "string" ? specIcon.trim() : "";
@@ -66,28 +67,134 @@ export const NAV_BUTTONS = [
   { action: "last", iconKey: "module.last", label: "Last" },
 ];
 
-const DB_BUTTONS = [
-  ...NAV_BUTTONS.slice(0, 2),
-  { action: "pagePrev", iconKey: "module.pagePrev", label: "Previous page" },
-  { action: "add", iconKey: "module.add", label: "Add", record: true },
-  { action: "clone", iconKey: "module.clone", label: "Clone selected", record: true },
-  { action: "delete", iconKey: "module.delete", label: "Delete selected", record: true },
-  { action: "export", iconKey: "module.export", label: "Export list as CSV", record: true },
-  { action: "pageNext", iconKey: "module.pageNext", label: "Next page" },
-  ...NAV_BUTTONS.slice(2),
+const DB_LEFT = [
+  { action: "first", iconKey: "module.first", label: "First record", step: true },
+  { action: "pagePrev", iconKey: "module.pagePrev", label: "Previous page", step: true },
+  { action: "prev", iconKey: "module.prev", label: "Previous record", step: true },
 ];
 
+const DB_MID = [
+  { action: "refresh", iconKey: "module.refresh", label: "Reload" },
+  { action: "add", iconKey: "module.add", label: "Add", record: true },
+  { action: "clone", iconKey: "module.clone", label: "Clone", record: true },
+  { action: "delete", iconKey: "module.delete", label: "Delete", record: true },
+  { action: "export", iconKey: "module.export", label: "Export", record: true },
+  { action: "settings", iconKey: "module.settings", label: "Settings", record: true },
+];
+
+const DB_RIGHT = [
+  { action: "next", iconKey: "module.next", label: "Next record", step: true },
+  { action: "pageNext", iconKey: "module.pageNext", label: "Next page", step: true },
+  { action: "last", iconKey: "module.last", label: "Last record", step: true },
+];
+
+function navGap(documentRef) {
+  const gap = documentRef.createElement("span");
+  gap.className = "pav-nav-gap";
+  gap.setAttribute("aria-hidden", "true");
+  return gap;
+}
+
+function spinReload(button, documentRef, onRefresh) {
+  button.addEventListener("click", (event) => {
+    spinOnce(button, documentRef);
+    if (typeof onRefresh === "function") {
+      onRefresh(event);
+    }
+  });
+  button.addEventListener("animationend", () => button.classList.remove("is-spinning"));
+}
+
 // Every tabview has the same slots. Missing handlers stay visibly unavailable.
-export function dbNavigator({ noun, actions, menu, chooseColumns, ...options }, documentRef = globalThis.document) {
-  return moduleFooter({
-    ...options, noun, centerNav: true, records: actions,
-    onOptions(anchor) {
-      menu.open(anchor, [
-        { label: "Summary: table totals", current: true, disabled: true },
-        { label: "Choose columns…", onSelect: () => chooseColumns(anchor) },
-      ]);
-    },
-  }, documentRef);
+export function dbNavigator({ noun, actions, menu, onExport, canAdd, hideNever, ...options }, documentRef = globalThis.document) {
+  const bar = documentRef.createElement("div");
+  bar.className = "button-bar pav-module-footer pav-navigator";
+  bar.setAttribute("role", "toolbar");
+  bar.setAttribute("aria-label", options.label || "Module actions");
+  if (canAdd === true) {
+    bar.dataset.canAdd = "true";
+  }
+  const nav = documentRef.createElement("span");
+  nav.className = "pav-module-nav";
+  const records = actions || {};
+  const popup = menu && typeof menu.open === "function" ? menu : { open() {} };
+
+  function addStep(spec) {
+    const button = iconButton({
+      ...spec,
+      onClick: () => {
+        if (typeof options.onNav === "function") {
+          options.onNav(spec.action);
+        }
+      },
+    }, documentRef);
+    button.dataset.step = spec.action;
+    nav.append(button);
+  }
+
+  for (const spec of DB_LEFT) {
+    addStep(spec);
+  }
+  nav.append(navGap(documentRef));
+  for (const spec of DB_MID) {
+    if (spec.action === "refresh") {
+      const button = iconButton(spec, documentRef);
+      spinReload(button, documentRef, options.onRefresh);
+      nav.append(button);
+      continue;
+    }
+    if (spec.action === "export") {
+      const handler = records.export;
+      const button = iconButton({
+        ...spec,
+        ...handler,
+        onClick: (event) => {
+          popup.open(button, exportMenuItems((format) => {
+            if (typeof onExport === "function") {
+              onExport(format);
+            } else if (typeof handler?.onClick === "function") {
+              handler.onClick(format, event);
+            }
+          }));
+        },
+      }, documentRef);
+      button.setAttribute("aria-haspopup", "menu");
+      if (!onExport && !handler?.onClick) {
+        button.disabled = true;
+        button.dataset.unavailable = "true";
+      }
+      nav.append(button);
+      continue;
+    }
+    if (spec.action === "settings") {
+      const button = iconButton({
+        ...spec,
+        onClick: () => popup.open(button, settingsMenuItems()),
+      }, documentRef);
+      button.setAttribute("aria-haspopup", "menu");
+      nav.append(button);
+      continue;
+    }
+    const handler = records[spec.action];
+    if (hideNever === true && !handler?.onClick) {
+      continue;
+    }
+    const button = iconButton({ ...spec, ...handler }, documentRef);
+    if (!handler?.onClick) {
+      button.disabled = true;
+      button.dataset.unavailable = "true";
+    }
+    nav.append(button);
+  }
+  nav.append(navGap(documentRef));
+  for (const spec of DB_RIGHT) {
+    addStep(spec);
+  }
+  bar.append(nav);
+  if (options.end?.length) {
+    bar.append(footerEnd(options.end, documentRef));
+  }
+  return bar;
 }
 
 /* options: { title, label, actions: [spec], tools: [spec] (right side, before search), search: { label, placeholder,
@@ -230,8 +337,12 @@ function footerEnd(actions, documentRef) {
 export function detailFooter({ actions, end }, documentRef = globalThis.document) {
   const bar = documentRef.createElement("div");
   bar.className = "button-bar pav-module-footer pav-detail-footer";
-  for (const action of actions) bar.append(iconButton(action, documentRef));
-  bar.append(footerEnd(end, documentRef));
+  for (const action of actions || []) {
+    bar.append(iconButton(action, documentRef));
+  }
+  if (end?.length) {
+    bar.append(footerEnd(end, documentRef));
+  }
   return bar;
 }
 
@@ -255,9 +366,12 @@ export function paintFooterNav(bar, ids, currentId) {
     button.disabled = !state[button.dataset.step];
   }
   if (bar.classList.contains("pav-navigator")) {
+    const canAdd = bar.dataset.canAdd === "true";
+    const hasRows = ids.length > 0;
     for (const button of bar.querySelectorAll(".pav-module-nav button:not([data-unavailable])")) {
       const action = button.dataset.moduleAction;
-      if (action === "export") button.disabled = !ids.length;
+      if (action === "export") button.disabled = !hasRows;
+      if (action === "settings") button.disabled = !hasRows && !canAdd;
       if (action === "clone" || action === "delete") button.disabled = !ids.includes(currentId);
     }
   }
@@ -275,6 +389,11 @@ export function mountBar(host, bar) {
   for (const name of ["role", "aria-label"]) {
     if (!host.hasAttribute(name) && bar.hasAttribute(name)) {
       host.setAttribute(name, bar.getAttribute(name));
+    }
+  }
+  for (const attr of bar.attributes) {
+    if (attr.name.startsWith("data-") && !host.hasAttribute(attr.name)) {
+      host.setAttribute(attr.name, attr.value);
     }
   }
   host.prepend(...bar.childNodes);

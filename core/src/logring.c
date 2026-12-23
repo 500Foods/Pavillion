@@ -198,7 +198,8 @@ json_t *pav_logring_line_json(uint64_t seq, const char *line) {
         json_object_set_new(obj, "ts", json_string(ts)) != 0 ||
         json_object_set_new(obj, "level", json_string(level)) != 0 ||
         json_object_set_new(obj, "subsystem", json_string(subsystem)) != 0 ||
-        json_object_set_new(obj, "text", json_string(message)) != 0) {
+        json_object_set_new(obj, "text", json_string(message)) != 0 ||
+        json_object_set_new(obj, "marks", json_array()) != 0) {
         free(message);
         json_decref(obj);
         return NULL;

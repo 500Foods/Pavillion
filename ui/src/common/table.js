@@ -1,7 +1,7 @@
 /* The shared table (N Lock, Shared table component; TABULATOR.md): the only
    module that imports Tabulator, loaded on first use as its own chunk, core
    plus the modules a table asks for (never TabulatorFull). Screens call
-   createTable(el, {columns, data, rowId, onRowClick, rowClass, groupBy,
+   createTable(el, {id, columns, data, rowId, onRowClick, rowClass, groupBy,
    groupHeader, groupOrder, footerElement, select, onRender, download, filter,
    indicator, onIndicatorHeader, fitTitles, onColumnResized, onWidths, movable,
    onColumnMoved, scroll, onScroll}).
@@ -21,7 +21,8 @@
    lockWidth keeps a saved width. A column resize writes that width and the
    difference comes out of the widthGrow columns, so the rows stay the width
    of the pane. Dragging the only widthGrow column moves the fixed column
-   beside it. A horizontal bar appears only when the minimums do not fit.
+   beside it. Growing columns shrink so the rows stay the width of the pane.
+   The holder never shows a horizontal bar.
    Header handles are the default. Columns can be dragged; movable:false
    opts out. There is no column movable flag in Tabulator 6.6.
    The look is .pav-table on --pav-* variables in theme.css; no Tabulator
@@ -32,6 +33,7 @@ import { marksOf } from "./marks.js";
 import { paintRowMarks } from "./radial-menu.js";
 import { motionDuration } from "./motion.js";
 import { cleanScroll } from "./table-place.js";
+import { beginTableReplace } from "./table-trace.js";
 
 let loading = null;
 const registered = new Set();
@@ -53,7 +55,7 @@ export function modulesFor(options) {
   if (columns.some((c) => c.headerSort !== false)) {
     names.push("SortModule");
   }
-  if (columns.some((c) => c.bottomCalc)) {
+  if (columns.some((c) => c.bottomCalc) || wantsDefaultSummary(columns)) {
     names.push("ColumnCalcsModule");
   }
   if (options.select) {
@@ -193,7 +195,7 @@ export function indicatorColumn(stateOf, rowId = "id", documentRef = globalThis.
 /* rowClass(data) names one pav-row-* class (or none) for the row. */
 function markRow(row, rowClass, groupBy) {
   const el = row.getElement();
-  if (!el) {
+  if (!el || el.classList.contains("tabulator-calcs")) {
     return;
   }
   const data = row.getData() || {};
@@ -270,12 +272,55 @@ function layoutColumns(columns) {
   return ensureGrow(columns.map(prepareColumn));
 }
 
+/* Groups of three digits. Locale-independent, so 10000 is always 10,000. */
+export function groupDigits(n) {
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+function wantsDefaultSummary(columns) {
+  return Array.isArray(columns) && columns.length > 0 && !columns.some((column) => column && column.bottomCalc);
+}
+
+function shownCount(_values, data) {
+  return Array.isArray(data) ? data.length : 0;
+}
+
+function countCell(cell, documentRef) {
+  const span = (documentRef || globalThis.document).createElement("span");
+  const n = Number(cell.getValue());
+  span.textContent = Number.isFinite(n) ? groupDigits(n) : "";
+  return span;
+}
+
+/* A table with no bottomCalc gets a shown-row count on the first titled
+   data column after the row indicator. Untitled columns, such as the Mail
+   swatch, are skipped. */
+function withDefaultSummary(columns, documentRef) {
+  if (!wantsDefaultSummary(columns)) {
+    return columns;
+  }
+  const target = columns.find((column) => (
+    column.field !== INDICATOR_FIELD && String(column.title || "").trim() !== ""
+  )) || columns.find((column) => column.field !== INDICATOR_FIELD);
+  if (!target) {
+    return columns;
+  }
+  return columns.map((column) => (column.field === target.field ? {
+    ...column,
+    bottomCalc: shownCount,
+    bottomCalcFormatter: (cell) => countCell(cell, documentRef),
+  } : column));
+}
+
 /* The Tabulator options for a createTable call (exported for tests). */
 export function tabulatorOptions(options, data, gate, documentRef = globalThis.document, closedGroups = null) {
   const allColumns = options.indicator
     ? [indicatorColumn(gate.stateOf || (() => null), options.rowId || "id", documentRef, options.onIndicatorHeader), ...(options.columns || [])]
     : options.columns || [];
-  const columns = layoutColumns(options.download ? allColumns : allColumns.map(withoutDownload));
+  const columns = withDefaultSummary(
+    layoutColumns(options.download ? allColumns : allColumns.map(withoutDownload)),
+    documentRef,
+  );
   const sortable = (options.columns || []).some((c) => c.headerSort !== false);
   return {
     data,
@@ -298,7 +343,7 @@ export function tabulatorOptions(options, data, gate, documentRef = globalThis.d
     ...(typeof options.groupHeader === "function"
       ? { groupHeader: (value, count, rows) => options.groupHeader(value, count, rows) }
       : {}),
-    ...((options.columns || []).some((c) => c.bottomCalc) ? { columnCalcs: "table" } : {}),
+    ...(columns.some((c) => c.bottomCalc) ? { columnCalcs: "table" } : {}),
     ...(options.select ? { selectableRows: 1, selectableRowsCheck: () => gate.open } : {}),
     ...(options.movable !== false ? { movableColumns: true } : {}),
     ...(options.download ? { downloadRowRange: "all", downloadConfig: { rowGroups: false, columnCalcs: false } } : {}),
@@ -982,8 +1027,21 @@ export function createTable(el, options) {
         break;
       }
       if (stuck.length === rest.length) {
-        for (const item of rest) {
-          widths.set(item.column, item.min);
+        const minSum = rest.reduce((sum, item) => sum + item.min, 0);
+        if (space >= minSum) {
+          for (const item of rest) {
+            widths.set(item.column, item.min);
+          }
+        } else {
+          const units = rest.reduce((sum, item) => sum + item.grow, 0) || 1;
+          let used = 0;
+          rest.forEach((item, index) => {
+            const width = index === rest.length - 1
+              ? Math.max(0, space - used)
+              : Math.max(0, Math.floor((space * item.grow) / units));
+            widths.set(item.column, width);
+            used += width;
+          });
         }
         break;
       }
@@ -1287,6 +1345,9 @@ export function createTable(el, options) {
     const initial = data;
     table = new lib.Tabulator(el, tabulatorOptions(options, initial, gate, documentRef, closedGroups));
     table.on("tableBuilt", () => {
+      if (destroyed || !table) {
+        return;
+      }
       built = true;
       armGutter();
       if (options.groupBy) {
@@ -1297,11 +1358,20 @@ export function createTable(el, options) {
       }
       if (data !== initial) {
         /* setData arrived while the table was building. */
-        void table.replaceData(data).then(() => {
-          syncGroups();
-          markSelected();
-          rendered();
-        });
+        const finish = beginTableReplace(options.id, data);
+        try {
+          void table.replaceData(data).then(() => {
+            finish();
+            syncGroups();
+            markSelected();
+            rendered();
+          }, () => {
+            finish();
+          });
+        } catch (err) {
+          finish();
+          throw err;
+        }
       }
       if (filterFn) {
         table.setFilter(filterFn);
@@ -1433,14 +1503,24 @@ export function createTable(el, options) {
         const keep = captureScroll();
         const epoch = holdScroll(keep);
         applyGroupOrder();
-        pending = table.replaceData(next).then(() => {
-          syncGroups();
-          markSelected();
-          rendered();
-          if (epoch !== 0 && epoch === scrollEpoch) {
-            pumpRestore();
-          }
-        });
+        const finish = beginTableReplace(options.id, next);
+        try {
+          pending = table.replaceData(next).then(() => {
+            finish();
+            syncGroups();
+            markSelected();
+            rendered();
+            if (epoch !== 0 && epoch === scrollEpoch) {
+              pumpRestore();
+            }
+          }, (err) => {
+            finish();
+            throw err;
+          });
+        } catch (err) {
+          finish();
+          throw err;
+        }
       }
       return pending;
     },
@@ -1654,7 +1734,7 @@ export function createTable(el, options) {
     /* Rows that fit in the holder. Page Up and Page Down move by this many. */
     pageCount() {
       const holder = holderEl();
-      const row = el.querySelector(".tabulator-row:not(.tabulator-group)");
+      const row = el.querySelector(".tabulator-row:not(.tabulator-group):not(.tabulator-calcs)");
       const height = row ? row.getBoundingClientRect().height : 0;
       if (!holder || height <= 0 || holder.clientHeight <= 0) {
         return 1;

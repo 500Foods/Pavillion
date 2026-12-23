@@ -807,7 +807,7 @@ export function mockTransport() {
       return {};
     }
     if (cmd === "log.tail") {
-      return { lines: logHistory.slice(-10000).map(({ session, ...line }) => line) };
+      return { lines: logHistory.slice(-10000).map(({ session, ...line }) => ({ ...line, marks: Array.isArray(line.marks) ? line.marks : [] })) };
     }
     if (cmd === "log.query") {
       if (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 10000) {
@@ -823,13 +823,33 @@ export function mockTransport() {
           && (wanted === null || (line.session || 1) === wanted)
           && (!Array.isArray(input.levels) || input.levels.includes(line.level));
       });
-      const page = kept.slice(-input.limit).map((line) => ({ ...line, session: line.session || 1 }));
+      const page = kept.slice(-input.limit).map((line) => ({ ...line, session: line.session || 1, marks: Array.isArray(line.marks) ? line.marks : [] }));
       const sessions = {};
       for (const line of page) {
         const first = logHistory.find((row) => (row.session || 1) === line.session);
         sessions[String(line.session)] = first ? Date.parse(first.ts) : 0;
       }
       return { lines: page, sessions, currentSession: current };
+    }
+    if (cmd === "watchdog.beat") {
+      if (input.op !== undefined && typeof input.op !== "string") {
+        throw fail("bad_args", "op is not a string");
+      }
+      return {};
+    }
+    if (cmd === "watchdog.list") {
+      return { rows: [] };
+    }
+    if (cmd === "watchdog.status") {
+      return {
+        jsAgeMs: 0,
+        hostAgeMs: 0,
+        jsArmed: true,
+        hostArmed: true,
+        uiVisible: true,
+        webkitResponsive: 1,
+        threads: [],
+      };
     }
     if (cmd === "log.stats" || cmd === "log.trim") {
       if (cmd === "log.trim") {

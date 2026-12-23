@@ -2,11 +2,14 @@
 
 #include "pav_mark.h"
 
+#include "pav_activity.h"
 #include "pav_config.h"
 #include "pav_db.h"
+#include "pav_logdb.h"
 #include "pavillion.h"
 
 #include <sqlite3.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -179,8 +182,9 @@ static int take_set_args(json_t *args, const char **kind, const char **id, const
     }
     if (!saw_kind || *kind == NULL ||
         (strcmp(*kind, "message") != 0 && strcmp(*kind, "mailbox") != 0 && strcmp(*kind, "account") != 0 &&
-         strcmp(*kind, "help") != 0)) {
-        pav_error_set(err, "bad_args", "kind must be message, mailbox, account, or help", 0);
+         strcmp(*kind, "help") != 0 && strcmp(*kind, "activity") != 0 && strcmp(*kind, "log") != 0 &&
+         strcmp(*kind, "watchdog") != 0)) {
+        pav_error_set(err, "bad_args", "kind must be message, mailbox, account, help, activity, log, or watchdog", 0);
         return -1;
     }
     if (!saw_id || *id == NULL || (*id)[0] == '\0' || strlen(*id) >= 640) {
@@ -392,6 +396,44 @@ static int set_account_mark(const char *id, const char *mark, int on, char **key
     return 0;
 }
 
+static int parse_row_id(const char *text, int64_t *out) {
+    const char *p;
+    int64_t n = 0;
+
+    if (text == NULL || text[0] < '1' || text[0] > '9') {
+        return -1;
+    }
+    p = text;
+    while (*p >= '0' && *p <= '9') {
+        if (n > (INT64_MAX - (*p - '0')) / 10) {
+            return -1;
+        }
+        n = n * 10 + (*p - '0');
+        p++;
+    }
+    if (*p != '\0') {
+        return -1;
+    }
+    *out = n;
+    return 0;
+}
+
+struct log_mark_job {
+    const char *kind;
+    int64_t id;
+    const char *mark;
+    int on;
+    char *keywords;
+    int missing;
+};
+
+static int set_log_mark_on_log(void *ctx, sqlite3 *db, int64_t session) {
+    struct log_mark_job *job = ctx;
+
+    (void)session;
+    return pav_logdb_set_mark(db, job->kind, job->id, job->mark, job->on, &job->keywords, &job->missing);
+}
+
 int pav_cmd_mark_set(json_t *args, json_t **data, PavError *err) {
     const char *kind;
     const char *id;
@@ -419,6 +461,62 @@ int pav_cmd_mark_set(json_t *args, json_t **data, PavError *err) {
             return -1;
         }
         free(account_kw);
+        return 0;
+    }
+    if (strcmp(kind, "activity") == 0) {
+        char *keywords = NULL;
+        int missing = 0;
+
+        if (pav_activity_set_mark(id, mark, on, &keywords, &missing) != 0) {
+            free(keywords);
+            pav_error_set(err, "internal", "cannot write mark", 0);
+            return -1;
+        }
+        if (missing) {
+            free(keywords);
+            pav_error_set(err, "not_found", "row not found", 0);
+            return -1;
+        }
+        if (reply_marks(kind, id, keywords, data, err) != 0) {
+            free(keywords);
+            return -1;
+        }
+        free(keywords);
+        return 0;
+    }
+    if (strcmp(kind, "log") == 0 || strcmp(kind, "watchdog") == 0) {
+        struct log_mark_job job;
+        int rc;
+
+        memset(&job, 0, sizeof(job));
+        job.kind = kind;
+        job.mark = mark;
+        job.on = on;
+        if (parse_row_id(id, &job.id) != 0) {
+            pav_error_set(err, "bad_args", "id must be a decimal row id", 0);
+            return -1;
+        }
+        pav_log_flush();
+        rc = pav_log_db_call(set_log_mark_on_log, &job);
+        if (rc == -2) {
+            pav_error_set(err, "not_ready", "log.db is not open", 0);
+            return -1;
+        }
+        if (rc != 0) {
+            free(job.keywords);
+            pav_error_set(err, "internal", "cannot write mark", 0);
+            return -1;
+        }
+        if (job.missing) {
+            free(job.keywords);
+            pav_error_set(err, "not_found", "row not found", 0);
+            return -1;
+        }
+        if (reply_marks(kind, id, job.keywords, data, err) != 0) {
+            free(job.keywords);
+            return -1;
+        }
+        free(job.keywords);
         return 0;
     }
     memset(&job, 0, sizeof(job));

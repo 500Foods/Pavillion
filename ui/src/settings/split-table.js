@@ -5,7 +5,8 @@ import { keepSelected, shownIds } from "../common/row-select.js";
 import { createTable, INDICATOR_WIDTH } from "../common/table.js";
 import { appliedIcons, iconNode } from "../common/icons/registry.js";
 import { openColumnChooser } from "../common/column-chooser.js";
-import { moduleFooter, moduleToolbar, mountBar, navTarget, paintFooterNav, tableNavAction } from "../common/module-bar.js";
+import { dbNavigator, moduleToolbar, mountBar, navTarget, paintFooterNav, tableNavAction } from "../common/module-bar.js";
+import { saveListExport } from "../common/list-export.js";
 import { createSearch, mountSearchOnBar } from "../common/search.js";
 
 export function cleanHidden(hidden, chooser) {
@@ -99,25 +100,35 @@ export function ensureSplit(root, ids) {
   const pane = doc.createElement("div");
   pane.id = ids.pane;
   pane.className = "settings-tree-pane";
+  const list = doc.createElement("div");
+  list.className = "settings-list";
   const tree = doc.createElement("div");
   tree.id = ids.tree;
   tree.className = "settings-tree";
-  pane.append(tree);
+  list.append(tree);
+  const footer = doc.createElement("div");
+  footer.id = ids.footer;
+  footer.className = "button-bar pav-module-footer";
+  footer.setAttribute("role", "toolbar");
+  pane.append(list, footer);
   const handle = doc.createElement("button");
   handle.type = "button";
   handle.className = "split-resize";
   handle.dataset.split = ids.split;
   handle.setAttribute("aria-label", ids.splitLabel || "Resize panes");
+  const detail = doc.createElement("div");
+  detail.className = "settings-detail";
   const form = doc.createElement("div");
   form.id = ids.form;
   form.className = "settings-form-pane";
-  split.append(pane, handle, form);
+  const detailFooter = doc.createElement("div");
+  detailFooter.id = ids.detailFooter;
+  detailFooter.className = "button-bar pav-module-footer pav-detail-footer";
+  detailFooter.setAttribute("role", "toolbar");
+  detail.append(form, detailFooter);
+  split.append(pane, handle, detail);
   body.append(split);
-  const footer = doc.createElement("div");
-  footer.id = ids.footer;
-  footer.className = "button-bar pav-module-footer";
-  footer.setAttribute("role", "toolbar");
-  root.append(toolbar, body, footer);
+  root.append(toolbar, body);
 }
 
 function columnWidth(column) {
@@ -133,7 +144,7 @@ function columnWidth(column) {
 /* spec.ids, tableId, title, noun, searchId, searchLabel, empty, chooser,
    chooserLabel, widthFields, growFields, columns(doc, hidden, widths), groupBy,
    groupOrder(data), getRows(), match(row, query), getSelected(), onSelect(id),
-   actions, footerEnd, onRefresh, onPaintNav, tableHidden, saveTableHidden,
+   actions, onRefresh, onPaintNav, tableHidden, saveTableHidden,
    tableWidths, saveTableWidths, tableOrder, saveTableOrder. */
 export function mountModuleTable(root, spec) {
   const doc = root.ownerDocument;
@@ -377,6 +388,23 @@ export function mountModuleTable(root, spec) {
     }
   }
 
+  async function exportShown(format) {
+    if (!table) {
+      return;
+    }
+    const fields = (spec.chooser || []).map((column) => column.field);
+    const titles = (spec.chooser || []).map((column) => column.title || column.field);
+    const byId = new Map((spec.getRows() || []).map((row) => [row[rowId], row]));
+    const rows = table.ids().map((id) => byId.get(id)).filter(Boolean);
+    try {
+      await saveListExport(spec.api, spec.host, spec.tableId || spec.noun || "list", format, rows, fields, titles);
+    } catch (err) {
+      if (typeof spec.onError === "function") {
+        spec.onError(err instanceof Error ? err.message : String(err ?? ""));
+      }
+    }
+  }
+
   function onTreeKey(event) {
     const target = event.target;
     if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target instanceof HTMLButtonElement) {
@@ -422,6 +450,7 @@ export function mountModuleTable(root, spec) {
       const columns = currentColumns();
       sizePane(columns);
       table = createTable(treeEl, {
+        id: spec.tableId,
         indicator: true,
         onIndicatorHeader: (anchor) => chooseColumns(anchor),
         columns,
@@ -516,7 +545,7 @@ export function mountModuleTable(root, spec) {
       }
     });
   }
-  footerEl = mountBar(root.querySelector(`#${ids.footer}`), moduleFooter({
+  footerEl = mountBar(root.querySelector(`#${ids.footer}`), dbNavigator({
     label: spec.footerLabel || `${spec.title} actions`,
     noun: spec.noun,
     onRefresh: () => {
@@ -526,8 +555,13 @@ export function mountModuleTable(root, spec) {
         paint();
       }
     },
-    onNav: navigate,
-    end: spec.footerEnd || [],
+    onNav: (action) => navigate(action, action === "pagePrev" || action === "pageNext"
+      ? (table && typeof table.pageCount === "function" ? table.pageCount() : 1)
+      : 1),
+    menu: spec.menu || { open() {} },
+    canAdd: spec.canAdd === true,
+    onExport: (format) => void exportShown(format),
+    actions: spec.records || {},
   }, doc));
   paint();
   return {

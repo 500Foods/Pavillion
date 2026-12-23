@@ -1,15 +1,20 @@
 // @vitest-environment jsdom
-import { expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { stubTableLayout } from "../activity/jsdom-layout.js";
 import { createApi } from "../api.js";
 import { configureFormats } from "../formats.js";
 import { mockTransport } from "../transport/mock.js";
 import { LOG_LEVELS } from "./filter.js";
 import { createLogView } from "./view.js";
 
-if (typeof Range !== "undefined" && !Range.prototype.getClientRects) {
-  Range.prototype.getClientRects = () => [];
-  Range.prototype.getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
-}
+let restoreLayout = null;
+beforeEach(() => {
+  restoreLayout = stubTableLayout();
+});
+afterEach(() => {
+  if (restoreLayout) restoreLayout();
+  document.body.replaceChildren();
+});
 
 const LINE = {
   seq: 1,
@@ -33,7 +38,7 @@ test("a format change repaints the log, and Save writes that display line", asyn
     host,
   });
   await view.open();
-  expect(parent.textContent).toContain("10:04:01.123");
+  await vi.waitFor(() => expect(parent.textContent).toContain("10:04:01.123"));
   configureFormats({
     timezone: "America/Vancouver",
     timeFormat: "24h",
@@ -41,7 +46,7 @@ test("a format change repaints the log, and Save writes that display line", asyn
     systemZone: "",
   });
   view.setTimeZone("America/Vancouver");
-  expect(parent.textContent).toContain("10:04");
+  await vi.waitFor(() => expect(parent.textContent).toContain("10:04"));
   expect(parent.textContent).not.toContain("10:04:01.123");
 
   [...parent.querySelectorAll("button")].find((button) => button.textContent === "Save").click();

@@ -1,10 +1,12 @@
 #include "pav_logdb.h"
 
+#include <jansson.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "migrations_embed.h"
+#include "pav_mark.h"
 #include "pav_platform.h"
 
 static void set_err(char *err, size_t err_len, const char *msg) {
@@ -238,6 +240,25 @@ int pav_logdb_trim(sqlite3 *db, int64_t cap_bytes, int64_t keep_session, PavLogS
         return -1;
     }
     sqlite3_finalize(stmt);
+    stmt = NULL;
+    if (pav_logdb_stats(db, &stats) != 0) {
+        return -1;
+    }
+    while (stats.bytes > cap_bytes) {
+        if (sqlite3_prepare_v2(db, "DELETE FROM watchdog WHERE id IN (SELECT id FROM watchdog ORDER BY started, id LIMIT 50)",
+                               -1, &stmt, NULL) != SQLITE_OK) {
+            return -1;
+        }
+        if (sqlite3_step(stmt) != SQLITE_DONE) {
+            sqlite3_finalize(stmt);
+            return -1;
+        }
+        sqlite3_finalize(stmt);
+        stmt = NULL;
+        if (sqlite3_changes(db) == 0 || pav_logdb_stats(db, &stats) != 0) {
+            break;
+        }
+    }
     if (exec_sql(db, "PRAGMA incremental_vacuum") != 0) {
         return -1;
     }
@@ -401,6 +422,77 @@ int pav_logdb_previous_session(sqlite3 *db, int64_t current, int64_t *out) {
     return 0;
 }
 
+int pav_logdb_watchdog_list(sqlite3 *db, int limit, char **json_out) {
+    sqlite3_stmt *stmt = NULL;
+    json_t *rows;
+    char *text;
+
+    if (db == NULL || json_out == NULL || limit < 1) {
+        return -1;
+    }
+    *json_out = NULL;
+    rows = json_array();
+    if (rows == NULL) {
+        return -1;
+    }
+    if (sqlite3_prepare_v2(db,
+                           "SELECT id, session, started, ended, duration_ms, side, name, js_op, js_age_ms, host_age_ms, "
+                           "webkit_responsive, core_rss_kb, children_rss_kb, child_count, keywords FROM watchdog ORDER BY started DESC, "
+                           "id DESC LIMIT ?",
+                           -1, &stmt, NULL) != SQLITE_OK) {
+        json_decref(rows);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, limit);
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        json_t *row = json_object();
+
+        if (row == NULL) {
+            sqlite3_finalize(stmt);
+            json_decref(rows);
+            return -1;
+        }
+        json_object_set_new(row, "id", json_integer(sqlite3_column_int64(stmt, 0)));
+        json_object_set_new(row, "session", json_integer(sqlite3_column_int64(stmt, 1)));
+        json_object_set_new(row, "started", json_integer(sqlite3_column_int64(stmt, 2)));
+        if (sqlite3_column_type(stmt, 3) == SQLITE_NULL) {
+            json_object_set_new(row, "ended", json_null());
+            json_object_set_new(row, "durationMs", json_null());
+        } else {
+            json_object_set_new(row, "ended", json_integer(sqlite3_column_int64(stmt, 3)));
+            json_object_set_new(row, "durationMs", json_integer(sqlite3_column_int64(stmt, 4)));
+        }
+        json_object_set_new(row, "side", json_string(sqlite3_column_text(stmt, 5) ? (const char *)sqlite3_column_text(stmt, 5) : ""));
+        json_object_set_new(row, "name", json_string(sqlite3_column_text(stmt, 6) ? (const char *)sqlite3_column_text(stmt, 6) : ""));
+        json_object_set_new(row, "jsOp", json_string(sqlite3_column_text(stmt, 7) ? (const char *)sqlite3_column_text(stmt, 7) : ""));
+        json_object_set_new(row, "jsAgeMs", json_integer(sqlite3_column_int64(stmt, 8)));
+        json_object_set_new(row, "hostAgeMs", json_integer(sqlite3_column_int64(stmt, 9)));
+        json_object_set_new(row, "webkitResponsive", json_integer(sqlite3_column_int(stmt, 10)));
+        json_object_set_new(row, "coreRssKb", json_integer(sqlite3_column_int(stmt, 11)));
+        json_object_set_new(row, "childrenRssKb", json_integer(sqlite3_column_int(stmt, 12)));
+        json_object_set_new(row, "childCount", json_integer(sqlite3_column_int(stmt, 13)));
+        {
+            json_t *marks = pav_marks_array((const char *)sqlite3_column_text(stmt, 14));
+
+            if (marks == NULL || json_object_set_new(row, "marks", marks) != 0) {
+                json_decref(marks);
+                sqlite3_finalize(stmt);
+                json_decref(rows);
+                return -1;
+            }
+        }
+        json_array_append_new(rows, row);
+    }
+    sqlite3_finalize(stmt);
+    text = json_dumps(rows, JSON_COMPACT);
+    json_decref(rows);
+    if (text == NULL) {
+        return -1;
+    }
+    *json_out = text;
+    return 0;
+}
+
 int pav_logdb_session_started(sqlite3 *db, int64_t id, int64_t *started) {
     sqlite3_stmt *stmt = NULL;
     int rc = -1;
@@ -416,4 +508,96 @@ int pav_logdb_session_started(sqlite3 *db, int64_t id, int64_t *started) {
     }
     sqlite3_finalize(stmt);
     return rc;
+}
+
+int pav_logdb_log_keywords(sqlite3 *db, int64_t seq, char *out, size_t out_len) {
+    sqlite3_stmt *stmt = NULL;
+    const char *text;
+
+    if (db == NULL || out == NULL || out_len == 0) {
+        return -1;
+    }
+    snprintf(out, out_len, "{}");
+    if (sqlite3_prepare_v2(db, "SELECT keywords FROM log WHERE seq = ?", -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int64(stmt, 1, seq);
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        text = (const char *)sqlite3_column_text(stmt, 0);
+        if (text != NULL && text[0] != '\0') {
+            snprintf(out, out_len, "%s", text);
+        }
+    }
+    sqlite3_finalize(stmt);
+    return 0;
+}
+
+int pav_logdb_set_mark(sqlite3 *db, const char *kind, int64_t id, const char *mark, int on, char **keywords,
+                       int *missing) {
+    sqlite3_stmt *stmt = NULL;
+    const char *have = "{}";
+    char *have_copy = NULL;
+    char *next = NULL;
+    const char *select_sql;
+    const char *update_sql;
+    int rc;
+
+    if (db == NULL || kind == NULL || mark == NULL || keywords == NULL || missing == NULL) {
+        return -1;
+    }
+    *keywords = NULL;
+    *missing = 0;
+    if (strcmp(kind, "log") == 0) {
+        select_sql = "SELECT keywords FROM log WHERE seq = ?";
+        update_sql = "UPDATE log SET keywords = ? WHERE seq = ?";
+    } else if (strcmp(kind, "watchdog") == 0) {
+        select_sql = "SELECT keywords FROM watchdog WHERE id = ?";
+        update_sql = "UPDATE watchdog SET keywords = ? WHERE id = ?";
+    } else {
+        return -1;
+    }
+    if (sqlite3_prepare_v2(db, select_sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int64(stmt, 1, id);
+    rc = sqlite3_step(stmt);
+    if (rc == SQLITE_DONE) {
+        sqlite3_finalize(stmt);
+        *missing = 1;
+        return 0;
+    }
+    if (rc != SQLITE_ROW) {
+        sqlite3_finalize(stmt);
+        return -1;
+    }
+    have = (const char *)sqlite3_column_text(stmt, 0);
+    {
+        const char *src = have != NULL && have[0] != '\0' ? have : "{}";
+        size_t n = strlen(src);
+
+        have_copy = malloc(n + 1);
+        if (have_copy != NULL) {
+            memcpy(have_copy, src, n + 1);
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (have_copy == NULL || pav_mark_apply_text(have_copy, mark, on, &next) != 0) {
+        free(have_copy);
+        return -1;
+    }
+    free(have_copy);
+    if (sqlite3_prepare_v2(db, update_sql, -1, &stmt, NULL) != SQLITE_OK) {
+        free(next);
+        return -1;
+    }
+    sqlite3_bind_text(stmt, 1, next, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt, 2, id);
+    rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        free(next);
+        return -1;
+    }
+    *keywords = next;
+    return 0;
 }

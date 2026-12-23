@@ -15,7 +15,7 @@ import { bindRowMenu } from "../common/radial-menu.js";
 import { createTable } from "../common/table.js";
 import { openColumnChooser } from "../common/column-chooser.js";
 import { dbNavigator, mountBar, navTarget, paintFooterNav } from "../common/module-bar.js";
-import { listCsv, saveListCsv } from "../common/list-csv.js";
+import { saveListExport } from "../common/list-export.js";
 import { formatInstant } from "../formats.js";
 
 const SWATCH = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
@@ -376,6 +376,7 @@ export function createMailList(api, pane, options = {}) {
     tableAddress = addressField;
     if (!table) {
       table = createTable(host, {
+        id: "mail",
         columns: columns(),
         data: rows,
         rowId: "id",
@@ -516,7 +517,7 @@ export function createMailList(api, pane, options = {}) {
       return;
     }
     rowMenu = bindRowMenu(host, {
-      rowSelector: ".tabulator-row",
+      rowSelector: ".tabulator-row:not(.tabulator-calcs)",
       rowData(row) {
         const id = row.dataset.rowId || "";
         return shown.find((item) => item && item.id === id) || null;
@@ -528,7 +529,7 @@ export function createMailList(api, pane, options = {}) {
         if (!selected) {
           return null;
         }
-        return host.querySelector(".tabulator-row.tabulator-selected") || host.querySelector(".tabulator-row");
+        return host.querySelector(".tabulator-row.tabulator-selected") || host.querySelector(".tabulator-row:not(.tabulator-calcs)");
       },
       onMark(data, name, on) {
         void setMessageMark(data, name, on);
@@ -786,7 +787,7 @@ export function createMailList(api, pane, options = {}) {
     if (id) chooseMessage(id);
   }
 
-  async function exportList() {
+  async function exportList(format) {
     const byId = new Map(shown.map((row) => [row.id, row]));
     const rows = ids().map((id) => byId.get(id)).filter(Boolean).map((row) => ({
       from: row.from,
@@ -799,9 +800,9 @@ export function createMailList(api, pane, options = {}) {
       hasAttachment: row.hasAttachment === true,
     }));
     try {
-      await saveListCsv(api, options.host, "messages", listCsv(rows,
+      await saveListExport(api, options.host, "messages", format, rows,
         ["from", "to", "subject", "preview", "receivedAt", "seen", "flagged", "hasAttachment"],
-        ["From", "To", "Subject", "Preview", "Time", "Read", "Flagged", "Attachment"]));
+        ["From", "To", "Subject", "Preview", "Time", "Read", "Flagged", "Attachment"]);
     } catch (err) {
       if (typeof options.onError === "function") options.onError(err instanceof Error ? err.message : String(err ?? ""));
     }
@@ -814,10 +815,7 @@ export function createMailList(api, pane, options = {}) {
       onRefresh: () => void refreshList(),
       onNav: navigate,
       menu: options.menu || { open() {} },
-      chooseColumns,
-      actions: {
-        export: { onClick: () => void exportList() },
-      },
+      onExport: (format) => void exportList(format),
     }, doc));
     paintNav();
   }

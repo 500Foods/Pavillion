@@ -10,6 +10,7 @@
 #include "pav_db.h"
 #include "pav_fts.h"
 #include "pav_platform.h"
+#include "pav_watchdog.h"
 #include "pavillion.h"
 
 #include <ctype.h>
@@ -1583,12 +1584,15 @@ static void *rebuild_main(void *arg) {
     int64_t *ids = NULL;
     int n = 0;
     int done = 0;
+    int slot = pav_watchdog_register("search");
 
     free(job);
+    pav_watchdog_beat(slot);
     if (load_rowids(&ids, &n) != 0) {
         pav_log("search", PAV_WARN, 0, "index rebuild failed");
         pav_activity_end(act, PAV_ACT_FAILED, "cannot read messages");
         rebuild_mark_done();
+        pav_watchdog_unregister(slot);
         return NULL;
     }
     if (pav_db_call(delete_all_job, NULL) != 0) {
@@ -1596,6 +1600,7 @@ static void *rebuild_main(void *arg) {
         pav_log("search", PAV_WARN, 0, "index rebuild failed");
         pav_activity_end(act, PAV_ACT_FAILED, "cannot clear the index");
         rebuild_mark_done();
+        pav_watchdog_unregister(slot);
         return NULL;
     }
     pav_log("search", PAV_INFO, 1, "index rebuild started, %d messages", n);
@@ -1604,6 +1609,7 @@ static void *rebuild_main(void *arg) {
         pav_activity_end(act, PAV_ACT_DONE, NULL);
         pav_log("search", PAV_INFO, 1, "index rebuild finished, %d messages", n);
         rebuild_mark_done();
+        pav_watchdog_unregister(slot);
         return NULL;
     }
     while (done < n) {
@@ -1615,6 +1621,7 @@ static void *rebuild_main(void *arg) {
             pav_log("search", PAV_WARN, 0, "index rebuild cancelled");
             pav_activity_end(act, PAV_ACT_CANCELLED, NULL);
             rebuild_mark_done();
+            pav_watchdog_unregister(slot);
             return NULL;
         }
         end = done + REBUILD_BATCH;
@@ -1629,15 +1636,18 @@ static void *rebuild_main(void *arg) {
             pav_log("search", PAV_WARN, 0, "index rebuild failed");
             pav_activity_end(act, PAV_ACT_FAILED, "cannot write the index");
             rebuild_mark_done();
+            pav_watchdog_unregister(slot);
             return NULL;
         }
         done = end;
         pav_activity_progress(act, done, n, "messages", NULL);
+        pav_watchdog_beat(slot);
     }
     free(ids);
     pav_activity_end(act, PAV_ACT_DONE, NULL);
     pav_log("search", PAV_INFO, 1, "index rebuild finished, %d messages", n);
     rebuild_mark_done();
+    pav_watchdog_unregister(slot);
     return NULL;
 }
 

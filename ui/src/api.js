@@ -182,6 +182,17 @@ export function createApi(transport) {
         return call("export.write_bytes", { path, base64 });
       },
     },
+    watchdog: {
+      beat(body) {
+        return call("watchdog.beat", body ?? {});
+      },
+      list(query) {
+        return call("watchdog.list", query ?? {});
+      },
+      status() {
+        return call("watchdog.status", {});
+      },
+    },
     log: {
       client({ subsystem, level, message }) {
         return call("log.client", { subsystem, level: levelName(level), message });

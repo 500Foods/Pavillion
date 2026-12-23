@@ -24,6 +24,7 @@
 #include "pav_net.h"
 #include "pav_platform.h"
 #include "pav_secret.h"
+#include "pav_watchdog.h"
 #include "pavillion.h"
 
 #include <jansson.h>
@@ -356,12 +357,14 @@ static int sync_job_push(int kind, void *data) {
     return 0;
 }
 
+static int g_wd_sync = -1;
+
 static SyncJob *sync_job_pop(void) {
     SyncJob *job;
 
     pthread_mutex_lock(&g_sync_q_mu);
     while (g_sync_q_head == NULL && !g_sync_q_stop) {
-        pthread_cond_wait(&g_sync_q_cv, &g_sync_q_mu);
+        pav_watchdog_idle(g_wd_sync, &g_sync_q_cv, &g_sync_q_mu);
     }
     job = g_sync_q_head;
     if (job != NULL) {
@@ -411,16 +414,20 @@ static void sync_job_run(SyncJob *job) {
 
 static void *sync_thread_main(void *arg) {
     (void)arg;
+    g_wd_sync = pav_watchdog_register("sync");
     for (;;) {
         SyncJob *job = sync_job_pop();
 
         if (job == NULL) {
             break;
         }
+        pav_watchdog_beat(g_wd_sync);
         pthread_mutex_lock(&g_sync_op);
         sync_job_run(job);
         pthread_mutex_unlock(&g_sync_op);
+        pav_watchdog_beat(g_wd_sync);
     }
+    pav_watchdog_unregister(g_wd_sync);
     return NULL;
 }
 

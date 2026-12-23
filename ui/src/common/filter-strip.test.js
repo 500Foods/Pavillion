@@ -5,7 +5,7 @@ import { expect, test, vi } from "vitest";
 import { createFilterStrip, refreshFilterLabels } from "./filter-strip.js";
 import { setAppliedLabels } from "./icons/labels.js";
 import { hasMarks, marksMapOf, marksOf, toggleMark } from "./marks.js";
-import { bindRowMenu, openRadialMenu } from "./radial-menu.js";
+import { bindRowMenu, closeRadialMenu, openRadialMenu } from "./radial-menu.js";
 
 test("the strip lists All, Collapse all, then Expand all", () => {
   const panel = document.createElement("div");
@@ -276,5 +276,42 @@ test("openRadialMenu places the menu on the nearest pav-root", () => {
   document.body.append(root);
   openRadialMenu(anchor, { marks: [] });
   expect(root.querySelector(".pav-radial")).not.toBeNull();
+  closeRadialMenu();
+  root.remove();
+});
+
+test("an unused radial slot stays empty, and a disabled action keeps its icon and hint", () => {
+  const root = document.createElement("div");
+  root.className = "pav-root";
+  const anchor = document.createElement("button");
+  root.append(anchor);
+  document.body.append(root);
+  openRadialMenu(anchor, { marks: [] }, {
+    actions: [
+      { id: "copy", label: "Copy", icon: "row.copy", enabled: true, onClick() {} },
+      { id: "reload", label: "Reload", icon: "row.reload", enabled: false, onClick() {} },
+    ],
+  });
+  const radial = root.querySelector(".pav-radial");
+  const copy = radial.querySelector('[data-action="copy"]');
+  const reload = radial.querySelector('[data-action="reload"]');
+  const empty = radial.querySelector('[data-action="slot-2"]');
+  expect(copy.disabled).toBe(false);
+  expect(copy.querySelector(".icon, svg, img")).not.toBeNull();
+  expect(reload.disabled).toBe(true);
+  expect(reload.querySelector(".icon, svg, img")).not.toBeNull();
+  expect(empty.disabled).toBe(true);
+  expect(empty.classList.contains("pav-radial-empty")).toBe(true);
+  expect(empty.querySelector(".icon, svg, img")).toBeNull();
+  expect(empty.getAttribute("aria-hidden")).toBe("true");
+  expect(radial.querySelectorAll(".pav-radial-empty")).toHaveLength(4);
+  copy.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
+  expect(radial.querySelector(".pav-radial-hint").textContent).toBe("Copy");
+  reload.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
+  expect(radial.querySelector(".pav-radial-hint").textContent).toBe("Reload");
+  reload.dispatchEvent(new PointerEvent("pointerleave", { bubbles: true }));
+  empty.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
+  expect(radial.querySelector(".pav-radial-hint").textContent).toBe("");
+  closeRadialMenu();
   root.remove();
 });

@@ -23,6 +23,7 @@
 #include "pav_query.h"
 #include "pav_search.h"
 #include "pavillion.h"
+#include "pav_watchdog.h"
 #include "logring.h"
 #include "unity.h"
 #include "sanitize_test.h"
@@ -3156,10 +3157,63 @@ void test_logdb_migrate_fresh_to_v1(void) {
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     attach_db(path, sizeof(path));
     pav_log_flush();
-    TEST_ASSERT_EQUAL_INT64(1, db_int(path, "PRAGMA user_version"));
+    TEST_ASSERT_EQUAL_INT64(3, db_int(path, "PRAGMA user_version"));
     TEST_ASSERT_EQUAL_INT64(3, db_int(path, "SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN "
                                             "('log_ts','log_session_seq','log_level_seq')"));
+    TEST_ASSERT_EQUAL_INT64(1, db_int(path, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='watchdog'"));
     TEST_ASSERT_EQUAL_INT64(1, db_int(path, "SELECT count(*) FROM session WHERE source='run'"));
+}
+
+void test_watchdog_beat_fast_path_and_status(void) {
+    json_t *root;
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    root = call_reply("watchdog.beat", "{\"op\":\"Tabulator.replaceData\"}");
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(root, "ok")));
+    json_decref(root);
+    root = call_reply("watchdog.status", "{}");
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(root, "ok")));
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(json_object_get(root, "data"), "jsArmed")));
+    json_decref(root);
+    pavillion_stop();
+}
+
+void test_watchdog_stall_records_silent_thread(void) {
+    json_t *root;
+    json_t *rows;
+    struct timespec ts = {3, 0};
+    int slot;
+    int found = 0;
+    size_t i;
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    pav_watchdog_test_limits(100, 1500);
+    slot = pav_watchdog_register("probe");
+    TEST_ASSERT_TRUE(slot >= 0);
+    nanosleep(&ts, NULL);
+    pav_log_flush();
+    {
+        struct timespec wait = {0, 200L * 1000000L};
+        nanosleep(&wait, NULL);
+    }
+    root = call_reply("watchdog.list", "{\"limit\":20}");
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(root, "ok")));
+    rows = json_object_get(json_object_get(root, "data"), "rows");
+    TEST_ASSERT_TRUE(json_is_array(rows));
+    for (i = 0; i < json_array_size(rows); i++) {
+        const char *name = json_string_value(json_object_get(json_array_get(rows, i), "name"));
+
+        if (name != NULL && strcmp(name, "probe") == 0) {
+            found = 1;
+        }
+    }
+    TEST_ASSERT_TRUE(found);
+    json_decref(root);
+    pav_watchdog_unregister(slot);
+    pav_watchdog_test_limits(0, 0);
+    pavillion_stop();
 }
 
 void test_logdb_newer_is_error(void) {
@@ -4625,7 +4679,7 @@ void test_activity_history_capped(void) {
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
     snprintf(path, sizeof(path), "%s/default.sqlite", g_cfg_dir);
-    TEST_ASSERT_EQUAL_INT(7, user_version(path));
+    TEST_ASSERT_EQUAL_INT(8, user_version(path));
     TEST_ASSERT_EQUAL_INT(PAV_STORE_TABLES, user_table_count(path));
 
     for (i = 0; i < 501; i++) {
@@ -4668,7 +4722,7 @@ void test_activity_history_capped(void) {
 
     pavillion_stop();
     TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
-    TEST_ASSERT_EQUAL_INT(7, user_version(path));
+    TEST_ASSERT_EQUAL_INT(8, user_version(path));
     rows = activity_rows(1);
     TEST_ASSERT_EQUAL_INT(501, (int)json_array_size(rows));
     TEST_ASSERT_NOT_NULL(find_act(rows, failed_text));
@@ -5382,7 +5436,7 @@ void test_migrate_fresh_to_v1(void) {
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     snprintf(path, sizeof(path), "%s/mail.sqlite", g_cfg_dir);
     open_v1(path);
-    TEST_ASSERT_EQUAL_INT(7, user_version(path));
+    TEST_ASSERT_EQUAL_INT(8, user_version(path));
     TEST_ASSERT_EQUAL_INT(PAV_STORE_TABLES, user_table_count(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('icon_meta') WHERE name='family'"));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('body_cache') WHERE name='store_version'"));
@@ -5425,11 +5479,11 @@ void test_migrate_is_idempotent(void) {
     g_test_store = store;
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(7, user_version(path));
+    TEST_ASSERT_EQUAL_INT(8, user_version(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM activity WHERE id=7 AND title='kept'"));
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(7, user_version(path));
+    TEST_ASSERT_EQUAL_INT(8, user_version(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM activity WHERE id=7 AND title='kept'"));
     TEST_ASSERT_EQUAL_INT(PAV_STORE_TABLES, user_table_count(path));
     close_test_store();
@@ -5452,7 +5506,7 @@ void test_newer_db_is_error(void) {
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT(-1, pav_store_migrate(store, err, sizeof(err)));
     TEST_ASSERT_NOT_NULL(strstr(err, "9"));
-    TEST_ASSERT_NOT_NULL(strstr(err, "7"));
+    TEST_ASSERT_NOT_NULL(strstr(err, "8"));
     TEST_ASSERT_NOT_NULL(strstr(err, "newer"));
     close_test_store();
 }
@@ -5528,7 +5582,7 @@ void test_migrate_v1_to_v2(void) {
     g_test_store = store;
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(7, user_version(path));
+    TEST_ASSERT_EQUAL_INT(8, user_version(path));
     TEST_ASSERT_TRUE(table_exists(path, "email"));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('email') WHERE name='list_id'"));
     TEST_ASSERT_EQUAL_INT(
@@ -5542,7 +5596,7 @@ void test_migrate_v1_to_v2(void) {
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM kv WHERE key='keep' AND value='yes'"));
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(7, user_version(path));
+    TEST_ASSERT_EQUAL_INT(8, user_version(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM activity WHERE id=4 AND title='kept-v1'"));
     close_test_store();
 }
@@ -11356,7 +11410,7 @@ void test_remote_accounts_from_session(void) {
 void test_api_md_lists_every_event(void) {
     static const char *const emitted[] = {
         "accounts.changed", "activity.changed", "cache.change", "link.clicked", "log.lines",
-        "mail.mailboxes_changed", "mail.messages_changed", "sync.state"};
+        "mail.mailboxes_changed", "mail.messages_changed", "sync.state", "watchdog.change"};
     FILE *f = fopen("docs/API.md", "rb");
     char line[2048];
     char heading[API_NAME_LEN] = "";
@@ -13809,6 +13863,119 @@ void test_mark_help_round_trip(void) {
     json_decref(root);
 }
 
+void test_mark_activity_log_watchdog_round_trip(void) {
+    json_t *root;
+    json_t *marks;
+    json_t *rows;
+    json_t *lines;
+    int64_t id;
+    char args[160];
+    char path[200];
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    snprintf(path, sizeof(path), "%s/default.sqlite", g_cfg_dir);
+    TEST_ASSERT_EQUAL_INT(8, user_version(path));
+
+    id = pav_activity_begin("export", NULL, "mark me", 0, 0);
+    TEST_ASSERT_TRUE(id > 0);
+    snprintf(args, sizeof(args), "{\"kind\":\"activity\",\"id\":\"act-%lld\",\"mark\":\"star\",\"on\":true}",
+             (long long)id);
+    root = call_reply("mark.set", args);
+    assert_ok(root);
+    marks = json_object_get(json_object_get(root, "data"), "marks");
+    TEST_ASSERT_EQUAL_INT(1, (int)json_array_size(marks));
+    TEST_ASSERT_EQUAL_STRING("star", json_string_value(json_array_get(marks, 0)));
+    json_decref(root);
+    pav_activity_end(id, PAV_ACT_DONE, NULL);
+    pav_log_flush();
+    root = call_reply("activity.list", "{\"includeHistory\":true}");
+    assert_ok(root);
+    rows = json_object_get(json_object_get(root, "data"), "activities");
+    TEST_ASSERT_TRUE(json_array_size(rows) >= 1);
+    marks = json_object_get(json_array_get(rows, 0), "marks");
+    TEST_ASSERT_TRUE(json_is_array(marks));
+    json_decref(root);
+
+    pav_log("core", PAV_INFO, 0, "mark this line");
+    pav_log_flush();
+    root = call_reply("log.query", "{\"limit\":20,\"session\":\"current\"}");
+    assert_ok(root);
+    lines = json_object_get(json_object_get(root, "data"), "lines");
+    TEST_ASSERT_TRUE(json_array_size(lines) >= 1);
+    {
+        json_t *line = json_array_get(lines, json_array_size(lines) - 1);
+        int64_t seq = json_integer_value(json_object_get(line, "seq"));
+
+        snprintf(args, sizeof(args), "{\"kind\":\"log\",\"id\":\"%lld\",\"mark\":\"heart\",\"on\":true}",
+                 (long long)seq);
+        json_decref(root);
+        root = call_reply("mark.set", args);
+        assert_ok(root);
+        marks = json_object_get(json_object_get(root, "data"), "marks");
+        TEST_ASSERT_EQUAL_STRING("heart", json_string_value(json_array_get(marks, 0)));
+        json_decref(root);
+        root = call_reply("log.query", "{\"limit\":50,\"session\":\"current\"}");
+        assert_ok(root);
+        lines = json_object_get(json_object_get(root, "data"), "lines");
+        {
+            size_t n;
+            int found_mark = 0;
+
+            for (n = 0; n < json_array_size(lines); n++) {
+                json_t *row = json_array_get(lines, n);
+
+                if (json_integer_value(json_object_get(row, "seq")) == seq) {
+                    marks = json_object_get(row, "marks");
+                    TEST_ASSERT_TRUE(json_is_array(marks));
+                    TEST_ASSERT_EQUAL_INT(1, (int)json_array_size(marks));
+                    found_mark = 1;
+                }
+            }
+            TEST_ASSERT_TRUE(found_mark);
+        }
+        json_decref(root);
+    }
+
+    pav_watchdog_test_limits(100, 1500);
+    {
+        int slot = pav_watchdog_register("markprobe");
+        struct timespec ts = {1, 600L * 1000000L};
+
+        TEST_ASSERT_TRUE(slot >= 0);
+        nanosleep(&ts, NULL);
+        pav_log_flush();
+        {
+            struct timespec wait = {0, 200L * 1000000L};
+            nanosleep(&wait, NULL);
+        }
+        root = call_reply("watchdog.list", "{\"limit\":20}");
+        assert_ok(root);
+        rows = json_object_get(json_object_get(root, "data"), "rows");
+        TEST_ASSERT_TRUE(json_array_size(rows) >= 1);
+        {
+            int64_t wid = json_integer_value(json_object_get(json_array_get(rows, 0), "id"));
+
+            snprintf(args, sizeof(args), "{\"kind\":\"watchdog\",\"id\":\"%lld\",\"mark\":\"tag\",\"on\":true}",
+                     (long long)wid);
+            json_decref(root);
+            root = call_reply("mark.set", args);
+            assert_ok(root);
+            json_decref(root);
+            root = call_reply("watchdog.list", "{\"limit\":20}");
+            assert_ok(root);
+            rows = json_object_get(json_object_get(root, "data"), "rows");
+            marks = json_object_get(json_array_get(rows, 0), "marks");
+            TEST_ASSERT_EQUAL_INT(1, (int)json_array_size(marks));
+            TEST_ASSERT_EQUAL_STRING("tag", json_string_value(json_array_get(marks, 0)));
+        }
+        json_decref(root);
+        pav_watchdog_unregister(slot);
+    }
+    pav_watchdog_test_limits(0, 0);
+    pavillion_stop();
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0); /* keep results visible if a test crashes */
     pav_platform_install(pav_platform_fake());
@@ -13875,6 +14042,8 @@ int main(void) {
     RUN_TEST(test_log_tail_filters_level);
     RUN_TEST(test_logdb_opens_private_wal);
     RUN_TEST(test_logdb_migrate_fresh_to_v1);
+    RUN_TEST(test_watchdog_beat_fast_path_and_status);
+    RUN_TEST(test_watchdog_stall_records_silent_thread);
     RUN_TEST(test_logdb_newer_is_error);
     RUN_TEST(test_logdb_batches_within_100ms);
     RUN_TEST(test_logdb_error_flushes_sync);
@@ -14109,5 +14278,6 @@ int main(void) {
     RUN_TEST(test_icon_assets_and_catalog);
     RUN_TEST(test_undo_payload_files);
     RUN_TEST(test_mark_help_round_trip);
+    RUN_TEST(test_mark_activity_log_watchdog_round_trip);
     return UNITY_END();
 }

@@ -58,7 +58,7 @@ Tasks, Notes, and Argent are icons and empty homes. GitHub is an icon. Do not bu
 
 No framework and no CSS library. Semantic `--pav-*` variables. Widgets scope under `.pav-root`. Times are 24 h. Default zone is `America/Vancouver`.
 
-Allowed libraries, installed by the phase that first needs them: Tabulator for mail, contacts, and files lists, and for Settings → Icons, Libraries, and Assets; CodeMirror 6 for the log and later HTML/Lua source; SunEditor inside the sandboxed composer, plus a plain-text mode. The mailbox tree, the activity table, and calendar grids stay plain DOM. Another UI library needs a Lock change first.
+Allowed libraries, installed by the phase that first needs them: Tabulator for mail, contacts, and files lists, for Settings → Icons, Libraries, and Assets, and from I-3 for Activities, Logs, and Watchdogs; CodeMirror 6 for later HTML/Lua source; SunEditor inside the sandboxed composer, plus a plain-text mode; SheetJS `xlsx`, `jspdf`, and `jspdf-autotable` for table list Export. The mailbox tree and calendar grids stay plain DOM. Another UI library needs a Lock change first.
 
 The page does not read `Pavillion.json`. Layout the user can change lives in the opaque `preferences.ui` blob (64 KB). The core does not interpret it, except the icon-library allowlist when that phase lands. The page clamps. Zoom writes at most every 300 ms and on `pagehide`.
 
@@ -97,8 +97,9 @@ Gmail or Microsoft OAuth, Exchange, POP3, multi-user, settings sync, telemetry, 
 | Command contract | `docs/API.md` |
 | Paths, profile, secrets | `docs/B-CONFIG.md` |
 | Threads, `pav_log` | `docs/C-CORE.md` |
+| Watchdog stalls, breadcrumbs, table TRACE | `docs/H-LOGGING.md` |
 | Theme, UI rules | `docs/D-UI.md` |
-| Filter strip, shared search, new tab or tree view | `docs/UI-FILTER.md` |
+| Filter strip, shared search, split table footer, new tab or tree view | `docs/UI-FILTER.md` |
 | CSP, pane, FFI, icons | `docs/F-HARDEN.md` |
 | Platform and ABI | `docs/G-LAYERS.md` |
 | Shell, tabs, rail | `docs/J-TABS.md` |

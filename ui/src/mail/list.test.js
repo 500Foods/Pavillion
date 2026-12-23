@@ -183,6 +183,9 @@ test("the mail list shows the folder columns as text and reloads for that accoun
     "hasAttachment",
   ]);
   expect(column(table, "from").title).toBe("From");
+  expect(column(table, "swatch").bottomCalc).toBeUndefined();
+  expect(column(table, "from").bottomCalc([], [{ id: "a" }, { id: "b" }])).toBe(2);
+  expect(column(table, "from").bottomCalcFormatter({ getValue: () => 1200 }).textContent).toBe("1,200");
   expect(column(table, "swatch")).toMatchObject({ width: 10, minWidth: 10, resizable: false });
   expect(column(table, "from")).toMatchObject({ widthGrow: 2, minWidth: 96 });
   expect(column(table, "subject")).toMatchObject({ widthGrow: 3, minWidth: 120 });
@@ -564,8 +567,9 @@ test("the mail navigator uses the shared slots and leaves message edits unavaila
     menu: { open() {} },
   });
   expect([...footer.querySelectorAll(".pav-module-nav button")].map((b) => b.dataset.moduleAction || b.dataset.step)).toEqual([
-    "refresh", "first", "prev", "pagePrev", "add", "clone", "delete", "export", "pageNext", "next", "last", "options",
+    "first", "pagePrev", "prev", "refresh", "add", "clone", "delete", "export", "settings", "next", "pageNext", "last",
   ]);
+  expect(footer.querySelectorAll(".pav-nav-gap")).toHaveLength(2);
   expect(footer.querySelector('[data-module-action="add"]').disabled).toBe(true);
   expect(footer.querySelector('[data-module-action="clone"]').disabled).toBe(true);
   expect(footer.querySelector('[data-module-action="delete"]').disabled).toBe(true);

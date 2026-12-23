@@ -135,12 +135,14 @@ test("theme.css only references variables", () => {
   expect(css).not.toMatch(/\.pav-root \.help-jump \{[^}]*2\.5rem/);
   expect(css).not.toMatch(/\.pav-root \.log-topbar input\[type="search"\] \{[^}]*border-right:/);
   expect(css).toMatch(/\.pav-module-toolbar \.pav-search \{[\s\S]*?border-left:\s*calc\(1px \/ var\(--pav-bar-zoom\)\) solid var\(--pav-border\);/);
+  expect(css).toMatch(/\.pav-root \.log-topbar \.pav-search \{[\s\S]*?border-left:\s*calc\(1px \/ var\(--pav-bar-zoom\)\) solid var\(--pav-border\);/);
   expect(css).toMatch(/\.pav-search-glass,\n\.pav-root \.pav-search-clear \{[\s\S]*?font-size:\s*var\(--pav-bar-font-size\);/);
   expect(css).toMatch(/\.pav-module-toolbar \.pav-module-search \{[\s\S]*?height:\s*auto;/);
   expect(css).toMatch(/\.button-bar input:not\(\[type="checkbox"\]\)[\s\S]*?:not\(\.pav-icon-label-field\)[\s\S]*?height:\s*auto;/);
   expect(css).toMatch(/\.button-bar input\.pav-icon-label-field \{[\s\S]*?align-self:\s*center;/);
   expect(css).toMatch(/\.button-bar select \{[\s\S]*?height:\s*auto;/);
-  expect(css).toMatch(/scale\(1\.25\)/);
+  expect(css).toMatch(/\.pav-root \.pav-radial-item:not\(:disabled\):hover,[\s\S]*?scale\(1\.25\)/);
+  expect(css).not.toMatch(/\.pav-root \.pav-radial-item:hover,/);
   expect(css).toMatch(/\.pav-root \.pav-radial \{[\s\S]*?transform:\s*rotate\(-90deg\) scale\(0\.1\);/);
   expect(css).toMatch(/\.pav-root \.pav-radial\.is-open \{[\s\S]*?transform:\s*rotate\(0deg\) scale\(1\);/);
   expect(css).toMatch(/transition:\s*opacity var\(--pav-motion\) ease, transform var\(--pav-motion\) ease/);
@@ -162,7 +164,7 @@ test("theme.css only references variables", () => {
 test("K-Q14: the table never wraps its calc row, hides the horizontal bar, and pads the header by variable", () => {
   const css = readFileSync(join(styles, "theme.css"), "utf8");
   expect(css).toMatch(/\.tabulator-calcs-holder \{\n  overflow: hidden;\n  white-space: nowrap;/);
-  expect(css).toMatch(/\.tabulator-tableholder \{[^}]*overflow-x: auto;/);
+  expect(css).toMatch(/\.tabulator-tableholder \{[^}]*overflow-x: hidden;/);
   expect(css).toMatch(/\.tabulator-col \{[^}]*padding: var\(--pav-table-header-pad-y\) var\(--pav-table-header-pad-x\);/);
 });
 

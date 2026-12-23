@@ -14,6 +14,7 @@
 #include "pav_mark.h"
 
 #include "pav_platform.h"
+#include "pav_watchdog.h"
 #include "pavillion.h"
 
 #include <pthread.h>
@@ -54,6 +55,7 @@ static int cmd_export_write_bytes(json_t *args, json_t **data, PavError *err);
 static int cmd_export_write_text(json_t *args, json_t **data, PavError *err);
 static int cmd_log_export(json_t *args, json_t **data, PavError *err);
 static int cmd_log_tail(json_t *args, json_t **data, PavError *err);
+static int fill_tail_marks(void *ctx, sqlite3 *db, int64_t session);
 static int cmd_log_query(json_t *args, json_t **data, PavError *err);
 static int cmd_log_stats(json_t *args, json_t **data, PavError *err);
 static int cmd_log_trim(json_t *args, json_t **data, PavError *err);
@@ -65,6 +67,9 @@ static int cmd_prefs_ui_set(json_t *args, json_t **data, PavError *err);
 static int cmd_status(json_t *args, json_t **data, PavError *err);
 static int cmd_sync_now(json_t *args, json_t **data, PavError *err);
 static int cmd_version(json_t *args, json_t **data, PavError *err);
+static int cmd_watchdog_beat(json_t *args, json_t **data, PavError *err);
+static int cmd_watchdog_list(json_t *args, json_t **data, PavError *err);
+static int cmd_watchdog_status(json_t *args, json_t **data, PavError *err);
 int pav_cache_usage(json_t *args, json_t **data, PavError *err);
 #ifndef NDEBUG
 int pav_cmd_secret_smoke(json_t *args, json_t **data, PavError *err);
@@ -131,6 +136,9 @@ static const PavCommand k_commands[] = {
     {"undo.drop", pav_cmd_undo_drop, PAV_CMD_WORKER},
     {"undo.get", pav_cmd_undo_get, PAV_CMD_WORKER},
     {"undo.put", pav_cmd_undo_put, PAV_CMD_WORKER},
+    {"watchdog.beat", cmd_watchdog_beat, PAV_CMD_SILENT},
+    {"watchdog.list", cmd_watchdog_list, 0},
+    {"watchdog.status", cmd_watchdog_status, PAV_CMD_SILENT},
     {"window.initial", pav_cmd_window_initial, 0},
     {"window.report", pav_cmd_window_report, PAV_CMD_SILENT},
 };
@@ -723,6 +731,21 @@ static int query_line(void *ctx, int64_t seq, int64_t session, const char *line)
     if (obj != NULL && json_object_set_new(obj, "session", json_integer((json_int_t)session)) != 0) {
         json_decref(obj);
         obj = NULL;
+    }
+    if (obj != NULL && q->db != NULL) {
+        char keywords[256];
+        json_t *marks;
+
+        if (pav_logdb_log_keywords(q->db, seq, keywords, sizeof(keywords)) != 0) {
+            json_decref(obj);
+            return -1;
+        }
+        marks = pav_marks_array(keywords);
+        if (marks == NULL || json_object_set_new(obj, "marks", marks) != 0) {
+            json_decref(marks);
+            json_decref(obj);
+            return -1;
+        }
     }
     snprintf(key, sizeof(key), "%lld", (long long)session);
     if (obj != NULL && json_object_get(q->sessions, key) == NULL) {
@@ -1379,6 +1402,48 @@ static int cmd_log_tail(json_t *args, json_t **data, PavError *err) {
         pav_error_set(err, "internal", "cannot read the log", 0);
         return -1;
     }
+    {
+        json_t *lines = json_object_get(*data, "lines");
+
+        if (json_is_array(lines)) {
+            (void)pav_log_db_call(fill_tail_marks, lines);
+        }
+    }
+    return 0;
+}
+
+static int fill_one_line_marks(sqlite3 *db, json_t *obj) {
+    json_t *seq = json_object_get(obj, "seq");
+    char keywords[256];
+    json_t *marks;
+
+    if (!json_is_integer(seq)) {
+        return 0;
+    }
+    if (pav_logdb_log_keywords(db, (int64_t)json_integer_value(seq), keywords, sizeof(keywords)) != 0) {
+        return -1;
+    }
+    marks = pav_marks_array(keywords);
+    if (marks == NULL || json_object_set_new(obj, "marks", marks) != 0) {
+        json_decref(marks);
+        return -1;
+    }
+    return 0;
+}
+
+static int fill_tail_marks(void *ctx, sqlite3 *db, int64_t session) {
+    json_t *lines = ctx;
+    size_t i;
+
+    (void)session;
+    if (!json_is_array(lines)) {
+        return 0;
+    }
+    for (i = 0; i < json_array_size(lines); i++) {
+        if (fill_one_line_marks(db, json_array_get(lines, i)) != 0) {
+            return -1;
+        }
+    }
     return 0;
 }
 
@@ -1523,8 +1588,11 @@ static void event_queue_clear_unlocked(void) {
     g_ev_tail = 0;
 }
 
+static int g_wd_event = -1;
+
 static void *event_thread_main(void *arg) {
     (void)arg;
+    g_wd_event = pav_watchdog_register("event");
     pthread_mutex_lock(&g_ev_mu);
     for (;;) {
         EventItem item;
@@ -1532,8 +1600,9 @@ static void *event_thread_main(void *arg) {
         void *user;
 
         while (g_ev_count == 0 && !g_ev_stop) {
-            pthread_cond_wait(&g_ev_cv, &g_ev_mu);
+            pav_watchdog_idle(g_wd_event, &g_ev_cv, &g_ev_mu);
         }
+        pav_watchdog_beat(g_wd_event);
         if (g_ev_count == 0) {
             g_ev_alive = 0;
             pthread_mutex_unlock(&g_ev_mu);
@@ -1558,6 +1627,7 @@ static void *event_thread_main(void *arg) {
         event_free_item(&item);
         pthread_mutex_lock(&g_ev_mu);
     }
+    pav_watchdog_unregister(g_wd_event);
     return NULL;
 }
 
@@ -1669,6 +1739,102 @@ int pav_event_post(const char *name, const char *json) {
     g_ev_count++;
     pthread_cond_signal(&g_ev_cv);
     pthread_mutex_unlock(&g_ev_mu);
+    return 0;
+}
+
+static int cmd_watchdog_beat(json_t *args, json_t **data, PavError *err) {
+    json_t *op = json_object_get(args, "op");
+
+    if (op != NULL && !json_is_string(op)) {
+        return bad(err, "op is not a string");
+    }
+    if (op != NULL && strlen(json_string_value(op)) > 64) {
+        return bad(err, "op is too long");
+    }
+    pav_watchdog_js_beat(op != NULL ? json_string_value(op) : NULL);
+    *data = json_object();
+    return *data != NULL ? 0 : -1;
+}
+
+typedef struct WdList {
+    int limit;
+    char *json;
+} WdList;
+
+static int list_watchdog_on_log(void *ctx, sqlite3 *db, int64_t session) {
+    WdList *q = ctx;
+
+    (void)session;
+    return pav_logdb_watchdog_list(db, q->limit, &q->json);
+}
+
+static int cmd_watchdog_list(json_t *args, json_t **data, PavError *err) {
+    WdList q;
+    json_t *limit = json_object_get(args, "limit");
+    json_t *rows;
+    int rc;
+
+    q.limit = 200;
+    q.json = NULL;
+    if (limit != NULL) {
+        if (!json_is_integer(limit) || json_integer_value(limit) < 1 || json_integer_value(limit) > 1000) {
+            return bad(err, "limit must be an integer from 1 to 1000");
+        }
+        q.limit = (int)json_integer_value(limit);
+    }
+    pav_log_flush();
+    rc = pav_log_db_call(list_watchdog_on_log, &q);
+    if (rc == -2) {
+        pav_error_set(err, "not_ready", "log.db is not open", 0);
+        return -1;
+    }
+    if (rc != 0 || q.json == NULL) {
+        free(q.json);
+        pav_error_set(err, "internal", "cannot read watchdog rows", 0);
+        return -1;
+    }
+    rows = json_loads(q.json, 0, NULL);
+    free(q.json);
+    if (rows == NULL) {
+        pav_error_set(err, "internal", "cannot read watchdog rows", 0);
+        return -1;
+    }
+    *data = json_pack("{s:o}", "rows", rows);
+    if (*data == NULL) {
+        json_decref(rows);
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    return 0;
+}
+
+static int cmd_watchdog_status(json_t *args, json_t **data, PavError *err) {
+    int64_t js_age = -1;
+    int64_t host_age = -1;
+    int js_armed = 0;
+    int host_armed = 0;
+    int ui_visible = 1;
+    int webkit = -1;
+    char threads[2048];
+    json_t *thread_rows;
+
+    (void)args;
+    (void)err;
+    if (pav_watchdog_status(&js_age, &host_age, &js_armed, &host_armed, &ui_visible, &webkit, threads,
+                            sizeof(threads)) != 0) {
+        pav_error_set(err, "internal", "cannot read watchdog status", 0);
+        return -1;
+    }
+    thread_rows = json_loads(threads, 0, NULL);
+    *data = json_pack("{s:o,s:o,s:b,s:b,s:b,s:i,s:o}", "jsAgeMs", js_armed ? json_integer(js_age) : json_null(),
+                      "hostAgeMs", host_armed ? json_integer(host_age) : json_null(), "jsArmed", js_armed, "hostArmed",
+                      host_armed, "uiVisible", ui_visible, "webkitResponsive", webkit, "threads",
+                      thread_rows != NULL ? thread_rows : json_array());
+    if (*data == NULL) {
+        json_decref(thread_rows);
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
     return 0;
 }
 

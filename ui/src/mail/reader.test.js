@@ -546,6 +546,21 @@ test("opening the message already shown does not load it again", async () => {
   pane.remove();
 });
 
+test("emptying the reader lets the same message open again", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  const reader = createMailReader(pane, { api, confirm: () => Promise.resolve(false) });
+  await reader.open("msg:foods/a1:e1");
+  expect(api.calls).toHaveLength(1);
+  await reader.open("");
+  expect(pane.querySelector(".mail-reader-body").hidden).toBe(true);
+  await reader.open("msg:foods/a1:e1");
+  expect(api.calls).toHaveLength(2);
+  reader.stop();
+  pane.remove();
+});
+
 test("the first message with no HTML still opens on Plain", async () => {
   const pane = document.createElement("div");
   document.body.append(pane);
@@ -584,6 +599,33 @@ test("the reader footer shows loading and message statistics", async () => {
   expect(footer.querySelector(".mail-footer-info").textContent).toBe("");
   expect(footer.querySelector(".mail-footer-stats").textContent).toContain("4 kb");
   expect(footer.querySelector(".mail-footer-stats").textContent).toMatch(/\d+ words/);
+  reader.stop();
+  pane.remove();
+  footer.remove();
+});
+
+test("the attachments tab uses the shared navigator", async () => {
+  const pane = document.createElement("div");
+  const footer = document.createElement("div");
+  footer.className = "button-bar";
+  document.body.append(pane, footer);
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  const reader = createMailReader(pane, {
+    api,
+    footer,
+    menu: { open() {} },
+    confirm: () => Promise.resolve(false),
+  });
+  await reader.open("msg:foods/a1:e1");
+  pane.querySelector(".mail-reader-tab[data-view='attachments']").click();
+  expect([...footer.querySelectorAll(".pav-module-nav button")].map((b) => b.dataset.moduleAction || b.dataset.step)).toEqual([
+    "first", "pagePrev", "prev", "refresh", "add", "clone", "delete", "export", "settings", "next", "pageNext", "last",
+  ]);
+  expect(footer.querySelectorAll(".pav-nav-gap")).toHaveLength(2);
+  expect(footer.querySelector('[data-module-action="add"]').disabled).toBe(true);
+  expect(footer.querySelector('[data-module-action="export"]').disabled).toBe(false);
+  pane.querySelector(".mail-reader-tab[data-view='plain']").click();
+  expect(footer.querySelector(".mail-footer-stats")).not.toBeNull();
   reader.stop();
   pane.remove();
   footer.remove();

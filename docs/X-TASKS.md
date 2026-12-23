@@ -37,7 +37,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 - **Home** is every open task across accounts. The nav is groups by account. Open means status is not completed and not cancelled.
 - **v1 fields.** `SUMMARY` is the title. `DESCRIPTION` is plain text. Status `NEEDS-ACTION`, `IN-PROCESS`, `COMPLETED`, and `CANCELLED` are shown as Not started, In progress, Done, and Cancelled. Priority `1`, `5`, `9`, and `0` are shown as High, Normal, Low, and None. Any other priority integer is kept as stored until the person changes it, and the editor then writes `1`, `5`, `9`, or `0`. Due is optional, a date in `America/Vancouver` unless the task names a zone. libical, already planned in T-2, reads and writes the VTODO.
 - **Out of v1.** Subtasks, assignees, reminders, repeating tasks, and drawing due tasks on the calendar. Those wait for a later talk. Do not add them in X-1 or X-2.
-- **Screen.** The list is the shared Tabulator from N-3. The editor is plain fields, not SunEditor. Cells stay text.
+- **Screen.** The list is the shared Tabulator from N-3. The editor is plain fields, not SunEditor. Cells stay text. The home tab is that list beside the editor. That split copies the D Lock split table footer: the database navigator under the list, and the right footer for the selected task. The how-to is [UI-FILTER.md](UI-FILTER.md).
 - **Grok.** X-2 registers context type `task` on the open task, the same pattern as `event` in T-3. No open task, no context. X-3 adds the CLI commands. They are not part of V-4. V-4 stays contacts and calendars.
 - **Icon.** Sharp Duotone Solid `fa-list-check`, theme key `--pav-icon-tasks`. J-9 places the button. This letter fills it.
 
@@ -73,7 +73,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 
 **Work items:**
 
-- [ ] Tasks home: all open tasks. Nav: groups by account, with color. An IMAP account shows an empty list. The empty copy from J-9 is replaced.
+- [ ] Tasks home: all open tasks. Nav: groups by account, with color. An IMAP account shows an empty list. The empty copy from J-9 is replaced. The split copies the D Lock split table footer ([UI-FILTER.md](UI-FILTER.md)).
 - [ ] Editor: title, plain description, status, priority, optional due. Saving writes a VTODO. A priority that is not 1, 5, 9, or 0 is shown and kept until the control is changed.
 - [ ] Settings → Accounts gains a Tasks heading for accounts that have VTODO. K-3 does not grow that heading.
 - [ ] The Grok composer from V-8 reports the open task's id (`context.type` `task`). No open task, no context.
@@ -109,3 +109,4 @@ None. The component-set rule above is the decision. T-Q1 stays on T and does not
 ## Working log
 
 - 2026-10-18 Opened. Tasks are CalDAV VTODO, own tables, after T-7. JMAP tasks and Stalwart `x:Task` are out. Both-component collections show in Calendars and in Tasks. Priority integers other than 1, 5, 9, and 0 are preserved until edited. The icon is J-9. X-3 follows V-4 and does not widen V-4.
+- 2026-12-23 Lock only. X-2 copies the D Lock split table footer. X-1 was not started.

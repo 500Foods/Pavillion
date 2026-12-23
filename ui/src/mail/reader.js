@@ -3,8 +3,11 @@
    id into that URL. Other tabs fill when they are selected. */
 
 import { createHtmlPane, setMailMessagePaint } from "../common/htmlpane.js";
+import { lastWatchdogOp, noteWatchdogOp } from "../watchdog/beat.js";
 import { appliedIcons, iconNode } from "../common/icons/registry.js";
 import { createTable } from "../common/table.js";
+import { dbNavigator, mountBar, navTarget, paintFooterNav } from "../common/module-bar.js";
+import { saveListExport } from "../common/list-export.js";
 import { formatInstant } from "../formats.js";
 import { textStats } from "./text-stats.js";
 
@@ -239,12 +242,21 @@ export function createMailReader(pane, options = {}) {
   const footer = options.footer;
   const status = doc.createElement(footer ? "span" : "p");
   const stats = footer ? doc.createElement("span") : null;
-  if (footer) {
+  let attachNav = null;
+  let attachSelected = "";
+  function paintMessageFooter() {
+    if (!footer) {
+      return;
+    }
+    footer.classList.remove("pav-navigator", "pav-module-footer");
     status.className = "mail-footer-info";
     status.setAttribute("role", "status");
     stats.className = "mail-footer-stats";
     stats.title = "Word count and estimated English reading level (Flesch–Kincaid) use the plain text.";
     footer.replaceChildren(status, stats);
+  }
+  if (footer) {
+    paintMessageFooter();
   }
 
   const top = doc.createElement("div");
@@ -385,7 +397,14 @@ export function createMailReader(pane, options = {}) {
     setStatus(notice);
   }
 
-  const paneWidget = createHtmlPane(frameHost, { onLoading: footer ? onLoading : null });
+  const paneWidget = createHtmlPane(frameHost, {
+    ...(footer ? { onLoading } : {}),
+    onLoad(active) {
+      if (!active && lastWatchdogOp() === "message open") {
+        noteWatchdogOp("idle");
+      }
+    },
+  });
   let generation = 0;
   let current = null;
   let fetching = false;
@@ -422,7 +441,91 @@ export function createMailReader(pane, options = {}) {
       attachTable.destroy();
       attachTable = null;
     }
+    attachSelected = "";
     files.replaceChildren();
+  }
+
+  function attachIds() {
+    if (attachTable && typeof attachTable.ids === "function") {
+      return attachTable.ids();
+    }
+    return current && Array.isArray(current.files) ? current.files.map((row) => row.id) : [];
+  }
+
+  function paintAttachNav() {
+    if (attachNav) {
+      paintFooterNav(attachNav, attachIds(), attachSelected);
+    }
+  }
+
+  function selectAttach(id) {
+    attachSelected = typeof id === "string" ? id : "";
+    if (attachTable && typeof attachTable.select === "function") {
+      attachTable.select(attachSelected);
+    }
+    for (const row of files.querySelectorAll("tr[data-attach-id]")) {
+      row.classList.toggle("tabulator-selected", row.dataset.attachId === attachSelected);
+    }
+    paintAttachNav();
+  }
+
+  function navigateAttach(action) {
+    const page = (action === "pagePrev" || action === "pageNext") && attachTable && typeof attachTable.pageCount === "function"
+      ? attachTable.pageCount()
+      : 1;
+    const id = navTarget(attachIds(), attachSelected, action, page);
+    if (id) {
+      selectAttach(id);
+    }
+  }
+
+  async function exportAttach(format) {
+    const rows = (current && current.files ? current.files : []).map((row) => ({
+      name: row.name,
+      mime: row.mime,
+      sizeText: row.sizeText,
+    }));
+    try {
+      await saveListExport(api, options.hostServices, "attachments", format, rows,
+        ["name", "mime", "sizeText"],
+        ["Filename", "Type", "Size"]);
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err ?? ""));
+    }
+  }
+
+  function paintReaderFooter() {
+    if (!footer) {
+      return;
+    }
+    if (view === "attachments" && current) {
+      footer.replaceChildren();
+      footer.classList.remove("pav-detail-footer");
+      attachNav = mountBar(footer, dbNavigator({
+        label: "Attachment navigation",
+        noun: "attachment",
+        onRefresh: () => {
+          if (messageId) {
+            const id = messageId;
+            messageId = "";
+            void openMessage(id);
+          }
+        },
+        onNav: navigateAttach,
+        menu: options.menu || { open() {} },
+        onExport: (format) => void exportAttach(format),
+      }, doc));
+      if (!attachSelected && attachIds().length > 0) {
+        attachSelected = attachIds()[0];
+      }
+      paintAttachNav();
+      return;
+    }
+    attachNav = null;
+    paintMessageFooter();
+    if (stats && current) {
+      stats.textContent = messageStats(current);
+    }
   }
 
   /* jsdom has no layout and the reader tests read this node's text. The window
@@ -532,6 +635,8 @@ export function createMailReader(pane, options = {}) {
       table.append(head);
       for (const row of rows) {
         const tr = doc.createElement("tr");
+        tr.dataset.attachId = row.id;
+        tr.addEventListener("click", () => selectAttach(row.id));
         const preview = doc.createElement("td");
         preview.textContent = row.preview !== "" ? "preview" : "icon";
         const name = doc.createElement("td");
@@ -544,9 +649,15 @@ export function createMailReader(pane, options = {}) {
         table.append(tr);
       }
       files.append(table);
+      if (!attachSelected && rows[0]) {
+        selectAttach(rows[0].id);
+      } else {
+        paintAttachNav();
+      }
       return;
     }
     attachTable = createTable(files, {
+      id: "attachments",
       columns: [
         { title: "Preview", field: "preview", headerSort: false, formatter: previewCell, width: 72 },
         { title: "Filename", field: "name", widthGrow: 2 },
@@ -555,7 +666,16 @@ export function createMailReader(pane, options = {}) {
       ],
       data: rows,
       rowId: "id",
+      select: true,
+      onRowClick: (row) => selectAttach(row.id),
+      onRender: () => paintAttachNav(),
     });
+    if (!attachSelected && rows[0]) {
+      selectAttach(rows[0].id);
+    } else if (attachSelected) {
+      attachTable.select(attachSelected);
+      paintAttachNav();
+    }
   }
 
   function fetchText(url) {
@@ -736,6 +856,7 @@ export function createMailReader(pane, options = {}) {
     noHtml.hidden = true;
     noPlain.hidden = true;
     noFiles.hidden = true;
+    paintMessageFooter();
     if (stats) {
       stats.textContent = "";
     }
@@ -755,6 +876,7 @@ export function createMailReader(pane, options = {}) {
     selectTab("message");
     paneWidget.clear();
     setStatus(message);
+    noteWatchdogOp("idle");
   }
 
   function addField(title, value) {
@@ -872,12 +994,16 @@ export function createMailReader(pane, options = {}) {
     remoteRow.hidden = !showRemote;
     banner.hidden = !showRemote;
     onTab();
+    paintReaderFooter();
     if (letter) {
       if (openedUrl !== current.htmlUrl) {
         paneWidget.openUrl(current.htmlUrl, { htmlBytes: current.htmlBytes });
         openedUrl = current.htmlUrl;
       }
       return;
+    }
+    if (lastWatchdogOp() === "message open") {
+      noteWatchdogOp("idle");
     }
     openedUrl = "";
     paneWidget.clear();
@@ -887,6 +1013,7 @@ export function createMailReader(pane, options = {}) {
     }
     if (attachments) {
       fillAttachments();
+      paintReaderFooter();
       return;
     }
     if (header) {
@@ -932,6 +1059,8 @@ export function createMailReader(pane, options = {}) {
       links,
       linkText,
       plain: typeof record.text === "string" ? record.text : "",
+      text: typeof record.text === "string" ? record.text : "",
+      size: Number.isSafeInteger(record.size) ? record.size : 0,
       textOmitted: record.textOmitted === true,
       headerUrl,
       sourceUrl,
@@ -1150,7 +1279,18 @@ export function createMailReader(pane, options = {}) {
       }
       paneWidget.repaintZoom();
     },
-    open(id) {
+    open: openMessage,
+    stop() {
+      generation += 1;
+      if (typeof stopEvents === "function") {
+        stopEvents();
+      }
+      stopEvents = null;
+      setEmpty();
+    },
+  };
+
+  function openMessage(id) {
       mount();
       const next = typeof id === "string" ? id : "";
       /* The same open message, or the same load still in flight, stays. */
@@ -1167,6 +1307,7 @@ export function createMailReader(pane, options = {}) {
         setEmpty();
         return Promise.resolve();
       }
+      noteWatchdogOp("message open");
       if (!api.message || typeof api.message.get !== "function") {
         fetching = false;
         fail(mine);
@@ -1203,17 +1344,9 @@ export function createMailReader(pane, options = {}) {
         .catch((error) => {
           if (mine === generation) {
             fetching = false;
+            noteWatchdogOp("idle");
           }
           fail(mine, error);
         });
-    },
-    stop() {
-      generation += 1;
-      if (typeof stopEvents === "function") {
-        stopEvents();
-      }
-      stopEvents = null;
-      setEmpty();
-    },
-  };
+  }
 }

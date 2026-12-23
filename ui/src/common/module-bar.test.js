@@ -50,26 +50,54 @@ test("the footer always starts with Refresh, then the navigator", () => {
 
 test("the database navigator keeps the shared slots and disables missing actions", () => {
   const onNav = vi.fn();
+  const opened = [];
   const bar = dbNavigator({
     noun: "account",
+    canAdd: true,
     onRefresh() {},
     onNav,
-    menu: { open() {} },
-    chooseColumns() {},
-    actions: { add: { onClick() {} }, export: { onClick() {} } },
+    menu: { open(_anchor, items) { opened.push(items.map((item) => item.label)); } },
+    onExport() {},
+    actions: { add: { onClick() {} } },
   });
   const nav = [...bar.querySelectorAll(".pav-module-nav button")];
   expect(nav.map((b) => b.dataset.moduleAction || b.dataset.step)).toEqual([
-    "refresh", "first", "prev", "pagePrev", "add", "clone", "delete", "export", "pageNext", "next", "last", "options",
+    "first", "pagePrev", "prev", "refresh", "add", "clone", "delete", "export", "settings", "next", "pageNext", "last",
   ]);
+  const gaps = [...bar.querySelectorAll(".pav-nav-gap")];
+  expect(gaps).toHaveLength(2);
+  expect(gaps[0].className).toBe(gaps[1].className);
   expect(bar.querySelector('[data-module-action="clone"]').disabled).toBe(true);
   expect(bar.querySelector('[data-module-action="delete"]').dataset.unavailable).toBe("true");
   paintFooterNav(bar, ["a", "b"], "a");
   expect(bar.querySelector('[data-step="pagePrev"]').disabled).toBe(true);
   expect(bar.querySelector('[data-step="pageNext"]').disabled).toBe(false);
   expect(bar.querySelector('[data-module-action="export"]').disabled).toBe(false);
+  expect(bar.querySelector('[data-module-action="clone"]').disabled).toBe(true);
+  paintFooterNav(bar, ["a", "b"], "b");
+  expect(bar.querySelector('[data-step="next"]').disabled).toBe(true);
+  paintFooterNav(bar, ["a", "b"], "a");
   bar.querySelector('[data-step="pageNext"]').click();
   expect(onNav).toHaveBeenCalledWith("pageNext");
+  bar.querySelector('[data-module-action="export"]').click();
+  expect(opened.at(-1)).toEqual(["CSV", "XLS", "PDF"]);
+  bar.querySelector('[data-module-action="settings"]').click();
+  expect(opened.at(-1)).toEqual(["Summary: table totals", "Filters", "Groups"]);
+});
+
+test("hideNever drops navigator actions that have no handler", () => {
+  const bar = dbNavigator({
+    noun: "activity",
+    hideNever: true,
+    onRefresh() {},
+    onNav() {},
+  });
+  expect([...bar.querySelectorAll(".pav-module-nav button")].map((b) => b.dataset.moduleAction || b.dataset.step)).toEqual([
+    "first", "pagePrev", "prev", "refresh", "export", "settings", "next", "pageNext", "last",
+  ]);
+  expect(bar.querySelector('[data-module-action="add"]')).toBeNull();
+  expect(bar.querySelector('[data-module-action="clone"]')).toBeNull();
+  expect(bar.querySelector('[data-module-action="delete"]')).toBeNull();
 });
 
 test("a title icon key paints that icon beside the title", () => {

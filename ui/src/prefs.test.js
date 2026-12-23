@@ -185,6 +185,7 @@ test("log zoom snaps and the activity view defaults to log", () => {
   expect(clampUi({ fontSource: "override", iconSource: "theme" }).fontSource).toBe("override");
   expect(clampUi({}).fontSource).toBeUndefined();
   expect(clampUi({ activity: { view: "nope" } }).activity.view).toBe("log");
+  expect(clampUi({ activity: { view: "watchdog" } }).activity.view).toBe("watchdog");
   expect(clampUi({ activity: { history: true } }).activity.history).toBe(true);
   expect(clampUi({ activity: { history: "yes" } }).activity.history).toBe(false);
   expect(blank.log).toEqual({
@@ -362,6 +363,9 @@ test("search history and saved searches clamp", () => {
   expect(clampUi({}).iconsSavedSearches).toEqual([]);
   expect(clampUi({}).librariesSavedSearches).toEqual([]);
   expect(clampUi({}).assetsSearchHistory).toEqual([]);
+  expect(clampUi({}).activitySearchHistory).toEqual([]);
+  expect(clampUi({}).logSavedSearches).toEqual([]);
+  expect(clampUi({}).watchdogSearchHistory).toEqual([]);
   expect(clampUi({}).iconLabels).toEqual({});
   expect(clampUi({
     iconLabels: { "filter.briefcase": "  Project  ", "nav.mail": "", bad: 3 },

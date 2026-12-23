@@ -39,6 +39,7 @@ flowchart LR
     CW["Command workers (2)<br/>message.get and the other worker commands"]
     ST["Script worker<br/>Lua 5.5, P API"]
     EV["Event thread<br/>pav_on_event to host"]
+    WD["Watchdog thread<br/>heartbeat ages, stall rows"]
   end
   CT -->|sync commands| SY
   N1 -->|completions| SY
@@ -57,6 +58,7 @@ flowchart LR
 - Each server endpoint has its own net thread and curl multi handle, and the accounts on that server are multiplexed on it. A slow server stalls only itself. Caps: 6 requests in flight per server, 2 per account, plus an optional overall cap.
 - The script worker runs Lua with time and memory caps. It reads mail only through the `P` API and returns intents. The core applies the intents. The script thread never writes and never calls `pav_db_write` ([R-RULES.md](R-RULES.md)). The core thread never blocks on it.
 - Every thread Pavillion creates uses a 512 KB stack ([C-CORE.md](C-CORE.md)).
+- From H-5 the watchdog thread wakes about once a second, reads atomic heartbeat ages, and queues a stall row for the log thread when a watched side is silent for 3 seconds ([H-LOGGING.md](H-LOGGING.md)). It does not open SQLite and does not take an application mutex.
 
 ## Data flow
 

@@ -536,14 +536,19 @@ export const shellMarkup = `<div class="shell">
             <div class="settings-body">
               <div class="settings-split">
                 <div class="settings-tree-pane" id="icons-tree-pane">
-                  <div class="pav-filter-panel" id="icons-filter-panel" aria-hidden="true"></div>
-                  <div id="icons-tree" class="settings-tree"></div>
+                  <div class="settings-list">
+                    <div class="pav-filter-panel" id="icons-filter-panel" aria-hidden="true"></div>
+                    <div id="icons-tree" class="settings-tree"></div>
+                  </div>
+                  <div class="button-bar pav-module-footer" id="icons-footer" role="toolbar" aria-label="Icon navigation"></div>
                 </div>
                 <button type="button" class="split-resize" data-split="iconPane" aria-label="Resize icon panes"></button>
-                <div class="settings-form-pane" id="icons-form"></div>
+                <div class="settings-detail">
+                  <div class="settings-form-pane" id="icons-form"></div>
+                  <div class="button-bar pav-module-footer pav-detail-footer" id="icons-detail-footer" role="toolbar" aria-label="Icon actions"></div>
+                </div>
               </div>
             </div>
-            <div class="button-bar pav-module-footer" id="icons-footer" role="toolbar" aria-label="Icon actions"></div>
           </div>
           <div data-settings="libraries" hidden>
             <div class="button-bar pav-module-toolbar" id="libraries-toolbar" role="toolbar" aria-label="Libraries">
@@ -554,13 +559,18 @@ export const shellMarkup = `<div class="shell">
             <div class="settings-body">
               <div class="settings-split">
                 <div class="settings-tree-pane" id="libraries-tree-pane">
-                  <div id="libraries-tree" class="settings-tree"></div>
+                  <div class="settings-list">
+                    <div id="libraries-tree" class="settings-tree"></div>
+                  </div>
+                  <div class="button-bar pav-module-footer" id="libraries-footer" role="toolbar" aria-label="Library navigation"></div>
                 </div>
                 <button type="button" class="split-resize" data-split="libraryPane" aria-label="Resize library panes"></button>
-                <div class="settings-form-pane" id="libraries-form"></div>
+                <div class="settings-detail">
+                  <div class="settings-form-pane" id="libraries-form"></div>
+                  <div class="button-bar pav-module-footer pav-detail-footer" id="libraries-detail-footer" role="toolbar" aria-label="Library actions"></div>
+                </div>
               </div>
             </div>
-            <div class="button-bar pav-module-footer" id="libraries-footer" role="toolbar" aria-label="Library actions"></div>
           </div>
           <div data-settings="assets" hidden>
             <div class="button-bar pav-module-toolbar" id="assets-toolbar" role="toolbar" aria-label="Assets">
@@ -571,13 +581,18 @@ export const shellMarkup = `<div class="shell">
             <div class="settings-body">
               <div class="settings-split">
                 <div class="settings-tree-pane" id="assets-tree-pane">
-                  <div id="assets-tree" class="settings-tree"></div>
+                  <div class="settings-list">
+                    <div id="assets-tree" class="settings-tree"></div>
+                  </div>
+                  <div class="button-bar pav-module-footer" id="assets-footer" role="toolbar" aria-label="Asset navigation"></div>
                 </div>
                 <button type="button" class="split-resize" data-split="assetPane" aria-label="Resize asset panes"></button>
-                <div class="settings-form-pane" id="assets-form"></div>
+                <div class="settings-detail">
+                  <div class="settings-form-pane" id="assets-form"></div>
+                  <div class="button-bar pav-module-footer pav-detail-footer" id="assets-detail-footer" role="toolbar" aria-label="Asset actions"></div>
+                </div>
               </div>
             </div>
-            <div class="button-bar pav-module-footer" id="assets-footer" role="toolbar" aria-label="Asset actions"></div>
           </div>
            <div data-settings="tabs" hidden>
              <div class="button-bar settings-bar" role="toolbar" aria-label="Tabs">
@@ -777,14 +792,31 @@ export const shellMarkup = `<div class="shell">
         </div>
         <div class="panel" id="panel-activity" role="tabpanel" hidden>
           <div class="button-bar log-topbar" role="toolbar" aria-label="Log tools">
+            <button type="button" id="activity-filter-toggle" class="pav-filter-chevron help-filter-chevron" aria-label="Toggle filter panel" aria-pressed="false" data-pav-tip="Toggle filter panel" data-pav-tip-side="left">
+              <span class="pav-filter-caret" aria-hidden="true">
+                <i class="icon fa-solid fa-chevron-right" data-icon-key="ui.disclosure" data-icon-definition="fa-solid fa-chevron-right" aria-hidden="true"></i>
+              </span>
+            </button>
+            <div class="help-filter-separator" aria-hidden="true"></div>
             <div class="log-switch" role="tablist" aria-label="Activity views">
-              <button type="button" role="tab" data-activity-view="activity" aria-selected="false">Activity</button>
+              <button type="button" role="tab" data-activity-view="activity" aria-selected="false">Activities</button>
               <button type="button" role="tab" data-activity-view="log" aria-selected="true">Logs</button>
+              <button type="button" role="tab" data-activity-view="watchdog" aria-selected="false">Watchdogs</button>
             </div>
+            <span class="log-bar-spacer"></span>
+            <button type="button" class="help-jump" data-help-page="activity" data-help-section="views" aria-label="Help for Activity">
+              <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
+            </button>
           </div>
-          <div class="log-pane" data-activity-pane="activity" hidden></div>
-          <div class="log-pane" data-activity-pane="log"></div>
-          <div class="button-bar log-bottombar" role="toolbar" aria-label="Log actions"></div>
+          <div class="button-bar log-options" role="toolbar" aria-label="View options"></div>
+          <div class="activity-body">
+            <div class="pav-filter-panel" id="activity-filter-panel" data-activity-filter="activity" aria-hidden="true"></div>
+            <div class="pav-filter-panel" id="log-filter-panel" data-activity-filter="log" aria-hidden="true"></div>
+            <div class="pav-filter-panel" id="watchdog-filter-panel" data-activity-filter="watchdog" aria-hidden="true"></div>
+            <div class="log-pane" data-activity-pane="activity" hidden></div>
+            <div class="log-pane" data-activity-pane="log"></div>
+            <div class="log-pane" data-activity-pane="watchdog" hidden></div>
+          </div>
         </div>
         <div class="panel help-panel" id="panel-help" role="tabpanel" hidden>
           <div class="button-bar help-bar pav-module-toolbar" id="help-toolbar" role="toolbar" aria-label="Help">

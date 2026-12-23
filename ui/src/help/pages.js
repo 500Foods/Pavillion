@@ -114,7 +114,7 @@ export const helpPages = [
     section: "layout",
     paragraphs: [
       "Choose a folder on the left, then a message in the list to read it alongside the others. When you come back to the folder, Pavillion remembers where you left off.",
-      "Below the list, the same navigator as Accounts moves through messages. Add, Clone and Delete stay unavailable until those actions exist. Export writes the shown list as CSV, without message bodies.",
+      "Below the list, the same navigator as Accounts moves through messages. Add, Clone and Delete stay unavailable until those actions exist. Export writes the shown list as CSV, XLS or PDF, without message bodies. Settings shows how totals are calculated. The summary row under the messages shows how many are listed, after search and filters.",
       "Can’t remember which folder a message is in? Press / and type a name or a few words. Mail searches across all your accounts.",
     ],
   },
@@ -178,6 +178,7 @@ export const helpPages = [
       "The shield turns on Trust this message for the current viewing only. It doesn’t let the message run scripts or change how Pavillion opens the next message.",
       "Offline? You can still open messages that have already downloaded. If a message isn’t on this computer yet, try again when you’re connected.",
       "While a message is opening, Loading message appears under the reader. The right side of that bar shows the size, word count, and an estimated English reading grade when Pavillion has the plain text.",
+      "Closing the Mail tab clears the open message. Opening Mail again shows the message that was selected.",
     ],
   },
   {
@@ -190,7 +191,7 @@ export const helpPages = [
     page: "mail",
     section: "reader-tabs",
     paragraphs: [
-      "Message shows the sender’s layout. Plain shows just the text when the sender included a plain-text copy. Attachments shows a preview, name, type and size for each file.",
+      "Message shows the sender’s layout. Plain shows just the text when the sender included a plain-text copy. Attachments shows a preview, name, type and size for each file. Below that list, the same navigator as the message list moves through the files. Add, Clone and Delete stay unavailable until those actions exist. The summary row under the files shows how many are listed.",
       "Pavillion keeps the same tab open when you move to the next message. If you’re looking for a particular file, stay on Attachments as you browse. To zoom in, hold Ctrl and scroll over the part you want to enlarge.",
       "For technical details, Header shows how the message was addressed and delivered, and Source shows the saved HTML. Translate currently shows the original message.",
     ],
@@ -359,6 +360,7 @@ export const helpPages = [
       "To make a message larger without changing the folder list, point at the message, hold Ctrl and turn the mouse wheel. Each step changes the size by 5%. You can try this right here in Help, too.",
       "Away zooms in by default. If you’d rather roll the wheel toward you to zoom in, switch the direction in Settings → Zooms.",
       "To resize most of the window at once, change Shell (50% to 200%). The color picker, icon tools and circular menu have their own sizes. Look for Radial to resize that menu.",
+      "If Mail is closed, changing Message zoom still saves the size. Pavillion applies it the next time Mail is open.",
     ],
   },
   {
@@ -482,7 +484,7 @@ export const helpPages = [
     page: "settings",
     section: "icons",
     paragraphs: [
-      "If a button is hard to recognize, you can change its picture or the label you see when you point at it. Search by name, label or icon set. Select the result and edit the Label column or use the Icon Wizard on the right.",
+      "If a button is hard to recognize, you can change its picture or the label you see when you point at it. Search by name, label or icon set. Select the result and edit the Label column or use the Icon Wizard on the right. The navigator sits under the list. Import, Export and Revert all sit under the Wizard. The summary row under the list shows how many icons are listed, after search and filters.",
       "Your choice appears everywhere that button is used, even if you switch themes. A check in Default means you’re still using the original picture and label.",
       "To narrow the list, open the filter panel and choose a mark. All clears the filters and search without removing your marks. For a closer look at the icons, use Ctrl and the mouse wheel. Settings → Zooms lets you choose Away or Toward for zooming in.",
     ],
@@ -498,7 +500,7 @@ export const helpPages = [
     section: "wizard",
     paragraphs: [
       "Choose an icon from Font Awesome or another library, or load your own PNG or SVG picture. Try the Dark and Light previews to make sure it’s easy to see on both backgrounds. Accept saves your changes and keeps the Wizard open.",
-      "If you’d like to experiment, use Export to save a copy of your icons and labels first. Revert all resets every icon and label, including ones you changed earlier. Import brings back the set you exported.",
+      "If you’d like to experiment, use Export under the Wizard to save a copy of your icons and labels first. Revert all resets every icon and label, including ones you changed earlier. Import brings back the set you exported.",
     ],
   },
   {
@@ -539,8 +541,8 @@ export const helpPages = [
     page: "settings",
     section: "libraries",
     paragraphs: [
-      "Libraries lists the icon families Pavillion can use. Font Awesome Free is built in, so those icons draw with no download. The Font Awesome kit starts off. Material Symbols, Iconify, Bootstrap Icons, Phosphor, Tabler Icons, and Remix Icon also start off. Only one Font Awesome kit can be on at a time.",
-      "Save writes the list. Changing an address or turning a family on or off reloads the window. Iconify can be turned on, but those icons do not draw yet. The other extra families draw once they are on and an icon uses them.",
+      "Libraries lists the icon families Pavillion can use. Font Awesome Free is built in, so those icons draw with no download. The Font Awesome kit starts off. Material Symbols, Iconify, Bootstrap Icons, Phosphor, Tabler Icons, and Remix Icon also start off. Only one Font Awesome kit can be on at a time. Add, Clone and Remove sit in the navigator under the list. The summary row under the list shows how many libraries are listed, after search.",
+      "Save under the form writes the list. Changing an address or turning a family on or off reloads the window. Iconify can be turned on, but those icons do not draw yet. The other extra families draw once they are on and an icon uses them.",
     ],
   },
   {
@@ -553,7 +555,7 @@ export const helpPages = [
     page: "settings",
     section: "assets",
     paragraphs: [
-      "Assets lists the icon files stored with this copy of Pavillion. They are grouped as SVG, PNG, PNG original, and Fetched. The pane on the right shows the file. Delete asks first, then removes it. If the files are over 128 MB, the page says so.",
+      "Assets lists the icon files stored with this copy of Pavillion. They are grouped as SVG, PNG, PNG original, and Fetched. The pane on the right shows the file. Delete, in the navigator and under the preview, asks first, then removes it. If the files are over 128 MB, the page says so. The summary row under the list shows how many files are listed, after search.",
     ],
   },
   {
@@ -596,8 +598,8 @@ export const helpPages = [
     section: "accounts-list",
     paragraphs: [
       "Accounts are grouped by server. Click a heading to sort. Open the filter panel to expand or collapse all servers. Both actions bring the selected account into view and leave its server open. Without a selection, you return to the top.",
-      "Below the list, Refresh reloads the accounts and refits the columns. The arrows move through the list, including a page at a time. Add, Clone, Delete and Export sit in the middle. Table options opens the column chooser and shows how totals are calculated. Counts cover the entire filtered list.",
-      "Export under the list writes the filtered accounts in their current order as CSV, including accounts in closed groups. That file does not include usernames or passwords.",
+      "Below the list, the arrows move through the records, including a page at a time. Reload, Add, Clone, Delete, Export and Settings sit in the middle. The column chooser stays on the row-indicator header. Settings shows how totals are calculated. Counts cover the entire filtered list.",
+      "Export under the list writes the filtered accounts in their current order as CSV, XLS or PDF, including accounts in closed groups. That file does not include usernames or passwords.",
       "Adding a second address on the same server? Select the first account and choose Clone to reuse its settings. The new account gets its own number, and you enter its username and password.",
       "Delete removes the account, its saved password and its downloaded mail from this computer. Pavillion asks you to confirm first.",
     ],
@@ -713,8 +715,9 @@ export const helpPages = [
     page: "activity",
     section: "views",
     paragraphs: [
-      "Waiting for a message? Open Activity to see if Pavillion is still checking for mail. Switch to Logs to see what happened earlier, including any trouble connecting to your mail server.",
-      "Activity and Logs share a tab. The next time you open it, you’ll see whichever one you used last.",
+      "Waiting for a message? Open Activity to see if Pavillion is still checking for mail. Switch to Logs to see what happened earlier, including any trouble connecting to your mail server. Watchdogs lists times when the window, the page, or a background thread stopped answering for a few seconds.",
+      "Activities, Logs, and Watchdogs share a tab. Search sits on the right of that tab row, with a line to the left of the magnifying glass. The arrow at the left opens the filter strip for the view you are on. The next time you open the tab, you’ll see whichever view you used last.",
+      "Each view is a table. The first column header opens the column chooser. Each value has its own column, so you can sort on it. The summary row under the table shows how many rows are listed, after search and filters. Right-click a row to set a mark, or to cancel, dismiss, copy, save, print, or reload, depending on the view. An unused slot on that circle stays empty. The navigator under the table moves through the rows. Add, Clone, and Delete are not on these footers.",
     ],
   },
   {
@@ -728,7 +731,21 @@ export const helpPages = [
     section: "log",
     paragraphs: [
       "The log shows a time range: the last 12 hours unless you pick another. The choice is kept. You can show This run, Last run, or All. Copy, Save, and Print use the same range and filters. Copy shows Copied at the right of the tab bar.",
-      "Times in the log follow Settings → Formats. Hover a line to see its UTC stamp. Copy, Save, and Print use those display lines. Save writes every matching line, oldest first. The view starts at INFO, and you can show more detail. Passwords and sign-in secrets never appear in the log.",
+      "Times in the log follow Settings → Formats. Hover a time to see its UTC stamp. Copy, Save, and Print use those display lines. Save writes every matching line, oldest first. The view starts at INFO, and you can show more detail. A divider marks where the session changes. Passwords and sign-in secrets never appear in the log.",
+    ],
+  },
+  {
+    id: "activity.watchdog",
+    parentId: "activity",
+    title: "Watchdogs",
+    iconKey: "nav.activity",
+    order: 51,
+    cat: "",
+    page: "activity",
+    section: "watchdog",
+    paragraphs: [
+      "Watchdogs keeps a short record of stalls. A stall is a few seconds when the page, the window, or a background thread did not answer. Ordinary one-second checks are not listed. The list shows when the stall started, how long it lasted, which side stopped, the last page operation Pavillion had noted, and the memory figures, each in its own column. When a table was reloading, that operation names the table and the row count, such as table mail 580. Opening a message shows message open. Changing a mail zoom shows that zoom, such as zoom mailDetail.",
+      "A stall does not reload the window. Mail checking keeps going. After the window answers again, you can open this list and see what happened.",
     ],
   },
   {
@@ -736,7 +753,7 @@ export const helpPages = [
     parentId: "activity",
     title: "Update",
     iconKey: "ui.page",
-    order: 51,
+    order: 52,
     cat: "",
     page: "activity",
     section: "update",
@@ -795,8 +812,22 @@ export const helpPages = [
     page: "developer",
     section: "logging",
     paragraphs: [
-      "Everything that logs goes through pav_log in the core: C, the Rust shell (subsystem shell), and the UI through log.client. Startup writes a DEBUG line when a wait starts and when it stops. Lines are stored in <profile id>.log.db next to the store (UTC milliseconds). log.query pages history. The log view's Save writes display lines through export.write_text. The core command log.export still writes UTC lines.",
+      "Everything that logs goes through pav_log in the core: C, the Rust shell (subsystem shell), and the UI through log.client. Startup writes a DEBUG line when a wait starts and when it stops. Lines are stored in <profile id>.log.db next to the store (UTC milliseconds). log.query pages history. From I-3 the Logs view is a Tabulator table that starts from log.query, including This run, so marks come back with the rows. Columns are Time, UTC, Level, Subsystem, and Message. The row-indicator header opens the column chooser. Hidden columns, widths, and order are preferences.ui.tables.log. Save writes display lines through export.write_text. The core command log.export still writes UTC lines. CodeMirror stays in the tree for later HTML and Lua.",
       "pav_log redacts every line before it is stored: the rest of an Authorization header, Basic and Bearer credentials, URL query strings and fragments, user:password@ in URLs, the value after a secret-named key, and email addresses at INFO and above. Callers still pass ids, never content. bypass.test.js fails on any new direct stderr, println!, or console call.",
+      "createTable TRACE-logs replaceData on subsystem table through log.client. The start line names the table and the row count. The end line adds the duration when the call takes 250 ms or more. The Logs table writes the watchdog breadcrumb and skips that TRACE, so a live paint cannot feed itself. After the paint settles the breadcrumb becomes idle. TRACE is captured always. The Logs view default filter is info and above, so show TRACE when a stall needs those lines. The Watchdog page names the breadcrumb.",
+    ],
+  },
+  {
+    id: "developer.watchdog",
+    parentId: "developer",
+    title: "Watchdog",
+    iconKey: "nav.activity",
+    order: 56,
+    cat: "dev",
+    page: "developer",
+    section: "watchdog",
+    paragraphs: [
+      "H-5 starts a watchdog thread that reads atomic heartbeat ages about once a second. The page calls watchdog.beat through api.js. That command is answered before the core queue. The shell stamps the native main thread and, on Linux, WebKitGTK is-web-process-responsive. Each long-lived C thread stamps a named slot. A stamp older than 3 seconds is a stall. Stall rows live in log.db table watchdog. watchdog.list reads them. This phase records stalls. It does not reload the page. From I-3 the Watchdogs view is a Tabulator table with a row-indicator column, and a stall row can carry marks in keywords. Hidden columns, widths, and order are preferences.ui.tables.watchdog. createTable writes the watchdog breadcrumb table <id> <rows> immediately before replaceData, then idle when that call settles. An empty beat keeps the previous name, so the finished paint writes idle. Opening a letter writes message open. A mail zoom writes zoom mailDetail and the other mail zoom keys. A Shell zoom writes zoom shell. TRACE lines on subsystem table record the start, and the end when the call takes 250 ms or more. The Logs table writes the breadcrumb and skips that TRACE, so a live paint cannot feed itself. TRACE is captured always. The Logs view default filter is info and above. The surrounding log lines place the stall next to sync, mail, or a view change. While Mail is hidden, a Message zoom saves the value and does not post into the letter. While the Activity tab is hidden, activity.changed updates memory and the Update button and does not paint the Activities table. Showing Activity paints once. Several activity.changed events in the same turn paint once.",
     ],
   },
   {
@@ -835,8 +866,8 @@ export const helpPages = [
     page: "developer",
     section: "module-bars",
     paragraphs: [
-      "A module is one section of a view, such as Accounts or Help. Its toolbar and footer come from moduleToolbar and moduleFooter in ui/src/common/module-bar.js. The toolbar is the title, selection actions, the column chooser, search, then other actions, then the help jump. The footer's first button is Refresh. Accounts and Mail use dbNavigator: Refresh, First, Previous, Previous page, Add, Clone, Delete, Export list, Next page, Next, Last, Table options. Both bars are button bars, so Button bars zoom applies. Every Button bars toolbar has the same height, including Help.",
-      "A later tab view or tree view copies docs/UI-FILTER.md. The shared search is createSearch. The shared filter strip is createFilterStrip. Mail, the mailbox tree, Help, Accounts, and Icons use the strip. Mail, Help, Accounts, Icons, Libraries, and Assets use the shared search. Libraries and Assets have that search and do not yet have the strip.",
+      "A module is one section of a view, such as Accounts or Help. Its toolbar and footer come from moduleToolbar and moduleFooter in ui/src/common/module-bar.js. The toolbar is the title, selection actions, the column chooser, search, then other actions, then the help jump. Mail list, Mail Attachments, Accounts, Icons, Libraries, and Assets use dbNavigator: First record, Previous page, Previous record, a blank space, Reload, Add, Clone, Delete, Export, Settings, a blank space, Next record, Next page, Last record. The two blank spaces share the spare width equally. Export opens CSV, XLS, and PDF. Settings shows the summary policy. Those views split the solid footer at the pane divider. The navigator sits under the table. The right footer belongs to the selected record, except Mail Attachments, which uses the same navigator under that table. Both bars are button bars, so Button bars zoom applies. Every Button bars toolbar has the same height, including Help.",
+      "A later tab view or tree view copies docs/UI-FILTER.md. The shared search is createSearch. The shared filter strip is createFilterStrip. A later Tabulator split copies the split footer: the navigator under the table, and the right footer for the selected record. Mail, the mailbox tree, Help, Accounts, Icons, Activities, Logs, and Watchdogs use the strip. Mail, Help, Accounts, Icons, Libraries, Assets, Activities, Logs, and Watchdogs use the shared search. A vertical line sits to the left of the magnifying glass, including on the Activity tab row. Libraries and Assets have that search and do not yet have the strip.",
     ],
   },
   {
@@ -875,7 +906,7 @@ export const helpPages = [
     page: "developer",
     section: "table-fill",
     paragraphs: [
-      "Every Tabulator list fills its pane. A column with widthGrow takes the spare width. Mail grows From, Subject, and the preview. Accounts grows Name. Icons grows Name and Key. Libraries grows Name and the address. Assets grows the id. Saved widths are whole pixels from 30 to 4000. Reset clears them. preferences.ui.tables.<id>.selected is the row id. preferences.ui.tables.<id>.scroll is { top, left } in pixels.",
+      "Every Tabulator list fills its pane with fitColumns. A column with widthGrow takes the spare width and shrinks when the pane is narrow, so the holder never shows a horizontal bar. Mail grows From, Subject, and the preview. Accounts grows Name. Icons grows Name and Key. Libraries grows Name and the address. Assets grows the id. Saved widths are whole pixels from 30 to 4000. Reset clears them. preferences.ui.tables.<id>.selected is the row id. preferences.ui.tables.<id>.scroll is { top, left } in pixels. A table with no bottomCalc of its own gets a summary row: the shown-row count, with thousands separators, on the first titled data column after the row indicator. Accounts keeps its own summary.",
     ],
   },
   {
@@ -888,7 +919,7 @@ export const helpPages = [
     page: "developer",
     section: "icon-tables",
     paragraphs: [
-      "Settings → Icons, Libraries, and Assets use the same Tabulator module as Accounts (ui/src/settings/split-table.js). The column chooser opens from the row-indicator header. The table ids are icons, libraries, and assets. The splits are iconPane, libraryPane, and assetPane. A library change of URL or enabled reloads the window after prefs.ui.set. The shipped hosts are kit.fontawesome.com, code.iconify.design, fonts.googleapis.com, and cdn.jsdelivr.net.",
+      "Settings → Icons, Libraries, and Assets use the same Tabulator module as Accounts (ui/src/settings/split-table.js) and the same database navigator. Those splits put the navigator under the table and the record actions on the right footer. The column chooser opens from the row-indicator header. The table ids are icons, libraries, and assets. The splits are iconPane, libraryPane, and assetPane. A library change of URL or enabled reloads the window after prefs.ui.set. The shipped hosts are kit.fontawesome.com, code.iconify.design, fonts.googleapis.com, and cdn.jsdelivr.net. Those tables have no bottomCalc of their own, so createTable puts the shown-row count on the first titled data column.",
       "The Wizard search is the shared search control. Its placeholder is Search Font Awesome. The help icon is a .help-jump with data-help-section fontawesome. PNG and SVG hide the fourth toolbar. Undo and Redo keep up to 30 copies of the PNG bytes for pen, line, fill, and erase. Accept still stores the asset.",
     ],
   },
@@ -1051,7 +1082,7 @@ export const helpPages = [
     section: "filters",
     paragraphs: [
       "Every list in Pavillion narrows the same way: a filter hides rows, it does not delete them. The selected row stays selected when it survives, and clearing the filter brings every row back. A tree or a table that shows at least one row always has a selected row.",
-      "The mailbox tree, the Mail list, Help, Accounts, and Icons use the shared filter strip. All clears the selected filters and search, including Mail search from the mailbox tree. Right-click, double-click, Shift-click, or the Menu key opens the radial menu for changing marks.",
+      "The mailbox tree, the Mail list, Help, Accounts, Icons, Activities, Logs, and Watchdogs use the shared filter strip. All clears the selected filters and search, including Mail search from the mailbox tree. Right-click, double-click, Shift-click, or the Menu key opens the radial menu for changing marks. An unused action slot keeps the empty circle, with no icon and no center hint. Hovering an unused slot or a disabled action does not scale it. A disabled assigned action keeps its dimmed icon and still shows its name. Activities, Logs, and Watchdogs open the column chooser from the row-indicator header. Hidden columns, widths, and order are preferences.ui.tables.activity, preferences.ui.tables.log, and preferences.ui.tables.watchdog. Those footers hide Add, Clone, and Delete.",
       "Help handles both resets in onChange(pressed, action) when action is 'all', so it rebuilds the index only once. After the callbacks return, All uses the same animation restart and duration as Refresh. The wrapper owns the flip so replacing the icon cannot restart it. Reduced motion skips the flip.",
     ],
   },

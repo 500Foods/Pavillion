@@ -38,6 +38,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 - **Index.** The file is the source of truth. L-3's `note` row stores notebook, title, tags, path, etag, and updated. It does not store the body as a SQL text column. `note_file` stores attachment name, mime, size, and etag. `note_fts` is contentless FTS5 (`content=''`), the same shape as `contact_fts`, over title, body, tags, and attachment names. The body tokens are read from the cached file at index time. Rebuild walks those files.
 - **Conflicts.** An etag mismatch uses U-2's prompt: keep both, replace, or skip.
 - **Accounts panel.** Y-2 adds the Notes heading for the chosen account. K-3 does not.
+- **Screen.** The home tab is the notes list beside the open note. That split copies the D Lock split table footer: the database navigator under the list, and the right footer for the selected note. The how-to is [UI-FILTER.md](UI-FILTER.md).
 - **Grok.** Y-2 registers context type `note` on the open note. No open note, no context. Y-3 adds the CLI. It is not part of V-4.
 - **Icon.** Classic Solid `fa-note-sticky`, theme key `--pav-icon-notes`. J-9 places the button.
 
@@ -72,7 +73,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 
 **Work items:**
 
-- [ ] Nav: notebooks on the chosen account. Home: the notes in the selected notebook, or all notes when none is selected. Empty state until an account is chosen, one sentence.
+- [ ] Nav: notebooks on the chosen account. Home: the notes in the selected notebook, or all notes when none is selected. Empty state until an account is chosen, one sentence. The split copies the D Lock split table footer ([UI-FILTER.md](UI-FILTER.md)).
 - [ ] Editor: CodeMirror Markdown, preview in the F-4 pane. Tags. Attachments beside the note. Drop a PDF on a notebook and it lists with a preview and no body.
 - [ ] Search uses `note_fts`.
 - [ ] The Grok composer from V-8 reports the open note's id (`context.type` `note`). No open note, no context.
@@ -109,3 +110,4 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 ## Working log
 
 - 2026-10-18 Opened. Notes are files under `.pavillion/notes` on one account, plus a local contentless FTS index. Stalwart FTS is not the note search. Markdown, not SunEditor. A loose PDF is a row. The icon is J-9. Y-3 follows V-4.
+- 2026-12-23 Lock only. Y-2 copies the D Lock split table footer. Y-1 was not started.

@@ -7,6 +7,7 @@
 #include "account.h"
 #include "dispatch.h"
 #include "pav_logdb.h"
+#include "pav_mark.h"
 #include "logring.h"
 #include "pav_activity.h"
 #include "pav_blob.h"
@@ -20,6 +21,7 @@
 #include "pav_store.h"
 #include "pav_sync.h"
 #include "pav_work.h"
+#include "pav_watchdog.h"
 #include "pavillion.h"
 #include "window_state.h"
 
@@ -481,18 +483,34 @@ static int core_next_deadline(struct timespec *out) {
     return 1;
 }
 
+static int g_wd_core = -1;
+
 static void *core_thread_main(void *arg) {
     (void)arg;
+    g_wd_core = pav_watchdog_register("core");
     core_boot();
     pthread_mutex_lock(&g_core_mu);
     for (;;) {
         int cmd = 0;
         PavCall *call = NULL;
 
+        pav_watchdog_beat(g_wd_core);
         while (g_core_q_count == 0 && !g_core_stop) {
             struct timespec deadline;
 
             if (core_next_deadline(&deadline)) {
+                struct timespec cap;
+
+                /* A window or sync deadline more than 1 s away must not
+                   leave the core thread silent past the watchdog stall. */
+                if (clock_gettime(CLOCK_REALTIME, &cap) == 0) {
+                    cap.tv_sec += 1;
+                    if (deadline.tv_sec > cap.tv_sec ||
+                        (deadline.tv_sec == cap.tv_sec && deadline.tv_nsec > cap.tv_nsec)) {
+                        pav_watchdog_idle(g_wd_core, &g_core_cv, &g_core_mu);
+                        continue;
+                    }
+                }
                 if (pthread_cond_timedwait(&g_core_cv, &g_core_mu, &deadline) == ETIMEDOUT) {
                     pthread_mutex_unlock(&g_core_mu);
                     pav_window_fire();
@@ -500,7 +518,7 @@ static void *core_thread_main(void *arg) {
                     pthread_mutex_lock(&g_core_mu);
                 }
             } else {
-                pthread_cond_wait(&g_core_cv, &g_core_mu);
+                pav_watchdog_idle(g_wd_core, &g_core_cv, &g_core_mu);
             }
         }
         if (g_core_q_count == 0) {
@@ -640,6 +658,7 @@ static void *core_thread_main(void *arg) {
     pav_window_flush();
     pav_sync_shutdown();
     core_release_profile();
+    pav_watchdog_unregister(g_wd_core);
     return NULL;
 }
 
@@ -663,14 +682,18 @@ static void worker_finish_call(PavCall *call, char *reply) {
 }
 
 static void *worker_main(void *arg) {
-    (void)arg;
+    char name[16];
+    int slot;
+
+    snprintf(name, sizeof(name), "worker-%d", arg != NULL ? *(int *)arg : 0);
+    slot = pav_watchdog_register(name);
     for (;;) {
         PavCall *call;
         char *reply;
 
         pthread_mutex_lock(&g_worker_mu);
         while (g_worker_n == 0 && !g_worker_stop) {
-            pthread_cond_wait(&g_worker_cv, &g_worker_mu);
+            pav_watchdog_idle(slot, &g_worker_cv, &g_worker_mu);
         }
         if (g_worker_n == 0 && g_worker_stop) {
             g_worker_alive--;
@@ -684,11 +707,14 @@ static void *worker_main(void *arg) {
         }
         g_worker_n--;
         pthread_mutex_unlock(&g_worker_mu);
+        pav_watchdog_beat(slot);
         reply = pav_dispatch_reply(call->name, call->args);
         json_decref(call->args);
         call->args = NULL;
         worker_finish_call(call, reply);
+        pav_watchdog_beat(slot);
     }
+    pav_watchdog_unregister(slot);
     return NULL;
 }
 
@@ -700,8 +726,11 @@ static int worker_submit(PavCall *call) {
 
         g_worker_stop = 0;
         g_worker_n = 0;
+        static int worker_ids[WORKER_THREADS];
+
         for (i = 0; i < WORKER_THREADS; i++) {
-            if (pav_thread_create(&g_worker_threads[i], worker_main, NULL) != 0) {
+            worker_ids[i] = i;
+            if (pav_thread_create(&g_worker_threads[i], worker_main, &worker_ids[i]) != 0) {
                 g_worker_stop = 1;
                 pthread_cond_broadcast(&g_worker_cv);
                 pthread_mutex_unlock(&g_worker_mu);
@@ -919,8 +948,19 @@ int pavillion_start(const char *workdir, char *err, size_t err_len) {
         }
         started_log = 1;
     }
+    if (pav_watchdog_start() != 0) {
+        pthread_mutex_unlock(&g_core_mu);
+        pav_work_stop();
+        pav_event_thread_stop();
+        if (started_log) {
+            pav_log_thread_shutdown();
+        }
+        set_start_err(err, err_len, "cannot start watchdog");
+        return -1;
+    }
     if (pav_work_start() != 0) {
         pthread_mutex_unlock(&g_core_mu);
+        pav_watchdog_stop();
         pav_event_thread_stop();
         if (started_log) {
             pav_log_thread_shutdown();
@@ -931,6 +971,7 @@ int pavillion_start(const char *workdir, char *err, size_t err_len) {
     rc = pthread_create(&g_core_thread, NULL, core_thread_main, NULL);
     if (rc != 0) {
         pthread_mutex_unlock(&g_core_mu);
+        pav_watchdog_stop();
         pav_work_stop();
         pav_event_thread_stop();
         if (started_log) {
@@ -959,6 +1000,7 @@ void pavillion_stop(void) {
     if (!g_core_alive) {
         pthread_mutex_unlock(&g_core_mu);
         pav_work_stop();
+        pav_watchdog_stop();
         pav_event_thread_stop();
         pav_log_thread_shutdown();
         return;
@@ -979,6 +1021,7 @@ void pavillion_stop(void) {
        A second stop joins nothing and does not drop the net ref again. */
     pav_net_stop();
     pav_event_thread_stop();
+    pav_watchdog_stop();
     pav_log("core", PAV_INFO, 0, "stopped");
     pav_runtime_open_remove();
     pav_print_pdf_remove();
@@ -1335,6 +1378,30 @@ int pavillion_call(const char *cmd, const char *args_json, char **result_json) {
     if (args == NULL || !json_is_object(args)) {
         json_decref(args);
         return reply_or_fail(result_json, "bad_args", "arguments are not an object") == NULL ? -1 : 0;
+    }
+    if (strcmp(cmd, "watchdog.beat") == 0) {
+        json_t *op = json_object_get(args, "op");
+        json_t *data;
+        char *text;
+
+        if (op != NULL && !json_is_string(op)) {
+            json_decref(args);
+            return reply_or_fail(result_json, "bad_args", "op is not a string") == NULL ? -1 : 0;
+        }
+        if (op != NULL && strlen(json_string_value(op)) > 64) {
+            json_decref(args);
+            return reply_or_fail(result_json, "bad_args", "op is too long") == NULL ? -1 : 0;
+        }
+        pav_watchdog_js_beat(op != NULL ? json_string_value(op) : NULL);
+        json_decref(args);
+        data = json_object();
+        text = data != NULL ? pav_reply_ok(data) : NULL;
+        json_decref(data);
+        if (text == NULL) {
+            return -1;
+        }
+        *result_json = text;
+        return 0;
     }
     call = calloc(1, sizeof(*call));
     if (call == NULL) {
@@ -2963,6 +3030,17 @@ static void post_batch(BatchNode *head) {
     for (node = head; node != NULL; node = node->next) {
         json_t *obj = pav_logring_line_json(node->seq, node->line);
 
+        if (obj != NULL && g_logdb != NULL) {
+            char keywords[256];
+            json_t *marks;
+
+            if (pav_logdb_log_keywords(g_logdb, (int64_t)node->seq, keywords, sizeof(keywords)) == 0) {
+                marks = pav_marks_array(keywords);
+                if (marks != NULL) {
+                    (void)json_object_set_new(obj, "marks", marks);
+                }
+            }
+        }
         if (obj != NULL && json_array_append_new(lines, obj) != 0) {
             json_decref(obj);
         }
@@ -3124,16 +3202,40 @@ static void close_db_outside_lock(void) {
     g_logdb = NULL;
     g_log_dest = LOG_DEST_NONE;
     pthread_mutex_unlock(&g_log_mu);
+    (void)pav_watchdog_apply(db, session);
     (void)pav_logdb_trim(db, cap, session, NULL);
     pav_logdb_close(db);
     pthread_mutex_lock(&g_log_mu);
 }
 
+static void watchdog_flush_outside_lock(void) {
+    sqlite3 *db;
+    int64_t session;
+
+    pthread_mutex_lock(&g_log_mu);
+    db = g_logdb;
+    session = g_log_session;
+    pthread_mutex_unlock(&g_log_mu);
+    if (db != NULL) {
+        (void)pav_watchdog_apply(db, session);
+    }
+}
+
 static void *log_thread_main(void *arg) {
+    int slot;
+
     (void)arg;
+    slot = pav_watchdog_register("log");
     pthread_mutex_lock(&g_log_mu);
     g_log_tid = pthread_self();
     for (;;) {
+        pav_watchdog_beat(slot);
+        if (pav_watchdog_pending() && g_logdb != NULL) {
+            pthread_mutex_unlock(&g_log_mu);
+            watchdog_flush_outside_lock();
+            pthread_mutex_lock(&g_log_mu);
+            continue;
+        }
         if (g_q_head != NULL && g_db_count < LOG_DB_FLUSH_ROWS) {
             LogNode *node = g_q_head;
 
@@ -3195,6 +3297,7 @@ static void *log_thread_main(void *arg) {
             g_ticket_done = g_ticket_next;
             pthread_cond_broadcast(&g_log_cv);
             pthread_mutex_unlock(&g_log_mu);
+            pav_watchdog_unregister(slot);
             return NULL;
         }
         {
@@ -3227,7 +3330,7 @@ static void *log_thread_main(void *arg) {
                 continue;
             }
         }
-        pthread_cond_wait(&g_log_cv, &g_log_mu);
+        pav_watchdog_idle(slot, &g_log_cv, &g_log_mu);
     }
 }
 

@@ -1,13 +1,19 @@
 /**
  * @vitest-environment jsdom
  */
-import { afterEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { stubTableLayout } from "../activity/jsdom-layout.js";
 import { createApi } from "../api.js";
 import { mount, unmount } from "../index.js";
 import { mockTransport } from "../transport/mock.js";
 
+let restoreLayout = null;
+beforeEach(() => {
+  restoreLayout = stubTableLayout();
+});
 afterEach(() => {
   unmount();
+  if (restoreLayout) restoreLayout();
   document.body.replaceChildren();
 });
 
@@ -47,7 +53,7 @@ test("the shell uses the menu, tooltip, toast, and link dialog", async () => {
   const activity = root.querySelector('[data-section="activity"]');
   activity.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 8, clientY: 16 }));
   const items = [...root.querySelectorAll("[role='menuitem']")];
-  expect(items.map((item) => item.textContent)).toEqual(["Activity", "Logs"]);
+  expect(items.map((item) => item.textContent)).toEqual(["Activities", "Logs", "Watchdogs"]);
   expect(items[1].getAttribute("aria-current")).toBe("true");
   items[0].click();
   expect(root.querySelector("#panel-activity").hidden).toBe(false);

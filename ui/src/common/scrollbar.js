@@ -370,7 +370,7 @@ function paintPad(element, edge, base, extra) {
 }
 
 function rowHeight(element) {
-  const rows = element.querySelectorAll("[role='treeitem'], .tabulator-row, tbody > tr");
+  const rows = element.querySelectorAll("[role='treeitem'], .tabulator-row:not(.tabulator-calcs), tbody > tr");
   for (const row of rows) {
     if (row.closest(".pav-scroll")) {
       continue;

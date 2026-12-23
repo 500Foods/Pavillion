@@ -35,4 +35,8 @@ int pav_activity_attach(void);
    Does not close the store. Stop drains the write queue after this returns. */
 void pav_activity_shutdown(void);
 
+/* Sets one mark on an activity. id is act-<n>. missing is 1 when unknown.
+   Caller frees *keywords. A finished row is also written to the store. */
+int pav_activity_set_mark(const char *id, const char *mark, int on, char **keywords, int *missing);
+
 #endif

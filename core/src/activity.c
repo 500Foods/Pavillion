@@ -5,12 +5,14 @@
 #include "dispatch.h"
 #include "pav_body.h"
 #include "pav_db.h"
+#include "pav_mark.h"
 #include "pav_platform.h"
 #include "pavillion.h"
 
 #include <sqlite3.h>
 
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +27,7 @@
 #define ACCOUNT_MAX 128
 #define KIND_MAX 32
 #define DEMO_MAX 8
+#define KEYWORDS_MAX 256
 
 #define ST_QUEUED 0
 #define ST_RUNNING 1
@@ -67,8 +70,8 @@ static const char k_trim_sql[] =
 static const char k_insert_sql[] =
     "INSERT INTO activity ("
     "id, kind, account_id, title, detail, state, started_ms, ended_ms, "
-    "prog_done, prog_total, prog_unit, eta_ms, cancellable, error, parent_id, dismissed"
-    ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+    "prog_done, prog_total, prog_unit, eta_ms, cancellable, error, parent_id, dismissed, keywords"
+    ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
 
 typedef struct Act {
     int64_t id;
@@ -98,6 +101,7 @@ typedef struct Act {
     int64_t sample_done;
     double rate;
     int64_t last_emit_ms;
+    char keywords[KEYWORDS_MAX];
 } Act;
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -298,6 +302,7 @@ typedef struct ActRow {
     int has_error;
     int64_t parent_id;
     int dismissed;
+    char keywords[KEYWORDS_MAX];
 } ActRow;
 
 static void log_store_fail(int64_t id);
@@ -333,7 +338,8 @@ static int insert_job(void *ctx, sqlite3 *db) {
         pav_db_bind_int(stmt, 13, row->cancellable ? 1 : 0) != 0 ||
         bind_opt_text(stmt, 14, row->error, row->has_error) != SQLITE_OK ||
         (row->parent_id > 0 ? pav_db_bind_int64(stmt, 15, row->parent_id) : pav_db_bind_null(stmt, 15)) != 0 ||
-        pav_db_bind_int(stmt, 16, row->dismissed ? 1 : 0) != 0) {
+        pav_db_bind_int(stmt, 16, row->dismissed ? 1 : 0) != 0 ||
+        pav_db_bind_text(stmt, 17, row->keywords[0] != '\0' ? row->keywords : "{}") != 0) {
         return -1;
     }
     rc = pav_db_step(stmt);
@@ -379,6 +385,7 @@ static int persist_finished(const Act *a) {
     row->has_error = a->has_error;
     row->parent_id = a->parent_id;
     row->dismissed = a->dismissed;
+    copy_trunc(row->keywords, sizeof(row->keywords), a->keywords[0] != '\0' ? a->keywords : "{}");
     if (pav_db_write(insert_job, row, row_done, row) != 0) {
         free(row);
         return -1;
@@ -508,6 +515,15 @@ static json_t *activity_json(const Act *a) {
     if (json_object_set_new(obj, "dismissed", a->dismissed ? json_true() : json_false()) != 0) {
         json_decref(obj);
         return NULL;
+    }
+    {
+        json_t *marks = pav_marks_array(a->keywords[0] != '\0' ? a->keywords : "{}");
+
+        if (marks == NULL || json_object_set_new(obj, "marks", marks) != 0) {
+            json_decref(marks);
+            json_decref(obj);
+            return NULL;
+        }
     }
     return obj;
 }
@@ -723,6 +739,7 @@ int64_t pav_activity_begin(const char *kind, const char *account_id, const char 
     a->cancellable = cancellable ? 1 : 0;
     a->parent_id = parent > 0 ? parent : 0;
     a->last_emit_ms = now;
+    copy_trunc(a->keywords, sizeof(a->keywords), "{}");
     id = a->id;
     text = event_text(a);
     log_begin(a);
@@ -1202,7 +1219,7 @@ static int load_rows(sqlite3 *db) {
     rc = sqlite3_prepare_v2(
         db,
         "SELECT id, kind, account_id, title, detail, state, started_ms, ended_ms, "
-        "prog_done, prog_total, prog_unit, eta_ms, cancellable, error, parent_id, dismissed "
+        "prog_done, prog_total, prog_unit, eta_ms, cancellable, error, parent_id, dismissed, keywords "
         "FROM activity ORDER BY id",
         -1, &stmt, NULL);
     if (rc != SQLITE_OK) {
@@ -1267,6 +1284,12 @@ static int load_rows(sqlite3 *db) {
             a->parent_id = sqlite3_column_int64(stmt, 14);
         }
         a->dismissed = sqlite3_column_int(stmt, 15) ? 1 : 0;
+        if (sqlite3_column_type(stmt, 16) != SQLITE_NULL) {
+            copy_trunc(a->keywords, sizeof(a->keywords), (const char *)sqlite3_column_text(stmt, 16));
+        }
+        if (a->keywords[0] == '\0') {
+            copy_trunc(a->keywords, sizeof(a->keywords), "{}");
+        }
         if (id >= g_next_id) {
             g_next_id = id + 1;
         }
@@ -1378,4 +1401,63 @@ void pav_activity_shutdown(void) {
     clear_items();
     g_next_id = 1;
     pthread_mutex_unlock(&g_mu);
+}
+
+struct act_mark_write {
+    int64_t id;
+    char *keywords;
+};
+
+static int write_act_keywords_job(void *ctx, sqlite3 *db) {
+    struct act_mark_write *job = ctx;
+    sqlite3_stmt *stmt = NULL;
+
+    if (pav_db_prepare(db, "mark.act_set", "UPDATE activity SET keywords = ? WHERE id = ?", &stmt) != 0 ||
+        pav_db_bind_text(stmt, 1, job->keywords) != 0 || pav_db_bind_int64(stmt, 2, job->id) != 0 ||
+        pav_db_step(stmt) != SQLITE_DONE) {
+        return -1;
+    }
+    return 0;
+}
+
+int pav_activity_set_mark(const char *id, const char *mark, int on, char **keywords, int *missing) {
+    int64_t n = 0;
+    Act *a;
+    char *next = NULL;
+    int finished_row = 0;
+    struct act_mark_write job;
+
+    if (keywords == NULL || missing == NULL) {
+        return -1;
+    }
+    *keywords = NULL;
+    *missing = 0;
+    if (parse_act_id(id, &n) != 0) {
+        *missing = 1;
+        return 0;
+    }
+    pthread_mutex_lock(&g_mu);
+    a = find_id(n);
+    if (a == NULL) {
+        pthread_mutex_unlock(&g_mu);
+        *missing = 1;
+        return 0;
+    }
+    if (pav_mark_apply_text(a->keywords[0] != '\0' ? a->keywords : "{}", mark, on, &next) != 0) {
+        pthread_mutex_unlock(&g_mu);
+        return -1;
+    }
+    copy_trunc(a->keywords, sizeof(a->keywords), next);
+    finished_row = finished(a) && g_attached;
+    pthread_mutex_unlock(&g_mu);
+    if (finished_row) {
+        job.id = n;
+        job.keywords = next;
+        if (!pav_db_writer_running() || pav_db_call(write_act_keywords_job, &job) != 0) {
+            free(next);
+            return -1;
+        }
+    }
+    *keywords = next;
+    return 0;
 }

@@ -187,10 +187,10 @@ Result: `{activities:[activity]}`. Each activity is:
   "state": "running", "startedMs": 1760630581452, "endedMs": null,
   "progress": { "done": 300, "total": 1200, "unit": "messages" },
   "etaMs": 4200, "cancellable": true, "error": null, "parentId": null,
-  "dismissed": false }
+  "dismissed": false, "marks": [] }
 ```
 
-`state` is `queued`, `running`, `done`, `failed`, or `cancelled`. `dismissed` is true only after `activity.dismiss`. `kind` is `sync.mail`, `sync.contacts`, `sync.calendar`, `sync.files`, `body.fetch`, `attachment.download`, `cache.evict`, `files.upload`, `files.download`, `send`, `index.rebuild`, `search.server`, `rules.run`, `import`, `export`, or `retention`. A later phase adds a kind here in the same sitting that first uses it. `progress` is null until the first progress report. `progress.total` and `etaMs` are null when the total is unknown. `etaMs` stays null until two progress samples exist. `parentId` is `act-<n>` or null. `endedMs` and `error` are null while the activity is unfinished. Finished rows are reloaded from SQLite on the next start. Running rows are not.
+`state` is `queued`, `running`, `done`, `failed`, or `cancelled`. `dismissed` is true only after `activity.dismiss`. `kind` is `sync.mail`, `sync.contacts`, `sync.calendar`, `sync.files`, `body.fetch`, `attachment.download`, `cache.evict`, `files.upload`, `files.download`, `send`, `index.rebuild`, `search.server`, `rules.run`, `import`, `export`, or `retention`. A later phase adds a kind here in the same sitting that first uses it. `progress` is null until the first progress report. `progress.total` and `etaMs` are null when the total is unknown. `etaMs` stays null until two progress samples exist. `parentId` is `act-<n>` or null. `endedMs` and `error` are null while the activity is unfinished. `marks` is the six names that are on (I-3). Finished rows are reloaded from SQLite on the next start. Running rows are not.
 
 Errors: `bad_args`.
 
@@ -616,7 +616,7 @@ Reads older lines from the profile's `log.db` through the log thread ([H-LOGGING
 
 Args: `{beforeSeq?, since?, until?, limit, levels?, subsystems?, text?, session?}`. `since` and `until` are UTC milliseconds (`since <= ts < until`; either omitted is open), read through the `ts` index; the Log view passes its time range (default the last 12 hours) when the user widens it. The result is the newest matching lines with a `seq` below `beforeSeq`, oldest first. `session` is `current`, `previous`, `all` (default), or a session id. `limit` is required, an integer from 1 to 10000. `beforeSeq` is an integer >= 1. `levels`, `subsystems`, and `text` are as in `log.export`'s filter; `levels` omitted keeps every level.
 
-Result: `{lines:[{seq, ts, level, subsystem, text, session}], sessions:{"<id>": startedMs}, currentSession}`: the `log.tail` row shape plus each row's session id, the start (UTC ms) of each session in the page, and this run's id (separators, H-4). Fewer than `limit` lines means there is nothing older in range. `previous` with no earlier run returns no lines.
+Result: `{lines:[{seq, ts, level, subsystem, text, session, marks}], sessions:{"<id>": startedMs}, currentSession}`: the `log.tail` row shape plus each row's session id, the start (UTC ms) of each session in the page, and this run's id (separators, H-4). `marks` is the six names that are on (I-3). Fewer than `limit` lines means there is nothing older in range. `previous` with no earlier run returns no lines.
 
 Errors: `bad_args`, `not_ready` (no `log.db` open), `internal`.
 
@@ -638,7 +638,7 @@ Reads the in-memory ring, not the file. The ring keeps the last 10,000 lines, th
 
 Args: `{sinceSeq?, limit?, minLevel?, subsystems?}`. `sinceSeq` is an integer; the result is lines with a greater `seq`. Omitted, it is 0. `limit` is an integer from 1 to 10000 and defaults to 10000. The result is the newest matching lines, oldest first. `minLevel` is `error`, `warn`, `info`, `debug`, or `trace` and defaults to `debug`; a line numerically above it is left out (`error` is the most severe). `subsystems` is an array of subsystem names as they appear in the file (`core`, `ui`, `config`). Omitted, every subsystem is kept.
 
-Result: `{lines:[{seq, ts, level, subsystem, text}]}`. `seq` counts from 1 for the life of the process. `ts` is the file's UTC stamp. `level` is `ERROR`, `WARN`, `INFO`, or `DEBUG`. `text` is the message without the trailing newline. The file line is the stamp, a space, the level padded to five characters, a space, the subsystem, two spaces, and the message.
+Result: `{lines:[{seq, ts, level, subsystem, text, marks}]}`. `seq` counts from 1 for the life of the process. `ts` is the file's UTC stamp. `level` is `ERROR`, `WARN`, `INFO`, or `DEBUG`. `text` is the message without the trailing newline. `marks` is the six names that are on when that seq is already in `log.db`, otherwise `[]` (I-3). The file line is the stamp, a space, the level padded to five characters, a space, the subsystem, two spaces, and the message.
 
 The log thread also posts `log.lines` with that same object, at most one batch per 100 ms. There is no `log.line` event. A batch waits so a burst is one event; shutdown posts whatever is still waiting.
 
@@ -1190,7 +1190,7 @@ State: real (2026-12-21)
 
 Turns one mark on or off. The write stays local. M-6 later pushes a mail mark.
 
-Args: `{kind, id, mark, on}`. `kind` is `message`, `mailbox`, `account`, or `help`. `mark` is `heart`, `star`, `bookmark`, `tag`, `clock`, or `briefcase`. `on` is a boolean. For `message`, `id` is the stored email id and `raId` is required. For `mailbox`, `id` is the tree node id `mbx:<ra_id>:<mailboxId>`. For `account`, `id` is the profile account id. For `help`, `id` is the page id.
+Args: `{kind, id, mark, on}`. `kind` is `message`, `mailbox`, `account`, `help`, `activity`, `log`, or `watchdog`. `mark` is `heart`, `star`, `bookmark`, `tag`, `clock`, or `briefcase`. `on` is a boolean. For `message`, `id` is the stored email id and `raId` is required. For `mailbox`, `id` is the tree node id `mbx:<ra_id>:<mailboxId>`. For `account`, `id` is the profile account id. For `help`, `id` is the page id. For `activity`, `id` is `act-<n>`. For `log`, `id` is the decimal `seq`. For `watchdog`, `id` is the decimal row `id`. Log and watchdog writes go through the log thread.
 
 Result: `{kind, id, marks}`.
 
@@ -1217,6 +1217,42 @@ Args: `{monitors?}`. `monitors` is an array of `{x, y, w, h}` in logical pixels,
 Result: `{x, y, w, h, maximized}`. `x` and `y` are null when the profile has no saved position. A new profile is `w` 1200, `h` 800, and `maximized` false. When `monitors` is present the reply is clamped onto the monitor that holds the window center. This command does not write the profile.
 
 Errors: `bad_args`, `not_ready`, `internal`.
+
+### watchdog.beat
+
+State: real (H-5)
+
+Fast path. `pavillion_call` answers this before the core queue ([H-LOGGING.md](H-LOGGING.md) Lock). The page sends it once a second after mount.
+
+Args: `{op?}`. `op` is a string of at most 64 bytes, the last JavaScript operation name. Omitted or empty clears nothing; the previous name stays until a later beat names another. From 2026-12-23 a table reload names `table <id> <rows>` before `replaceData`, then `idle` when that call settles. Opening a letter names `message open`. A mail zoom names `zoom mailDetail` and the other mail zoom keys. A Shell zoom names `zoom shell`.
+
+Result: `{}`.
+
+Errors: `bad_args`.
+
+### watchdog.list
+
+State: real (H-5)
+
+Reads stall rows from `log.db` through the log thread. Newest first.
+
+Args: `{limit?}`. `limit` is an integer from 1 to 1000, default 200.
+
+Result: `{rows:[{id, session, started, ended, durationMs, side, name, jsOp, jsAgeMs, hostAgeMs, webkitResponsive, coreRssKb, childrenRssKb, childCount, marks}]}`. `ended` and `durationMs` are null while the stall is open. `webkitResponsive` is `-1`, `0`, or `1`. Times are UTC milliseconds. `marks` is the six names that are on (I-3).
+
+Errors: `bad_args`, `not_ready`, `internal`.
+
+### watchdog.status
+
+State: real (H-5)
+
+Current heartbeat ages. Does not read `log.db`.
+
+Args: `{}`.
+
+Result: `{jsAgeMs, hostAgeMs, jsArmed, hostArmed, uiVisible, webkitResponsive, threads:[{name, ageMs}]}`. Ages are monotonic milliseconds, or null when that side is not armed.
+
+Errors: `bad_args`.
 
 ### window.report
 
@@ -1357,3 +1393,10 @@ Kind: event
 State: real (M-3)
 
 `{accountId, state, detail}`. `state` is `idle`, `syncing`, `offline`, `locked`, `error:auth`, `error:server`, or `disabled`. `detail` is a short string and is empty when idle.
+
+### watchdog.change
+
+Kind: event
+State: real (H-5)
+
+`{id, side, name, state}`. `state` is `open` or `closed`. Posted when a stall row opens or closes.

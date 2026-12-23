@@ -2,6 +2,7 @@ use std::ffi::{CStr, CString, c_char, c_void};
 mod capture;
 mod print;
 mod splash;
+mod watchdog;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
 use serde_json::{json, Value};
@@ -618,6 +619,7 @@ fn build_app(workdir: &str, single_instance: bool) -> Result<tauri::App, tauri::
         IN_BUILD.store(false, Ordering::SeqCst);
         start_core(&workdir);
         start_events(app.handle());
+        watchdog::start(app.handle());
         let Some(window) = app.get_webview_window("main") else { shell_error!("main window is missing"); return Ok(()) };
         let watch = window.clone();
         window.on_window_event(move |event| {

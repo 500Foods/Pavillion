@@ -39,7 +39,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 - Search: `contact_fts` over full name, emails, org, notes; `contact.list {bookId?, query?, offset, limit}`.
 - Compose autocomplete merges contacts and `recent_address`, ranked by frequency × recency, each showing the account color.
 - Import: `.vcf` (vCard 3 and 4, multi-card files) and JSContact JSON; export the same. vCard mapping in `core/src/vcard.c` (libical's vCard support where it helps, else a small parser in that module). Migration: CardBook and Betterbird vCard exports import into a chosen book.
-- Screen (old plan §10): the nav is a letter rolodex, a search field, then accounts (books) and recents, flat rows on the tree's renderer. The home tab is the list beside the open contact (split `ui.contacts`). Notes are text; HTML notes go through the F-4 pane.
+- Screen (old plan §10): the nav is a letter rolodex, a search field, then accounts (books) and recents, flat rows on the tree's renderer. The home tab is the list beside the open contact (split `ui.contacts`). That split copies the D Lock split table footer: the database navigator under the list, and the right footer for the selected contact. The how-to is [UI-FILTER.md](UI-FILTER.md). Notes are text; HTML notes go through the F-4 pane.
 - Photos are blobs served through `pav-blob`.
 - CardDAV (S-5): a `dav` account kind (or a DAV endpoint on an existing account) syncs address books into the same tables. vCards are converted to JSContact with S-4's `vcard.c`, so screens and commands don't know which protocol an account uses.
 - The shared DAV client in `core/src/dav.c` serves both CardDAV and CalDAV (T-7). Discovery tries `/.well-known/carddav`, then `current-user-principal`, then `addressbook-home-set`. Delta uses `sync-collection` (RFC 6578), falling back to ctag/ETag comparison. Writes use `If-Match` ETags.
@@ -76,7 +76,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 **Work items:**
 
 - [ ] Rolodex letters, search, books and recents in the nav (tree renderer flat rows).
-- [ ] List on the shared Tabulator (`ui/src/common/table.js`, N-3) with name, email, org; contact view (text) with photo; open a contact in a sub-tab (J-2). Cells stay text.
+- [ ] List on the shared Tabulator (`ui/src/common/table.js`, N-3) with name, email, org; contact view (text) with photo; open a contact in a sub-tab (J-2). Cells stay text. The split copies the D Lock split table footer ([UI-FILTER.md](UI-FILTER.md)).
 - [ ] Click an email to compose; click a phone to copy.
 - [ ] The Grok composer from V-8 reports the open contact's id (`context.type` `contact`). No open contact, no context.
 
@@ -158,3 +158,4 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 - 2026-10-16 Opened from old plan §8 and §10. Decisions: local-only fallback, unknown-field preservation, `vcard.c`, the rolodex nav, autocomplete merge.
 - 2026-10-16 Andrew: CalDAV/CardDAV come after the JMAP contacts and calendars phases. Added S-5, a CardDAV adapter with the shared `dav.c` client, Basic auth over TLS, and a per-server net thread.
 - 2026-10-30 Lock only. Remote images are a local flag on the contact, default off. Remember on the mail banner is this phase, and only when the sender is already in a book. A book does not grant the flag. The flag is not synced. S-1 was not started.
+- 2026-12-23 Lock only. S-2 copies the D Lock split table footer. S-1 was not started.

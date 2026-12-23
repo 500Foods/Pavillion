@@ -4,6 +4,7 @@
 #include "pav_auth.h"
 #include "pav_platform.h"
 #include "pav_secret.h"
+#include "pav_watchdog.h"
 #include "pavillion.h"
 
 #include <curl/curl.h>
@@ -122,6 +123,7 @@ typedef struct PavNetServer {
     int in_flight;
     int running;
     int stop;
+    int wd_slot;
     int account_count;
     NetAccountEntry accounts[PAV_NET_ACCOUNT_CAP_MAX];
     int active_accounts;
@@ -765,10 +767,13 @@ static void *server_thread_main(void *arg) {
     s->running = 1;
     pthread_cond_broadcast(&s->cv);
     pthread_mutex_unlock(&s->mu);
+    s->wd_slot = pav_watchdog_register("net");
 
     for (;;) {
         int did_work = 0;
         int64_t now_ms;
+
+        pav_watchdog_beat(s->wd_slot);
 
         pthread_mutex_lock(&s->mu);
         now_ms = pav_now_ms();
@@ -779,7 +784,7 @@ static void *server_thread_main(void *arg) {
                 pthread_mutex_unlock(&s->mu);
                 break;
             }
-            pthread_cond_wait(&s->cv, &s->mu);
+            pav_watchdog_idle(s->wd_slot, &s->cv, &s->mu);
             pthread_mutex_unlock(&s->mu);
             continue;
         }
@@ -1012,6 +1017,7 @@ static void *server_thread_main(void *arg) {
         }
     }
     s->running = 0;
+    pav_watchdog_unregister(s->wd_slot);
     pav_log("http", PAV_DEBUG, 1, "server thread stopped: %s", s->key);
     return NULL;
 }
@@ -1024,6 +1030,7 @@ static PavNetServer *server_create_locked(const char *key) {
     pthread_mutex_init(&s->mu, NULL);
     pthread_cond_init(&s->cv, NULL);
     s->stop = 0;
+    s->wd_slot = -1;
 
     int rc = pav_thread_create((void **)&s->thread, server_thread_main, s);
     if (rc != 0) {

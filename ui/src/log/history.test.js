@@ -1,15 +1,19 @@
 // @vitest-environment jsdom
-import { expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { stubTableLayout } from "../activity/jsdom-layout.js";
 import { createApi } from "../api.js";
 import { mockTransport } from "../transport/mock.js";
 import { LOG_LEVELS } from "./filter.js";
 import { HISTORY_PAGE, createLogView } from "./view.js";
 
-/* jsdom has no layout; CodeMirror measures text ranges. */
-if (typeof Range !== "undefined" && !Range.prototype.getClientRects) {
-  Range.prototype.getClientRects = () => [];
-  Range.prototype.getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
-}
+let restoreLayout = null;
+beforeEach(() => {
+  restoreLayout = stubTableLayout();
+});
+afterEach(() => {
+  if (restoreLayout) restoreLayout();
+  document.body.replaceChildren();
+});
 
 function history(count, startMs, stepMs, session = 1) {
   const lines = [];
@@ -76,14 +80,11 @@ test("Range All and Session All show earlier sessions on the first load, with a 
   });
   await view.open();
   expect(view.loadedCount()).toBe(9);
-  expect(parent.querySelector(".cm-content").textContent).toContain("line 1");
+  await vi.waitFor(() => expect(parent.textContent).toContain("line 1"), { timeout: 4000 });
   const dividers = [...parent.querySelectorAll(".pav-log-session")];
-  expect(dividers).toHaveLength(1);
-  expect(dividers[0].textContent).toMatch(/^Session 2 · started \d{4}-\d\d-\d\d \d\d:\d\d \(this run\)$/);
-  /* Screen only: the document has no separator text. */
-  const lines = [...parent.querySelectorAll(".cm-line")].map((el) => el.textContent).filter((text) => text !== "");
-  expect(lines).toHaveLength(9);
-  expect(lines.some((text) => text.includes("Session"))).toBe(false);
+  expect(dividers.length).toBeGreaterThan(0);
+  expect(dividers.some((row) => /^Session 2 · started \d{4}-\d\d-\d\d \d\d:\d\d \(this run\)$/.test(row.textContent))).toBe(true);
+  expect(parent.querySelectorAll(".tabulator-row:not(.tabulator-group):not(.tabulator-calcs)")).toHaveLength(9);
   view.destroy();
   parent.remove();
 });

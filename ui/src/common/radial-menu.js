@@ -168,18 +168,38 @@ export function openRadialMenu(anchor, row, options = {}) {
     menu.append(button);
   });
 
-  ACTIONS.forEach((spec, index) => {
+  const actions = Array.isArray(options.actions) ? options.actions : ACTIONS;
+  ACTION_HOURS.forEach((hour, index) => {
+    const spec = actions[index] && typeof actions[index] === "object" ? actions[index] : null;
     const button = doc.createElement("button");
     button.type = "button";
     button.className = "pav-radial-item pav-radial-action";
-    button.dataset.action = spec.id;
-    button.dataset.hour = String(ACTION_HOURS[index]);
+    button.dataset.hour = String(hour);
     button.setAttribute("role", "menuitem");
-    button.setAttribute("aria-label", iconLabel(spec.icon, appliedLabels()) || spec.label);
-    button.disabled = true;
-    button.style.setProperty("--pav-radial-h", String(ACTION_HOURS[index]));
-    paint(button, spec.icon, doc);
+    button.style.setProperty("--pav-radial-h", String(hour));
+    if (!spec) {
+      button.dataset.action = `slot-${index}`;
+      button.classList.add("pav-radial-empty");
+      button.disabled = true;
+      button.setAttribute("aria-hidden", "true");
+      menu.append(button);
+      return;
+    }
+    button.dataset.action = spec.id || `slot-${index}`;
+    button.setAttribute("aria-label", iconLabel(spec.icon, appliedLabels()) || spec.label || "");
+    button.disabled = spec.enabled !== true || typeof spec.onClick !== "function";
+    if (spec.icon) {
+      paint(button, spec.icon, doc);
+    }
     bindHint(button);
+    if (!button.disabled) {
+      button.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        spec.onClick();
+        closeOpen(false);
+      });
+    }
     menu.append(button);
   });
 
@@ -260,7 +280,7 @@ export function paintRowMarks(rowEl, marks, doc) {
 
 export function bindRowMenu(root, options = {}) {
   const doc = root.ownerDocument || globalThis.document;
-  const rowSel = options.rowSelector || "[role='treeitem'], .tabulator-row";
+  const rowSel = options.rowSelector || "[role='treeitem'], .tabulator-row:not(.tabulator-calcs)";
 
   function rowFrom(target) {
     return target instanceof Element ? target.closest(rowSel) : null;
@@ -285,6 +305,7 @@ export function bindRowMenu(root, options = {}) {
       : {};
     openRadialMenu(row, data, {
       ...point,
+      actions: typeof options.actions === "function" ? options.actions(data) : options.actions,
       onMark(name, on) {
         if (typeof options.onMark === "function") {
           options.onMark(data, name, on);

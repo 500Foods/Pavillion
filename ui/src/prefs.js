@@ -162,12 +162,18 @@ const KNOWN = new Set([
   "iconsSearchHistory",
   "librariesSearchHistory",
   "assetsSearchHistory",
+  "activitySearchHistory",
+  "logSearchHistory",
+  "watchdogSearchHistory",
   "savedSearches",
   "helpSavedSearches",
   "accountsSavedSearches",
   "iconsSavedSearches",
   "librariesSavedSearches",
   "assetsSavedSearches",
+  "activitySavedSearches",
+  "logSavedSearches",
+  "watchdogSavedSearches",
   "searchOptions",
   "undo",
 ]);
@@ -390,7 +396,7 @@ export function chordsOf(src, rail) {
 function activityOf(src) {
   const raw = isObject(src) ? src : {};
   const out = {
-    view: raw.view === "activity" ? "activity" : "log",
+    view: raw.view === "activity" || raw.view === "watchdog" ? raw.view : "log",
     history: raw.history === true,
   };
   copyUnknown(out, raw, ["view", "history"]);
@@ -615,6 +621,9 @@ export function clampUi(raw) {
   out.iconsSearchHistory = clampSearchHistory(src.iconsSearchHistory);
   out.librariesSearchHistory = clampSearchHistory(src.librariesSearchHistory);
   out.assetsSearchHistory = clampSearchHistory(src.assetsSearchHistory);
+  out.activitySearchHistory = clampSearchHistory(src.activitySearchHistory);
+  out.logSearchHistory = clampSearchHistory(src.logSearchHistory);
+  out.watchdogSearchHistory = clampSearchHistory(src.watchdogSearchHistory);
   out.searchOptions = {
     caseSensitive: Boolean(src.searchOptions && src.searchOptions.caseSensitive === true),
     includeArchive: !(src.searchOptions && src.searchOptions.includeArchive === false),
@@ -630,6 +639,9 @@ export function clampUi(raw) {
   out.iconsSavedSearches = clampSavedSearches(src.iconsSavedSearches);
   out.librariesSavedSearches = clampSavedSearches(src.librariesSavedSearches);
   out.assetsSavedSearches = clampSavedSearches(src.assetsSavedSearches);
+  out.activitySavedSearches = clampSavedSearches(src.activitySavedSearches);
+  out.logSavedSearches = clampSavedSearches(src.logSavedSearches);
+  out.watchdogSavedSearches = clampSavedSearches(src.watchdogSavedSearches);
   for (const key of Object.keys(src)) {
     if (!KNOWN.has(key)) {
       out[key] = src[key];

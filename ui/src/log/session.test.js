@@ -1,14 +1,19 @@
 // @vitest-environment jsdom
-import { expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { stubTableLayout } from "../activity/jsdom-layout.js";
 import { createApi } from "../api.js";
 import { mockTransport } from "../transport/mock.js";
 import { LOG_LEVELS } from "./filter.js";
 import { createLogView } from "./view.js";
 
-if (typeof Range !== "undefined" && !Range.prototype.getClientRects) {
-  Range.prototype.getClientRects = () => [];
-  Range.prototype.getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
-}
+let restoreLayout = null;
+beforeEach(() => {
+  restoreLayout = stubTableLayout();
+});
+afterEach(() => {
+  if (restoreLayout) restoreLayout();
+  document.body.replaceChildren();
+});
 
 function line(seq, session) {
   return {
@@ -21,7 +26,7 @@ function line(seq, session) {
   };
 }
 
-test("Last run reads only the previous session from log.db, This run and All start from the ring", async () => {
+test("Last run reads only the previous session from log.db, This run and All start from log.query", async () => {
   const transport = mockTransport();
   transport.setLogHistory([line(1, 1), line(2, 1), line(3, 2), line(4, 2), line(5, 2)]);
   const parent = document.createElement("div");
@@ -32,6 +37,7 @@ test("Last run reads only the previous session from log.db, This run and All sta
   expect([...select.options].map((o) => o.textContent)).toEqual(["This run", "Last run", "All"]);
   expect(select.value).toBe("all");
   expect(view.loadedCount()).toBe(5);
+  expect(transport.seen.some((item) => item.cmd === "log.query")).toBe(true);
 
   select.value = "previous";
   select.dispatchEvent(new Event("change"));

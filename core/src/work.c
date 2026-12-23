@@ -5,8 +5,10 @@
 #include "pav_work.h"
 
 #include "pav_platform.h"
+#include "pav_watchdog.h"
 
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -32,13 +34,17 @@ static WorkJob *g_q[WORK_CAP];
 static int g_n;
 
 static void *work_main(void *arg) {
-    (void)arg;
+    char name[16];
+    int slot;
+
+    snprintf(name, sizeof(name), "work-%d", arg != NULL ? *(int *)arg : 0);
+    slot = pav_watchdog_register(name);
     for (;;) {
         WorkJob *job;
 
         pthread_mutex_lock(&g_mu);
         while (g_n == 0 && !g_stop) {
-            pthread_cond_wait(&g_cv, &g_mu);
+            pav_watchdog_idle(slot, &g_cv, &g_mu);
         }
         if (g_n == 0 && g_stop) {
             g_alive--;
@@ -59,6 +65,7 @@ static void *work_main(void *arg) {
             job->async_fn(job->ctx);
             job->result = 0;
         }
+        pav_watchdog_beat(slot);
         pthread_mutex_lock(&job->mu);
         job->done = 1;
         pthread_cond_signal(&job->cv);
@@ -69,6 +76,7 @@ static void *work_main(void *arg) {
             free(job);
         }
     }
+    pav_watchdog_unregister(slot);
     return NULL;
 }
 
@@ -82,8 +90,11 @@ int pav_work_start(void) {
     }
     g_stop = 0;
     g_n = 0;
+    static int work_ids[WORK_THREADS];
+
     for (i = 0; i < WORK_THREADS; i++) {
-        if (pav_thread_create(&g_threads[i], work_main, NULL) != 0) {
+        work_ids[i] = i;
+        if (pav_thread_create(&g_threads[i], work_main, &work_ids[i]) != 0) {
             g_stop = 1;
             pthread_cond_broadcast(&g_cv);
             pthread_mutex_unlock(&g_mu);

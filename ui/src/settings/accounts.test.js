@@ -1471,7 +1471,7 @@ test("the footer counts checked features, and the navigator and arrows move the 
     expect(nav("first").disabled).toBe(true);
     expect(nav("prev").disabled).toBe(true);
     expect(nav("next").disabled).toBe(false);
-    expect(nav("last").getAttribute("aria-label")).toBe("Last account");
+    expect(nav("last").getAttribute("aria-label")).toBe("Last record");
     expect(nav("first").querySelector("i").className).toContain("fa-backward-step");
     nav("next").click();
     expect(selected()).toBe("gamma");
@@ -1500,6 +1500,8 @@ test("the footer counts checked features, and the navigator and arrows move the 
     expect(document.querySelector('#accounts-tree .tabulator-calcs-bottom [data-field="mail"]').textContent).toBe("3");
 
     document.querySelector('#accounts-footer button[data-module-action="export"]').click();
+    const csvItem = [...document.querySelectorAll(".pav-menu [role='menuitem']")].find((item) => item.textContent === "CSV");
+    csvItem.click();
     await vi.waitFor(() => {
       expect(callSpy.mock.calls.some(([cmd]) => cmd === "export.write_text")).toBe(true);
     });
@@ -1544,16 +1546,16 @@ test("navigator Add, Clone and search, and footer Refresh first", async () => {
     expect(toolbar.querySelector("#accounts-columns")).toBeNull();
     expect(toolbar.lastElementChild.classList.contains("help-jump")).toBe(true);
     expect([...document.querySelectorAll("#accounts-footer .pav-module-nav button")].map((b) => b.dataset.moduleAction || b.dataset.step)).toEqual([
-      "refresh", "first", "prev", "pagePrev", "add", "clone", "delete", "export", "pageNext", "next", "last", "options",
+      "first", "pagePrev", "prev", "refresh", "add", "clone", "delete", "export", "settings", "next", "pageNext", "last",
     ]);
+    expect(document.querySelectorAll("#accounts-footer .pav-nav-gap")).toHaveLength(2);
     expect(document.querySelector("#account-clone").disabled).toBe(true);
-    const footerFirst = document.querySelector("#accounts-footer .pav-module-nav button");
-    expect(footerFirst.dataset.moduleAction).toBe("refresh");
-    expect(footerFirst.querySelector("i").className).toContain("fa-arrows-rotate");
-    const options = document.querySelector('#accounts-footer [data-module-action="options"]');
-    options.click();
+    const reload = document.querySelector('#accounts-footer [data-module-action="refresh"]');
+    expect(reload.querySelector("i").className).toContain("fa-arrows-rotate");
+    const settings = document.querySelector('#accounts-footer [data-module-action="settings"]');
+    settings.click();
     expect(document.querySelector(".pav-menu").textContent).toContain("Summary: table totals");
-    options.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    settings.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 
     typeInto("#account-name-input", "Alpha");
     typeInto("#account-session-url-input", "https://a.example/jmap");
@@ -1597,7 +1599,7 @@ test("navigator Add, Clone and search, and footer Refresh first", async () => {
 
     const lists = () => callSpy.mock.calls.filter(([cmd]) => cmd === "account.list").length;
     const listed = lists();
-    footerFirst.click();
+    reload.click();
     await vi.waitFor(() => {
       expect(lists()).toBe(listed + 1);
     });

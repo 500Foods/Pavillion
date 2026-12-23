@@ -11,7 +11,7 @@ import { appliedIcons, iconNode, resolveIcon } from "../common/icons/registry.js
 import { storeSvgText } from "../common/icons/panel.js";
 import { accountSwatch } from "./account-icon.js";
 import { dbNavigator, detailFooter, moduleToolbar, mountBar, paintFooterNav, tableNavAction } from "../common/module-bar.js";
-import { saveListCsv } from "../common/list-csv.js";
+import { saveListExport } from "../common/list-export.js";
 import { accountDocument, accountFromText } from "./account-transfer.js";
 import { openColumnChooser } from "../common/column-chooser.js";
 import { cleanOrder, orderColumns } from "./split-table.js";
@@ -19,7 +19,8 @@ import {
   accountColumns,
   accountMatches,
   accountRows,
-  accountsCsv,
+  EXPORT_FIELDS,
+  EXPORT_TITLES,
   CHOOSER_COLUMNS,
   cleanHidden,
   cleanWidths,
@@ -525,6 +526,7 @@ export function createAccountsView(api, root, options = {}) {
       const columns = currentColumns();
       sizePane(columns);
       table = createTable(treeEl, {
+        id: "accounts",
         indicator: true,
         onIndicatorHeader: (anchor) => chooseColumns(anchor),
         columns,
@@ -880,7 +882,7 @@ export function createAccountsView(api, root, options = {}) {
     const treeEl = root.querySelector("#accounts-tree");
     if (treeEl) {
       rowMenu = bindRowMenu(treeEl, {
-        rowSelector: ".tabulator-row",
+        rowSelector: ".tabulator-row:not(.tabulator-calcs)",
         rowData(row) {
           const id = row.dataset.rowId || "";
           const account = accounts.find((item) => item && item.id === id);
@@ -1030,17 +1032,17 @@ export function createAccountsView(api, root, options = {}) {
     footerEl = mountBar(root.querySelector("#accounts-footer"), dbNavigator({
       label: "Account navigation",
       noun: "account",
+      canAdd: true,
       onRefresh: () => void refreshAndRefit(),
       onNav: (action) => navigate(action, action === "pagePrev" || action === "pageNext"
         ? (table && typeof table.pageCount === "function" ? table.pageCount() : 1)
         : 1),
       menu: options.menu,
-      chooseColumns,
+      onExport: (format) => void exportList(format),
       actions: {
         add: { id: "account-new", onClick: newAccount },
         clone: { id: "account-clone", onClick: cloneSelected },
         delete: { id: "account-delete", onClick: () => void removeSelected() },
-        export: { onClick: () => void exportCsv() },
       },
     }, document));
     detailEl = mountBar(root.querySelector("#accounts-detail-footer"), detailFooter({
@@ -1106,20 +1108,22 @@ export function createAccountsView(api, root, options = {}) {
     }
   }
 
-  /* D-10: the shown rows in display order, as CSV, to a path from the host
-     save dialog, written by the core (export.write_text). */
-  async function exportCsv() {
+  /* The shown rows in display order, as CSV, XLS, or PDF, to a path from the
+     host save dialog, written by the core. */
+  async function exportList(format) {
     if (!table) return;
     const rows = outputRows();
+    const kind = format === "xls" || format === "pdf" ? format : "csv";
     try {
-      if (!await saveListCsv(api, options.host, "accounts", accountsCsv(rows))) return;
+      if (!await saveListExport(api, options.host, "accounts", kind, rows, EXPORT_FIELDS, EXPORT_TITLES)) return;
     } catch (err) {
       showBanner(err);
       return;
     }
     const count = rows.length;
+    const label = kind === "xls" ? "XLS" : kind === "pdf" ? "PDF" : "CSV";
     void Promise.resolve(api.log && api.log.client
-      ? api.log.client({ subsystem: "accounts", level: "info", message: `exported ${count} ${count === 1 ? "account" : "accounts"} to CSV` })
+      ? api.log.client({ subsystem: "accounts", level: "info", message: `exported ${count} ${count === 1 ? "account" : "accounts"} to ${label}` })
       : null).catch(() => {});
   }
 

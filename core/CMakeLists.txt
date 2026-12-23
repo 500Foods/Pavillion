@@ -91,6 +91,7 @@ add_library(pavillion_core STATIC
     ${MIGRATION_EMBED}
     ${LOG_MIGRATION_EMBED}
     src/logdb.c
+    src/watchdog.c
     src/activity.c
     src/blobs.c
     src/undo.c

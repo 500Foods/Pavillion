@@ -1,10 +1,11 @@
 /**
  * @vitest-environment jsdom
  */
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createApi } from "./api.js";
 import { mount, unmount } from "./index.js";
 import { mockTransport } from "./transport/mock.js";
+import { lastWatchdogOp } from "./watchdog/beat.js";
 
 function slide(input, value) {
   input.value = value;
@@ -184,6 +185,30 @@ test("Tables, Details, Settings, Color picker, and Icon Wizard each scale their 
     expect(stored.zoom.iconResultZoom).toBeUndefined();
     expect(stored.zoom.iconBenchZoom).toBeUndefined();
     expect(stored.zoom.iconEditorZoom).toBeUndefined();
+  } finally {
+    unmount();
+    el.remove();
+  }
+}, 20000);
+
+test("Message zoom while Mail is closed saves the value and skips the letter", async () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  try {
+    await mount(el, createApi(mockTransport()), { hostServices: { setRootFontSize() {} } });
+    const root = el.querySelector(".pav-root");
+    const close = root.querySelector('[data-tab-id="mail:home"] .tab-close');
+    close.click();
+    await vi.waitFor(() => expect(root.querySelector('[data-tab-id="mail:home"]')).toBeNull());
+    expect(root.querySelector("#panel-mail").hidden).toBe(true);
+    expect(root.querySelector(".mail-reader-body").hidden).toBe(true);
+    release(root.querySelector('[data-zoom="mailDetail"] input'), "1.4");
+    expect(root.querySelector('[data-zoom="mailDetail"] input').value).toBe("1.4");
+    expect(lastWatchdogOp()).not.toBe("zoom mailDetail");
+    root.querySelector('[data-section="mail"]').click();
+    await vi.waitFor(() => expect(root.querySelector("#panel-mail").hidden).toBe(false));
+    release(root.querySelector('[data-zoom="mailDetail"] input'), "1.5");
+    expect(lastWatchdogOp()).toBe("zoom mailDetail");
   } finally {
     unmount();
     el.remove();

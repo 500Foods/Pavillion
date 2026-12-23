@@ -63,6 +63,8 @@ $(LIB): core/CMakeLists.txt core/include/pavillion.h core/include/pav_config.h \
 		core/src/undo.c core/include/pav_undo.h \
 		core/src/mark.c core/include/pav_mark.h \
 		core/src/logdb.c core/include/pav_logdb.h core/src/migrations/log/001_log.sql \
+		core/src/watchdog.c core/include/pav_watchdog.h core/src/migrations/log/002_watchdog.sql \
+		core/src/migrations/log/003_marks.sql \
 		core/include/pav_db.h \
 		core/src/activity.c core/include/pav_activity.h \
 		core/platform/platform_internal.h core/platform/posix/posix.c \
@@ -84,7 +86,8 @@ $(LIB): core/CMakeLists.txt core/include/pavillion.h core/include/pav_config.h \
 	core/src/migrations/004_icons.sql \
 	core/src/migrations/005_icon_family.sql \
 	core/src/migrations/006_store_version.sql \
-	core/src/migrations/007_marks.sql \
+		core/src/migrations/007_marks.sql \
+		core/src/migrations/008_activity_marks.sql \
 	core/include/pav_icon.h core/src/icon_hosts.c core/src/icon_asset.c \
 	core/src/icon_mark.h core/embed_bytes.cmake ui/public/mark.png \
 	core/src/account_test.c \

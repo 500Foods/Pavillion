@@ -592,7 +592,7 @@ function fitDelta(value) {
   return value;
 }
 
-export function createHtmlPane(el, { onLoading } = {}) {
+export function createHtmlPane(el, { onLoading, onLoad } = {}) {
   fitSizeCache.clear();
   el.addEventListener("scroll", placeCover);
   let frame = null;
@@ -848,6 +848,9 @@ export function createHtmlPane(el, { onLoading } = {}) {
       return;
     }
     loading = active;
+    if (typeof onLoad === "function") {
+      onLoad(active);
+    }
     if (onLoading) {
       onLoading(active);
     } else if (cover) {

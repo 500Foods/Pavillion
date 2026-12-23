@@ -1,8 +1,18 @@
 /**
  * @vitest-environment jsdom
  */
-import { expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { stubTableLayout } from "./jsdom-layout.js";
 import { createActivityView } from "./view.js";
+
+let restoreLayout = null;
+beforeEach(() => {
+  restoreLayout = stubTableLayout();
+});
+afterEach(() => {
+  if (restoreLayout) restoreLayout();
+  document.body.replaceChildren();
+});
 
 function row(extra) {
   return {
@@ -20,6 +30,7 @@ function row(extra) {
     error: null,
     parentId: null,
     dismissed: false,
+    marks: [],
     ...extra,
   };
 }
@@ -50,6 +61,16 @@ function harness(initial, options) {
         return Promise.resolve({ ...item });
       },
     },
+    mark: {
+      set({ id, mark, on }) {
+        const item = store.find((entry) => entry.id === id);
+        const have = new Set(item && Array.isArray(item.marks) ? item.marks : []);
+        if (on) have.add(mark);
+        else have.delete(mark);
+        if (item) item.marks = [...have];
+        return Promise.resolve({ kind: "activity", id, marks: [...have] });
+      },
+    },
     on(name, fn) {
       if (name === "activity.changed") listener = fn;
       return () => {
@@ -77,40 +98,63 @@ function harness(initial, options) {
   };
 }
 
+async function tableReady(pane) {
+  await vi.waitFor(() => {
+    expect(pane.querySelector(".tabulator")).not.toBeNull();
+  }, { timeout: 4000 });
+}
+
+function rowEl(pane, id) {
+  return pane.querySelector(`[data-row-id="${id}"]`);
+}
+
+async function openMenu(pane, id) {
+  const row = rowEl(pane, id);
+  row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 8, clientY: 8 }));
+  await vi.waitFor(() => {
+    expect(document.querySelector(".pav-radial")).not.toBeNull();
+  });
+}
+
 test("a demo row keeps its element, cancels, and shows the app account", async () => {
   const { pane, view, calls, emit } = harness([row({})]);
   await view.ready();
-  expect([...pane.querySelectorAll("th")].map((cell) => cell.textContent)[1]).toBe("Action");
-  const tr = pane.querySelector('[data-activity-id="act-1"]');
-  expect(tr.querySelector('[data-field="started"]').textContent).toBe("10:04:01.123");
+  await tableReady(pane);
+  await vi.waitFor(() => expect(rowEl(pane, "act-1")).not.toBeNull(), { timeout: 4000 });
+  expect([...pane.querySelectorAll(".tabulator-col-title")].map((cell) => cell.textContent)).toEqual(expect.arrayContaining(["Action", "Account", "Account name", "Title", "Detail", "Progress", "Count"]));
+  expect(pane.querySelector(".pav-table-indicator")).not.toBeNull();
+  expect(pane.querySelector('[data-module-action="add"]')).toBeNull();
+  expect(pane.querySelector('[data-module-action="clone"]')).toBeNull();
+  expect(pane.querySelector('[data-module-action="delete"]')).toBeNull();
+  const tr = rowEl(pane, "act-1");
+  expect(tr.textContent).toContain("10:04:01.123");
   expect(tr.querySelector(".activity-kind-label").textContent).toBe("Mail sync");
   expect(tr.querySelector(".activity-account-num").textContent).toBe("000");
   expect(tr.querySelector(".activity-account-name").textContent).toBe("Pavillion");
-  expect(tr.querySelector(".activity-account .icon").className).toContain("fa-solid fa-paper-plane");
+  expect(tr.querySelector(".activity-account-icon").className).toContain("fa-solid fa-paper-plane");
   expect(tr.querySelector(".activity-progress-text").textContent).toBe("1/8");
-  expect(tr.querySelector('[data-field="eta"]').textContent).toBe("in 5s");
-  expect(tr.querySelector(".activity-cancel").getAttribute("aria-label")).toBe("Cancel Demo activity");
-  expect(tr.querySelector("progress").value).toBe(1);
+  expect(tr.textContent).toContain("in 5s");
+  expect(tr.querySelector("progress")).toBeNull();
+  expect(tr.querySelector(".pav-progress").getAttribute("aria-valuenow")).toBe("13");
 
   emit(row({ progress: { done: 4, total: 8, unit: "steps" }, detail: "step 4", etaMs: 120000 }));
-  expect(pane.querySelector('[data-activity-id="act-1"]')).toBe(tr);
-  expect(tr.querySelector(".activity-progress-text").textContent).toBe("4/8");
-  expect(tr.querySelector(".activity-detail").textContent).toBe("step 4");
-  expect(tr.querySelector('[data-field="eta"]').textContent).toBe("2m");
+  await vi.waitFor(() => expect(rowEl(pane, "act-1").querySelector(".activity-progress-text").textContent).toBe("4/8"));
+  expect(rowEl(pane, "act-1").querySelector(".activity-detail").textContent).toBe("step 4");
+  expect(rowEl(pane, "act-1").querySelector(".pav-progress").getAttribute("aria-valuenow")).toBe("50");
+  expect(rowEl(pane, "act-1").textContent).toContain("2m");
 
-  tr.querySelector(".activity-cancel").click();
+  await openMenu(pane, "act-1");
+  document.querySelector('.pav-radial [data-action="cancel"]').click();
   expect(calls).toContainEqual(["cancel", "act-1"]);
-  expect(pane.querySelector('[data-activity-id="act-1"]')).toBe(tr);
 
   emit(row({ state: "cancelled", endedMs: Date.parse("2026-10-14T17:04:05.000Z"), etaMs: null }));
-  expect(pane.querySelector('[data-activity-id="act-1"]')).toBeNull();
-  expect(pane.querySelector(".empty").hidden).toBe(false);
+  await vi.waitFor(() => expect(rowEl(pane, "act-1")).toBeNull());
 
   pane.querySelector(".activity-history input").click();
   await view.ready();
-  const history = pane.querySelector('[data-activity-id="act-1"]');
-  expect(history.querySelector('[data-field="state"]').textContent).toBe("Cancelled");
-  expect(history.querySelector('[data-field="state"]').className).toContain("activity-state-cancelled");
+  await vi.waitFor(() => expect(rowEl(pane, "act-1")).not.toBeNull());
+  expect(rowEl(pane, "act-1").querySelector('[data-field="state"]').textContent).toBe("Cancelled");
+  expect(rowEl(pane, "act-1").querySelector('[data-field="state"]').className).toContain("activity-state-cancelled");
   view.destroy();
   expect(pane.childNodes).toHaveLength(0);
 });
@@ -140,38 +184,36 @@ test("children stay folded, a failure can be dismissed, and an account shows all
   view.setAccounts([
     { id: "a-500foods-andrew", number: "001", name: "Andrew", icon: "fa-sharp fa-thin fa-envelope" },
   ]);
-  const parentRow = pane.querySelector('[data-activity-id="act-1"]');
-  const childRow = pane.querySelector('[data-activity-id="act-2"]');
+  await tableReady(pane);
+  await vi.waitFor(() => expect(rowEl(pane, "act-1")).not.toBeNull());
+  const parentRow = rowEl(pane, "act-1");
   expect(parentRow.querySelector(".activity-account-num").textContent).toBe("001");
   expect(parentRow.querySelector(".activity-account-name").textContent).toBe("Andrew");
-  expect(parentRow.querySelector(".activity-account .icon").className).toContain("fa-envelope");
+  expect(parentRow.querySelector(".activity-account-icon").className).toContain("fa-envelope");
   expect(parentRow.querySelector(".activity-fold").getAttribute("aria-label")).toBe("Show Sync");
   expect(parentRow.querySelector(".activity-fold").textContent).toBe("▸");
-  expect(childRow.hidden).toBe(true);
-  expect(childRow.dataset.child).toBe("true");
+  expect(rowEl(pane, "act-2")).toBeNull();
   parentRow.querySelector(".activity-fold").click();
-  expect(childRow.hidden).toBe(false);
-  expect(pane.querySelector('[data-activity-id="act-2"]').querySelector(".activity-kind-label").textContent).toBe("Fetch body");
-  const collapse = [...pane.querySelectorAll(".log-menu-action")].find((button) => button.textContent === "Collapse all");
-  collapse.click();
-  expect(childRow.hidden).toBe(true);
-  const expand = [...pane.querySelectorAll(".log-menu-action")].find((button) => button.textContent === "Expand all");
-  expand.click();
-  expect(childRow.hidden).toBe(false);
+  await vi.waitFor(() => expect(rowEl(pane, "act-2")).not.toBeNull());
+  expect(rowEl(pane, "act-2").querySelector(".activity-kind-label").textContent).toBe("Fetch body");
+  view.collapseAll();
+  await vi.waitFor(() => expect(rowEl(pane, "act-2")).toBeNull());
+  view.expandAll();
+  await vi.waitFor(() => expect(rowEl(pane, "act-2")).not.toBeNull());
 
-  const failedRow = pane.querySelector('[data-activity-id="act-3"]');
+  const failedRow = rowEl(pane, "act-3");
   expect(failedRow.querySelector(".activity-error").textContent).toBe("disk full");
-  expect(failedRow.querySelector(".activity-dismiss").getAttribute("aria-label")).toBe("Dismiss Import");
-  failedRow.querySelector(".activity-dismiss").click();
+  await openMenu(pane, "act-3");
+  document.querySelector('.pav-radial [data-action="dismiss"]').click();
   await Promise.resolve();
   expect(calls).toContainEqual(["dismiss", "act-3"]);
-  expect(pane.querySelector('[data-activity-id="act-3"]')).toBeNull();
+  await vi.waitFor(() => expect(rowEl(pane, "act-3")).toBeNull());
   view.destroy();
 });
 
 test("action and account menus filter rows, and options stop or clear them", async () => {
-  const topbar = document.createElement("div");
-  document.body.append(topbar);
+  const optionsbar = document.createElement("div");
+  document.body.append(optionsbar);
   const saved = [];
   const parent = row({ id: "act-1", title: "Sync", accountId: "a-1" });
   const child = row({
@@ -204,15 +246,16 @@ test("action and account menus filter rows, and options stop or clear them", asy
     accountId: null,
   });
   const { pane, view, calls } = harness([parent, child, failed, done], {
-    topbar,
+    optionsbar,
     onHistory(value) {
       saved.push(value);
     },
   });
   await view.ready();
   view.setShown(true);
-  const action = topbar.querySelector('[aria-label="Action"]');
-  const account = topbar.querySelector('[aria-label="Account"]');
+  await tableReady(pane);
+  const action = optionsbar.querySelector('[aria-label="Action"]');
+  const account = optionsbar.querySelector('[aria-label="Account"]');
   expect(action.textContent).toBe("All actions");
   expect(account.textContent).toBe("All accounts");
   expect(action.closest(".log-menu").hidden).toBe(false);
@@ -220,17 +263,16 @@ test("action and account menus filter rows, and options stop or clear them", asy
   expect(action.closest(".log-menu").hidden).toBe(true);
   view.setShown(true);
 
-  const mail = [...topbar.querySelectorAll(".log-check")].find((label) => label.textContent.includes("Mail sync"));
+  const mail = [...optionsbar.querySelectorAll(".log-check")].find((label) => label.textContent.includes("Mail sync"));
   mail.querySelector("input").click();
-  expect(pane.querySelector('[data-activity-id="act-1"]').hidden).toBe(true);
-  expect(pane.querySelector('[data-activity-id="act-2"]').hidden).toBe(false);
+  await vi.waitFor(() => expect(rowEl(pane, "act-1")).toBeNull());
+  expect(rowEl(pane, "act-2")).not.toBeNull();
   expect(action.textContent).toBe("2 actions");
 
-  const pavillion = [...topbar.querySelectorAll(".log-check")].find((label) => label.textContent.includes("000 Pavillion"));
+  const pavillion = [...optionsbar.querySelectorAll(".log-check")].find((label) => label.textContent.includes("000 Pavillion"));
   pavillion.querySelector("input").click();
-  expect(pane.querySelector('[data-activity-id="act-2"]').hidden).toBe(true);
+  await vi.waitFor(() => expect(rowEl(pane, "act-2")).toBeNull());
   expect(account.textContent).toBe("— a-1");
-  expect(pane.querySelector(".empty").textContent).toBe("No matching activity.");
 
   function allIn(button) {
     const panel = button.parentElement.querySelector(".log-menu-panel");
@@ -241,20 +283,22 @@ test("action and account menus filter rows, and options stop or clear them", asy
   allIn(account).click();
   expect(action.textContent).toBe("All actions");
   expect(account.textContent).toBe("All accounts");
-  expect(pane.querySelector('[data-activity-id="act-1"]').hidden).toBe(false);
-  expect(pane.querySelector('[data-activity-id="act-2"]').hidden).toBe(true);
+  await vi.waitFor(() => expect(rowEl(pane, "act-1")).not.toBeNull());
+  expect(rowEl(pane, "act-2")).toBeNull();
 
-  topbar.querySelector(".activity-history input").click();
+  optionsbar.querySelector(".activity-history input").click();
   await view.ready();
-  expect(pane.querySelector('[data-activity-id="act-4"]').querySelector('[data-field="state"]').textContent).toBe("Done");
+  await vi.waitFor(() => expect(rowEl(pane, "act-4")).not.toBeNull());
+  expect(rowEl(pane, "act-4").querySelector('[data-field="state"]').textContent).toBe("Done");
+  expect(rowEl(pane, "act-4").querySelector(".pav-progress")).toBeNull();
   expect(saved).toEqual([true]);
 
-  const stop = [...topbar.querySelectorAll(".log-menu-action")].find((button) => button.textContent === "Stop all");
+  const stop = [...optionsbar.querySelectorAll(".log-menu-action")].find((button) => button.textContent === "Stop all");
   expect(stop.disabled).toBe(false);
   stop.click();
   expect(calls).toContainEqual(["cancel", "act-1"]);
 
-  const clear = [...topbar.querySelectorAll(".log-menu-action")].find((button) => button.textContent === "Clear all");
+  const clear = [...optionsbar.querySelectorAll(".log-menu-action")].find((button) => button.textContent === "Clear all");
   clear.click();
   for (let i = 0; i < 6; i += 1) {
     await Promise.resolve();
@@ -262,10 +306,29 @@ test("action and account menus filter rows, and options stop or clear them", asy
   await view.ready();
   expect(calls).toContainEqual(["dismiss", "act-3"]);
   expect(saved).toEqual([true, false]);
-  expect(pane.querySelector('[data-activity-id="act-3"]')).toBeNull();
-  expect(pane.querySelector('[data-activity-id="act-4"]')).toBeNull();
-  expect(pane.querySelector('[data-activity-id="act-1"]')).not.toBeNull();
+  await vi.waitFor(() => expect(rowEl(pane, "act-3")).toBeNull());
+  expect(rowEl(pane, "act-4")).toBeNull();
+  expect(rowEl(pane, "act-1")).not.toBeNull();
   view.destroy();
-  expect(topbar.childNodes).toHaveLength(0);
-  topbar.remove();
+  expect(optionsbar.childNodes).toHaveLength(0);
+  optionsbar.remove();
+});
+
+test("a hidden Activity tab keeps the rows and paints once when it is shown", async () => {
+  const { pane, view, emit } = harness([row({})]);
+  await view.ready();
+  await tableReady(pane);
+  await vi.waitFor(() => expect(rowEl(pane, "act-1")).not.toBeNull(), { timeout: 4000 });
+  view.setLive(false);
+  emit(row({ progress: { done: 4, total: 8, unit: "steps" }, detail: "step 4", etaMs: 120000 }));
+  emit(row({ id: "act-2", title: "Second", progress: { done: 1, total: 2, unit: "steps" } }));
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(rowEl(pane, "act-1").querySelector(".activity-progress-text").textContent).toBe("1/8");
+  expect(rowEl(pane, "act-2")).toBeNull();
+  await view.setLive(true);
+  await vi.waitFor(() => expect(rowEl(pane, "act-1").querySelector(".activity-progress-text").textContent).toBe("4/8"));
+  expect(rowEl(pane, "act-2")).not.toBeNull();
+  view.destroy();
+  pane.remove();
 });

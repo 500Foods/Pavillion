@@ -9,6 +9,7 @@ import { readAssetBytes } from "./bytes.js";
 import { assetId, dropOverride, iconFormat, iconFormatLabel, iconOverrideDocument, iconPackFromText, pushRecent, putOverride } from "./snippet.js";
 import { openIconWizard, utf8Base64 } from "./wizard.js";
 import { growWeights } from "../column-widths.js";
+import { detailFooter, mountBar } from "../module-bar.js";
 import { ensureSplit, mountModuleTable } from "../../settings/split-table.js";
 import { createFilterStrip, wrapFilterCaret } from "../filter-strip.js";
 import { clampSavedSearches, dropSavedSearch, editSavedSearchIcon, paintSavedSearchOptions, promptSavedName, putSavedSearch, savedByQuery } from "../saved-searches.js";
@@ -46,6 +47,7 @@ export function mountIconsPanel(root, ctx) {
   ensureSplit(root, {
     toolbar: "icons-toolbar",
     footer: "icons-footer",
+    detailFooter: "icons-detail-footer",
     tree: "icons-tree",
     pane: "icons-tree-pane",
     form: "icons-form",
@@ -645,6 +647,7 @@ export function mountIconsPanel(root, ctx) {
     ids: {
       toolbar: "icons-toolbar",
       footer: "icons-footer",
+      detailFooter: "icons-detail-footer",
       tree: "icons-tree",
       pane: "icons-tree-pane",
     },
@@ -687,7 +690,22 @@ export function mountIconsPanel(root, ctx) {
     onSelect: (id) => {
       void choose(id);
     },
-    footerEnd: [
+    api: ctx.api,
+    host: ctx.host,
+    menu: ctx.menu,
+    tableHidden: ctx.tableHidden,
+    saveTableHidden: ctx.saveTableHidden,
+    tableWidths: ctx.tableWidths,
+    saveTableWidths: ctx.saveTableWidths,
+    tableOrder: ctx.tableOrder,
+    saveTableOrder: ctx.saveTableOrder,
+    tableSelected: ctx.tableSelected,
+    saveTableSelected: ctx.saveTableSelected,
+    tableScroll: ctx.tableScroll,
+    saveTableScroll: ctx.saveTableScroll,
+  });
+  mountBar(root.querySelector("#icons-detail-footer"), detailFooter({
+    end: [
       {
         action: "import",
         icon: iconClass("ui.import"),
@@ -719,17 +737,7 @@ export function mountIconsPanel(root, ctx) {
         },
       },
     ],
-    tableHidden: ctx.tableHidden,
-    saveTableHidden: ctx.saveTableHidden,
-    tableWidths: ctx.tableWidths,
-    saveTableWidths: ctx.saveTableWidths,
-    tableOrder: ctx.tableOrder,
-    saveTableOrder: ctx.saveTableOrder,
-    tableSelected: ctx.tableSelected,
-    saveTableSelected: ctx.saveTableSelected,
-    tableScroll: ctx.tableScroll,
-    saveTableScroll: ctx.saveTableScroll,
-  });
+  }, doc));
   bindIconsStrip();
 
   const openingScroll = typeof ctx.tableScroll === "function" ? ctx.tableScroll("icons") : null;
@@ -754,7 +762,8 @@ export function mountIconsPanel(root, ctx) {
       panel.id = "icons-filter-panel";
       panel.className = "pav-filter-panel";
       panel.setAttribute("aria-hidden", "true");
-      pane.insertBefore(panel, pane.firstChild);
+      const list = pane.querySelector(".settings-list") || pane;
+      list.insertBefore(panel, list.firstChild);
     }
     if (toolbar && !toolbar.querySelector("#icons-filter-toggle")) {
       const chevron = doc.createElement("button");
@@ -817,7 +826,7 @@ export function mountIconsPanel(root, ctx) {
     const treeEl = root.querySelector("#icons-tree");
     if (treeEl) {
       bindRowMenu(treeEl, {
-        rowSelector: ".tabulator-row, [data-row-id]",
+        rowSelector: ".tabulator-row:not(.tabulator-calcs), [data-row-id]",
         rowData(row) {
           const id = row.dataset.rowId || "";
           const found = rows().find((item) => item.id === id);
