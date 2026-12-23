@@ -296,6 +296,14 @@ Do not touch the quit path. `lib.rs` stays a forwarder. Only `ui/src/transport/t
 
 None. L-Q1 was answered on 2026-10-21: keep 2048 MB of bodies and 4096 MB of blobs.
 
+## Lessons learned (2026-12-23 body stats, not a phase)
+
+L-2 stays Done. The next session does not need to reconstruct this sitting from the Working log.
+
+- Schema v9 adds `body_cache.word_count` and `body_cache.reading_grade`. `009_body_stats.sql` is `user_version` 9. Do not edit `002_mail.sql`.
+- A body already stored reads as missing stats until the next store or the next `message.get` fills them. The fill goes through `pav_db_write`. A missing grade is SQL NULL.
+- The window is the check. The agent does not open the window and does not commit.
+
 ## Working log
 
 - 2026-10-16 Opened from plan §4. Decisions: profile is the source of account configuration and `account_state` replaces the `account` table; unix ms everywhere; embedded migrations; blobs sharded by blobId; cache limits and eviction; forwarded and junk columns; `local_marks` for bot markers; `rule_run`, `bot_key`, `cli_audit`, `reminder`, and `file_node` tables added.
@@ -323,3 +331,4 @@ None. L-Q1 was answered on 2026-10-21: keep 2048 MB of bodies and 4096 MB of blo
 - 2026-12-21 Not a phase. Schema v6 adds `body_cache.store_version`. Missing or 0 is the older JMAP body cache. Current is 1. `006_store_version.sql` is `user_version` 6. The L Lock was written first. `make test`: 291 Unity, 2 Rust, 588 Vitest, exit 0. Stamp stays `0.73.0`. Q-2 stays in progress. The agent does not commit.
 - 2026-12-21 Not a phase. Schema v7 adds `mailbox.keywords` and `help_mark`. `007_marks.sql` is `user_version` 7. The L Lock was written first. `make test`: 293 Unity, 2 Rust, 597 Vitest, exit 0. Stamp stays `0.74.0`. M-6 was not started. The agent does not commit.
 - 2026-12-23 Not a phase. Schema v9 adds `body_cache.word_count` and `body_cache.reading_grade`. `009_body_stats.sql` is `user_version` 9. The L Lock was written first. `make test`: 301 Unity, 2 Rust, 654 Vitest, exit 0. The window is Andrew's. Stamp stays `0.76.0`. M-6 was not started. The agent does not commit.
+- 2026-12-23 Not a phase. Andrew closed this cleanup round. Lessons learned for schema v9 body stats are in this file. Next session is M-6. Stamp stays `0.76.0`. The agent does not commit.

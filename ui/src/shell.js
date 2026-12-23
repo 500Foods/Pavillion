@@ -102,6 +102,7 @@ const zoomPanes = {
 };
 
 const MAIL_ZOOM_KEYS = new Set(["mailDetail", "mailPlain", "mailAttachments", "mailHeader", "mailSource"]);
+const MAIL_READER_ZOOM_KEYS = new Set([...MAIL_ZOOM_KEYS, "mailWrapper"]);
 
 function zoomClamp(key, value) {
   return snapZoom(value, key);
@@ -240,7 +241,9 @@ function mailZoomKey() {
 }
 
 /* Message zoom scales the iframe. The other viewer tabs keep CSS zoom
-   on their own view. The header stays at the shell size. */
+   on their own view. Message Wrapper scales the header block. The
+   remote-image line stays at the shell size. The tab strip follows
+   Button bars. */
 function paintMailPath(mailboxId) {
   if (!mailToolbar) {
     return;
@@ -318,6 +321,10 @@ function paintMailDetailZoom(reason) {
   for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-source")) {
     paintCssZoom(element, source);
   }
+  const wrapper = ui.zoom.shell * ui.zoom.mailWrapper;
+  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-top")) {
+    paintCssZoom(element, wrapper);
+  }
   if (mailReader && typeof mailReader.noteZoom === "function") {
     mailReader.noteZoom();
   }
@@ -344,7 +351,7 @@ function applyZoomKey(key) {
     return;
   }
   const scale = ui.zoom.shell * ui.zoom[key];
-  if (MAIL_ZOOM_KEYS.has(key) || key === "shell") {
+  if (MAIL_READER_ZOOM_KEYS.has(key) || key === "shell") {
     if (key === "shell") {
       applyZoom();
       return;
@@ -558,6 +565,9 @@ function zoomKeyAt(target) {
   }
   if (target.closest("#panel-mail .pane-list")) {
     return "mailList";
+  }
+  if (target.closest("#panel-mail .mail-reader-top")) {
+    return "mailWrapper";
   }
   if (target.closest("#panel-mail .pane-detail")) {
     return mailZoomKey();
@@ -4446,6 +4456,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
       ...tableStore(),
     });
     /* Prefs applied zoom before this body existed. Paint it now. */
+    applyZoomKey("navButtons");
     applyZoomKey("mailDetail");
     bindOneZoom(mailDetail.querySelector(".mail-reader-zoom"));
     paintZoomSliders();

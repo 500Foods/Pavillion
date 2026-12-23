@@ -146,7 +146,8 @@ test("a selected message is text plus the sandboxed html url", async () => {
   expect(zoom.querySelector(".zoom-value").textContent).toBe("100%");
   zoomInput.click();
   expect(pane.querySelector(".mail-reader-tab[data-view='message']").getAttribute("aria-selected")).toBe("true");
-  expect(pane.querySelector(".mail-reader-tab[data-view='message'] [data-icon-key]").getAttribute("data-icon-key")).toBe(
+  expect(pane.querySelector(".mail-reader-tabs").classList.contains("button-bar")).toBe(true);
+  expect(pane.querySelector(".mail-reader-tab[data-view='message'] .tab-icon [data-icon-key]").getAttribute("data-icon-key")).toBe(
     "mail.tab.message",
   );
   expect(pane.querySelector(".mail-reader-tab[data-view='source'] [data-icon-key]").getAttribute("data-icon-key")).toBe(

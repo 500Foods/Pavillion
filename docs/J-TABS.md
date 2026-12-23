@@ -341,6 +341,15 @@ V-7 adds the paste-ready Grok Bots note as a page in this corpus. It does not bu
 - J-Q3. Resolved 2026-10-17. Settings → Tabs has Max tabs, default 50, clamped from 1 to 200. Sub-tabs stop at that number. Home tabs still open. A restart keeps every home tab, then the active tab and pins, and leaves the rest closed.
 - J-Q4. Should section colors also tint the nav button, or only the tab?
 
+## Lessons learned (2026-12-23 Icons draft actions, not a phase)
+
+J-9 stays Done. The next session does not need to reconstruct this sitting from the Working log.
+
+- Only the active editor supplies Save and Cancel. Settings → Icons is the second editor. `activeEditor` checks the visible settings pane, Accounts first, then Icons.
+- The heading click calls `paintDraftActions` before `ensureIconsPanel`. The first visit to Icons has to paint those buttons again after the panel mounts.
+- The embedded Wizard reports `draftState`, `save`, and `cancel` through the panel. Save is Accept: store, keep the Wizard open, toast with Undo. Cancel discards. A dirty row change still asks.
+- The window is the check. The agent does not open the window and does not commit.
+
 ## Working log
 
 - 2026-10-16 Exploration (`TABS-DESIGN.md`): seventeen topics, current code, tier impact; Andrew confirmed the first-round feature set and browsing.
@@ -403,6 +412,7 @@ V-7 adds the paste-ready Grok Bots note as a page in this corpus. It does not bu
 - 2026-12-23 Not a phase. Closing the Mail tab drops the letter from the reader. Opening Mail again restores the stored selection and opens that message. The J Lock was written first. `make test`: 299 Unity, 2 Rust, 651 Vitest, exit 0. The window is Andrew's. Stamp stays `0.76.0`. M-6 was not started. The agent does not commit.
 - 2026-12-23 Not a phase. Andrew closed this cleanup round. Closing Mail drops the letter. Another cleanup round comes before M-6. Stamp stays `0.76.0`. The agent does not commit.
 - 2026-12-23 Not a phase. Settings → Icons supplies tab-bar Save and Cancel. The J Lock was written first. `make test`: 301 Unity, 2 Rust, 654 Vitest, exit 0. The window is Andrew's. Stamp stays `0.76.0`. M-6 was not started. The agent does not commit.
+- 2026-12-23 Not a phase. Andrew closed this cleanup round. Lessons learned for Icons Save and Cancel are in this file. Next session is M-6. Stamp stays `0.76.0`. The agent does not commit.
 
 ## Help shaping (2026-12-10)
 

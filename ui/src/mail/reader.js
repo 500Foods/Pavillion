@@ -338,7 +338,7 @@ export function createMailReader(pane, options = {}) {
   top.append(tools, head, side);
 
   const tabs = doc.createElement("div");
-  tabs.className = "mail-reader-tabs";
+  tabs.className = "button-bar mail-reader-tabs";
   tabs.setAttribute("role", "tablist");
   const tabButtons = {};
   for (const [id, label, iconKey] of VIEWS) {
@@ -350,7 +350,11 @@ export function createMailReader(pane, options = {}) {
     if (icon) {
       icon.draggable = false;
       icon.setAttribute("draggable", "false");
-      button.append(icon);
+      const slot = doc.createElement("span");
+      slot.className = "tab-icon";
+      slot.setAttribute("aria-hidden", "true");
+      slot.append(icon);
+      button.append(slot);
     }
     const text = doc.createElement("span");
     text.textContent = label;

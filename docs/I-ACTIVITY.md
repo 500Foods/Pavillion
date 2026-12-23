@@ -192,6 +192,14 @@ I-3 stays Done. The next session does not need to reconstruct these sittings fro
 - `createActivityView` defaults `live` to true so a unit test still paints. The shell sets live from whether `#panel-activity` is showing.
 - The window is the check. The agent does not open the window and does not commit.
 
+## Lessons learned (2026-12-23 selected tab, not a phase)
+
+I-3 stays Done. The next session does not need to reconstruct this sitting from the Working log.
+
+- The selected Activity tab already used `--pav-surface-button-active`. It now also uses a bold label, the same treatment as the selected mail viewer tab.
+- `.log-switch button[aria-selected="true"]` and `.log-menu-button[aria-expanded="true"]` used to share one rule. Bold belongs on the selected tab only. The expanded menu button keeps the background and does not take the bold label.
+- The window is the check. The agent does not open the window and does not commit.
+
 ## Open questions for Andrew
 
 Resolved 2026-10-16: I-Q1. Finished activities persist in the profile SQLite table `activity`. The log file remains the human record. Running work is not resumed after a restart.
@@ -233,3 +241,4 @@ Resolved 2026-12-23 for I-3, before the Lock is written:
 - 2026-12-23 Not a phase. While the Activity tab is hidden, `activity.changed` updates memory and the Update button and does not paint the Activities table. Showing Activity paints once. Several `activity.changed` events in the same turn paint once. The I Lock was written first. I-3 stays Done. `make test`: 299 Unity, 2 Rust, 651 Vitest, exit 0. The window is Andrew's. Stamp stays `0.76.0`. M-6 was not started. The agent does not commit.
 - 2026-12-23 Not a phase. Andrew closed this cleanup round. Lessons learned for the hidden Activity paint are in this file. Another cleanup round comes before M-6. Stamp stays `0.76.0`. The agent does not commit.
 - 2026-12-23 Not a phase. The selected Activity tab uses the active button background and a bold label. The I Lock was written first. I-3 stays Done. `make test`: 301 Unity, 2 Rust, 654 Vitest, exit 0. The window is Andrew's. Stamp stays `0.76.0`. M-6 was not started. The agent does not commit.
+- 2026-12-23 Not a phase. Andrew closed this cleanup round. Lessons learned for the selected Activity tab are in this file. Next session is M-6. Stamp stays `0.76.0`. The agent does not commit.

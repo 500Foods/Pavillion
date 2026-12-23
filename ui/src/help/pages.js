@@ -173,7 +173,7 @@ export const helpPages = [
     page: "mail",
     section: "reader",
     paragraphs: [
-      "Choose a message to see the sender, subject and date. You can show Cc, Bcc and Reply-To to see any other recipients listed in your copy. A row is left out when that list is empty.",
+      "Choose a message to see the sender, subject and date. You can show Cc, Bcc and Reply-To to see any other recipients listed in your copy. A row is left out when that list is empty. Message Wrapper on Settings → Zooms changes the size of that header and the buttons beside it. Hold Ctrl and scroll over the header to change the same size.",
       "If a message is hard to read, try the sun or moon to switch between light and dark backgrounds. Pavillion remembers your choice. Some messages specify their own colors, so you may find the Plain tab easier to read.",
       "The shield turns on Trust this message for the current viewing only. It doesn’t let the message run scripts or change how Pavillion opens the next message.",
       "Offline? You can still open messages that have already downloaded. If a message isn’t on this computer yet, try again when you’re connected.",
@@ -191,8 +191,8 @@ export const helpPages = [
     page: "mail",
     section: "reader-tabs",
     paragraphs: [
-      "Message shows the sender’s layout. Plain shows just the text when the sender included a plain-text copy. Attachments shows a preview, name, type and size for each file. A picture with a Content-ID shows a thumbnail. Other files show a type icon. The selected tab has a filled background and a bold label. The wide button at the top left of that list chooses the columns. Below that list, the same navigator as the message list moves through the files. Add, Clone and Delete stay unavailable until those actions exist. The summary row under the files shows how many are listed.",
-      "Pavillion keeps the same tab open when you move to the next message. If you’re looking for a particular file, stay on Attachments as you browse. To zoom in, hold Ctrl and scroll over the part you want to enlarge.",
+      "Message shows the sender’s layout. Plain shows just the text when the sender included a plain-text copy. Attachments shows a preview, name, type and size for each file. A picture with a Content-ID shows a thumbnail. Other files show a type icon. The selected tab has a filled background and a bold label. The tab row follows Button bars on Settings → Zooms. The wide button at the top left of that list chooses the columns. Below that list, the same navigator as the message list moves through the files. Add, Clone and Delete stay unavailable until those actions exist. The summary row under the files shows how many are listed.",
+      "Pavillion keeps the same tab open when you move to the next message. If you’re looking for a particular file, stay on Attachments as you browse. To zoom in, hold Ctrl and scroll over the part you want to enlarge. Over the tab row, that changes Button bars. Over the header, it changes Message Wrapper.",
       "For technical details, Header shows how the message was addressed and delivered, as plain text. Source shows the saved HTML, laid out so the tags are easier to read. Translate currently shows the original message.",
     ],
   },
@@ -360,6 +360,7 @@ export const helpPages = [
       "To make a message larger without changing the folder list, point at the message, hold Ctrl and turn the mouse wheel. Each step changes the size by 5%. You can try this right here in Help, too.",
       "Away zooms in by default. If you’d rather roll the wheel toward you to zoom in, switch the direction in Settings → Zooms.",
       "To resize most of the window at once, change Shell (50% to 200%). The color picker, icon tools and circular menu have their own sizes. Look for Radial to resize that menu.",
+      "Message Wrapper changes the size of the sender, subject, date, and the buttons beside that header. The Header row is the Header tab, not that block. Button bars changes the mail tab row with the other toolbars.",
       "If Mail is closed, changing Message zoom still saves the size. Pavillion applies it the next time Mail is open.",
     ],
   },
@@ -893,7 +894,7 @@ export const helpPages = [
     page: "developer",
     section: "status-line",
     paragraphs: [
-      "The tab bar's right end is #tabs-message, then #draft-save, #draft-cancel, #undo and #redo. postStatus writes the message. Save and Cancel use ui.save and ui.cancel. Settings → Accounts and Settings → Icons supply those actions. The history buttons use ui.undo and ui.redo. Each is one Button bars cell wide. An inert button is grayscale at 25% opacity. Ctrl+Z and Ctrl+Shift+Z call the same stack. PNG pen, line, fill, and erase are the entries this sitting records. The line is hidden until a message arrives. Clicking Update writes Update Started, then Updated in and a short duration. Saving an account writes Account saved. Copy writes Copied.",
+      "The tab bar's right end is #tabs-message, then #draft-save, #draft-cancel, #undo and #redo. postStatus writes the message. Save and Cancel use ui.save and ui.cancel. Settings → Accounts and Settings → Icons supply those actions. activeEditor returns the visible settings pane's editor. The heading click paints those buttons before Icons is mounted, so ensureIconsPanel paints them again after mount. The history buttons use ui.undo and ui.redo. Each is one Button bars cell wide. An inert button is grayscale at 25% opacity. Ctrl+Z and Ctrl+Shift+Z call the same stack. PNG pen, line, fill, and erase are the entries this sitting records. The line is hidden until a message arrives. Clicking Update writes Update Started, then Updated in and a short duration. Saving an account writes Account saved. Copy writes Copied.",
     ],
   },
   {
@@ -920,7 +921,7 @@ export const helpPages = [
     section: "icon-tables",
     paragraphs: [
       "Settings → Icons, Libraries, and Assets use the same Tabulator module as Accounts (ui/src/settings/split-table.js) and the same database navigator. Those splits put the navigator under the table and the record actions on the right footer. The column chooser opens from the row-indicator header. The table ids are icons, libraries, and assets. The splits are iconPane, libraryPane, and assetPane. A library change of URL or enabled reloads the window after prefs.ui.set. The shipped hosts are kit.fontawesome.com, code.iconify.design, fonts.googleapis.com, and cdn.jsdelivr.net. Those tables have no bottomCalc of their own, so createTable puts the shown-row count on the first titled data column.",
-      "The Wizard search is the shared search control on the Icon Format row. Its placeholder is Search Font Awesome. The help icon is a .help-jump with data-help-section fontawesome. PNG and SVG hide the fourth toolbar. Undo and Redo keep up to 30 copies of the PNG bytes for pen, line, fill, and erase. The embedded Wizard has no Check or X. Tab-bar Save stores the asset. The account-icon popup still Accepts.",
+      "The Wizard search is the shared search control on the Icon Format row. Its placeholder is Search Font Awesome. The help icon is a .help-jump with data-help-section fontawesome. PNG and SVG hide the fourth toolbar. Undo and Redo keep up to 30 copies of the PNG bytes for pen, line, fill, and erase. The embedded Wizard has no Check or X. Tab-bar Save stores the asset. The account-icon popup still Accepts. The embedded pane keeps a dummy Accept object so the sanitizer paths can still disable Save. draftState enables Save only when the Wizard is dirty and Accept would succeed. Cancel is enabled when the Wizard is dirty. Choosing the icon already shown does not make a draft. The table Label column still writes at once. The Wizard label field is part of Save.",
     ],
   },
   {
@@ -986,6 +987,7 @@ export const helpPages = [
     section: "sync-body",
     paragraphs: [
       "message.get takes {id, allowRemote, trusted, headers}. id is msg:<ra_id>:<emailId>. HTML is not in the reply. htmlUrl is pav-html://mail/<rowid>. The reply also carries size, wordCount, and readingGrade. Those last two are stored when the body is stored, from the plain part when it has a visible character, otherwise from the search-index extract. A stored body whose stats are missing is counted once on the next open. The sanitizer is lexbor plus the CSS filter. trusted true serves the cached trusted file. allowRemote true sanitizes the raw HTML again with remote addresses kept. A fetched body at the current store version opens with no network call, unless a Content-ID picture is still missing. Choosing another message cancels the open that is still running.",
+      "The reader footer load clock starts at the open that began the load and stops when the cover comes down. The frame posts {pav:\"view\",kind:\"hover\",href} for a link hover. A pav-link href is resolved from the current message's link list. The page does not read the sandboxed document for stats or hover. Header is a read-only CodeMirror view with no highlighting. Source pretty-prints the stored HTML for display and then highlights it. The stored file is not rewritten. Attachments is a Tabulator table with the row indicator, the column chooser, and setScale. The mail tab strip is a .button-bar, so Button bars zoom applies, and each tab icon sits in .tab-icon. Message Wrapper is preferences.ui.zoom.mailWrapper and CSS-zooms .mail-reader-top, including the left and right header buttons. The remote-image line stays at the shell size. Ctrl+wheel over the wrapper changes mailWrapper. Ctrl+wheel over the tab strip changes navButtons.",
     ],
   },
   {
@@ -1027,7 +1029,7 @@ export const helpPages = [
     page: "developer",
     section: "profile",
     paragraphs: [
-      "One profile stays loaded until the process stops. Paths are relative to the working directory unless they begin with a slash. The engine is sqlite. Message bodies are files under blobs. preferences.ui is opaque to the core. The page stores zoom, sidebar width, splits, fonts, icons, formats, the activity view, button order, shortcuts and open tabs there.",
+      "One profile stays loaded until the process stops. Paths are relative to the working directory unless they begin with a slash. The engine is sqlite. Message bodies are files under blobs. preferences.ui is opaque to the core. The page stores zoom, sidebar width, splits, fonts, icons, formats, the activity view, button order, shortcuts and open tabs there. preferences.ui.zoom.mailWrapper is Message Wrapper, default 1. A missing key starts at 1 and does not copy Message. preferences.mail.readingWpm is the reading-time rate, default 250, from 50 to 1000. A missing key is filled on load.",
       "The open tabs are preferences.ui.session.tabs. preferences.ui.session.restore defaults to on. preferences.ui.session.shutdown is clean after a quit and open while the app is running. Ctrl+C requests that same quit. A forced kill leaves it open.",
     ],
     code: "{\n  \"kind\": \"pavillion-profile\",\n  \"schema\": 1,\n  \"id\": \"default\",\n  \"name\": \"Default\",\n  \"storage\": { \"engine\": \"sqlite\", \"path\": \"default.sqlite\" },\n  \"logs\": \"default.log.db\",\n  \"blobs\": \"blobs/default\",\n  \"cache\": \"cache/default\",\n  \"accounts\": [],\n  \"preferences\": {\n    \"timezone\": \"America/Vancouver\",\n    \"week_start\": \"monday\",\n    \"time_format\": \"24h\",\n    \"theme\": \"system\",\n    \"density\": \"comfortable\"\n  }\n}",

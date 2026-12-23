@@ -252,6 +252,10 @@ export const shellMarkup = `<div class="shell">
                 <input type="range" min="0.05" max="5" step="0.05" value="1" />
                 <span class="zoom-value">100%</span>
               </label>
+              <label class="zoom" data-zoom="mailWrapper"><span class="zoom-label">Message Wrapper</span>
+                <input type="range" min="0.05" max="5" step="0.05" value="1" />
+                <span class="zoom-value">100%</span>
+              </label>
               <label class="zoom" data-zoom="mailPlain"><span class="zoom-label">Plain</span>
                 <input type="range" min="0.05" max="5" step="0.05" value="1" />
                 <span class="zoom-value">100%</span>
@@ -326,7 +330,7 @@ export const shellMarkup = `<div class="shell">
                 <span class="zoom-value" aria-hidden="true"></span>
               </div>
             </div>
-            <p class="muted">Shell multiplies every row below except Color picker, Icon Wizard, Icon results, Icon tools, Icon editor, and Radial. Color picker, Icon Wizard, Icon results, Icon tools, and Icon editor run from 100% to 300%. Radial runs from 50% to 300%. Those six follow that control wherever it opens. Tables is the list on the left of Accounts, Icons, Libraries, and Assets. Details is the form on the right of Accounts, Libraries, and Assets. The Icons editor uses Icon Wizard. Icon results is the search grid inside that editor. Icon tools is the column of PNG and SVG controls. Icon editor is the picture beside that column. Settings is the body of the other settings pages, including this one. Scrollbars is the thickness of every bar, from 20% to 200%. Button bars covers the navigation, the main tabs, the log bars, the Help search bar, and the bars on settings pages. Hold Ctrl and roll the wheel over a button bar, the nav, the calendar, a mail pane, a table, a form, a settings page, the log, the Help index, or the Help page to change that row by 5%. The same wheel on a scrollbar changes Scrollbars. A wheel on the page under the bar still changes that page. The wheel leaves Shell alone. The row name and the percent show at the right of the tab bar, for example Button bars: 90%. The line fades in, stays a few seconds, and fades out. Away zooms in unless the switch says toward.</p>
+            <p class="muted">Shell multiplies every row below except Color picker, Icon Wizard, Icon results, Icon tools, Icon editor, and Radial. Color picker, Icon Wizard, Icon results, Icon tools, and Icon editor run from 100% to 300%. Radial runs from 50% to 300%. Those six follow that control wherever it opens. Tables is the list on the left of Accounts, Icons, Libraries, and Assets. Details is the form on the right of Accounts, Libraries, and Assets. The Icons editor uses Icon Wizard. Icon results is the search grid inside that editor. Icon tools is the column of PNG and SVG controls. Icon editor is the picture beside that column. Settings is the body of the other settings pages, including this one. Scrollbars is the thickness of every bar, from 20% to 200%. Button bars covers the navigation, the main tabs, the mail tab strip, the log bars, the Help search bar, and the bars on settings pages. Hold Ctrl and roll the wheel over a button bar, the nav, the calendar, a mail pane, a table, a form, a settings page, the log, the Help index, or the Help page to change that row by 5%. The same wheel on a scrollbar changes Scrollbars. A wheel on the page under the bar still changes that page. The wheel leaves Shell alone. The row name and the percent show at the right of the tab bar, for example Button bars: 90%. The line fades in, stays a few seconds, and fades out. Away zooms in unless the switch says toward.</p>
             <p class="muted" id="profile-name"></p>
             </div>
           </div>

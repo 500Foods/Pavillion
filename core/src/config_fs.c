@@ -68,6 +68,7 @@ static const char k_default_profile[] =
     "        \"navBody\": 1,\n"
     "        \"mailList\": 1,\n"
     "        \"mailDetail\": 1,\n"
+    "        \"mailWrapper\": 1,\n"
     "        \"mailPlain\": 1,\n"
     "        \"mailAttachments\": 1,\n"
     "        \"mailHeader\": 1,\n"

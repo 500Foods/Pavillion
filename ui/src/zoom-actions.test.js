@@ -59,6 +59,7 @@ test("zoom sliders scale the panes, and theme history leaves zoom alone", async 
     expect(document.querySelector(".nav-buttons").style.zoom).toBe("2");
     expect(document.querySelector(".nav-buttons").style.getPropertyValue("--pav-bar-zoom")).toBe("2");
     expect(document.querySelector(".tabs").style.zoom).toBe("2");
+    expect(document.querySelector(".mail-reader-tabs").style.zoom).toBe("2");
     expect(document.querySelector(".log-topbar").style.getPropertyValue("--pav-bar-zoom")).toBe("2");
     expect(document.querySelector(".theme-bar").style.zoom).toBe("2");
     expect(document.querySelector(".theme-actions").style.zoom).toBe("2");
@@ -71,7 +72,7 @@ test("zoom sliders scale the panes, and theme history leaves zoom alone", async 
     expect(scales.at(-1)).toBe(1.5);
     expect(document.querySelector("#panel-mail .mail-reader-body").style.zoom).toBe("");
     expect(document.querySelector("#panel-mail .pane-detail").style.zoom).toBe("");
-    expect(document.querySelector("#panel-mail .mail-reader-head").style.zoom).toBe("");
+    expect(document.querySelector("#panel-mail .mail-reader-top").style.zoom).toBe("1.5");
     release(log, "2");
     expect(shell.value).toBe("1.5");
     expect(log.value).toBe("2");

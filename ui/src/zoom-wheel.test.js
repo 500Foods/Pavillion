@@ -112,9 +112,13 @@ test("ctrl wheel steps the pane under the pointer and the switch flips direction
     const mailBody = document.querySelector("#panel-mail .mail-reader-body");
     expect(mailBody.style.zoom).toBe("");
     expect(mailDetail.style.zoom).toBe("");
-    expect(document.querySelector("#panel-mail .mail-reader-head").style.zoom).toBe("");
+    expect(document.querySelector("#panel-mail .mail-reader-top").style.zoom).toBe("1");
+    expect(document.querySelector("#panel-mail .mail-reader-tabs").classList.contains("button-bar")).toBe(true);
     wheel(mailList);
     expect(scale("mailList").value).toBe("1.05");
+    wheel(document.querySelector("#panel-mail .mail-reader-top"));
+    expect(scale("mailWrapper").value).toBe("1.05");
+    expect(scale("mailDetail").value).toBe("1");
     expect(wheel(mailDetail, { deltaY: 3, deltaMode: 1 }).defaultPrevented).toBe(true);
     expect(scale("mailDetail").value).toBe("0.95");
     expect(mailBody.style.zoom).toBe("");
@@ -198,6 +202,7 @@ test("ctrl wheel steps the pane under the pointer and the switch flips direction
     expect(stored.zoom.navBody).toBe(1.1);
     expect(stored.zoom.mailList).toBe(1);
     expect(stored.zoom.mailDetail).toBe(0.9);
+    expect(stored.zoom.mailWrapper).toBe(1.05);
     expect(stored.zoom.log).toBe(0.05);
     expect(stored.zoom.helpIndex).toBe(1.05);
     expect(stored.zoom.helpContent).toBe(0.95);
@@ -307,6 +312,29 @@ test("ctrl wheel on a scrollbar changes Scrollbars and leaves the page", async (
     wheel(body, { deltaY: -120 });
     expect(scale("settings").value).toBe("1.05");
     expect(scale("scrollbars").value).toBe("1.05");
+  } finally {
+    unmount();
+    el.remove();
+  }
+});
+
+test("ctrl wheel on the mail tab strip changes Button bars", async () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  try {
+    await mount(el, createApi(mockTransport()), { hostServices: { setRootFontSize() {} } });
+    const tabs = document.querySelector("#panel-mail .mail-reader-tabs");
+    expect(tabs.classList.contains("button-bar")).toBe(true);
+    expect(tabs.style.zoom).toBe("1");
+    wheel(tabs);
+    expect(scale("navButtons")).toEqual({ value: "1.05", text: "105%" });
+    expect(scale("mailDetail").value).toBe("1");
+    expect(scale("mailWrapper").value).toBe("1");
+    expect(tabs.style.zoom).toBe("1.05");
+    expect(document.querySelector("#tabs-message").textContent).toBe("Button bars: 105%");
+    wheel(document.querySelector("#panel-mail .mail-reader-zoom"));
+    expect(scale("navButtons").value).toBe("1.1");
+    expect(scale("mailDetail").value).toBe("1");
   } finally {
     unmount();
     el.remove();
