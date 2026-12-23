@@ -107,6 +107,7 @@ add_library(pavillion_core STATIC
      src/search.c
      src/search_server.c
      src/sync.c
+     src/opqueue.c
      src/message_list.c
      src/mime.c
      src/body.c

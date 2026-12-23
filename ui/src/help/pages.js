@@ -1141,6 +1141,7 @@ export const helpPages = [
     section: "network",
     paragraphs: [
       "The core makes HTTPS requests on one net thread per server, each owning a curl multi handle. Caps limit concurrency. preferences.sync.maxInFlightPerServer defaults to 6. preferences.sync.maxInFlightPerAccount defaults to 2. 429 and 503 honor Retry-After, falling back to exponential backoff from 1s to 5 min with plus-or-minus 20% jitter. 401 and other 4xx are not retried. A worker never holds a sqlite3 pointer.",
+      "A mail change applies to the local store first, then waits on op_queue. Flag ops flush at once. Move, delete, and archive stay held for 5 s so undo.run can drop them. ifInState uses the last Email or Mailbox state. stateMismatch runs delta sync and reapplies the change when it still matters. A mail mark stays local. N-5 wires the toolbar and the tab-bar Undo button.",
     ],
   },
   {

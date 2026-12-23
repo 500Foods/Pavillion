@@ -190,7 +190,7 @@ Result: `{activities:[activity]}`. Each activity is:
   "dismissed": false, "marks": [] }
 ```
 
-`state` is `queued`, `running`, `done`, `failed`, or `cancelled`. `dismissed` is true only after `activity.dismiss`. `kind` is `sync.mail`, `sync.contacts`, `sync.calendar`, `sync.files`, `body.fetch`, `attachment.download`, `cache.evict`, `files.upload`, `files.download`, `send`, `index.rebuild`, `search.server`, `rules.run`, `import`, `export`, or `retention`. A later phase adds a kind here in the same sitting that first uses it. `progress` is null until the first progress report. `progress.total` and `etaMs` are null when the total is unknown. `etaMs` stays null until two progress samples exist. `parentId` is `act-<n>` or null. `endedMs` and `error` are null while the activity is unfinished. `marks` is the six names that are on (I-3). Finished rows are reloaded from SQLite on the next start. Running rows are not.
+`state` is `queued`, `running`, `done`, `failed`, or `cancelled`. `dismissed` is true only after `activity.dismiss`. `kind` is `sync.mail`, `sync.contacts`, `sync.calendar`, `sync.files`, `body.fetch`, `attachment.download`, `cache.evict`, `files.upload`, `files.download`, `send`, `index.rebuild`, `search.server`, `rules.run`, `import`, `export`, `retention`, or `queue.flush`. A later phase adds a kind here in the same sitting that first uses it. `progress` is null until the first progress report. `progress.total` and `etaMs` are null when the total is unknown. `etaMs` stays null until two progress samples exist. `parentId` is `act-<n>` or null. `endedMs` and `error` are null while the activity is unfinished. `marks` is the six names that are on (I-3). Finished rows are reloaded from SQLite on the next start. Running rows are not.
 
 Errors: `bad_args`.
 
@@ -664,15 +664,19 @@ Errors: `bad_args`, `not_ready`.
 
 ### mailbox.create
 
-State: planned (M-6)
+State: real (M-6)
 
-Creates a mailbox through `Mailbox/set`.
+Creates a mailbox through `Mailbox/set`. Args: `{name, raId}` or `{name, accountId}`, optional `parentId` and `role`. `accountId` uses that profile account's first remote account. Returns `{opId}`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### mailbox.delete
 
-State: planned (M-6)
+State: real (M-6)
 
-Deletes a mailbox through `Mailbox/set`.
+Deletes a mailbox through `Mailbox/set`. Args: `{id}`. `id` is `mbx:<raId>:<mailboxId>`. Returns `{opId}`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### mailbox.list
 
@@ -686,33 +690,43 @@ Errors: `bad_args`, `not_ready`, `internal`.
 
 ### mailbox.move
 
-State: planned (M-6)
+State: real (M-6)
 
-Reparents a mailbox.
+Reparents a mailbox. Args: `{id, parentId?}`. `id` is `mbx:<raId>:<mailboxId>`. A missing `parentId` moves it to the account root. Returns `{opId}`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### mailbox.rename
 
-State: planned (M-6)
+State: real (M-6)
 
-Renames a mailbox.
+Renames a mailbox. Args: `{id, name}`. `id` is `mbx:<raId>:<mailboxId>`. Returns `{opId}`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### mailbox.subscribe
 
-State: planned (M-6)
+State: real (M-6)
 
-Subscribes or unsubscribes a mailbox.
+Subscribes or unsubscribes a mailbox. Args: `{id, subscribed}`. `subscribed` is a boolean. Returns `{opId}`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### message.archive
 
-State: planned (M-6)
+State: real (M-6)
 
-Moves messages to the Archive mailbox, creating it when the user confirms.
+Moves messages to the Archive mailbox. Args: `{ids, raId?}`. Each id is a stored email id with `raId`, or `msg:<raId>:<id>`. A missing archive mailbox is `not_found`. The op is held for 5 s. Returns `{opId, opIds}`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### message.delete
 
-State: planned (M-6)
+State: real (M-6)
 
-`{ids, permanent}`. Moves to Trash, or destroys when `permanent` is true.
+`{ids, raId?, permanent?}`. Moves to Trash, or destroys when `permanent` is true. The op is held for 5 s. Returns `{opId, opIds}`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### message.get
 
@@ -831,9 +845,11 @@ Errors: `bad_args`, `not_found`, `not_ready`, `internal`, `too_large`.
 
 ### message.move
 
-State: planned (M-6)
+State: real (M-6)
 
-Moves messages to another mailbox.
+Moves messages to another mailbox. Args: `{ids, mailboxId, raId?}`. `mailboxId` is a stored mailbox id with `raId`, or `mbx:<raId>:<mailboxId>`. The op is held for 5 s. Returns `{opId, opIds}`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### message.raw
 
@@ -843,9 +859,11 @@ Writes the raw `.eml` into the cache and returns its path.
 
 ### message.set_flags
 
-State: planned (M-6)
+State: real (M-6)
 
-`{ids, seen?, flagged?, answered?, keywords?:{add,remove}}`.
+`{ids, raId?, seen?, flagged?, answered?, forwarded?, keywords?:{add,remove}}`. Writes those keywords through the queue, including `$seen`. The op flushes at once. Consecutive flag ops on the same message coalesce. A mail mark stays local: `mark.set` does not enqueue. Returns `{opId, opIds}`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### outbox.list
 
@@ -1117,9 +1135,11 @@ Returns one thread, oldest message first.
 
 ### undo.run
 
-State: planned (M-6)
+State: real (M-6)
 
-`{opId}`. Runs the undo payload for a held or applied op.
+`{opId}`. Reverts the local change and drops a held move, delete, or archive. The hold is 5 s. After the hold the op is `conflict`. N-5 wires the tab-bar Undo button.
+
+Errors: `bad_args`, `not_found`, `conflict`, `not_ready`, `internal`.
 
 ### themes.ensure
 
@@ -1191,7 +1211,7 @@ Errors: `bad_args`, `not_ready`, `internal`.
 
 State: real (2026-12-21)
 
-Turns one mark on or off. The write stays local. M-6 later pushes a mail mark.
+Turns one mark on or off. The write stays local. M-6 does not push a mail mark (Andrew, 2026-12-23).
 
 Args: `{kind, id, mark, on}`. `kind` is `message`, `mailbox`, `account`, `help`, `activity`, `log`, or `watchdog`. `mark` is `heart`, `star`, `bookmark`, `tag`, `clock`, or `briefcase`. `on` is a boolean. For `message`, `id` is the stored email id and `raId` is required. For `mailbox`, `id` is the tree node id `mbx:<ra_id>:<mailboxId>`. For `account`, `id` is the profile account id. For `help`, `id` is the page id. For `activity`, `id` is `act-<n>`. For `log`, `id` is the decimal `seq`. For `watchdog`, `id` is the decimal row `id`. Log and watchdog writes go through the log thread.
 
@@ -1379,9 +1399,10 @@ State: planned (O-5)
 ### queue.conflict
 
 Kind: event
-State: planned (M-6)
+State: real (M-6)
 
-`{opId, kind, detail}`.
+
+`{opId, kind, detail}`. Posted when a flush cannot store the server result, or the server rejects the op. `notFound` on an email drops quietly and does not emit this event.
 
 ### rule.disabled
 

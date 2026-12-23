@@ -1,6 +1,6 @@
 # M — SYNC
 
-**Status:** M-1 through M-5 complete (M-5 on 2026-10-22). Q-2 complete (2026-12-21). M-6 through M-8 are not started. The index names M-6 next.
+**Status:** M-1 through M-5 complete (M-5 on 2026-10-22). Q-2 complete (2026-12-21). M-6 is in progress (2026-12-23). M-7 and M-8 are not started. The index names M-6.
 **Resume:** The index ([PAVILLION_PLAN.md](../PAVILLION_PLAN.md)) names the one phase that may be worked. If that id is not in this file, do not start here.
 
 The network and the sync engine: HTTP through libcurl, JMAP session discovery, initial and delta sync, the mutation queue, and push. Mail first; contacts, calendars, and files reuse the same engine with their own types ([S-CONTACTS.md](S-CONTACTS.md), [T-CALENDAR.md](T-CALENDAR.md), [U-FILES.md](U-FILES.md)). Tasks ([X-TASKS.md](X-TASKS.md)) sync over CalDAV after T-7, on that DAV client, not as a JMAP tasks capability. Notes ([Y-NOTES.md](Y-NOTES.md)) reuse the files sync of one account. Sending is [O-COMPOSE.md](O-COMPOSE.md).
@@ -16,7 +16,7 @@ One phase is one session. Do not start the next one in the same conversation.
 | M-3 | Sync supervisor, Identity and Mailbox sync, `mailbox.list`, `sync.state` | Medium | Complete |
 | M-4 | Email initial sync: headers, first page, background backfill, threads | Medium | Complete |
 | M-5 | Delta sync: `/changes`, `cannotCalculateChanges`, deletes | Medium | Complete |
-| M-6 | Mutation queue: optimistic apply, `ifInState`, conflicts, coalescing, undo | Hard | Not started |
+| M-6 | Mutation queue: optimistic apply, `ifInState`, conflicts, coalescing, undo | Hard | In progress |
 | M-7 | Push: EventSource, debounce, backoff, polling fallback, network and resume | Medium | Not started |
 | M-8 | IMAP/SMTP backend behind the same table (mail only) | Hard | Not started |
 
@@ -108,8 +108,8 @@ Launch. `pav_sync_boot` registers each enabled JMAP account and does not open it
 4. **Push:** one EventSource per login, at that Session's `eventSourceUrl` with `types=*&closeafter=no&ping=60`. Not one per account and not one per remote account: the events already name the account id. On `StateChange` for a remote account, run the matching `/changes`, debounced 500 ms. Reconnect with backoff 1 s → 5 min, ±20 %. If push is unavailable or fails three times in a row, poll every 2 minutes (`preferences.sync.pollSeconds`) and keep trying push every 15 minutes. Network change and resume from suspend (L1 hooks; NetworkManager over D-Bus and logind `PrepareForSleep` on Linux, both optional) trigger an immediate delta sync.
 5. **Bodies:** a body store downloads the raw message through `downloadUrl` and GMime parses it (Andrew, 2026-12-21). `Email/get` still runs when `blobId` is missing, so the download can name the blob. Prefetch after headers still follows `fetch_bodies` (`recent` = last 30 days) for rows that have never been fetched. The same wave also upgrades every fetched row whose `store_version` is missing or behind, even outside that window, and even when `fetch_bodies` is `none`. The account stays `syncing`. The same `sync.mail` activity keeps running, and its progress becomes that body count: posted when the count is known, at most every 5 seconds while downloads are in flight, and once when they finish. There is not one activity per message. In flight for that account follows the cap above. Stored text and HTML are the full decoded parts. The mailbox tree and the message list refresh once when the headers are stored, before that wave. Owned by N-1. The N Lock owns `store_version`.
 6. **Attachments:** the raw parse stores every leaf hash with the body (Andrew, 2026-12-21). Opening, saving, and a preview of bytes that have no Content-ID stay N-7.
-7. **Mutation queue** (`op_queue`): UI operations apply to the local store first, then enqueue. The net side sends `Email/set` with `ifInState` set to the last known Email state where sensible. `stateMismatch`: run delta sync, reapply if still meaningful (flags and moves patch `keywords/…` and `mailboxIds/…` rather than replacing, so they are idempotent), else drop and emit `queue.conflict`. `notFound` on an email: drop quietly. Network errors: keep and retry with backoff; the queue survives restarts. Order is FIFO per remote account; consecutive flag ops on the same email coalesce. Op kinds come from a registration table (M-6), so other docs add their own (drafts in O-1, cards in S, events in T).
-8. **Undo:** move, delete, and archive are held (`status='held'`, `not_before = now + 5 s`) so they can be cancelled before they are flushed. `undo.run {opId}` reverts the local change and drops the op. The tab-bar Undo and Redo buttons are the control (J Lock, 2026-12-21). This phase does not add a toast.
+7. **Mutation queue** (`op_queue`): UI operations apply to the local store first, then enqueue. The net side sends `Email/set` with `ifInState` set to the last known Email state where sensible. `stateMismatch`: run delta sync, reapply if still meaningful (flags and moves patch `keywords/…` and `mailboxIds/…` rather than replacing, so they are idempotent), else drop and emit `queue.conflict`. `notFound` on an email: drop quietly. Network errors: keep and retry with backoff; the queue survives restarts. Order is FIFO per remote account; consecutive flag ops on the same email coalesce. Op kinds come from a registration table (M-6), so other docs add their own (drafts in O-1, cards in S, events in T). Flag ops flush at once. A mail mark stays local in M-6 (Andrew, 2026-12-23): `mark.set` does not enqueue, and a sync still keeps the six local marks when it stores the server keywords.
+8. **Undo:** move, delete, and archive are held (`status='held'`, `not_before = now + 5 s`) so they can be cancelled before they are flushed. Flag ops are not held. `undo.run {opId}` reverts the local change and drops the op. The tab-bar Undo and Redo buttons are the control (J Lock, 2026-12-21). M-6 implements `undo.run`. N-5 wires the tab-bar button. This phase does not add a toast.
 9. **Bandwidth:** headers first, then raw body downloads for the rows the body wave selects. Batch method calls up to the server's `maxCallsInRequest` and `maxObjectsInGet`; respect `maxSizeRequest` and `maxConcurrentRequests`.
 10. **Other types:** `AddressBook`, `ContactCard`, `Calendar`, `CalendarEvent`, and `FileNode` use the same pattern, gated on capability presence in the Session.
 
@@ -486,23 +486,31 @@ Andrew opened the live profile. Courses was idle in under a second. Foods took a
 ## M-6: Mutation queue
 
 **Kind:** Hard
-**Status:** Not started.
+**Status:** In progress (2026-12-23). Last finished work item: Unity queue tests. `make test` and the container check passed. Stamp stays `0.76.0`. Waiting for Andrew.
 
 **Goal:** Local changes apply instantly, reach the server reliably, survive restarts and offline time, and resolve conflicts without data loss.
 
 **Entry gate:** N-4 complete.
 
+**Decided (Andrew, 2026-12-23), before any M-6 code:**
+
+- M-6 implements the queue and the commands. N-5 wires the toolbar, the radial mail actions, the shortcuts, and the tab-bar Undo button.
+- `message.set_flags` writes `$seen` through the queue. N-5 starts the 1 s mark-read timer on open.
+- Mail marks stay local in M-6. `mark.set` does not push. A later sitting may push a mail mark.
+- Hold only move, delete, and archive, for 5 s. Flag ops flush at once. Mail undo is `undo.run` until N-5 wires the button.
+- Unity uses the fixture, including the proxy cut, restart, coalesce, mismatch, and undo. The container check is 20 ops, reconnect, and a conflicting change from another client.
+
 **Work items:**
 
-- [ ] Every op-queue mutation, both the local apply and the `op_queue` row, is one `pav_db_write` job (L Lock).
-- [ ] `core/src/opqueue.c` with an **op-kind table**: `pav_op_register(kind, apply_local, build_request, on_result)`. This phase registers the mail kinds (`email.flags`, `email.move`, `email.destroy`, `mailbox.set`). Later docs register their own kinds without editing the queue: O-1 adds `draft.save` and `draft.destroy`, and S and T add their card and event writes. Sending is not an op: O-5's outbox is its own durable pipeline and enqueues a `draft.save` before it starts. Enqueue with optimistic local apply and an `undo_payload`; held ops and `undo.run`; FIFO per remote account; coalescing of flag ops; flush on the net thread with `ifInState`.
-- [ ] `stateMismatch`, `notFound`, network, and other-error handling per the Lock; `queue.conflict` event; failed ops visible in Activity as kind `queue.flush` (add the kind, I Lock).
-- [ ] Commands used by N-5: `message.set_flags`, `message.move`, `message.archive`, `message.delete`, `undo.run`, plus `mailbox.create`, `mailbox.rename`, `mailbox.delete`, `mailbox.move`, `mailbox.subscribe` (`Mailbox/set`).
-- [ ] Unity: `test_queue_optimistic_then_flush`, `test_queue_survives_restart`, `test_queue_coalesces_flags`, `test_queue_state_mismatch_reapplies`, `test_queue_not_found_dropped`, `test_queue_offline_then_flush`, `test_undo_within_hold`, `test_op_kind_registered_later_flushes` (a test kind registered after start).
+- [x] Every op-queue mutation, both the local apply and the `op_queue` row, is one `pav_db_write` job (L Lock).
+- [x] `core/src/opqueue.c` with an **op-kind table**: `pav_op_register(kind, apply_local, build_request, on_result)`. This phase registers the mail kinds (`email.flags`, `email.move`, `email.destroy`, `mailbox.set`). Later docs register their own kinds without editing the queue: O-1 adds `draft.save` and `draft.destroy`, and S and T add their card and event writes. Sending is not an op: O-5's outbox is its own durable pipeline and enqueues a `draft.save` before it starts. Enqueue with optimistic local apply and an `undo_payload`; held ops and `undo.run`; FIFO per remote account; coalescing of flag ops; flush on the net thread with `ifInState`.
+- [x] `stateMismatch`, `notFound`, network, and other-error handling per the Lock; `queue.conflict` event; failed ops visible in Activity as kind `queue.flush` (add the kind, I Lock).
+- [x] Commands used by N-5: `message.set_flags`, `message.move`, `message.archive`, `message.delete`, `undo.run`, plus `mailbox.create`, `mailbox.rename`, `mailbox.delete`, `mailbox.move`, `mailbox.subscribe` (`Mailbox/set`).
+- [x] Unity: `test_queue_optimistic_then_flush`, `test_queue_survives_restart`, `test_queue_coalesces_flags`, `test_queue_state_mismatch_reapplies`, `test_queue_not_found_dropped`, `test_queue_offline_then_flush`, `test_undo_within_hold`, `test_op_kind_registered_later_flushes` (a test kind registered after start).
 
 **Done means:** Offline, flag, move, and delete 20 messages; reconnect; the server matches (plan P3 acceptance).
 
-**Exit gate:** `make test` exits 0. Against the container with the network cut by the fixture's proxy toggle: 20 operations, reconnect, server state equals local state. A conflicting change from another client resolves without loss.
+**Exit gate:** `make test` exits 0. Unity covers the fixture proxy cut. Against the container: 20 operations, reconnect, server state equals local state. A conflicting change from another client resolves without loss.
 
 ## M-7: Push
 
@@ -615,3 +623,5 @@ Andrew opened the live profile. Courses was idle in under a second. Foods took a
 - 2026-12-21 Not a phase. A sync that stores server keywords keeps the six local marks `heart`, `star`, `bookmark`, `tag`, `clock`, and `briefcase`. Mailbox upsert leaves `mailbox.keywords` in place. M-6 later pushes a mail mark. M-6 was not started. The agent does not commit.
 - 2026-12-21 Not a phase. The fixture `/bytes/3m` route writes a 3145728-byte file and sends that file only when the size matches. `test_net_body_max` asserts the default cap holds 2 MiB and the raised cap receives all 3145728 bytes. M-6 was not started. The agent does not commit.
 - 2026-12-21 Not a phase. Windows still closed `/bytes/3m` before the full 3145728-byte body arrived. The route now sends that file in 16 KiB blocks and waits one second before the handler exits. The test still requires the exact length. M-6 was not started. The agent does not commit.
+- 2026-12-23 M-6 in progress, step 64. Qualifying answers: commands and the queue only; `message.set_flags` writes `$seen`, and N-5 starts the mark-read timer; mail marks stay local; hold only move, delete, and archive; Unity uses the fixture proxy cut, and the container check is 20 ops, reconnect, and a conflicting change. The Lock is written. Stamp stays `0.76.0`. The agent does not commit.
+- 2026-12-23 M-6 in progress, step 64. Last finished work item: Unity queue tests. Local apply and the `op_queue` row are one write job. Mail kinds flush with `ifInState`. Fixture tests cover optimistic flush, restart, coalesce, mismatch, notFound, proxy cut, undo, and a kind registered after start. Against the container, `andrew@test-a.local` as `m6gate` flagged 10 messages, moved 5 to Later, and deleted 5 to Trash. After reconnect the store and the server still matched. Another client's `$answered` on one flagged message arrived on `sync.now` and the local flag stayed. `account.remove` deleted the keyring entry. The live profile was not opened. The window was not launched. That container run was Unity with `PAV_QUEUE_CONTAINER=1`. `make test`: 310 Unity, 2 Rust, 655 Vitest, exit 0. Stamp stays `0.76.0`. N-5 was not started. The container was left up. The agent does not commit.

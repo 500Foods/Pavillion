@@ -19,6 +19,7 @@
 #include "pav_search.h"
 #include "pav_platform.h"
 #include "pav_store.h"
+#include "pav_opqueue.h"
 #include "pav_sync.h"
 #include "pav_work.h"
 #include "pav_watchdog.h"
@@ -366,6 +367,9 @@ static void core_boot(void) {
     if (pav_sync_boot((json_t *)profile->doc, profile->id) != 0) {
         pav_log("core", PAV_ERROR, 1, "cannot start sync for %s", profile->id);
     }
+    if (pav_opqueue_boot() != 0) {
+        pav_log("core", PAV_ERROR, 1, "cannot start the mutation queue for %s", profile->id);
+    }
     publish_boot("ready", profile->name, profile->id, NULL);
 }
 
@@ -464,23 +468,32 @@ static void core_fail_prefs_unlocked(const char *msg) {
 
 /* The caller holds g_core_mu. 1 when a window write or a sync poll is waiting.
    *out is the earlier CLOCK_REALTIME deadline. */
+static int earlier_deadline(const struct timespec *a, const struct timespec *b) {
+    return a->tv_sec < b->tv_sec || (a->tv_sec == b->tv_sec && a->tv_nsec < b->tv_nsec);
+}
+
 static int core_next_deadline(struct timespec *out) {
     struct timespec window_dl;
     struct timespec sync_dl;
+    struct timespec queue_dl;
     int window_on = pav_window_deadline(&window_dl);
     int sync_on = pav_sync_deadline(&sync_dl);
+    int queue_on = pav_opqueue_deadline(&queue_dl);
+    int have = 0;
 
-    if (!window_on && !sync_on) {
-        return 0;
+    if (window_on) {
+        *out = window_dl;
+        have = 1;
     }
-    if (window_on && sync_on &&
-        (sync_dl.tv_sec < window_dl.tv_sec ||
-         (sync_dl.tv_sec == window_dl.tv_sec && sync_dl.tv_nsec < window_dl.tv_nsec))) {
+    if (sync_on && (!have || earlier_deadline(&sync_dl, out))) {
         *out = sync_dl;
-    } else {
-        *out = window_on ? window_dl : sync_dl;
+        have = 1;
     }
-    return 1;
+    if (queue_on && (!have || earlier_deadline(&queue_dl, out))) {
+        *out = queue_dl;
+        have = 1;
+    }
+    return have;
 }
 
 static int g_wd_core = -1;
@@ -515,6 +528,7 @@ static void *core_thread_main(void *arg) {
                     pthread_mutex_unlock(&g_core_mu);
                     pav_window_fire();
                     pav_sync_on_wake();
+                    pav_opqueue_on_wake();
                     pthread_mutex_lock(&g_core_mu);
                 }
             } else {
@@ -656,6 +670,7 @@ static void *core_thread_main(void *arg) {
     pthread_cond_broadcast(&g_core_cv);
     pthread_mutex_unlock(&g_core_mu);
     pav_window_flush();
+    pav_opqueue_shutdown();
     pav_sync_shutdown();
     core_release_profile();
     pav_watchdog_unregister(g_wd_core);

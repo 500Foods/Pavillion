@@ -46,6 +46,7 @@ static const char *const k_kinds[] = {
     "files.upload",
     "import",
     "index.rebuild",
+    "queue.flush",
     "retention",
     "rules.run",
     "search.server",

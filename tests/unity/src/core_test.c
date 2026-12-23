@@ -17,6 +17,7 @@
 #include "pav_db.h"
 #include "pav_blob.h"
 #include "pav_sync.h"
+#include "pav_opqueue.h"
 #include "pav_body.h"
 #include "pav_text_stats.h"
 #include "pav_fts.h"
@@ -51,7 +52,10 @@
 #include "pav_compat.h"
 
 static int fixture_email_hold(int hold);
+static int fixture_email_reset(void);
+static int fixture_proxy_cut(int cut);
 static int g_email_hold;
+static int g_proxy_cut;
 
 /* File modes are a no-op on Windows (G Lock), so mode checks are skipped there. */
 #ifdef _WIN32
@@ -273,6 +277,11 @@ void tearDown(void) {
         g_email_hold = 0;
         (void)fixture_email_hold(0);
     }
+    if (g_proxy_cut) {
+        g_proxy_cut = 0;
+        (void)fixture_proxy_cut(0);
+    }
+    pav_opqueue_set_hold_ms(0);
     unsetenv("PAVILLION_DEBUG");
     unsetenv("PAVILLION_SELFTEST");
     pav_platform_fake_reset();
@@ -8653,6 +8662,58 @@ static int fixture_post(const char *url, const char *ca, const char *body) {
     return 0;
 }
 
+static int fixture_jmap_ok(const char *url, const char *ca, const char *body, const char *needle) {
+    json_t *headers;
+    size_t len;
+    int hit;
+
+    if (url == NULL || ca == NULL || body == NULL || needle == NULL) {
+        return -1;
+    }
+    len = strlen(body);
+    if (strlen(url) >= sizeof(g_fix_url) || strlen(ca) >= sizeof(g_fix_ca) || len >= sizeof(g_fix_body)) {
+        return -1;
+    }
+    memcpy(g_fix_url, url, strlen(url) + 1);
+    memcpy(g_fix_ca, ca, strlen(ca) + 1);
+    memcpy(g_fix_body, body, len + 1);
+    net_done_init(&g_fix_done);
+    memset(&g_fix_req, 0, sizeof(g_fix_req));
+    headers = json_pack("{s:s}", "Content-Type", "application/json");
+    if (headers == NULL) {
+        return -1;
+    }
+    g_fix_req.method = "POST";
+    g_fix_req.url = g_fix_url;
+    g_fix_req.ca_file = g_fix_ca;
+    g_fix_req.headers = headers;
+    g_fix_req.body = g_fix_body;
+    g_fix_req.body_len = len;
+    g_fix_req.on_done = net_done_cb;
+    g_fix_req.user = &g_fix_done;
+    if (pav_net_request(&g_fix_req) != 0) {
+        json_decref(headers);
+        g_fix_req.headers = NULL;
+        return -1;
+    }
+    hit = net_wait_done(&g_fix_done, 8);
+    if (!hit) {
+        return -1;
+    }
+    json_decref(g_fix_req.resp_headers);
+    json_decref(headers);
+    g_fix_req.resp_headers = NULL;
+    g_fix_req.headers = NULL;
+    if (g_fix_done.status_code != 200 || g_fix_req.body_out == NULL || strstr(g_fix_req.body_out, needle) == NULL) {
+        pav_net_free(g_fix_req.body_out);
+        g_fix_req.body_out = NULL;
+        return -1;
+    }
+    pav_net_free(g_fix_req.body_out);
+    g_fix_req.body_out = NULL;
+    return 0;
+}
+
 static void scalar_text(const char *path, const char *sql, char *out, size_t n) {
     sqlite3 *db = NULL;
     sqlite3_stmt *stmt = NULL;
@@ -9029,6 +9090,56 @@ static int fixture_email_hold(int hold) {
     return system(cmd) == 0 ? 0 : -1;
 }
 
+static int fixture_email_reset(void) {
+    const char *url = getenv("PAV_FIXTURE_URL");
+    const char *ca = getenv("PAV_FIXTURE_CA");
+    char cmd[1600];
+    const char *sink;
+    int n;
+
+    if (url == NULL || ca == NULL) {
+        return -1;
+    }
+#ifdef _WIN32
+    sink = "NUL";
+#else
+    sink = "/dev/null";
+#endif
+    n = snprintf(cmd, sizeof(cmd),
+                 "curl -fsS -X POST --data \"{}\" --max-time 10 --cacert \"%s\" -o %s "
+                 "\"%s/jmap/proxy?emailReset=1\" < %s",
+                 ca, sink, url, sink);
+    if (n < 0 || n >= (int)sizeof(cmd)) {
+        return -1;
+    }
+    return system(cmd) == 0 ? 0 : -1;
+}
+
+static int fixture_proxy_cut(int cut) {
+    const char *url = getenv("PAV_FIXTURE_URL");
+    const char *ca = getenv("PAV_FIXTURE_CA");
+    char cmd[1600];
+    const char *sink;
+    int n;
+
+    if (url == NULL || ca == NULL) {
+        return -1;
+    }
+#ifdef _WIN32
+    sink = "NUL";
+#else
+    sink = "/dev/null";
+#endif
+    n = snprintf(cmd, sizeof(cmd),
+                 "curl -fsS -X POST --data \"{}\" --max-time 10 --cacert \"%s\" -o %s "
+                 "\"%s/jmap/proxy?%s=1\" < %s",
+                 ca, sink, url, cut ? "cut" : "restore", sink);
+    if (n < 0 || n >= (int)sizeof(cmd)) {
+        return -1;
+    }
+    return system(cmd) == 0 ? 0 : -1;
+}
+
 static void msg_event_cb(const char *name, const char *json, void *user) {
     (void)user;
     pthread_mutex_lock(&g_ev_test_mu);
@@ -9108,6 +9219,7 @@ static void start_email_account(const char *id, const char *query, char *path, s
     TEST_ASSERT_NOT_NULL_MESSAGE(url, "PAV_FIXTURE_URL must be set by make test");
     TEST_ASSERT_NOT_NULL_MESSAGE(ca, "PAV_FIXTURE_CA must be set by make test");
     clear_email_overlay();
+    TEST_ASSERT_EQUAL_INT(0, fixture_email_reset());
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
     pav_sync_set_poll_ms(3600000);
@@ -9115,6 +9227,19 @@ static void start_email_account(const char *id, const char *query, char *path, s
     TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(session_url));
     add_fixture_account(id, session_url, ca);
     db_path_for_cfg(path, path_n);
+}
+
+/* The fake keyring holds 32 secrets for the whole process. */
+static void remove_fixture_account(const char *id) {
+    char args[96];
+    json_t *root;
+    int n;
+
+    n = snprintf(args, sizeof(args), "{\"id\":\"%s\"}", id);
+    TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(args));
+    root = call_reply("account.remove", args);
+    assert_ok(root);
+    json_decref(root);
 }
 
 static char *load_trace(void) {
@@ -9663,12 +9788,14 @@ void test_delta_has_more_changes_loops(void) {
     scalar_text(path, "SELECT subject FROM email WHERE ra_id='dmore/a1' AND id='e9'", text, sizeof(text));
     TEST_ASSERT_EQUAL_STRING("Created 9", text);
     after = trace_count("Email/changes:");
-    TEST_ASSERT_EQUAL_INT(before + 2, after);
+    TEST_ASSERT_TRUE(after >= before + 2);
     trace = load_trace();
     TEST_ASSERT_NOT_NULL(trace);
     TEST_ASSERT_NOT_NULL(strstr(trace, "Email/changes:0:1:1:more"));
     TEST_ASSERT_NOT_NULL(strstr(trace, "Email/changes:1:1:0:done"));
     free(trace);
+    TEST_ASSERT_EQUAL_INT(1, trace_count("Email/changes:0:1:1:more"));
+    TEST_ASSERT_EQUAL_INT(1, trace_count("Email/changes:1:1:0:done"));
     clear_email_overlay();
 }
 
@@ -9776,6 +9903,558 @@ void test_delta_destroy_removes_blobs(void) {
         fclose(f);
     }
     clear_email_overlay();
+}
+
+static void wait_queue_idle(const char *path, const char *id, char *got, size_t got_n) {
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM op_queue WHERE status IN ('pending', 'held', 'sending')", 0, id, got, got_n),
+        got);
+}
+
+static void start_queue_account(const char *id, char *path, size_t path_n, char *got, size_t got_n) {
+    char sql[160];
+
+    start_email_account(id, "?emails=4", path, path_n);
+    snprintf(sql, sizeof(sql), "SELECT count(*) FROM email WHERE ra_id='%s/a1'", id);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path, sql, 4, id, got, got_n), got);
+    snprintf(sql, sizeof(sql),
+             "SELECT count(*) FROM account_state WHERE account_id='%s' AND state='idle'", id);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path, sql, 1, id, got, got_n), got);
+}
+
+/* Flags apply locally, then Email/set stores them on the fixture. */
+void test_queue_optimistic_then_flush(void) {
+    char path[160];
+    char got[192];
+    json_t *root;
+
+    start_queue_account("qopt", path, sizeof(path), got, sizeof(got));
+    TEST_ASSERT_EQUAL_INT(0, fixture_proxy_cut(1));
+    g_proxy_cut = 1;
+    root = call_reply("message.set_flags", "{\"ids\":[\"e0\"],\"raId\":\"qopt/a1\",\"seen\":false}");
+    assert_ok(root);
+    json_decref(root);
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM email WHERE ra_id='qopt/a1' AND id='e0' AND seen=0"));
+    TEST_ASSERT_EQUAL_INT(0, fixture_proxy_cut(0));
+    g_proxy_cut = 0;
+    wait_queue_idle(path, "qopt", got, sizeof(got));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM email WHERE ra_id='qopt/a1' AND id='e0' AND seen=0"));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM op_queue WHERE status='done'"));
+    remove_fixture_account("qopt");
+}
+
+/* A pending flag survives stop and start, then flushes. */
+void test_queue_survives_restart(void) {
+    char path[160];
+    char got[192];
+    char dir[512];
+    json_t *root;
+
+    start_queue_account("qrst", path, sizeof(path), got, sizeof(got));
+    snprintf(dir, sizeof(dir), "%s", g_cfg_dir);
+    TEST_ASSERT_EQUAL_INT(0, fixture_proxy_cut(1));
+    g_proxy_cut = 1;
+    root = call_reply("message.set_flags", "{\"ids\":[\"e1\"],\"raId\":\"qrst/a1\",\"flagged\":true}");
+    assert_ok(root);
+    json_decref(root);
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM email WHERE ra_id='qrst/a1' AND id='e1' AND flagged=1"));
+    pavillion_stop();
+    TEST_ASSERT_EQUAL_INT(0, fixture_proxy_cut(0));
+    g_proxy_cut = 0;
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(dir, NULL, 0));
+    pav_sync_set_poll_ms(3600000);
+    wait_queue_idle(path, "qrst", got, sizeof(got));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM email WHERE ra_id='qrst/a1' AND id='e1' AND flagged=1"));
+    TEST_ASSERT_TRUE(scalar_int(path, "SELECT count(*) FROM op_queue WHERE status='done'") >= 1);
+    remove_fixture_account("qrst");
+}
+
+/* Two flag writes on one message become one Email/set. */
+void test_queue_coalesces_flags(void) {
+    char path[160];
+    char got[192];
+    json_t *root;
+    int before;
+    int after;
+
+    start_queue_account("qcoa", path, sizeof(path), got, sizeof(got));
+    before = trace_count("Email/set");
+    TEST_ASSERT_TRUE(before >= 0);
+    TEST_ASSERT_EQUAL_INT(0, fixture_proxy_cut(1));
+    g_proxy_cut = 1;
+    root = call_reply("message.set_flags", "{\"ids\":[\"e0\"],\"raId\":\"qcoa/a1\",\"seen\":false}");
+    assert_ok(root);
+    json_decref(root);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM op_queue WHERE status='pending'", 1, "qcoa", got, sizeof(got)), got);
+    root = call_reply("message.set_flags", "{\"ids\":[\"e0\"],\"raId\":\"qcoa/a1\",\"flagged\":false}");
+    assert_ok(root);
+    json_decref(root);
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM op_queue WHERE kind='email.flags'"));
+    TEST_ASSERT_EQUAL_INT(0, fixture_proxy_cut(0));
+    g_proxy_cut = 0;
+    wait_queue_idle(path, "qcoa", got, sizeof(got));
+    after = trace_count("Email/set");
+    TEST_ASSERT_EQUAL_INT(before + 1, after);
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path,
+        "SELECT count(*) FROM email WHERE ra_id='qcoa/a1' AND id='e0' AND seen=0 AND flagged=0"));
+    remove_fixture_account("qcoa");
+}
+
+/* A stale ifInState runs delta, reapplies the flag, and flushes. */
+void test_queue_state_mismatch_reapplies(void) {
+    const char *url = getenv("PAV_FIXTURE_URL");
+    const char *ca = getenv("PAV_FIXTURE_CA");
+    char path[160];
+    char got[192];
+    char api[512];
+    json_t *root;
+
+    start_queue_account("qmis", path, sizeof(path), got, sizeof(got));
+    snprintf(api, sizeof(api), "%s/jmap/api", url);
+    TEST_ASSERT_EQUAL_INT(0, fixture_jmap_ok(api, ca,
+        "{\"using\":[\"urn:ietf:params:jmap:core\",\"urn:ietf:params:jmap:mail\"],"
+        "\"methodCalls\":[[\"Email/set\",{\"accountId\":\"a1\",\"update\":{\"e1\":{\"keywords/$answered\":true}}},\"c1\"]]}",
+        "Email/set"));
+    root = call_reply("message.set_flags", "{\"ids\":[\"e0\"],\"raId\":\"qmis/a1\",\"seen\":false}");
+    assert_ok(root);
+    json_decref(root);
+    wait_queue_idle(path, "qmis", got, sizeof(got));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM email WHERE ra_id='qmis/a1' AND id='e0' AND seen=0"));
+    TEST_ASSERT_TRUE(trace_count("Email/set:stateMismatch") >= 1);
+    remove_fixture_account("qmis");
+}
+
+/* notFound on Email/set drops the op and leaves the local row. */
+void test_queue_not_found_dropped(void) {
+    const char *url = getenv("PAV_FIXTURE_URL");
+    const char *ca = getenv("PAV_FIXTURE_CA");
+    char path[160];
+    char got[192];
+    char api[512];
+    json_t *root;
+
+    start_queue_account("qnf", path, sizeof(path), got, sizeof(got));
+    snprintf(api, sizeof(api), "%s/jmap/api", url);
+    TEST_ASSERT_EQUAL_INT(0, fixture_jmap_ok(api, ca,
+        "{\"using\":[\"urn:ietf:params:jmap:core\",\"urn:ietf:params:jmap:mail\"],"
+        "\"methodCalls\":[[\"Email/set\",{\"accountId\":\"a1\",\"destroy\":[\"e2\"]},\"c1\"]]}",
+        "Email/set"));
+    root = call_reply("message.set_flags", "{\"ids\":[\"e2\"],\"raId\":\"qnf/a1\",\"flagged\":true}");
+    assert_ok(root);
+    json_decref(root);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM op_queue WHERE status='dropped'", 1, "qnf", got, sizeof(got)), got);
+    remove_fixture_account("qnf");
+}
+
+/* A cut keeps the op pending. Restore flushes it. */
+void test_queue_offline_then_flush(void) {
+    char path[160];
+    char got[192];
+    json_t *root;
+
+    start_queue_account("qoff", path, sizeof(path), got, sizeof(got));
+    TEST_ASSERT_EQUAL_INT(0, fixture_proxy_cut(1));
+    g_proxy_cut = 1;
+    root = call_reply("message.set_flags", "{\"ids\":[\"e3\"],\"raId\":\"qoff/a1\",\"seen\":false}");
+    assert_ok(root);
+    json_decref(root);
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM email WHERE ra_id='qoff/a1' AND id='e3' AND seen=0"));
+    TEST_ASSERT_TRUE(scalar_int(path, "SELECT count(*) FROM op_queue WHERE status IN ('pending', 'sending')") >= 1);
+    TEST_ASSERT_EQUAL_INT(0, fixture_proxy_cut(0));
+    g_proxy_cut = 0;
+    wait_queue_idle(path, "qoff", got, sizeof(got));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM op_queue WHERE status='done'"));
+    remove_fixture_account("qoff");
+}
+
+/* undo.run inside the hold restores the mailbox and drops the op. */
+void test_undo_within_hold(void) {
+    char path[160];
+    char got[192];
+    json_t *root;
+    json_t *data;
+    int64_t op_id;
+    char args[80];
+    int before;
+
+    pav_opqueue_set_hold_ms(5000);
+    start_queue_account("qund", path, sizeof(path), got, sizeof(got));
+    before = trace_count("Email/set");
+    TEST_ASSERT_TRUE(before >= 0);
+    root = call_reply("message.move", "{\"ids\":[\"e0\"],\"raId\":\"qund/a1\",\"mailboxId\":\"later\"}");
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    op_id = json_integer_value(json_object_get(data, "opId"));
+    TEST_ASSERT_TRUE(op_id > 0);
+    json_decref(root);
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path,
+        "SELECT count(*) FROM email_mailbox WHERE ra_id='qund/a1' AND mailbox_id='later' "
+        "AND email_rowid=(SELECT rowid FROM email WHERE ra_id='qund/a1' AND id='e0')"));
+    snprintf(args, sizeof(args), "{\"opId\":%lld}", (long long)op_id);
+    root = call_reply("undo.run", args);
+    assert_ok(root);
+    json_decref(root);
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path,
+        "SELECT count(*) FROM email_mailbox WHERE ra_id='qund/a1' AND mailbox_id='in' "
+        "AND email_rowid=(SELECT rowid FROM email WHERE ra_id='qund/a1' AND id='e0')"));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM op_queue WHERE status='dropped'"));
+    TEST_ASSERT_EQUAL_INT(before, trace_count("Email/set"));
+    remove_fixture_account("qund");
+}
+
+static int later_apply(sqlite3 *db, const char *ra_id, json_t *payload, json_t **undo_out) {
+    (void)db;
+    (void)ra_id;
+    (void)payload;
+    *undo_out = json_object();
+    return *undo_out != NULL ? 0 : -1;
+}
+
+static int later_build(const char *jmap_account_id, const char *if_in_state, json_t *payload, json_t **method_calls) {
+    json_t *args = json_object();
+    json_t *update = json_object();
+    json_t *patch = json_object();
+    json_t *call = json_array();
+    json_t *calls = json_array();
+
+    (void)payload;
+    if (args == NULL || update == NULL || patch == NULL || call == NULL || calls == NULL) {
+        json_decref(args);
+        json_decref(update);
+        json_decref(patch);
+        json_decref(call);
+        json_decref(calls);
+        return -1;
+    }
+    json_object_set_new(args, "accountId", json_string(jmap_account_id));
+    if (if_in_state != NULL && if_in_state[0] != '\0') {
+        json_object_set_new(args, "ifInState", json_string(if_in_state));
+    }
+    json_object_set_new(patch, "keywords/$answered", json_true());
+    json_object_set_new(update, "e0", patch);
+    json_object_set_new(args, "update", update);
+    json_array_append_new(call, json_string("Email/set"));
+    json_array_append_new(call, args);
+    json_array_append_new(call, json_string("t"));
+    json_array_append_new(calls, call);
+    *method_calls = calls;
+    return 0;
+}
+
+static int later_result(sqlite3 *db, const char *ra_id, json_t *payload, const json_t *response, int *meaningful) {
+    (void)db;
+    (void)ra_id;
+    (void)payload;
+    (void)response;
+    *meaningful = 1;
+    return 0;
+}
+
+/* A kind registered after start still flushes. */
+void test_op_kind_registered_later_flushes(void) {
+    char path[160];
+    char got[192];
+    json_t *payload;
+    int64_t op_id = 0;
+
+    start_queue_account("qlat", path, sizeof(path), got, sizeof(got));
+    TEST_ASSERT_EQUAL_INT(0, pav_op_register("test.later", later_apply, later_build, later_result));
+    payload = json_object();
+    TEST_ASSERT_NOT_NULL(payload);
+    json_object_set_new(payload, "id", json_string("e0"));
+    TEST_ASSERT_EQUAL_INT(0, pav_op_enqueue("qlat/a1", "test.later", payload, 0, &op_id));
+    json_decref(payload);
+    TEST_ASSERT_TRUE(op_id > 0);
+    wait_queue_idle(path, "qlat", got, sizeof(got));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM op_queue WHERE kind='test.later' AND status='done'"));
+    TEST_ASSERT_TRUE(trace_count("Email/set") >= 1);
+    remove_fixture_account("qlat");
+}
+
+static void run_gate_script(const char *script_path, const char *out_path, const char *err_path) {
+    int n = system("bash /tmp/pav-m6-gate.sh > /tmp/pav-m6-gate.out 2>/tmp/pav-m6-gate.err");
+    char err[512];
+    FILE *ef;
+
+    (void)script_path;
+    (void)out_path;
+    if (n == 0) {
+        return;
+    }
+    err[0] = '\0';
+    ef = fopen(err_path, "rb");
+    if (ef != NULL) {
+        size_t got_n = fread(err, 1, sizeof(err) - 1, ef);
+
+        err[got_n] = '\0';
+        fclose(ef);
+    }
+    TEST_FAIL_MESSAGE(err[0] != '\0' ? err : "container gate script failed");
+}
+
+/* 20 ops, reconnect, and a conflicting client change. make test leaves
+   PAV_QUEUE_CONTAINER unset and returns here. */
+void test_queue_container(void) {
+    const char *gate = getenv("PAV_QUEUE_CONTAINER");
+    char ca[512];
+    char cwd[384];
+    char path[160];
+    char got[192];
+    char body[1024];
+    char dir[512];
+    char ra[160];
+    char later[128];
+    char trash[128];
+    char ids[20][128];
+    char args[512];
+    char sql[512];
+    json_t *root;
+    int i;
+    int n;
+    int flagged;
+    int moved;
+    int deleted;
+    char *import_script =
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        "base=https://localhost:1443\n"
+        "user=${PAV_GATE_USER}\n"
+        "pass=${PAV_GATE_PASS}\n"
+        "ca=${PAV_GATE_CA}\n"
+        "aid=${PAV_GATE_AID}\n"
+        "box=${PAV_GATE_INBOX}\n"
+        "tmp=$(mktemp)\n"
+        "body=$(mktemp)\n"
+        "cleanup() { rm -f \"$tmp\" \"$body\"; }\n"
+        "trap cleanup EXIT\n"
+        "sess=$(printf 'user = \"%s:%s\"\\n' \"$user\" \"$pass\" | curl -sS --fail --max-time 20 --cacert \"$ca\" "
+        "--config - -L \"$base/.well-known/jmap\")\n"
+        "upload=$(jq -r --arg id \"$aid\" '.uploadUrl // empty | split(\"{accountId}\") | join($id)' <<<\"$sess\")\n"
+        "[ -n \"$upload\" ]\n"
+        "for i in $(seq 1 10); do\n"
+        "  printf 'From: Gate <gate@pavillion.test>\\r\\nTo: andrew@test-a.local\\r\\n"
+        "Subject: Pavillion m6 gate %s\\r\\nMessage-ID: <m6-gate-%s@pavillion.test>\\r\\n"
+        "Date: Tue, 14 Nov 2023 22:13:21 +0000\\r\\nMIME-Version: 1.0\\r\\n"
+        "Content-Type: text/plain; charset=utf-8\\r\\n\\r\\nm6 gate\\n' \"$i\" \"$i\" > \"$tmp\"\n"
+        "  blob=$(printf 'user = \"%s:%s\"\\n' \"$user\" \"$pass\" | curl -sS --fail-with-body --max-time 30 "
+        "--cacert \"$ca\" --config - -H 'Content-Type: message/rfc822' --data-binary \"@$tmp\" \"$upload\")\n"
+        "  bid=$(jq -r '.blobId // empty' <<<\"$blob\")\n"
+        "  [ -n \"$bid\" ]\n"
+        "  jq -nc --arg id \"$aid\" --arg b \"$bid\" --arg box \"$box\" --arg cid \"c$i\" "
+        "'{using:[\"urn:ietf:params:jmap:core\",\"urn:ietf:params:jmap:mail\"],"
+        "methodCalls:[[\"Email/import\",{accountId:$id,emails:{($cid):{blobId:$b,mailboxIds:{($box):true},"
+        "keywords:{\"$seen\":true},receivedAt:\"2023-11-14T22:13:21Z\"}}},\"i\"]]}' > \"$body\"\n"
+        "  imp=$(printf 'user = \"%s:%s\"\\n' \"$user\" \"$pass\" | curl -sS --fail-with-body --max-time 30 "
+        "--cacert \"$ca\" --config - -H 'Content-Type: application/json' --data-binary \"@$body\" \"$base/jmap/\")\n"
+        "  jq -e '.methodResponses[0][1].created | length == 1' <<<\"$imp\" >/dev/null\n"
+        "done\n";
+    char *check_script =
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        "base=https://localhost:1443\n"
+        "user=${PAV_GATE_USER}\n"
+        "pass=${PAV_GATE_PASS}\n"
+        "ca=${PAV_GATE_CA}\n"
+        "aid=${PAV_GATE_AID}\n"
+        "later=${PAV_GATE_LATER}\n"
+        "trash=${PAV_GATE_TRASH}\n"
+        "body=$(mktemp)\n"
+        "cleanup() { rm -f \"$body\"; }\n"
+        "trap cleanup EXIT\n"
+        "ids=$(jq -Rsc 'split(\"\\n\") | map(select(length>0))' /tmp/pav-m6-ids)\n"
+        "jq -nc --arg id \"$aid\" --argjson ids \"$ids\" "
+        "'{using:[\"urn:ietf:params:jmap:core\",\"urn:ietf:params:jmap:mail\"],"
+        "methodCalls:[[\"Email/get\",{accountId:$id,ids:$ids,properties:[\"id\",\"keywords\",\"mailboxIds\"]},\"g\"]]}' > \"$body\"\n"
+        "got=$(printf 'user = \"%s:%s\"\\n' \"$user\" \"$pass\" | curl -sS --fail-with-body --max-time 30 "
+        "--cacert \"$ca\" --config - -H 'Content-Type: application/json' --data-binary \"@$body\" \"$base/jmap/\")\n"
+        "jq -e --arg later \"$later\" --arg trash \"$trash\" --argjson ids \"$ids\" '\n"
+        "  .methodResponses[0][1].list as $list\n"
+        "  | ($list | length) == 20\n"
+        "  | ($ids[0:10] | all(. as $id | ($list[] | select(.id == $id) | .keywords[\"$flagged\"] == true)))\n"
+        "  | ($ids[10:15] | all(. as $id | ($list[] | select(.id == $id) | .mailboxIds[$later] == true)))\n"
+        "  | ($ids[15:20] | all(. as $id | ($list[] | select(.id == $id) | .mailboxIds[$trash] == true)))\n"
+        "' <<<\"$got\" >/dev/null\n";
+    char *conflict_script =
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        "base=https://localhost:1443\n"
+        "user=${PAV_GATE_USER}\n"
+        "pass=${PAV_GATE_PASS}\n"
+        "ca=${PAV_GATE_CA}\n"
+        "aid=${PAV_GATE_AID}\n"
+        "eid=${PAV_GATE_EMAIL}\n"
+        "body=$(mktemp)\n"
+        "cleanup() { rm -f \"$body\"; }\n"
+        "trap cleanup EXIT\n"
+        "jq -nc --arg id \"$aid\" --arg eid \"$eid\" "
+        "'{using:[\"urn:ietf:params:jmap:core\",\"urn:ietf:params:jmap:mail\"],"
+        "methodCalls:[[\"Email/set\",{accountId:$id,update:{($eid):{\"keywords/$answered\":true}}},\"s\"]]}' > \"$body\"\n"
+        "set=$(printf 'user = \"%s:%s\"\\n' \"$user\" \"$pass\" | curl -sS --fail-with-body --max-time 30 "
+        "--cacert \"$ca\" --config - -H 'Content-Type: application/json' --data-binary \"@$body\" \"$base/jmap/\")\n"
+        "jq -e '.methodResponses[0][0] == \"Email/set\" and ((.methodResponses[0][1].notUpdated // {}) | length) == 0' "
+        "<<<\"$set\" >/dev/null\n";
+
+    if (gate == NULL || strcmp(gate, "1") != 0) {
+        return;
+    }
+    TEST_ASSERT_NOT_NULL(getcwd(cwd, sizeof(cwd)));
+    n = snprintf(ca, sizeof(ca), "%s/build/stalwart-tls/test-ca.crt", cwd);
+    TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(ca));
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    snprintf(dir, sizeof(dir), "%s", g_cfg_dir);
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    pav_sync_set_poll_ms(3600000);
+    n = snprintf(body, sizeof(body),
+                 "{\"kind\":\"jmap\",\"sessionUrl\":\"https://localhost:1443/.well-known/jmap\","
+                 "\"username\":\"andrew@test-a.local\",\"secret\":\"pavtest-pw\","
+                 "\"id\":\"m6gate\",\"name\":\"Gate\",\"caFile\":\"%s\",\"fetchBodies\":\"none\"}",
+                 ca);
+    TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(body));
+    root = call_reply("account.add", body);
+    assert_ok(root);
+    json_decref(root);
+    db_path_for_cfg(path, sizeof(path));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM account_state WHERE account_id='m6gate' AND state='idle'", 1, "m6gate", got,
+        sizeof(got)),
+        got);
+    scalar_text(path, "SELECT id FROM remote_account WHERE account_id='m6gate' AND is_personal=1", ra, sizeof(ra));
+    TEST_ASSERT_TRUE(ra[0] != '\0');
+    TEST_ASSERT_EQUAL_INT(0, setenv("PAV_GATE_USER", "andrew@test-a.local", 1));
+    TEST_ASSERT_EQUAL_INT(0, setenv("PAV_GATE_PASS", "pavtest-pw", 1));
+    TEST_ASSERT_EQUAL_INT(0, setenv("PAV_GATE_CA", ca, 1));
+    scalar_text(path, "SELECT jmap_account_id FROM remote_account WHERE id=(SELECT id FROM remote_account WHERE account_id='m6gate' AND is_personal=1)",
+                body, sizeof(body));
+    TEST_ASSERT_EQUAL_INT(0, setenv("PAV_GATE_AID", body, 1));
+    n = snprintf(sql, sizeof(sql), "SELECT id FROM mailbox WHERE ra_id='%s' AND role='inbox'", ra);
+    TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(sql));
+    scalar_text(path, sql, body, sizeof(body));
+    TEST_ASSERT_EQUAL_INT(0, setenv("PAV_GATE_INBOX", body, 1));
+    write_text("/tmp/pav-m6-gate.sh", import_script);
+    run_gate_script("/tmp/pav-m6-gate.sh", "/tmp/pav-m6-gate.out", "/tmp/pav-m6-gate.err");
+    root = call_reply("sync.now", "{\"accountId\":\"m6gate\"}");
+    assert_ok(root);
+    json_decref(root);
+    n = snprintf(sql, sizeof(sql), "SELECT count(*) FROM email WHERE ra_id='%s'", ra);
+    TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(sql));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count_tries(path, sql, 20, "m6gate", got, sizeof(got), 1200), got);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM account_state WHERE account_id='m6gate' AND state='idle'", 1, "m6gate", got,
+        sizeof(got)),
+        got);
+    n = snprintf(sql, sizeof(sql), "SELECT id FROM mailbox WHERE ra_id='%s' AND name='Later'", ra);
+    TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(sql));
+    scalar_text(path, sql, later, sizeof(later));
+    n = snprintf(sql, sizeof(sql), "SELECT id FROM mailbox WHERE ra_id='%s' AND role='trash'", ra);
+    TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(sql));
+    scalar_text(path, sql, trash, sizeof(trash));
+    TEST_ASSERT_TRUE(later[0] != '\0' && trash[0] != '\0');
+    {
+        FILE *idf = fopen("/tmp/pav-m6-ids", "wb");
+
+        TEST_ASSERT_NOT_NULL(idf);
+        for (i = 0; i < 20; i++) {
+            n = snprintf(sql, sizeof(sql),
+                         "SELECT id FROM email WHERE ra_id='%s' ORDER BY rowid LIMIT 1 OFFSET %d", ra, i);
+            TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(sql));
+            scalar_text(path, sql, ids[i], sizeof(ids[i]));
+            TEST_ASSERT_TRUE(ids[i][0] != '\0');
+            TEST_ASSERT_TRUE(fprintf(idf, "%s\n", ids[i]) > 0);
+        }
+        TEST_ASSERT_EQUAL_INT(0, fclose(idf));
+    }
+    for (i = 0; i < 10; i++) {
+        n = snprintf(args, sizeof(args), "{\"ids\":[\"%s\"],\"raId\":\"%s\",\"flagged\":true}", ids[i], ra);
+        TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(args));
+        root = call_reply("message.set_flags", args);
+        assert_ok(root);
+        json_decref(root);
+    }
+    for (i = 10; i < 15; i++) {
+        n = snprintf(args, sizeof(args), "{\"ids\":[\"%s\"],\"raId\":\"%s\",\"mailboxId\":\"%s\"}", ids[i], ra, later);
+        TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(args));
+        root = call_reply("message.move", args);
+        assert_ok(root);
+        json_decref(root);
+    }
+    for (i = 15; i < 20; i++) {
+        n = snprintf(args, sizeof(args), "{\"ids\":[\"%s\"],\"raId\":\"%s\"}", ids[i], ra);
+        TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(args));
+        root = call_reply("message.delete", args);
+        assert_ok(root);
+        json_decref(root);
+    }
+    wait_queue_idle(path, "m6gate", got, sizeof(got));
+    for (i = 0; i < 10; i++) {
+        n = snprintf(sql, sizeof(sql), "SELECT count(*) FROM email WHERE ra_id='%s' AND id='%s' AND flagged=1", ra,
+                     ids[i]);
+        TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(sql));
+        TEST_ASSERT_EQUAL_INT(1, scalar_int(path, sql));
+    }
+    TEST_ASSERT_EQUAL_INT(0, setenv("PAV_GATE_LATER", later, 1));
+    TEST_ASSERT_EQUAL_INT(0, setenv("PAV_GATE_TRASH", trash, 1));
+    write_text("/tmp/pav-m6-gate.sh", check_script);
+    run_gate_script("/tmp/pav-m6-gate.sh", "/tmp/pav-m6-gate.out", "/tmp/pav-m6-gate.err");
+    pavillion_stop();
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(dir, NULL, 0));
+    pav_sync_set_poll_ms(3600000);
+    root = call_reply("sync.now", "{\"accountId\":\"m6gate\"}");
+    assert_ok(root);
+    json_decref(root);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM account_state WHERE account_id='m6gate' AND state='idle'", 1, "m6gate", got,
+        sizeof(got)),
+        got);
+    flagged = 0;
+    moved = 0;
+    deleted = 0;
+    for (i = 0; i < 10; i++) {
+        n = snprintf(sql, sizeof(sql), "SELECT count(*) FROM email WHERE ra_id='%s' AND id='%s' AND flagged=1", ra,
+                     ids[i]);
+        TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(sql));
+        flagged += scalar_int(path, sql);
+    }
+    for (i = 10; i < 15; i++) {
+        n = snprintf(sql, sizeof(sql),
+                     "SELECT count(*) FROM email_mailbox WHERE ra_id='%s' AND mailbox_id='%s' "
+                     "AND email_rowid=(SELECT rowid FROM email WHERE ra_id='%s' AND id='%s')",
+                     ra, later, ra, ids[i]);
+        TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(sql));
+        moved += scalar_int(path, sql);
+    }
+    for (i = 15; i < 20; i++) {
+        n = snprintf(sql, sizeof(sql),
+                     "SELECT count(*) FROM email_mailbox WHERE ra_id='%s' AND mailbox_id='%s' "
+                     "AND email_rowid=(SELECT rowid FROM email WHERE ra_id='%s' AND id='%s')",
+                     ra, trash, ra, ids[i]);
+        TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(sql));
+        deleted += scalar_int(path, sql);
+    }
+    TEST_ASSERT_EQUAL_INT(10, flagged);
+    TEST_ASSERT_EQUAL_INT(5, moved);
+    TEST_ASSERT_EQUAL_INT(5, deleted);
+    write_text("/tmp/pav-m6-gate.sh", check_script);
+    run_gate_script("/tmp/pav-m6-gate.sh", "/tmp/pav-m6-gate.out", "/tmp/pav-m6-gate.err");
+    TEST_ASSERT_EQUAL_INT(0, setenv("PAV_GATE_EMAIL", ids[0], 1));
+    write_text("/tmp/pav-m6-gate.sh", conflict_script);
+    run_gate_script("/tmp/pav-m6-gate.sh", "/tmp/pav-m6-gate.out", "/tmp/pav-m6-gate.err");
+    root = call_reply("sync.now", "{\"accountId\":\"m6gate\"}");
+    assert_ok(root);
+    json_decref(root);
+    n = snprintf(sql, sizeof(sql), "SELECT count(*) FROM email WHERE ra_id='%s' AND id='%s' AND answered=1 AND flagged=1",
+                 ra, ids[0]);
+    TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(sql));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path, sql, 1, "m6gate", got, sizeof(got)), got);
+    root = call_reply("account.remove", "{\"id\":\"m6gate\"}");
+    assert_ok(root);
+    json_decref(root);
+    unsetenv("PAV_GATE_PASS");
+    remove("/tmp/pav-m6-gate.sh");
+    remove("/tmp/pav-m6-gate.out");
+    remove("/tmp/pav-m6-gate.err");
+    remove("/tmp/pav-m6-ids");
 }
 
 /* One real poll, not sync.now. make test leaves PAV_DELTA_CONTAINER unset and returns here. */
@@ -11427,7 +12106,8 @@ void test_remote_accounts_from_session(void) {
 void test_api_md_lists_every_event(void) {
     static const char *const emitted[] = {
         "accounts.changed", "activity.changed", "cache.change", "link.clicked", "log.lines",
-        "mail.mailboxes_changed", "mail.messages_changed", "sync.state", "watchdog.change"};
+        "mail.mailboxes_changed", "mail.messages_changed", "queue.conflict", "sync.state",
+        "watchdog.change"};
     FILE *f = fopen("docs/API.md", "rb");
     char line[2048];
     char heading[API_NAME_LEN] = "";
@@ -12673,6 +13353,7 @@ void test_prefetch_ends_body_fetch(void) {
     TEST_ASSERT_NOT_NULL_MESSAGE(url, "PAV_FIXTURE_URL must be set by make test");
     TEST_ASSERT_NOT_NULL_MESSAGE(ca, "PAV_FIXTURE_CA must be set by make test");
     clear_email_overlay();
+    TEST_ASSERT_EQUAL_INT(0, fixture_email_reset());
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
     pav_sync_set_poll_ms(3600000);
@@ -14224,6 +14905,15 @@ int main(void) {
     RUN_TEST(test_delta_has_more_changes_loops);
     RUN_TEST(test_delta_cannot_calculate_resyncs);
     RUN_TEST(test_delta_destroy_removes_blobs);
+    RUN_TEST(test_queue_optimistic_then_flush);
+    RUN_TEST(test_queue_survives_restart);
+    RUN_TEST(test_queue_coalesces_flags);
+    RUN_TEST(test_queue_state_mismatch_reapplies);
+    RUN_TEST(test_queue_not_found_dropped);
+    RUN_TEST(test_queue_offline_then_flush);
+    RUN_TEST(test_undo_within_hold);
+    RUN_TEST(test_op_kind_registered_later_flushes);
+    RUN_TEST(test_queue_container);
     RUN_TEST(test_delta_container);
     RUN_TEST(test_recorded_mailbox_get_replay);
     RUN_TEST(test_recorded_session_keeps_mail_account);

@@ -69,8 +69,10 @@
 #   GET  /authcheck           -> Session only when no Authorization header came; else 400
 #   GET  /jmap/session         -> Session for the Host's domain (test-a.local
 #                                 when the Host is not a fixture domain)
-#   POST /jmap/api             -> Identity/Mailbox get, changes, and set
-#                                 (other methods stay canned)
+#   POST /jmap/api             -> Identity/Mailbox get, changes, and set,
+#                                 and Email/set. Email/get and Email/changes
+#                                 merge those Email/set patches. Other methods
+#                                 stay canned unless an overlay is saved.
 #   GET  /jmap/events          -> `event: StateChange` lines with drops
 #   POST /jmap/upload          -> store the body, return a blobId
 #   GET  /img/pixel.png        -> a 1x1 PNG
@@ -80,6 +82,10 @@
 #                                 /<account>/<blob>/<name> form the client
 #                                 builds when downloadUrl has no placeholders
 #   POST /jmap/proxy?cut=1     -> set the cut; ?restore=1 clears it
+#   POST /jmap/proxy?emailReset=1 -> clear Email/set patches, Email state, and the trace.
+#                                 Session GET does not reset those: sync.now
+#                                 fetches the Session again, and a reset there
+#                                 would undo another client's Email/set.
 #   OPTIONS *                  -> 204 with CORS headers
 #
 # tests/support/fixtures/*.json holds recorded responses from record.sh.
@@ -503,6 +509,8 @@ seed_mailstate() {
        textSignature:"", htmlSignature:"", mayDelete:false};
     def acct($boxes; $idents):
       {mbxState:"mbx-1", idnState:"idn-1", mbxSeq:1,
+       emailState:"em-1", emailSeq:1, emails:{},
+       emailRevs:[{state:"em-1", created:[], updated:[], destroyed:[]}],
        mailboxes:$boxes, identities:$idents,
        mbxRevs:[{state:"mbx-1", created:[], updated:[], destroyed:[]}]};
     {
@@ -655,6 +663,58 @@ serve_api() {
           | .acct.mbxState = ("mbx-" + (.acct.mbxSeq | tostring))
           | .acct.mbxRevs += [{state:.acct.mbxState, created:[], updated:.updated, destroyed:(.destroyed // [])}]
         else . end;
+    def email_state_of($acct):
+      if ($acct | type) == "object" and (($acct.emailState | type) == "string") then $acct.emailState else "em-1" end;
+    def apply_email_patch($obj; $patch):
+      if ($obj | type) != "object" or ($patch | type) != "object" then $obj
+      else reduce ($patch | keys_unsorted[]) as $k ($obj;
+        if $k == "mailboxIds" then .mailboxIds = $patch.mailboxIds
+        elif $k == "keywords" then .keywords = $patch.keywords
+        elif ($k | startswith("keywords/")) then
+          ($k[9:]) as $kw
+          | if $patch[$k] == null then .keywords = ((.keywords // {}) | del(.[$kw]))
+            else .keywords = ((.keywords // {}) + {($kw): $patch[$k]}) end
+        else .[$k] = $patch[$k] end)
+      end;
+    def stored_email($acct; $obj):
+      if ($obj | type) != "object" then $obj
+      else (($acct.emails // {})[$obj.id] // null) as $p
+        | if $p == null then $obj
+          elif $p.destroyed == true then null
+          else apply_email_patch($obj; ($p | del(.destroyed))) end
+      end;
+    def eindex($id):
+      if ($id | type) != "string" or ($id | test("^e[0-9]+$") | not) then null
+      else ($id[1:] | tonumber) end;
+    def apply_email_set($acct; $a; $n):
+      ($a.update // {}) as $upd
+      | ($a.destroy // []) as $des
+      | reduce ($upd | keys_unsorted[]) as $id
+          ({acct:$acct, updated:[], notUpdated:{}};
+           (eindex($id)) as $i
+           | if $i == null or $n <= 0 or $i < 0 or $i >= $n
+                or (((.acct.emails // {})[$id].destroyed) == true) then
+               .notUpdated[$id] = {type:"notFound", description:"missing"}
+             else
+               .acct.emails[$id] = apply_email_patch((.acct.emails[$id] // {}); $upd[$id])
+               | .updated += [$id]
+             end)
+      | . as $mid
+      | reduce $des[] as $id ($mid;
+          (eindex($id)) as $i
+          | if $i == null or $n <= 0 or $i < 0 or $i >= $n
+               or (((.acct.emails // {})[$id].destroyed) == true) then
+              .notDestroyed = ((.notDestroyed // {}) + {($id): {type:"notFound", description:"missing"}})
+            else
+              .acct.emails[$id] = {destroyed:true}
+              | .destroyed = ((.destroyed // []) + [$id])
+            end)
+      | if ((.updated | length) > 0) or ((.destroyed // []) | length) > 0 then
+          .acct.emailSeq = ((.acct.emailSeq // 1) + 1)
+          | .acct.emailState = ("em-" + (.acct.emailSeq | tostring))
+          | .acct.emailRevs = ((.acct.emailRevs // []) +
+              [{state:.acct.emailState, created:[], updated:.updated, destroyed:(.destroyed // [])}])
+        else . end;
     def canned($m; $a):
       if $m == "Email/get" then
         [$m, {accountId: acct_of($a), list: [], notFound: [], state: "state-1"}]
@@ -671,9 +731,6 @@ serve_api() {
       elif $m == "Capability/get" then [$m, {}]
       else ["error", {code: "unknownMethod", description: ("unknown method " + ($m | pystr))}]
       end;
-    def eindex($id):
-      if ($id | type) != "string" or ($id | test("^e[0-9]+$") | not) then null
-      else ($id[1:] | tonumber) end;
     def eobj($i):
       {
         id: ("e" + ($i | tostring)),
@@ -947,6 +1004,26 @@ serve_api() {
                      created:{}, updated:(reduce $done.updated[] as $id ({}; .[$id] = null)),
                      destroyed:($done.destroyed // []), notFound:$done.notFound}]]
           end
+        elif $m == "Email/set" then
+          (if $aid == "a1" and $emailn > 0 then $emailn else 0 end) as $n
+          | if $acct == null then
+              [$state, ["error", {type:"accountNotFound", description:"unknown account"}]]
+            else
+              (if d_mail($aid) then (D.emailState // email_state_of($acct)) else email_state_of($acct) end) as $cur
+              | if (($a.ifInState | type) == "string") and $a.ifInState != "" and $a.ifInState != $cur then
+                  [note($state; "Email/set:stateMismatch"),
+                   ["error", {type:"stateMismatch", description:"state has changed"}]]
+                else
+                  apply_email_set($acct; $a; $n) as $done
+                  | ($state | .[$domain][$aid] = $done.acct) as $next
+                  | [note($next; "Email/set"),
+                     [$m, {accountId:$aid, oldState:$cur, newState:(if d_mail($aid) then (D.emailState // $done.acct.emailState) else $done.acct.emailState end),
+                           created:{}, updated:(reduce $done.updated[] as $id ({}; .[$id] = null)),
+                           destroyed:($done.destroyed // []),
+                           notUpdated:($done.notUpdated // {}),
+                           notDestroyed:($done.notDestroyed // {})}]]
+                end
+            end
         elif $m == "Email/query" or $m == "Email/get" or $m == "Thread/get"
              or $m == "Email/changes" or $m == "Thread/changes" then
           (if $aid == "a1" and $emailn > 0 then $emailn else 0 end) as $n
@@ -1000,7 +1077,18 @@ serve_api() {
                   end)) as $p
               | [note($state; "Thread/get"),
                  [$m, {accountId:$aid, state:(D.threadState // "th-1"), list:$p.list, notFound:$p.notFound}]]
-            elif $m == "Email/changes" or $m == "Thread/changes" then
+            elif $m == "Email/changes" then
+              changes_since(($acct.emailRevs // [{state:"em-1", created:[], updated:[], destroyed:[]}]); ($a.sinceState // "")) as $ch
+              | if $ch == null then
+                  [note($state; "Email/changes"),
+                   ["error", {type: "cannotCalculateChanges", description: "server cannot calculate changes"}]]
+                else
+                  [note($state; ("Email/changes:" + (($ch.created | length) | tostring) + ":"
+                        + (($ch.updated | length) | tostring) + ":" + (($ch.destroyed | length) | tostring) + ":done")),
+                   [$m, {accountId:$aid, oldState:($a.sinceState // ""), newState:email_state_of($acct),
+                         hasMoreChanges:false, created:$ch.created, updated:$ch.updated, destroyed:$ch.destroyed}]]
+                end
+            elif $m == "Thread/changes" then
               [$state, canned($m; $a)]
             elif $m == "Email/query" then
               (($a.position // 0) | if . < 0 then 0 else . end) as $pos
@@ -1008,21 +1096,24 @@ serve_api() {
               | (if $ask > $mbxcap then $mbxcap else $ask end) as $lim
               | ((($a.sort // []) | if type == "array" and length > 0 then .[0] else {} end)) as $sort
               | ($sort.property == "receivedAt" and $sort.isAscending == false) as $desc
-              | ([range(0; $n) | eobj(.) | select(match_cond(.; $a.filter))]
+              | ([range(0; $n) | eobj(.) | stored_email($acct; .) | select(. != null) | select(match_cond(.; $a.filter))]
                  | sort_by(.receivedAt) | if $desc then reverse else . end) as $ordered
               | ($ordered | length) as $total
               | ($ordered[$pos:$pos+$lim] | map(.id)) as $ids
               | [note($state; ("Email/query:" + ($pos | tostring) + ":" + ($ask | tostring))),
-                 [$m, {accountId:$aid, queryState:"em-1", canCalculateChanges:false,
+                 [$m, {accountId:$aid, queryState:email_state_of($acct), canCalculateChanges:false,
                        position:$pos, ids:$ids, total:$total}]]
             elif $m == "Email/get" then
               (if ($a.ids | type) == "array" then $a.ids else [] end) as $ids
               | (reduce $ids[] as $id ({list:[], notFound:[]};
                   (eindex($id)) as $i
                   | if $i == null or $n <= 0 or $i < 0 or $i >= $n then .notFound += [$id]
-                    else .list += [with_body($a; eobj($i))] end)) as $p
+                    else (stored_email($acct; eobj($i))) as $obj
+                      | if $obj == null then .notFound += [$id]
+                        else .list += [with_body($a; $obj)] end
+                    end)) as $p
               | [note($state; "Email/get"),
-                 [$m, {accountId:$aid, state:"em-1", list:$p.list, notFound:$p.notFound}]]
+                 [$m, {accountId:$aid, state:email_state_of($acct), list:$p.list, notFound:$p.notFound}]]
             else
               (if ($a.ids | type) == "array" then $a.ids else [] end) as $ids
               | (reduce $ids[] as $id ({list:[], notFound:[]};
@@ -1308,6 +1399,18 @@ do_post() {
           ;;
         0) rm -f "$run/email-delta.json" ;;
       esac
+      if [ "$(qget emailReset || true)" = "1" ] && [ -f "$run/mailstate.json" ] && lock_mailstate; then
+        jq -c '
+          def reset: .emailState = "em-1" | .emailSeq = 1 | .emails = {}
+            | .emailRevs = [{state:"em-1", created:[], updated:[], destroyed:[]}];
+          if type == "object" then
+            .trace = []
+            | (if .["test-a.local"].a1 then .["test-a.local"].a1 |= reset else . end)
+            | (if .["test-a.local"].a2 then .["test-a.local"].a2 |= reset else . end)
+          else . end
+        ' "$run/mailstate.json" > "$run/mailstate.json.tmp" && mv "$run/mailstate.json.tmp" "$run/mailstate.json"
+        unlock_mailstate
+      fi
       send_json 200 '{"ok": true}'
       ;;
     /jmap/upload) serve_upload ;;

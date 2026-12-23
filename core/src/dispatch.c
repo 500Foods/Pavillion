@@ -12,6 +12,7 @@
 #include "pav_icon.h"
 #include "pav_undo.h"
 #include "pav_mark.h"
+#include "pav_opqueue.h"
 
 #include "pav_platform.h"
 #include "pav_watchdog.h"
@@ -116,12 +117,21 @@ static const PavCommand k_commands[] = {
     {"log.tail", cmd_log_tail, 0},
     {"log.trim", cmd_log_trim, 0},
     {"log.trim_preview", cmd_log_trim_preview, 0},
+    {"mailbox.create", pav_cmd_mailbox_create, 0},
+    {"mailbox.delete", pav_cmd_mailbox_delete, 0},
     {"mailbox.list", pav_cmd_mailbox_list, 0},
+    {"mailbox.move", pav_cmd_mailbox_move, 0},
+    {"mailbox.rename", pav_cmd_mailbox_rename, 0},
+    {"mailbox.subscribe", pav_cmd_mailbox_subscribe, 0},
     {"mark.list", pav_cmd_mark_list, 0},
     {"mark.set", pav_cmd_mark_set, 0},
+    {"message.archive", pav_cmd_message_archive, 0},
+    {"message.delete", pav_cmd_message_delete, 0},
     {"message.get", pav_cmd_message_get, PAV_CMD_WORKER | PAV_CMD_NET},
     {"message.list", pav_cmd_message_list, 0},
+    {"message.move", pav_cmd_message_move, 0},
     {"message.print", pav_cmd_message_print, PAV_CMD_WORKER},
+    {"message.set_flags", pav_cmd_message_set_flags, 0},
     {"prefs.get", cmd_prefs_get, 0},
     {"prefs.set", cmd_prefs_set, 0},
     {"prefs.ui.get", cmd_prefs_ui_get, 0},
@@ -136,6 +146,7 @@ static const PavCommand k_commands[] = {
     {"undo.drop", pav_cmd_undo_drop, PAV_CMD_WORKER},
     {"undo.get", pav_cmd_undo_get, PAV_CMD_WORKER},
     {"undo.put", pav_cmd_undo_put, PAV_CMD_WORKER},
+    {"undo.run", pav_cmd_undo_run, 0},
     {"watchdog.beat", cmd_watchdog_beat, PAV_CMD_SILENT},
     {"watchdog.list", cmd_watchdog_list, 0},
     {"watchdog.status", cmd_watchdog_status, PAV_CMD_SILENT},

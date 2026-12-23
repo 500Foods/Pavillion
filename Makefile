@@ -79,6 +79,7 @@ $(LIB): core/CMakeLists.txt core/include/pavillion.h core/include/pav_config.h \
 	core/src/query.c core/include/pav_query.h \
 	core/src/search.c core/src/search_server.c core/include/pav_search.h \
 	core/src/sync.c core/src/sync_email.c core/src/sync_delta.c core/include/pav_sync.h \
+	core/src/opqueue.c core/include/pav_opqueue.h \
 	core/src/message_list.c \
 	core/src/mime.c core/include/pav_mime.h \
 	core/src/body.c core/src/text_stats.c core/include/pav_text_stats.h core/src/work.c core/include/pav_work.h core/src/remote_view.c core/include/pav_body.h \

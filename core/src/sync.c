@@ -11,6 +11,7 @@
    then g_sync_mu. The queue lock is never held with either. */
 
 #include "pav_mark.h"
+#include "pav_opqueue.h"
 #include "pav_sync.h"
 
 #include "account.h"
@@ -1621,6 +1622,10 @@ void pav_sync_result_free(void *result) {
         free(r);
         return;
     }
+    if (r->kind == PAV_OP_RESULT_KIND) {
+        pav_opqueue_result_free(result);
+        return;
+    }
     free(r->session_json);
     free_remotes(r->remotes, r->remote_count);
     free(r);
@@ -1911,6 +1916,10 @@ void pav_sync_on_result(void *result) {
         return;
     }
     kind = *(int *)result;
+    if (kind == PAV_OP_RESULT_KIND) {
+        pav_opqueue_on_result(result);
+        return;
+    }
     if (kind == PAV_BODY_CORE_KIND || kind == PAV_BODY_KICK_KIND) {
         if (!pav_body_take_core(result)) {
             free(result);
@@ -2121,6 +2130,7 @@ static int sync_all_idle(void) {
 
 static void finish_idle(PavSup *s) {
     publish_state(s, "idle", "", 0, PAV_ACT_DONE);
+    pav_opqueue_kick();
     if (pav_cache_evict() != 0) {
         pav_log("sync", PAV_WARN, 0, "cache eviction failed");
     }
