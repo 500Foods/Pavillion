@@ -3,6 +3,7 @@
 import { appliedIcons, iconNode } from "./icons/registry.js";
 import { appliedLabels, iconLabel } from "./icons/labels.js";
 import { MARK_LABELS, MARKS } from "./marks.js";
+import { restartButtonAnimation } from "./module-bar.js";
 import { clampSavedSearches, paintSavedChipIcon } from "./saved-searches.js";
 
 const TOP = [
@@ -11,13 +12,24 @@ const TOP = [
   { id: "expand", label: "Expand all", icon: "filter.expand" },
 ];
 
-function paint(button, key, doc) {
+function paint(button, key, doc, wrapFlip) {
   const icon = iconNode(key, { icons: appliedIcons(), documentRef: doc });
-  if (icon) {
-    icon.setAttribute("aria-hidden", "true");
-    icon.draggable = false;
-    button.append(icon);
+  if (!icon) {
+    return;
   }
+  icon.setAttribute("aria-hidden", "true");
+  icon.draggable = false;
+  if (!wrapFlip) {
+    button.append(icon);
+    return;
+  }
+  /* The flip lives on this wrapper. Font Awesome may swap the inner
+     <i> for <svg>, and paintKeyedIcons may replace that node. */
+  const wrap = doc.createElement("span");
+  wrap.className = "pav-filter-flip";
+  wrap.setAttribute("aria-hidden", "true");
+  wrap.append(icon);
+  button.append(wrap);
 }
 
 export function createFilterStrip(panel, options = {}) {
@@ -50,7 +62,10 @@ export function createFilterStrip(panel, options = {}) {
     button.dataset.pavTip = label;
     button.dataset.pavTipSide = tipSide;
     button.dataset.pavIconLabel = label;
-    paint(button, spec.icon, doc);
+    paint(button, spec.icon, doc, spec.id === "all");
+    if (spec.id === "all") {
+      button.addEventListener("animationend", onFlipEnd);
+    }
     if (tips && typeof tips.bind === "function") {
       tips.bind(button, label);
     }
@@ -117,9 +132,16 @@ export function createFilterStrip(panel, options = {}) {
     }
   }
 
-  function emit() {
+  function emit(action) {
     if (typeof options.onChange === "function") {
-      options.onChange([...pressed]);
+      options.onChange([...pressed], action);
+    }
+  }
+
+  function onFlipEnd(event) {
+    const button = event.currentTarget;
+    if (event.animationName === "pav-filter-flip" && event.target === button.firstElementChild) {
+      button.classList.remove("is-flipping");
     }
   }
 
@@ -139,10 +161,12 @@ export function createFilterStrip(panel, options = {}) {
     if (id === "all") {
       pressed.clear();
       paintPressed();
-      emit();
+      emit(id);
       if (typeof options.onAll === "function") {
         options.onAll();
       }
+      /* Let the view finish rebuilding its rows before the flip clock starts. */
+      restartButtonAnimation(button, "is-flipping", doc);
       return;
     }
     if (id === "expand") {
@@ -166,7 +190,7 @@ export function createFilterStrip(panel, options = {}) {
       pressed.add(id);
     }
     paintPressed();
-    emit();
+    emit(id);
   }
 
   strip.addEventListener("click", onClick);
@@ -187,6 +211,10 @@ export function createFilterStrip(panel, options = {}) {
     },
     stop() {
       strip.removeEventListener("click", onClick);
+      const all = strip.querySelector('[data-filter="all"]');
+      if (all) {
+        all.removeEventListener("animationend", onFlipEnd);
+      }
     },
   };
 }

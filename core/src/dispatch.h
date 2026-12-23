@@ -52,6 +52,9 @@ int pav_core_post_capabilities(const char *id, json_t *caps, const char *checked
    frees it with pav_sync_result_free. 0 queued, -1 not (caller frees). */
 int pav_core_post_sync(void *result);
 
+int pav_cmd_account_print(json_t *args, json_t **data, PavError *err);
+/* Render one borrowed profile account into the shared print slot. */
+int pav_print_account_sheet(json_t *account, json_t **data, PavError *err);
 int pav_cmd_identity_list(json_t *args, json_t **data, PavError *err);
 int pav_cmd_mailbox_list(json_t *args, json_t **data, PavError *err);
 int pav_cmd_message_get(json_t *args, json_t **data, PavError *err);

@@ -93,3 +93,19 @@ test("below-right puts the popover's left edge at the anchor's left", () => {
   expect(chooser.element.style.top).toBe("30px");
   chooser.close();
 });
+
+test("the navigator opens the chooser above the footer", () => {
+  const anchor = document.createElement("button");
+  document.body.append(anchor);
+  const bottom = window.innerHeight;
+  anchor.getBoundingClientRect = () => ({ left: 40, right: 60, top: bottom - 30, bottom });
+  const size = vi.spyOn(HTMLDivElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 120, height: 200 });
+  try {
+    const chooser = openColumnChooser(anchor, { columns: COLUMNS, placement: "below-right" });
+    expect(chooser.element.style.top).toBe(`${bottom - 230}px`);
+    chooser.close();
+  } finally {
+    size.mockRestore();
+    anchor.remove();
+  }
+});

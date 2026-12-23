@@ -2,7 +2,8 @@
  * @vitest-environment jsdom
  */
 import { expect, test, vi } from "vitest";
-import { moduleFooter, moduleToolbar, mountBar, navState, navTarget, paintFooterNav, tableNavAction } from "./module-bar.js";
+import { appliedIcons, paintedKey, setAppliedIcons } from "./icons/registry.js";
+import { dbNavigator, moduleFooter, moduleToolbar, mountBar, navState, navTarget, paintFooterNav, tableNavAction } from "./module-bar.js";
 
 test("the toolbar puts title, actions, spacer, search, then after-buttons", () => {
   const onInput = vi.fn();
@@ -47,6 +48,30 @@ test("the footer always starts with Refresh, then the navigator", () => {
   expect(only.querySelectorAll("button").length).toBe(1);
 });
 
+test("the database navigator keeps the shared slots and disables missing actions", () => {
+  const onNav = vi.fn();
+  const bar = dbNavigator({
+    noun: "account",
+    onRefresh() {},
+    onNav,
+    menu: { open() {} },
+    chooseColumns() {},
+    actions: { add: { onClick() {} }, export: { onClick() {} } },
+  });
+  const nav = [...bar.querySelectorAll(".pav-module-nav button")];
+  expect(nav.map((b) => b.dataset.moduleAction || b.dataset.step)).toEqual([
+    "refresh", "first", "prev", "pagePrev", "add", "clone", "delete", "export", "pageNext", "next", "last", "options",
+  ]);
+  expect(bar.querySelector('[data-module-action="clone"]').disabled).toBe(true);
+  expect(bar.querySelector('[data-module-action="delete"]').dataset.unavailable).toBe("true");
+  paintFooterNav(bar, ["a", "b"], "a");
+  expect(bar.querySelector('[data-step="pagePrev"]').disabled).toBe(true);
+  expect(bar.querySelector('[data-step="pageNext"]').disabled).toBe(false);
+  expect(bar.querySelector('[data-module-action="export"]').disabled).toBe(false);
+  bar.querySelector('[data-step="pageNext"]').click();
+  expect(onNav).toHaveBeenCalledWith("pageNext");
+});
+
 test("a title icon key paints that icon beside the title", () => {
   const bar = moduleToolbar({ title: "Accounts", iconKey: "settings.nav.accounts" });
   const title = bar.querySelector(".pav-module-title");
@@ -55,6 +80,20 @@ test("a title icon key paints that icon beside the title", () => {
   expect(icon.getAttribute("data-icon-key")).toBe("settings.nav.accounts");
   expect(icon.className).toContain("fa-users");
   expect(title.firstElementChild).toBe(icon);
+});
+
+test("bar actions resolve overrides and retain their keys after a kit SVG swap", () => {
+  const previous = appliedIcons();
+  try {
+    setAppliedIcons({ "module.refresh": '<i class="fa-solid fa-rocket"></i>' });
+    const icon = moduleFooter({}).querySelector(".fa-rocket");
+    expect(paintedKey(icon)).toBe("module.refresh");
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", icon.className);
+    expect(paintedKey(svg)).toBe("module.refresh");
+  } finally {
+    setAppliedIcons(previous);
+  }
 });
 
 test("mountBar keeps the host and its own children last", () => {

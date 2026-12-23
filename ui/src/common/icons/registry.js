@@ -103,6 +103,7 @@ export const REGISTRY = [
   row("table.current", "Tables", "Current row", `${SOLID} fa-caret-right`, { smallChrome: true, sizeHint: 14 }),
   row("table.editing", "Tables", "Editing", `${SOLID} fa-pen`, { smallChrome: true, sizeHint: 14 }),
   row("table.menu", "Tables", "Columns", `${SOLID} fa-ellipsis-vertical`, { smallChrome: true, sizeHint: 14 }),
+  row("table.options", "Tables", "Table options", `${SOLID} fa-sliders`),
 
   row("tab.message", "Tabs", "Message", `${SOLID} fa-envelope`, { smallChrome: true, sizeHint: 16 }),
   row("tab.contact", "Tabs", "Contact", `${SOLID} fa-address-card`, { smallChrome: true, sizeHint: 16 }),
@@ -144,22 +145,30 @@ export const REGISTRY = [
   row("module.refresh", "Module bars", "Refresh", `${SOLID} fa-arrows-rotate`),
   row("module.first", "Module bars", "First", `${SOLID} fa-backward-step`),
   row("module.prev", "Module bars", "Previous", `${SOLID} fa-chevron-left`),
+  row("module.pagePrev", "Module bars", "Previous page", `${SOLID} fa-angles-left`),
+  row("module.add", "Module bars", "Add", `${SOLID} fa-plus`),
+  row("module.clone", "Module bars", "Clone", `${SOLID} fa-clone`),
+  row("module.delete", "Module bars", "Delete", `${SOLID} fa-trash`),
+  row("module.export", "Module bars", "Export list", `${SOLID} fa-file-csv`),
+  row("module.pageNext", "Module bars", "Next page", `${SOLID} fa-angles-right`),
   row("module.next", "Module bars", "Next", `${SOLID} fa-chevron-right`),
   row("module.last", "Module bars", "Last", `${SOLID} fa-forward-step`),
 
-  row("accounts.add", "Accounts", "Add", `${SOLID} fa-plus`),
-  row("accounts.clone", "Accounts", "Clone", `${SOLID} fa-clone`),
-  row("accounts.delete", "Accounts", "Delete", `${SOLID} fa-trash`),
+  { key: "accounts.add", alias: "module.add" },
+  { key: "accounts.clone", alias: "module.clone" },
+  { key: "accounts.delete", alias: "module.delete" },
+  row("accounts.import", "Accounts", "Import", `${SOLID} fa-file-import`),
   row("accounts.export", "Accounts", "Export", `${SOLID} fa-file-export`),
+  row("accounts.print", "Accounts", "Print", `${SOLID} fa-print`),
+  row("accounts.default", "Accounts", "Default account icon", `${SOLID} fa-envelope`),
   row("accounts.test", "Accounts", "Test", `${SOLID} fa-flask`),
-  row("accounts.save", "Accounts", "Save", `${SOLID} fa-floppy-disk`),
+  { key: "accounts.save", alias: "ui.save" },
   row("accounts.detect", "Accounts", "Autodetect", `${SOLID} fa-wand-magic-sparkles`),
   row("accounts.section.account", "Accounts", "Account", `${SOLID} fa-mailbox-flag-up`),
   row("accounts.section.identity", "Accounts", "Identity", `${SOLID} fa-id-card`),
   row("accounts.section.server", "Accounts", "Server", `${SOLID} fa-server`),
   row("accounts.section.credentials", "Accounts", "Credentials", `${SOLID} fa-key`),
   row("accounts.section.services", "Accounts", "Services", `${SOLID} fa-layer-group`),
-  row("accounts.section.functions", "Accounts", "Functions", `${SOLID} fa-bolt`),
   row("accounts.column.mail", "Accounts", "Mail column", `${SOLID} fa-paper-plane fa-rotate-270`, { smallChrome: true, sizeHint: 16 }),
 
   row("settings.nav.accounts", "Settings", "Accounts", `${SOLID} fa-users`, { smallChrome: true, sizeHint: 16 }),
@@ -184,6 +193,9 @@ export const REGISTRY = [
   row("ui.checkbox", "UI", "Checkbox", "fa-regular fa-square"),
   row("ui.check", "UI", "Check", `${SOLID} fa-check`),
   row("ui.cancel", "UI", "Cancel", `${SOLID} fa-xmark`),
+  row("ui.save", "UI", "Save", `${SOLID} fa-floppy-disk`),
+  row("ui.color.add", "UI", "Add color", `${SOLID} fa-plus`),
+  row("ui.color.remove", "UI", "Remove color", `${SOLID} fa-minus`),
   row("ui.export", "UI", "Export", `${SOLID} fa-download`),
   row("ui.import", "UI", "Import", `${SOLID} fa-upload`),
   row("ui.revert", "UI", "Revert", `${SOLID} fa-rotate-left`),
@@ -330,6 +342,14 @@ function addIconClass(node) {
   }
 }
 
+// The optional Font Awesome kit can drop data attributes when it replaces
+// an <i> with an <svg>. It keeps non-FA classes on the replacement.
+const KEY_PREFIX = "pav-key-";
+export function paintedKey(node) {
+  return node.getAttribute("data-icon-key") ||
+    [...node.classList].find((name) => name.startsWith(KEY_PREFIX))?.slice(KEY_PREFIX.length);
+}
+
 /* One painted node. A failed override falls back to the shipped default. */
 export function iconNode(key, options = {}) {
   const doc = options.documentRef || globalThis.document;
@@ -353,6 +373,7 @@ export function iconNode(key, options = {}) {
     ? painted.fragment.firstElementChild
     : doc.createElement("i");
   addIconClass(node);
+  if (node.localName === "i") node.classList.add(`${KEY_PREFIX}${entry.key}`);
   node.setAttribute("aria-hidden", "true");
   if (node.dataset) {
     node.dataset.iconKey = entry.key;

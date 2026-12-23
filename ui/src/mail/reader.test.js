@@ -558,3 +558,33 @@ test("the first message with no HTML still opens on Plain", async () => {
   reader.stop();
   pane.remove();
 });
+
+test("the reader footer shows loading and message statistics", async () => {
+  const pane = document.createElement("div");
+  const footer = document.createElement("div");
+  document.body.append(pane, footer);
+  const api = fakeApi({
+    "msg:foods/a1:e1": {
+      ...htmlMessage,
+      size: 4096,
+      htmlUrl: null,
+      headerUrl: "pav-html://header/5",
+      sourceUrl: null,
+      hasRemote: false,
+      text: "The quick brown fox jumps over the lazy dog. Another sentence follows here.",
+    },
+  });
+  api.hold("msg:foods/a1:e1");
+  const reader = createMailReader(pane, { api, footer, confirm: () => Promise.resolve(false) });
+  const pending = reader.open("msg:foods/a1:e1");
+  expect(footer.querySelector(".mail-footer-info").textContent).toBe("Loading message");
+  expect(pane.querySelector(".mail-reader-load-label")).toBeNull();
+  api.release("msg:foods/a1:e1");
+  await pending;
+  expect(footer.querySelector(".mail-footer-info").textContent).toBe("");
+  expect(footer.querySelector(".mail-footer-stats").textContent).toContain("4 kb");
+  expect(footer.querySelector(".mail-footer-stats").textContent).toMatch(/\d+ words/);
+  reader.stop();
+  pane.remove();
+  footer.remove();
+});

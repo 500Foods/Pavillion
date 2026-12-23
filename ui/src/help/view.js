@@ -204,6 +204,13 @@ export function createHelpView(root, pages = helpPages, options = {}) {
   const savedExpanded = Array.isArray(saved.expanded) ? saved.expanded.filter((id) => typeof id === "string") : [];
   const requested = typeof saved.selected === "string" ? saved.selected : "";
   const initialSelected = byId.has(requested) ? requested : (pages[0] ? pages[0].id : "");
+  let selectedParent = byId.get(initialSelected)?.parentId || null;
+  while (selectedParent) {
+    if (!savedExpanded.includes(selectedParent)) {
+      savedExpanded.push(selectedParent);
+    }
+    selectedParent = byId.get(selectedParent)?.parentId || null;
+  }
   let savedScroll = typeof saved.scroll === "number" && Number.isFinite(saved.scroll) && saved.scroll >= 0 ? saved.scroll : 0;
   let query = "";
   let markPressed = [];
@@ -333,6 +340,9 @@ export function createHelpView(root, pages = helpPages, options = {}) {
       return;
     }
     article.replaceChildren();
+    article.removeAttribute("aria-labelledby");
+    article.removeAttribute("aria-label");
+    article.scrollTop = 0;
     const selected = tree ? tree.viewState.selected : "";
     const page = showArticle && selected ? byId.get(selected) : null;
     if (!page) {
@@ -340,6 +350,14 @@ export function createHelpView(root, pages = helpPages, options = {}) {
       empty.className = "empty";
       empty.textContent = "No matching pages.";
       article.append(empty);
+      return;
+    }
+    if (page.id === "license") {
+      article.setAttribute("aria-label", page.title);
+      const license = doc.createElement("pre");
+      license.className = "help-license";
+      license.textContent = page.code;
+      article.append(license);
       return;
     }
     const title = doc.createElement("h2");
@@ -357,6 +375,12 @@ export function createHelpView(root, pages = helpPages, options = {}) {
       article.append(title);
     }
     article.setAttribute("aria-labelledby", "help-title");
+    if (page.id === "app") {
+      const facts = doc.createElement("div");
+      facts.className = "help-build-facts";
+      article.append(facts);
+      void fillAppFacts(facts);
+    }
     const linkAt = Number.isInteger(page.linksAfter) ? page.linksAfter : page.paragraphs.length - 1;
     page.paragraphs.forEach((paragraph, index) => {
       const p = doc.createElement("p");
@@ -380,7 +404,35 @@ export function createHelpView(root, pages = helpPages, options = {}) {
         article.append(paintTable(spec, doc));
       }
     }
-    article.scrollTop = 0;
+  }
+
+  async function fillAppFacts(host) {
+    if (!options.api || !options.api.system || typeof options.api.system.version !== "function") {
+      return;
+    }
+    try {
+      const info = await options.api.system.version();
+      if (!host.isConnected || !info) {
+        return;
+      }
+      const rows = [
+        ["Architecture", info.arch],
+        ["Operating system", info.os],
+        ["Release date", info.releaseDate],
+        ["API version", info.apiVersion],
+      ];
+      host.replaceChildren();
+      for (const [label, value] of rows) {
+        if (value === undefined || value === null || value === "") {
+          continue;
+        }
+        const line = doc.createElement("p");
+        line.textContent = `${label}: ${value}`;
+        host.append(line);
+      }
+    } catch {
+      /* The mark and version stay visible when the command is unavailable. */
+    }
   }
 
   function paintLinks(page) {
@@ -737,7 +789,18 @@ export function createHelpView(root, pages = helpPages, options = {}) {
         }
         apply();
       },
-      onChange(pressed) {
+      onChange(pressed, action) {
+        if (action === "all") {
+          if (!query && !markPressed.length) {
+            return;
+          }
+          query = "";
+          if (helpSearch) {
+            helpSearch.setValue("");
+          } else if (search) {
+            search.value = "";
+          }
+        }
         markPressed = pressed;
         apply();
       },

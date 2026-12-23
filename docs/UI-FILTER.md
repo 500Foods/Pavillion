@@ -91,7 +91,7 @@ tree example. Do not draw a private search field or a private chip row.
 3. **Options menu.** For every view except Mail, call `paintSavedSearchOptions` in `ui/src/common/saved-searches.js`. That paints Save this search, then the saved-search rows. A row shows the icon, the name, a Wizard button, and remove. A click on the name runs the search. The Wizard popup is the same one Accounts opens: `openIconWizard` on the module, filled by the shell. Mail keeps the Q Lock options, then the same saved-search rows at the bottom.
 4. **History.** Each history row is the query. Clear history sits at the bottom. Write history when a search runs. Clamp with `clampSearchHistory`.
 5. **Filter strip, when the view has marks or groups.** Put a chevron on the left of the toolbar (`pav-filter-chevron help-filter-chevron`, `ui.disclosure`). Wrap the glyph with `wrapFilterCaret`. Put a 1px separator after the chevron. Put the panel as the first child of the content flex row, id `#<view>-filter-panel`, class `pav-filter-panel`, `aria-hidden="true"` while closed. Call `createFilterStrip(panel, options)` and `bindFilterToggle(chevron, panel)`. Tooltip side is left, except the mailbox nav, which uses right.
-6. **Strip callbacks.** `onAll` clears search and marks. `onChange(pressed)` reapplies the row filter. `onExpand` and `onCollapse` call the tree or `table.expandAll` / `table.collapseAll`. `savedSearches` returns that view's list. `onSaved(item)` runs that query. After the saved list changes, call `strip.setSaved(next)`.
+6. **Strip callbacks.** `onChange(pressed, action)` receives the selected marks and the clicked filter id. All sends `([], "all")` before calling the optional `onAll`. If the same function filters both marks and text, clear the search when `action === "all"` and redraw once, as Help does. Otherwise use `onAll` to clear the linked search. The mailbox strip also clears the Mail search. Calling `strip.clear()` resets only the mark filters and sends no action id. `onExpand` and `onCollapse` call the tree or `table.expandAll` / `table.collapseAll`. `savedSearches` returns that view's list. `onSaved(item)` runs that query. After the saved list changes, call `strip.setSaved(next)`.
 7. **Marks.** The strip reads marks. It does not write them. `bindRowMenu` in `ui/src/common/radial-menu.js` opens the radial menu. Right-click, double-click, and Shift-click first select the row. A mark write goes through the owning record: mail and mailbox `keywords`, account `keywords`, Help `help_mark`, Icons `preferences.ui.iconMarks`.
 8. **Settings tables.** Icons, Libraries, and Assets use `mountModuleTable` in `ui/src/settings/split-table.js`. Pass `searchShared: true`, `searchHistory`, `onSearchHistory`, and `paintSearchOptions`. Accounts still builds its own table and uses the same search and strip pieces.
 9. **Prefs.** Clamp the new history and saved-search keys in `ui/src/prefs.js`. Load and save them from the shell. A new key is a Lock change first.
@@ -152,6 +152,7 @@ const strip = createFilterStrip(panel, {
   savedSearches: () => saved,
   onSaved(item) { runSaved(item); },
   onChange(pressed) { applyMarks(pressed); },
+  onAll() { clearSearch(); },
   onExpand() { table.expandAll(); },
   onCollapse() { table.collapseAll(); },
 });
@@ -159,6 +160,10 @@ const strip = createFilterStrip(panel, {
 
 On a tree, `onExpand` and `onCollapse` call the tree controller. A flat list
 leaves those two as no-ops.
+
+The All button starts its flip after the synchronous clear callbacks return.
+It shares the restart helper and duration with Refresh. Keep the animation on
+`.pav-filter-flip` so a replacement icon inherits the current position.
 
 ## Applying it to a table
 
@@ -214,8 +219,8 @@ The strip filters rows that already carry a mark. It does not write a mark.
 
 Top to bottom:
 
-1. **All** clears every filter on the attached view.
-2. **Collapse all** and **Expand all** close or open the attached tree, or the groups of an attached table. A flat list has nothing to open, and those two do nothing there. A grouped table has one owner of open state. A collapsing group is treated as closed. Expand all cancels leftover collapse timers. After a redraw, a closed group is hidden immediately.
+1. **All** clears every filter on the attached view, including the search on that view. On the mailbox tree, All also clears the Mail search. A click flips that glyph left to right and back. Reduced motion skips the flip.
+2. **Collapse all** and **Expand all** close or open the attached tree, or the groups of an attached table. A flat list has nothing to open, and those two do nothing there. A grouped table has one owner of open state. A collapsing group is treated as closed. Expand all cancels a pending collapse. With `keepGroupSelection: true` (Accounts), both actions keep the selected group open and center the row, or return to the top if there is no matching selection. Leave the timing and scroll to `createTable`; do not refilter or reload from either handler.
 3. A thin horizontal line.
 4. **Heart, Star, Bookmark, Tag, Clock, Briefcase.** Each icon is a Settings → Icons key. A pressed tag shows rows that already carry that mark. The tags combine. All clears them.
 5. A second horizontal line.

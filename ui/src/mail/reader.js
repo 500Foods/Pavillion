@@ -6,6 +6,9 @@ import { createHtmlPane, setMailMessagePaint } from "../common/htmlpane.js";
 import { appliedIcons, iconNode } from "../common/icons/registry.js";
 import { createTable } from "../common/table.js";
 import { formatInstant } from "../formats.js";
+import { textStats } from "./text-stats.js";
+
+const SELECT_MESSAGE = "Select a message.";
 
 const VIEWS = [
   ["message", "Message", "mail.tab.message"],
@@ -147,6 +150,26 @@ export function formatAttachSize(size) {
   return `${groupDigits(shown)} mb`;
 }
 
+function messageStats(record) {
+  const parts = [];
+  const text = !record.textOmitted && typeof record.text === "string" ? record.text : "";
+  const hasText = text.trim() !== "";
+  // htmlBytes describes the sanitized viewing, not the original email.
+  if (Number.isSafeInteger(record.size) && record.size > 0) {
+    parts.push(`Size: ${formatAttachSize(record.size)}`);
+  } else if (hasText) {
+    parts.push(`Text size: ${formatAttachSize(new TextEncoder().encode(text).length)}`);
+  }
+  if (hasText) {
+    const { words, grade } = textStats(text);
+    parts.push(`${groupDigits(words)} ${words === 1 ? "word" : "words"}`);
+    if (grade !== null) {
+      parts.push(`Reading Level: Grade ${grade} (est.)`);
+    }
+  }
+  return parts.join(" · ");
+}
+
 function rowidFromUrl(url) {
   if (typeof url !== "string") {
     return "";
@@ -213,9 +236,16 @@ export function createMailReader(pane, options = {}) {
 
   const root = doc.createElement("div");
   root.className = "mail-reader";
-  const empty = doc.createElement("p");
-  empty.className = "mail-reader-empty";
-  empty.textContent = "Select a message.";
+  const footer = options.footer;
+  const status = doc.createElement(footer ? "span" : "p");
+  const stats = footer ? doc.createElement("span") : null;
+  if (footer) {
+    status.className = "mail-footer-info";
+    status.setAttribute("role", "status");
+    stats.className = "mail-footer-stats";
+    stats.title = "Word count and estimated English reading level (Flesch–Kincaid) use the plain text.";
+    footer.replaceChildren(status, stats);
+  }
 
   const top = doc.createElement("div");
   top.className = "mail-reader-top";
@@ -318,9 +348,6 @@ export function createMailReader(pane, options = {}) {
   noFiles.hidden = true;
   noFiles.textContent = "No attachments.";
 
-  const status = doc.createElement("p");
-  status.className = "mail-reader-status";
-  status.hidden = true;
   const body = doc.createElement("div");
   body.className = "mail-reader-body";
   const frameHost = doc.createElement("div");
@@ -336,9 +363,29 @@ export function createMailReader(pane, options = {}) {
   sourceHost.className = "mail-reader-source";
   sourceHost.setAttribute("role", "tabpanel");
   body.append(frameHost, text, headerHost, sourceHost);
-  root.append(empty, top, tabs, remoteRow, noHtml, noPlain, files, noFiles, status, body);
+  root.append(top, tabs, remoteRow, noHtml, noPlain, files, noFiles);
+  if (!footer) {
+    root.append(status);
+  }
+  root.append(body);
 
-  const paneWidget = createHtmlPane(frameHost);
+  let notice = "";
+  let coverLoading = false;
+  function setStatus(message) {
+    notice = message;
+    if (!footer) {
+      status.className = message === SELECT_MESSAGE ? "mail-reader-empty" : "mail-reader-status";
+      status.hidden = !message;
+    }
+    status.textContent = message || (coverLoading ? "Loading message" : "");
+  }
+
+  function onLoading(active) {
+    coverLoading = active;
+    setStatus(notice);
+  }
+
+  const paneWidget = createHtmlPane(frameHost, { onLoading: footer ? onLoading : null });
   let generation = 0;
   let current = null;
   let fetching = false;
@@ -671,15 +718,15 @@ export function createMailReader(pane, options = {}) {
     return args;
   }
 
-  function setEmpty() {
+  function setEmpty(message = SELECT_MESSAGE) {
     current = null;
+    fetching = false;
     view = "message";
     messageId = "";
     loadingRemote = false;
     trusted = false;
     paintTrust();
     selectTab("message");
-    empty.hidden = false;
     top.hidden = true;
     tabs.hidden = true;
     remoteRow.hidden = true;
@@ -689,8 +736,9 @@ export function createMailReader(pane, options = {}) {
     noHtml.hidden = true;
     noPlain.hidden = true;
     noFiles.hidden = true;
-    status.hidden = true;
-    status.textContent = "";
+    if (stats) {
+      stats.textContent = "";
+    }
     dropEditors();
     text.textContent = "";
     text.hidden = true;
@@ -706,6 +754,7 @@ export function createMailReader(pane, options = {}) {
     loadBtn.disabled = false;
     selectTab("message");
     paneWidget.clear();
+    setStatus(message);
   }
 
   function addField(title, value) {
@@ -771,11 +820,11 @@ export function createMailReader(pane, options = {}) {
         }
       })
       .catch(() => {
-        if (key !== "headerText" || mine !== generation || !current) {
-          if (mine === generation) {
-            status.hidden = false;
-            status.textContent = failText;
-          }
+        if (mine !== generation || !current || slot.host.hidden) {
+          return;
+        }
+        if (key !== "headerText") {
+          setStatus(failText);
           return;
         }
         Promise.resolve()
@@ -791,11 +840,10 @@ export function createMailReader(pane, options = {}) {
             }
           })
           .catch(() => {
-            if (mine !== generation) {
+            if (mine !== generation || slot.host.hidden) {
               return;
             }
-            status.hidden = false;
-            status.textContent = failText;
+            setStatus(failText);
           });
       });
   }
@@ -804,6 +852,7 @@ export function createMailReader(pane, options = {}) {
     if (!current) {
       return;
     }
+    setStatus("");
     const letter = (view === "message" || view === "translate") && current.htmlUrl !== "";
     const plain = view === "plain";
     const attachments = view === "attachments";
@@ -854,7 +903,6 @@ export function createMailReader(pane, options = {}) {
     const htmlUrl = typeof record.htmlUrl === "string" && record.htmlUrl.startsWith("pav-html:") ? record.htmlUrl : "";
     const links = Array.isArray(record.links) ? record.links.filter((item) => typeof item === "string") : [];
     const linkText = Array.isArray(record.linkText) ? record.linkText.map((item) => (typeof item === "string" ? item : "")) : [];
-    empty.hidden = true;
     top.hidden = false;
     tabs.hidden = false;
     head.hidden = false;
@@ -867,8 +915,9 @@ export function createMailReader(pane, options = {}) {
     more.hidden = true;
     revealBtn.setAttribute("aria-expanded", "false");
     dropTable();
-    status.hidden = true;
-    status.textContent = "";
+    if (stats) {
+      stats.textContent = messageStats(record);
+    }
     loadingRemote = false;
     loadBtn.disabled = false;
     const headerUrl = typeof record.headerUrl === "string" && record.headerUrl.startsWith("pav-html:") ? record.headerUrl : "";
@@ -876,7 +925,6 @@ export function createMailReader(pane, options = {}) {
     const rowid = rowidFromUrl(htmlUrl) || rowidFromUrl(headerUrl) || rowidFromUrl(sourceUrl);
     dropEditors();
     openedUrl = "";
-    const keepTab = current != null;
     current = {
       htmlUrl,
       htmlBytes: typeof record.htmlBytes === "number" && Number.isFinite(record.htmlBytes) ? record.htmlBytes : 0,
@@ -896,7 +944,7 @@ export function createMailReader(pane, options = {}) {
     }
     /* The first message after an empty pane opens on Message, or Plain with no HTML.
        A later selection keeps the tab already chosen when that tab can show. */
-    view = tabForMessage(keepTab ? view : "", htmlUrl, sourceUrl);
+    view = tabForMessage(view, htmlUrl, sourceUrl);
     applyView();
   }
 
@@ -904,12 +952,9 @@ export function createMailReader(pane, options = {}) {
     if (mine !== generation) {
       return;
     }
-    setEmpty();
-    empty.hidden = true;
-    status.hidden = false;
-    status.textContent = error && error.code === "network"
+    setEmpty(error && error.code === "network"
       ? "The mail server is not reachable. This message is not stored on this computer."
-      : "Could not open that message.";
+      : "Could not open that message.");
   }
 
   revealBtn.addEventListener("click", () => {
@@ -988,8 +1033,7 @@ export function createMailReader(pane, options = {}) {
         }
         trusted = !trusted;
         paintTrust();
-        status.hidden = false;
-        status.textContent = "Could not open that message.";
+        setStatus("Could not open that message.");
       });
   });
 
@@ -1013,8 +1057,7 @@ export function createMailReader(pane, options = {}) {
         loadingRemote = false;
         loadBtn.disabled = false;
         if (!data || data.remoteLoaded !== true) {
-          status.hidden = false;
-          status.textContent = "Could not load remote images.";
+          setStatus("Could not load remote images.");
           return;
         }
         current.remoteLoaded = true;
@@ -1040,8 +1083,7 @@ export function createMailReader(pane, options = {}) {
         }
         loadingRemote = false;
         loadBtn.disabled = false;
-        status.hidden = false;
-        status.textContent = "Could not load remote images.";
+        setStatus("Could not load remote images.");
       });
   });
 
@@ -1079,8 +1121,7 @@ export function createMailReader(pane, options = {}) {
       if (mine !== generation) {
         return;
       }
-      status.hidden = false;
-      status.textContent = "Could not open that link.";
+      setStatus("Could not open that link.");
     });
   }
 
@@ -1131,10 +1172,17 @@ export function createMailReader(pane, options = {}) {
         fail(mine);
         return Promise.resolve();
       }
-      /* The cover is the first thing the pane shows. The letter waits on get. */
-      empty.hidden = true;
-      status.hidden = true;
-      status.textContent = "";
+      /* Keep the tab and fade the old frame, but retire the old message's
+         actions and statistics while the new selection waits on get. */
+      current = null;
+      setStatus("");
+      if (stats) {
+        stats.textContent = "";
+      }
+      remoteRow.hidden = true;
+      noHtml.hidden = true;
+      noPlain.hidden = true;
+      noFiles.hidden = true;
       body.hidden = false;
       text.hidden = true;
       headerHost.hidden = true;

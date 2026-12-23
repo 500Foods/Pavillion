@@ -204,17 +204,15 @@ test("adding an account lists it in the tree with a number", async () => {
     document.querySelector("#account-name-input").dispatchEvent(new Event("input", { bubbles: true }));
     document.querySelector("#account-secret-input").dispatchEvent(new Event("input", { bubbles: true }));
 
-    document.querySelector("#account-add").click();
+    await saveDraft();
     await vi.waitFor(() => {
       const tree = document.querySelector("#accounts-tree");
       expect(tree.textContent).toContain("Test Account");
       expect(tree.textContent).toContain("001");
     });
 
-    const addBtn = document.querySelector("#account-add");
-    const removeBtn = document.querySelector("#account-remove");
-    expect(addBtn.hidden).toBe(true);
-    expect(removeBtn.hidden).toBe(false);
+    expect(document.querySelector("#account-new")).not.toBeNull();
+    expect(document.querySelector("#account-delete").disabled).toBe(false);
   } finally {
     unmount();
     el.remove();
@@ -321,13 +319,13 @@ test("Save is disabled until Test succeeds", async () => {
     document.querySelector("#account-username-input").dispatchEvent(new Event("input", { bubbles: true }));
     document.querySelector("#account-secret-input").dispatchEvent(new Event("input", { bubbles: true }));
 
-    expect(document.querySelector("#account-save").disabled).toBe(true);
+    expect(document.querySelector("#draft-save").disabled).toBe(true);
 
     document.querySelector("#account-test").click();
     await vi.waitFor(() => {
       expect(document.querySelector("#account-mail-summary").textContent).toMatch(/^Accessed in /);
     });
-    expect(document.querySelector("#account-save").disabled).toBe(false);
+    expect(document.querySelector("#draft-save").disabled).toBe(false);
   } finally {
     unmount();
     el.remove();
@@ -351,8 +349,10 @@ test("selecting an account in the tree populates the form", async () => {
     document.querySelector("#account-session-url-input").dispatchEvent(new Event("input", { bubbles: true }));
     document.querySelector("#account-username-input").dispatchEvent(new Event("input", { bubbles: true }));
     document.querySelector("#account-secret-input").dispatchEvent(new Event("input", { bubbles: true }));
-    document.querySelector("#account-add").click();
+    await saveDraft();
 
+    await vi.waitFor(() => expect(document.querySelector('[data-account-id="first-account"]')).not.toBeNull());
+    document.querySelector("#account-new").click();
     document.querySelector("#account-name-input").value = "Second Account";
     document.querySelector("#account-session-url-input").value = "https://second.com/.well-known/jmap";
     document.querySelector("#account-username-input").value = "second@example.com";
@@ -361,7 +361,7 @@ test("selecting an account in the tree populates the form", async () => {
     document.querySelector("#account-session-url-input").dispatchEvent(new Event("input", { bubbles: true }));
     document.querySelector("#account-username-input").dispatchEvent(new Event("input", { bubbles: true }));
     document.querySelector("#account-secret-input").dispatchEvent(new Event("input", { bubbles: true }));
-    document.querySelector("#account-add").click();
+    await saveDraft();
 
     await vi.waitFor(() => {
       const buttons = document.querySelectorAll("#accounts-tree [data-account-id]");
@@ -398,16 +398,15 @@ test("removing an account deletes it from the tree", async () => {
     document.querySelector("#account-session-url-input").dispatchEvent(new Event("input", { bubbles: true }));
     document.querySelector("#account-username-input").dispatchEvent(new Event("input", { bubbles: true }));
     document.querySelector("#account-secret-input").dispatchEvent(new Event("input", { bubbles: true }));
-    document.querySelector("#account-add").click();
+    await saveDraft();
 
     await vi.waitFor(() => {
       expect(document.querySelector('[data-account-id="test-account"]')).not.toBeNull();
     });
 
     document.querySelector('[data-account-id="test-account"]').click();
-    expect(document.querySelector("#account-remove")).not.toBeNull();
 
-    /* D-10: the toolbar Delete asks through the app dialog first. */
+    /* D-10: the navigator Delete asks through the app dialog first. */
     expect(document.querySelector("#account-delete").disabled).toBe(false);
     document.querySelector("#account-delete").click();
     await vi.waitFor(() => {
@@ -444,7 +443,7 @@ test("Save updates account details", async () => {
     document.querySelector("#account-session-url-input").dispatchEvent(new Event("input", { bubbles: true }));
     document.querySelector("#account-username-input").dispatchEvent(new Event("input", { bubbles: true }));
     document.querySelector("#account-secret-input").dispatchEvent(new Event("input", { bubbles: true }));
-    document.querySelector("#account-add").click();
+    await saveDraft();
 
     await vi.waitFor(() => {
       expect(document.querySelector('[data-account-id="original-name"]')).not.toBeNull();
@@ -463,7 +462,7 @@ test("Save updates account details", async () => {
     document.querySelector("#account-name-input").value = "Renamed Account";
     document.querySelector("#account-name-input").dispatchEvent(new Event("input", { bubbles: true }));
 
-    document.querySelector("#account-save").click();
+    document.querySelector("#draft-save").click();
     await vi.waitFor(() => {
       expect(document.querySelector("#account-form-title").textContent).toMatch(/^Last Modified \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
     });
@@ -502,7 +501,7 @@ test("the Advanced CA file field is sent with add, test, and save", async () => 
     const testCall = callSpy.mock.calls.find(([cmd]) => cmd === "account.test");
     expect(testCall[1].caFile).toBe("/tmp/test-ca.crt");
 
-    document.querySelector("#account-add").click();
+    await saveDraft();
     await vi.waitFor(() => {
       expect(document.querySelector('[data-account-id="pinned"]')).not.toBeNull();
     });
@@ -518,7 +517,7 @@ test("the Advanced CA file field is sent with add, test, and save", async () => 
       expect(document.querySelector("#account-mail-summary").textContent).toMatch(/^Accessed in /);
     });
     document.querySelector("#account-ca-file-input").value = "";
-    document.querySelector("#account-save").click();
+    document.querySelector("#draft-save").click();
     await vi.waitFor(() => {
       expect(callSpy.mock.calls.some(([cmd]) => cmd === "account.update")).toBe(true);
     });
@@ -548,7 +547,7 @@ test("a blank CA file is left out of add and test", async () => {
     await vi.waitFor(() => {
       expect(document.querySelector("#account-mail-summary").textContent).toMatch(/^Accessed in /);
     });
-    document.querySelector("#account-add").click();
+    await saveDraft();
     await vi.waitFor(() => {
       expect(document.querySelector('[data-account-id="plain"]')).not.toBeNull();
     });
@@ -572,14 +571,15 @@ test("the account form header, switches, and function order", async () => {
     await mount(el, api, {});
     openAccountsPanel();
 
-    const order = [...document.querySelectorAll(".accounts-funcs button")].map((button) => button.id);
+    const order = [...document.querySelectorAll("#accounts-detail-footer > button")].map((button) => button.id);
     expect(order).toEqual([
       "account-detect",
       "account-test",
-      "account-save",
-      "account-add",
-      "account-form-clone",
-      "account-remove",
+    ]);
+    expect([...document.querySelectorAll("#accounts-detail-footer .pav-module-footer-end button")].map((button) => button.dataset.moduleAction)).toEqual([
+      "print",
+      "import",
+      "export",
     ]);
     for (const spine of document.querySelectorAll("h3.accounts-spine")) {
       expect(spine.getAttribute("data-pav-tip-anchor")).toBe(".icon");
@@ -621,7 +621,7 @@ test("the account form header, switches, and function order", async () => {
     const testCall = callSpy.mock.calls.find(([cmd]) => cmd === "account.test");
     expect("caFile" in testCall[1]).toBe(false);
 
-    document.querySelector("#account-add").click();
+    await saveDraft();
     await vi.waitFor(() => {
       expect(document.querySelector("#account-form-title").textContent).toMatch(/^Last Modified /);
     });
@@ -654,6 +654,10 @@ test("a saved Account icon is drawn on the band", async () => {
       icons: {
         "accounts.section.account": '<i class="fa-solid fa-star"></i>',
         "ui.check": '<i class="fa-solid fa-heart"></i>',
+        "module.add": '<i class="fa-solid fa-rocket"></i>',
+        "accounts.save": '<i class="fa-solid fa-star"></i>',
+        "module.first": '<i class="fa-solid fa-house"></i>',
+        "accounts.print": '<i class="fa-solid fa-book"></i>',
       },
     });
     await mount(el, api, {});
@@ -661,6 +665,10 @@ test("a saved Account icon is drawn on the band", async () => {
     const mark = document.querySelector('#accounts-form-header [data-icon-key="accounts.section.account"]');
     expect(mark.className).toContain("fa-star");
     expect(mark.className).not.toContain("fa-mailbox-flag-up");
+    expect(document.querySelectorAll('#accounts-footer [data-icon-key="module.add"].fa-rocket')).toHaveLength(1);
+    expect(document.querySelector('#draft-save [data-icon-key="ui.save"].fa-star')).not.toBeNull();
+    expect(document.querySelector('#accounts-footer [data-icon-key="module.first"].fa-house')).not.toBeNull();
+    expect(document.querySelector('#accounts-detail-footer [data-icon-key="accounts.print"].fa-book')).not.toBeNull();
     expect(mark.getAttribute("draggable")).toBe("false");
     const toggle = document.querySelector("#account-enabled").parentElement;
     const check = toggle.querySelector(".accounts-toggle-on");
@@ -682,12 +690,18 @@ function typeInto(selector, value) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+async function saveDraft() {
+  document.querySelector("#account-test").click();
+  await vi.waitFor(() => expect(document.querySelector("#draft-save").disabled).toBe(false));
+  document.querySelector("#draft-save").click();
+}
+
 async function addSavedAccount() {
   typeInto("#account-name-input", "Saved One");
   typeInto("#account-session-url-input", "https://example.com/.well-known/jmap");
   typeInto("#account-username-input", "saved@example.com");
   typeInto("#account-secret-input", "pw-saved");
-  document.querySelector("#account-add").click();
+  await saveDraft();
   await vi.waitFor(() => {
     expect(document.querySelector('[data-account-id="saved-one"]')).not.toBeNull();
   });
@@ -757,12 +771,12 @@ test("Save on an existing account stores a typed password", async () => {
     await mount(el, api, {});
     openAccountsPanel();
     await addSavedAccount();
+    typeInto("#account-secret-input", "next-secret");
     document.querySelector("#account-test").click();
     await vi.waitFor(() => {
-      expect(document.querySelector("#account-save").disabled).toBe(false);
+      expect(document.querySelector("#draft-save").disabled).toBe(false);
     });
-    typeInto("#account-secret-input", "next-secret");
-    document.querySelector("#account-save").click();
+    document.querySelector("#draft-save").click();
     await vi.waitFor(() => {
       const stored = callSpy.mock.calls.find(([cmd, body]) => cmd === "account.set_secret" && body.id === "saved-one");
       expect(stored[1].secret).toBe("next-secret");
@@ -849,7 +863,7 @@ test("the account form groups fields in order", async () => {
     await mount(el, api, {});
     openAccountsPanel();
     const groups = [...document.querySelectorAll("#account-form [data-group]")].map((g) => g.dataset.group);
-    expect(groups).toEqual(["account", "identity", "server", "credentials", "services", "functions"]);
+    expect(groups).toEqual(["account", "identity", "server", "credentials", "services"]);
     const identity = document.querySelector('[data-group="identity"]');
     expect(identity.querySelector("#account-email-input")).not.toBeNull();
     expect(identity.querySelector("#account-display-input")).not.toBeNull();
@@ -857,7 +871,9 @@ test("the account form groups fields in order", async () => {
     expect(identity.querySelector("#account-org-input")).not.toBeNull();
     expect(identity.querySelector("#account-reply-input")).not.toBeNull();
     const server = document.querySelector('[data-group="server"]');
-    expect(document.querySelector('[data-group="functions"] #account-detect')).not.toBeNull();
+    expect(document.querySelector(".accounts-detail #accounts-detail-footer #account-detect")).not.toBeNull();
+    expect(document.querySelector(".accounts-tree-pane #accounts-footer")).not.toBeNull();
+    expect(document.querySelector("#draft-save + #draft-cancel + #undo")).not.toBeNull();
     expect(server.querySelector("#account-session-kind").disabled).toBe(true);
     expect(server.querySelector("#account-ca-file-input")).not.toBeNull();
     for (const id of [
@@ -894,7 +910,7 @@ test("the email is saved with the account and read back", async () => {
     typeInto("#account-username-input", "login-name");
     typeInto("#account-email-input", "me@example.com");
     typeInto("#account-secret-input", "pw");
-    document.querySelector("#account-add").click();
+    await saveDraft();
     await vi.waitFor(() => {
       expect(document.querySelector('[data-account-id="mail-one"]')).not.toBeNull();
     });
@@ -908,7 +924,7 @@ test("the email is saved with the account and read back", async () => {
     await vi.waitFor(() => {
       expect(document.querySelector("#account-mail-summary").textContent).toMatch(/^Accessed in /);
     });
-    document.querySelector("#account-save").click();
+    document.querySelector("#draft-save").click();
     await vi.waitFor(() => {
       const upd = callSpy.mock.calls.filter(([cmd]) => cmd === "account.update").find((call) => call[1].patch.email !== undefined);
       expect(upd[1].patch.email).toBe("new@example.com");
@@ -927,13 +943,18 @@ async function withView(body, hostExtra = {}) {
     const callSpy = vi.spyOn(transport, "call");
     const api = createApi(transport);
     const saves = [];
+    const printed = [];
     const host = {
-      dialog: { save: async (opts) => { saves.push(opts); return "/tmp/pav-accounts.csv"; } },
+      dialog: {
+        save: async (opts) => { saves.push(opts); return "/tmp/pav-accounts.csv"; },
+        open: async () => "/tmp/pav-account.json",
+      },
+      printUrl(url) { printed.push(url); },
       ...hostExtra,
     };
     await mount(el, api, { hostServices: host });
     openAccountsPanel();
-    await body(callSpy, saves);
+    await body(callSpy, saves, printed);
   } finally {
     unmount();
     el.remove();
@@ -1044,9 +1065,9 @@ test("Detect fills IMAP and SMTP and keeps JMAP when a session is found", async 
 
     document.querySelector("#account-session-on").click();
     await vi.waitFor(() => {
-      expect(document.querySelector("#account-save").disabled).toBe(false);
+      expect(document.querySelector("#draft-save").disabled).toBe(false);
     });
-    document.querySelector("#account-save").click();
+    document.querySelector("#draft-save").click();
     await vi.waitFor(() => {
       const saved = callSpy.mock.calls.filter(([cmd]) => cmd === "account.update").pop();
       expect(saved[1].patch.mailVia).toBe("imap");
@@ -1079,11 +1100,11 @@ test("Detect of IMAP and SMTP with no session selects that choice and Add stores
     expect(document.querySelector("#account-sync-contacts").checked).toBe(true);
     expect(document.querySelector("#account-sync-calendars").checked).toBe(true);
     expect(document.querySelector("#account-test").disabled).toBe(true);
-    expect(document.querySelector("#account-save").disabled).toBe(true);
+    expect(document.querySelector("#draft-save").disabled).toBe(true);
     typeInto("#account-name-input", "Imap Only");
     typeInto("#account-secret-input", "pw");
     expect(document.querySelector("#account-test").disabled).toBe(false);
-    expect(document.querySelector("#account-save").disabled).toBe(false);
+    expect(document.querySelector("#draft-save").disabled).toBe(false);
     document.querySelector("#account-test").click();
     expect(document.querySelector("#account-mail-summary").textContent).toBe(
       "IMAP imap.imap.example:993 SSL\nSMTP smtp.imap.example:587 STARTTLS",
@@ -1093,7 +1114,7 @@ test("Detect of IMAP and SMTP with no session selects that choice and Add stores
     expect(document.querySelector("#account-files-summary").textContent).toBe("WebDAV is not set.");
     expect(document.querySelector("#account-test-status").textContent).toBe("");
     expect(callSpy.mock.calls.some(([cmd]) => cmd === "account.test")).toBe(false);
-    document.querySelector("#account-add").click();
+    await saveDraft();
     await vi.waitFor(() => {
       expect(document.querySelector('[data-account-id="imap-only"]')).not.toBeNull();
     });
@@ -1145,7 +1166,7 @@ test("Autodetect on a saved account regroups the table by the new server", async
     });
     typeInto("#account-name-input", "Imap Only");
     typeInto("#account-secret-input", "pw");
-    document.querySelector("#account-add").click();
+    await saveDraft();
     await vi.waitFor(() => {
       expect(document.querySelector("#accounts-tree .pav-group-label").textContent).toBe("imap.imap.example");
     });
@@ -1266,7 +1287,7 @@ test("the table row shows the swatch, protocols, and features after a Test", asy
     expect(row().querySelector(".accounts-badge")).toBeNull();
     expect(row().classList.contains("tabulator-selected")).toBe(true);
     const box = (field) => row().querySelector(`[data-field="${field}"] input[type="checkbox"]`);
-    expect(box("mail").checked).toBe(false);
+    expect(box("mail").checked).toBe(true);
     expect(box("mail").disabled).toBe(true);
     document.querySelector("#account-test").click();
     await vi.waitFor(() => {
@@ -1281,6 +1302,39 @@ test("the table row shows the swatch, protocols, and features after a Test", asy
   });
 });
 
+test("only appearance can bypass Test and the global buttons follow the active draft", async () => {
+  await withView(async (spy) => {
+    await addSavedAccount();
+    const save = document.querySelector("#draft-save");
+    const cancel = document.querySelector("#draft-cancel");
+    expect(save.disabled).toBe(true);
+    expect(cancel.disabled).toBe(true);
+    typeInto("#account-color-input", "#123456");
+    expect(save.disabled).toBe(false);
+    typeInto("#account-name-input", "Mixed");
+    expect(save.disabled).toBe(true);
+    expect(cancel.disabled).toBe(false);
+    cancel.click();
+    expect(document.querySelector("#account-name-input").value).toBe("Saved One");
+    expect(document.querySelector("#account-color-input").value).toBe("#2a7");
+    expect(cancel.disabled).toBe(true);
+    typeInto("#account-color-input", "#123456");
+    document.querySelector('[data-heading="fonts"]').click();
+    expect(save.disabled).toBe(true);
+    expect(cancel.disabled).toBe(true);
+    document.querySelector('[data-heading="accounts"]').click();
+    expect(save.disabled).toBe(false);
+    save.click();
+    await vi.waitFor(() => expect(callsOf(spy, "account.update").at(-1)[1].patch).toEqual({ color: "#123456" }));
+    await vi.waitFor(() => expect(document.querySelector('[data-account-id="saved-one"] .account-swatch').style.backgroundColor).toBe("rgb(18, 52, 86)"));
+    expect(cancel.disabled).toBe(true);
+    document.querySelector("#account-clone").click();
+    cancel.click();
+    expect(document.querySelector("#account-name-input").value).toBe("Saved One");
+    expect(document.querySelector("#account-color-input").value).toBe("#123456");
+  });
+});
+
 test("the icon button opens the Wizard and Save sends the snippet", async () => {
   await withView(async (callSpy) => {
     await addSavedAccount();
@@ -1290,14 +1344,11 @@ test("the icon button opens the Wizard and Save sends the snippet", async () => 
     await vi.waitFor(() => {
       expect(button.querySelector(".fa-briefcase")).not.toBeNull();
     });
-    document.querySelector("#account-test").click();
-    await vi.waitFor(() => {
-      expect(document.querySelector("#account-save").disabled).toBe(false);
-    });
-    document.querySelector("#account-save").click();
+    expect(document.querySelector("#draft-save").disabled).toBe(false);
+    document.querySelector("#draft-save").click();
     await vi.waitFor(() => {
       const update = callSpy.mock.calls.filter(([cmd]) => cmd === "account.update").pop();
-      expect(update[1].patch.icon).toBe('<i class="fa-solid fa-briefcase"></i>');
+      expect(update[1].patch).toEqual({ icon: '<i class="fa-solid fa-briefcase"></i>' });
     });
     await vi.waitFor(() => {
       expect(document.querySelector('[data-account-id="saved-one"] .account-swatch .fa-briefcase')).not.toBeNull();
@@ -1319,7 +1370,7 @@ test("the table ticks stored capabilities after a reload", async () => {
     await mount(el, createApi(transport), {});
     openAccountsPanel();
     await addSavedAccount();
-    expect(tip()).toBe("Not checked yet");
+    expect(tip()).toMatch(/^Checked /);
     document.querySelector("#account-test").click();
     await vi.waitFor(() => {
       expect(box("mail").checked).toBe(true);
@@ -1348,7 +1399,7 @@ test("a Test from an unsaved form sends its capabilities on Add", async () => {
     await vi.waitFor(() => {
       expect(document.querySelector("#account-mail-summary").textContent).toMatch(/^Accessed in /);
     });
-    document.querySelector("#account-add").click();
+    await saveDraft();
     await vi.waitFor(() => {
       expect(document.querySelector('[data-account-id="fresh"] [data-field="mail"] input').checked).toBe(true);
     });
@@ -1362,11 +1413,12 @@ test("a Test from an unsaved form sends its capabilities on Add", async () => {
 test("the table orders columns, groups by server, and counts accounts", async () => {
   await withView(async () => {
     const add = async (name, url) => {
+      document.querySelector("#account-new").click();
       typeInto("#account-name-input", name);
       typeInto("#account-session-url-input", url);
       typeInto("#account-username-input", `${name.toLowerCase()}@example.com`);
       typeInto("#account-secret-input", "pw");
-      document.querySelector("#account-add").click();
+      await saveDraft();
       await vi.waitFor(() => {
         expect(document.querySelector(`[data-account-id="${name.toLowerCase()}"]`)).not.toBeNull();
       });
@@ -1390,13 +1442,14 @@ test("the table orders columns, groups by server, and counts accounts", async ()
 
 /* K-Q12: calcs, the navigator, arrow keys, and Export. */
 test("the footer counts checked features, and the navigator and arrows move the selection", async () => {
-  await withView(async (callSpy, saves) => {
+  await withView(async (callSpy, saves, printed) => {
     const add = async (name, url) => {
+      document.querySelector("#account-new").click();
       typeInto("#account-name-input", name);
       typeInto("#account-session-url-input", url);
       typeInto("#account-username-input", `${name.toLowerCase()}@example.com`);
       typeInto("#account-secret-input", "pw");
-      document.querySelector("#account-add").click();
+      await saveDraft();
       await vi.waitFor(() => {
         expect(document.querySelector(`[data-account-id="${name.toLowerCase()}"]`)).not.toBeNull();
       });
@@ -1404,6 +1457,10 @@ test("the footer counts checked features, and the navigator and arrows move the 
     await add("Alpha", "https://a.example/jmap");
     await add("Beta", "https://b.example/jmap");
     await add("Gamma", "https://a.example/jmap");
+    document.querySelector('[data-account-id="alpha"]').click();
+    document.querySelector('#accounts-detail-footer [data-module-action="print"]').click();
+    await vi.waitFor(() => expect(printed).toEqual(["pav-html://print/1"]));
+    expect(callSpy.mock.calls.some(([cmd, args]) => cmd === "account.print" && args.id === "alpha")).toBe(true);
     const nav = (action) => document.querySelector(`#accounts-footer button[data-step="${action}"]`);
     const selected = () => document.querySelector("#accounts-tree .tabulator-selected")?.dataset.accountId;
     const formName = () => document.querySelector("#account-name-input").value;
@@ -1440,7 +1497,7 @@ test("the footer counts checked features, and the navigator and arrows move the 
     expect(formName()).toBe("Alpha");
 
     expect(document.querySelector('#accounts-tree .tabulator-calcs-bottom [data-field="number"]').textContent).toBe("3");
-    expect(document.querySelector('#accounts-tree .tabulator-calcs-bottom [data-field="mail"]').textContent).toBe("0");
+    expect(document.querySelector('#accounts-tree .tabulator-calcs-bottom [data-field="mail"]').textContent).toBe("3");
 
     document.querySelector('#accounts-footer button[data-module-action="export"]').click();
     await vi.waitFor(() => {
@@ -1451,7 +1508,7 @@ test("the footer counts checked features, and the navigator and arrows move the 
     expect(write.path).toBe("/tmp/pav-accounts.csv");
     const lines = write.text.split("\r\n");
     expect(lines[0]).toBe("Number,Name,Server,JMAP,IMAP,SMTP,Mail,Contacts,Calendars,Files,Email");
-    expect(lines[1].slice(4)).toBe("Alpha,a.example,yes,no,no,no,no,no,no,alpha@example.com");
+    expect(lines[1].slice(4)).toBe("Alpha,a.example,yes,no,no,yes,yes,yes,yes,alpha@example.com");
     expect(write.text).not.toContain("pw");
     expect(document.querySelector("#tabs-message").textContent).toBe("Exported");
     await vi.waitFor(() => {
@@ -1479,23 +1536,30 @@ test("cloneAccount drops username, password, id, number and capabilities", async
   expect(accountMatches(row, "nope")).toBe(false);
 });
 
-test("toolbar Add, Clone and search, and footer Refresh first", async () => {
+test("navigator Add, Clone and search, and footer Refresh first", async () => {
   await withView(async (callSpy) => {
     const toolbar = document.querySelector("#accounts-toolbar");
     expect(toolbar.querySelector(".pav-module-title").textContent).toBe("Accounts");
-    expect([...toolbar.querySelectorAll("button[data-module-action]")].map((b) => b.dataset.moduleAction)).toEqual(["add", "clone", "delete"]);
+    expect([...toolbar.querySelectorAll("button[data-module-action]")].map((b) => b.dataset.moduleAction)).toEqual([]);
     expect(toolbar.querySelector("#accounts-columns")).toBeNull();
     expect(toolbar.lastElementChild.classList.contains("help-jump")).toBe(true);
+    expect([...document.querySelectorAll("#accounts-footer .pav-module-nav button")].map((b) => b.dataset.moduleAction || b.dataset.step)).toEqual([
+      "refresh", "first", "prev", "pagePrev", "add", "clone", "delete", "export", "pageNext", "next", "last", "options",
+    ]);
     expect(document.querySelector("#account-clone").disabled).toBe(true);
     const footerFirst = document.querySelector("#accounts-footer .pav-module-nav button");
     expect(footerFirst.dataset.moduleAction).toBe("refresh");
     expect(footerFirst.querySelector("i").className).toContain("fa-arrows-rotate");
+    const options = document.querySelector('#accounts-footer [data-module-action="options"]');
+    options.click();
+    expect(document.querySelector(".pav-menu").textContent).toContain("Summary: table totals");
+    options.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 
     typeInto("#account-name-input", "Alpha");
     typeInto("#account-session-url-input", "https://a.example/jmap");
     typeInto("#account-username-input", "alpha@example.com");
     typeInto("#account-secret-input", "pw");
-    document.querySelector("#account-add").click();
+    await saveDraft();
     await vi.waitFor(() => {
       expect(document.querySelector('[data-account-id="alpha"]')).not.toBeNull();
     });
@@ -1523,6 +1587,12 @@ test("toolbar Add, Clone and search, and footer Refresh first", async () => {
     search.dispatchEvent(new Event("input", { bubbles: true }));
     expect(document.querySelector('[data-account-id="alpha"]')).toBeNull();
     search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(document.querySelector('[data-account-id="alpha"]')).not.toBeNull();
+    search.value = "zzz";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(document.querySelector('[data-account-id="alpha"]')).toBeNull();
+    document.querySelector('#accounts-filter-panel [data-filter="all"]').click();
+    expect(search.value).toBe("");
     expect(document.querySelector('[data-account-id="alpha"]')).not.toBeNull();
 
     const lists = () => callSpy.mock.calls.filter(([cmd]) => cmd === "account.list").length;
@@ -1594,8 +1664,8 @@ test("createTable gets indicator:true from the accounts view", async () => {
 
 async function testThenSave() {
   document.querySelector("#account-test").click();
-  await vi.waitFor(() => expect(document.querySelector("#account-save").disabled).toBe(false));
-  document.querySelector("#account-save").click();
+  await vi.waitFor(() => expect(document.querySelector("#draft-save").disabled).toBe(false));
+  document.querySelector("#draft-save").click();
 }
 
 const callsOf = (spy, cmd) => spy.mock.calls.filter(([c]) => c === cmd);
@@ -1651,7 +1721,9 @@ test("a half-typed IMAP server blocks Add on a JMAP account", async () => {
     typeInto("#account-username-input", "h@example.com");
     typeInto("#account-secret-input", "pw");
     typeInto("#account-imap-host", "imap.example.com");
-    document.querySelector("#account-add").click();
+    document.querySelector("#account-test").click();
+    await vi.waitFor(() => expect(document.querySelector("#draft-save").disabled).toBe(false));
+    document.querySelector("#draft-save").click();
     await vi.waitFor(() => {
       expect(document.querySelector("#account-test-error").textContent).toBe("Cannot add the account: missing IMAP server.");
     });
@@ -1665,11 +1737,9 @@ test("K-Q13: a missing field is an inline error and logged, with no account.add"
     typeInto("#account-name-input", "No Password");
     typeInto("#account-session-url-input", "https://example.net/.well-known/jmap");
     typeInto("#account-username-input", "np@example.net");
-    document.querySelector("#account-add").click();
-    await vi.waitFor(() => expect(document.querySelector("#account-test-error").textContent).toBe("Cannot add the account: missing password."));
+    expect(document.querySelector("#draft-save").disabled).toBe(true);
+    document.querySelector("#draft-save").click();
     expect(callsOf(callSpy, "account.add").length).toBe(0);
-    const logs = callsOf(callSpy, "log.client").map((c) => c[1]);
-    expect(logs.some((l) => l.level === "warn" && /account add failed: missing password/.test(l.message))).toBe(true);
   });
 });
 
@@ -1680,10 +1750,13 @@ test("K-Q13: an add the core refuses is shown and logged without the secret", as
     typeInto("#account-session-url-input", "http://insecure.example/jmap");
     typeInto("#account-username-input", "b@example.com");
     typeInto("#account-secret-input", "pw-secret-xyz");
-    document.querySelector("#account-add").click();
-    await vi.waitFor(() => expect(document.querySelector("#account-test-error").textContent).toMatch(/https/));
+    expect(document.querySelector("#account-session-on").checked).toBe(false);
+    expect(document.querySelector("#account-test").disabled).toBe(true);
+    document.querySelector("#account-test").click();
+    expect(document.querySelector("#draft-save").disabled).toBe(true);
+    expect(callsOf(callSpy, "account.test").length).toBe(0);
+    expect(callsOf(callSpy, "account.add").length).toBe(0);
     const logs = callsOf(callSpy, "log.client").map((c) => JSON.stringify(c[1]));
-    expect(logs.some((l) => l.includes("account add failed"))).toBe(true);
     expect(logs.some((l) => l.includes("pw-secret-xyz"))).toBe(false);
   });
 });
@@ -1757,12 +1830,13 @@ test("a saved Accounts zoom moves onto Tables and Details", async () => {
 
 test("K-Q14 zoom in place: the table gets width and font scales, the pane minimum does not move", async () => {
   await withStoredUi({ zoom: { shell: 1.2, accountsTable: 1.5 } }, async () => {
-    await vi.waitFor(() => expect(document.querySelector("#account-add")).not.toBeNull());
+    await vi.waitFor(() => expect(document.querySelector("#account-new")).not.toBeNull());
+    openAccountsPanel();
     typeInto("#account-name-input", "Zoomed");
     typeInto("#account-session-url-input", "https://z.example/.well-known/jmap");
     typeInto("#account-username-input", "z@example.com");
     typeInto("#account-secret-input", "pw-z");
-    document.querySelector("#account-add").click();
+    await saveDraft();
     await vi.waitFor(() => expect(document.querySelector('[data-account-id="zoomed"]')).not.toBeNull());
     const [w, f] = globalThis.__lastTableScale;
     expect(w).toBeCloseTo(1.8);

@@ -64,3 +64,13 @@ test("a pressed mark calls the list filter", () => {
   expect(filter).toHaveBeenCalledWith(["star"]);
   toolbar.stop();
 });
+
+test("All on the mail strip asks the view to clear the search", () => {
+  const bar = document.createElement("div");
+  const panel = document.createElement("div");
+  const cleared = vi.fn();
+  const toolbar = createMailToolbar(bar, panel, { onAll: cleared });
+  panel.querySelector('[data-filter="all"]').click();
+  expect(cleared).toHaveBeenCalledTimes(1);
+  toolbar.stop();
+});

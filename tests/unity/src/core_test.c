@@ -2172,6 +2172,41 @@ void test_call_status_roundtrip(void) {
     json_decref(root);
 }
 
+void test_call_version_roundtrip(void) {
+    json_t *root;
+    json_t *data;
+    const char *version;
+    const char *release;
+    const char *os;
+    const char *arch;
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    root = call_reply("system.version", "{}");
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(root, "ok")));
+    data = json_object_get(root, "data");
+    TEST_ASSERT_EQUAL_INT(PAVILLION_API_VERSION, (int)json_integer_value(json_object_get(data, "apiVersion")));
+    version = json_string_value(json_object_get(data, "version"));
+    release = json_string_value(json_object_get(data, "releaseDate"));
+    os = json_string_value(json_object_get(data, "os"));
+    arch = json_string_value(json_object_get(data, "arch"));
+    TEST_ASSERT_NOT_NULL(version);
+    TEST_ASSERT_NOT_NULL(release);
+    TEST_ASSERT_NOT_NULL(os);
+    TEST_ASSERT_NOT_NULL(arch);
+    TEST_ASSERT_TRUE(version[0] == '0' && version[1] == '.');
+    TEST_ASSERT_EQUAL_INT(10, (int)strlen(release));
+    TEST_ASSERT_EQUAL_CHAR('-', release[4]);
+    TEST_ASSERT_EQUAL_CHAR('-', release[7]);
+    TEST_ASSERT_TRUE(os[0] != '\0');
+    TEST_ASSERT_TRUE(arch[0] != '\0');
+    json_decref(root);
+
+    root = call_reply("system.version", "{\"extra\":1}");
+    assert_call_error(root, "bad_args", "extra");
+    json_decref(root);
+}
+
 void test_call_prefs_ui_and_log(void) {
     json_t *root;
     json_t *data;
@@ -6870,6 +6905,103 @@ void test_account_list_has_no_secret(void) {
     TEST_ASSERT_NULL(strstr(text, "p@ssw0rd"));
     TEST_ASSERT_NULL(strstr(text, "\"secret\""));
     free(text);
+    json_decref(root);
+    pavillion_stop();
+}
+
+void test_account_print_selected_settings(void) {
+    static const char request[] = "{\"scheme\":\"pav-html\",\"url\":\"pav-html://print/1\",\"method\":\"GET\"}";
+    json_t *root;
+    json_t *data;
+    PavBytes page = {0};
+    const char *html;
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    pav_platform_fake_set_locked(0);
+    root = call_reply("account.add",
+        "{\"id\":\"other\",\"kind\":\"imap\",\"mailVia\":\"imap\",\"enabled\":false,"
+        "\"username\":\"other-user\",\"secret\":\"other-password\","
+        "\"imapHost\":\"imap.other.example\",\"imapPort\":993,\"imapSecurity\":\"ssl\","
+        "\"smtpHost\":\"smtp.other.example\",\"smtpPort\":587,\"smtpSecurity\":\"starttls\"}");
+    assert_ok(root);
+    json_decref(root);
+    root = call_reply("account.add",
+        "{\"id\":\"work\",\"name\":\"Work <script> & \\\"Team\\\"\",\"kind\":\"jmap\",\"enabled\":false,"
+        "\"sessionUrl\":\"https://mail.example/jmap?token=query-value#private-fragment\","
+        "\"apiUrl\":\"https://user:url-password@mail.example/api\","
+        "\"username\":\"alice@example.com\",\"secret\":\"saved-password\","
+        "\"caFile\":\"/tmp/nonexistent&bundle.pem\",\"icon\":\"<i class=\\\"fa-solid fa-star\\\"></i>\"}");
+    assert_ok(root);
+    json_decref(root);
+
+    pav_platform_fake_set_locked(1);
+    root = call_reply("account.print", "{\"id\":\"work\"}");
+    pav_platform_fake_set_locked(0);
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    TEST_ASSERT_EQUAL_INT(1, json_object_size(data));
+    TEST_ASSERT_EQUAL_STRING("pav-html://print/1", json_string_value(json_object_get(data, "url")));
+    json_decref(root);
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol(request, &page));
+    TEST_ASSERT_EQUAL_INT(200, page.status);
+    html = (const char *)page.body;
+    TEST_ASSERT_NOT_NULL(html);
+    TEST_ASSERT_NOT_NULL(strstr(html, "Work &lt;script&gt; &amp; &quot;Team&quot;"));
+    TEST_ASSERT_NOT_NULL(strstr(html, "alice@example.com"));
+    TEST_ASSERT_NOT_NULL(strstr(html, "https://mail.example/jmap"));
+    TEST_ASSERT_NOT_NULL(strstr(html, "nonexistent&amp;bundle.pem"));
+    TEST_ASSERT_NULL(strstr(html, "<script"));
+    TEST_ASSERT_NULL(strstr(html, "fa-star"));
+    TEST_ASSERT_NULL(strstr(html, "other-user"));
+    TEST_ASSERT_NULL(strstr(html, "imap.other.example"));
+    TEST_ASSERT_NULL(strstr(html, "password"));
+    TEST_ASSERT_NULL(strstr(html, "query-value"));
+    TEST_ASSERT_NULL(strstr(html, "private-fragment"));
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+
+    root = call_reply("account.print", "{\"id\":\"other\"}");
+    assert_ok(root);
+    json_decref(root);
+    memset(&page, 0, sizeof(page));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol(request, &page));
+    TEST_ASSERT_EQUAL_INT(200, page.status);
+    html = (const char *)page.body;
+    TEST_ASSERT_NOT_NULL(html);
+    TEST_ASSERT_NOT_NULL(strstr(html, "imap.other.example"));
+    TEST_ASSERT_NOT_NULL(strstr(html, "993"));
+    TEST_ASSERT_NOT_NULL(strstr(html, "starttls"));
+    TEST_ASSERT_NULL(strstr(html, "alice@example.com"));
+    TEST_ASSERT_NULL(strstr(html, "other-password"));
+    pavillion_free(page.headers_json);
+    pavillion_free(page.body);
+    root = call_reply("account.remove", "{\"id\":\"work\"}");
+    assert_ok(root);
+    json_decref(root);
+    root = call_reply("account.remove", "{\"id\":\"other\"}");
+    assert_ok(root);
+    json_decref(root);
+    pavillion_stop();
+}
+
+void test_account_print_invalid_or_unknown_id(void) {
+    static const char *const invalid[] = {
+        "{}", "{\"id\":null}", "{\"id\":4}", "{\"id\":\"\"}", "{\"id\":\"bad id\"}",
+        "{\"id\":\"work\",\"name\":\"unsaved\"}"
+    };
+    size_t i;
+    json_t *root;
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    for (i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+        root = call_reply("account.print", invalid[i]);
+        assert_call_error(root, "bad_args", "id");
+        json_decref(root);
+    }
+    root = call_reply("account.print", "{\"id\":\"missing\"}");
+    assert_call_error(root, "not_found", "account");
     json_decref(root);
     pavillion_stop();
 }
@@ -13726,6 +13858,7 @@ int main(void) {
     RUN_TEST(test_call_unknown_command);
     RUN_TEST(test_call_bad_args);
     RUN_TEST(test_call_status_roundtrip);
+    RUN_TEST(test_call_version_roundtrip);
     RUN_TEST(test_call_prefs_ui_and_log);
     RUN_TEST(test_event_delivered_off_core_thread);
     RUN_TEST(test_api_md_lists_every_command);
@@ -13886,6 +14019,8 @@ int main(void) {
     RUN_TEST(test_auth_basic_on_unauthorized_fails);
     RUN_TEST(test_account_list_empty);
     RUN_TEST(test_account_list_has_no_secret);
+    RUN_TEST(test_account_print_selected_settings);
+    RUN_TEST(test_account_print_invalid_or_unknown_id);
     RUN_TEST(test_account_add_assigns_next_number);
     RUN_TEST(test_account_rejects_http_url);
     RUN_TEST(test_account_numbers_never_reused);

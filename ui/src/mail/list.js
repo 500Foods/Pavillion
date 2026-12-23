@@ -14,6 +14,8 @@ import { queryWithMarkLabels } from "../common/icons/labels.js";
 import { bindRowMenu } from "../common/radial-menu.js";
 import { createTable } from "../common/table.js";
 import { openColumnChooser } from "../common/column-chooser.js";
+import { dbNavigator, mountBar, navTarget, paintFooterNav } from "../common/module-bar.js";
+import { listCsv, saveListCsv } from "../common/list-csv.js";
 import { formatInstant } from "../formats.js";
 
 const SWATCH = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
@@ -104,6 +106,7 @@ export function createMailList(api, pane, options = {}) {
   let addressTitle = "From";
   let folderSwatch = "";
   let stopEvents = null;
+  let footerEl = null;
   const stops = [];
 
   function readWidths(fields) {
@@ -493,6 +496,7 @@ export function createMailList(api, pane, options = {}) {
     if (table) {
       table.select(selected);
     }
+    paintNav();
     publish(selected);
   }
 
@@ -592,7 +596,12 @@ export function createMailList(api, pane, options = {}) {
         savePlace({ selected: "" });
       }
     }
+    paintNav();
     return publish(selected);
+  }
+
+  function paintNav() {
+    if (footerEl) paintFooterNav(footerEl, ids(), selected);
   }
 
   function ids() {
@@ -615,6 +624,7 @@ export function createMailList(api, pane, options = {}) {
     table.select(selected);
     savePlace({ selected });
     host.focus();
+    paintNav();
     publish(selected);
   }
 
@@ -667,6 +677,7 @@ export function createMailList(api, pane, options = {}) {
       table.select(null);
       table.setData([]);
     }
+    paintNav();
   }
 
   function open(id) {
@@ -757,6 +768,60 @@ export function createMailList(api, pane, options = {}) {
     });
   }
 
+  async function refreshList() {
+    if (searchQuery !== "") {
+      if (typeof options.onSearchChange === "function") await options.onSearchChange();
+    } else if (mailboxId !== "") {
+      await open(mailboxId);
+    }
+    if (table && typeof table.refit === "function") await table.refit();
+    paintNav();
+  }
+
+  function navigate(action) {
+    const page = action === "pagePrev" || action === "pageNext"
+      ? (table && typeof table.pageCount === "function" ? table.pageCount() : 1)
+      : 1;
+    const id = navTarget(ids(), selected, action, page);
+    if (id) chooseMessage(id);
+  }
+
+  async function exportList() {
+    const byId = new Map(shown.map((row) => [row.id, row]));
+    const rows = ids().map((id) => byId.get(id)).filter(Boolean).map((row) => ({
+      from: row.from,
+      to: row.to,
+      subject: row.subject,
+      preview: row.preview,
+      receivedAt: row.receivedAt,
+      seen: row.seen === true,
+      flagged: row.flagged === true,
+      hasAttachment: row.hasAttachment === true,
+    }));
+    try {
+      await saveListCsv(api, options.host, "messages", listCsv(rows,
+        ["from", "to", "subject", "preview", "receivedAt", "seen", "flagged", "hasAttachment"],
+        ["From", "To", "Subject", "Preview", "Time", "Read", "Flagged", "Attachment"]));
+    } catch (err) {
+      if (typeof options.onError === "function") options.onError(err instanceof Error ? err.message : String(err ?? ""));
+    }
+  }
+
+  if (options.footer) {
+    footerEl = mountBar(options.footer, dbNavigator({
+      label: "Message navigation",
+      noun: "message",
+      onRefresh: () => void refreshList(),
+      onNav: navigate,
+      menu: options.menu || { open() {} },
+      chooseColumns,
+      actions: {
+        export: { onClick: () => void exportList() },
+      },
+    }, doc));
+    paintNav();
+  }
+
   if (keys && typeof keys.setScope === "function") {
     const onFocus = () => keys.setScope("list");
     const onBlur = (event) => {
@@ -830,6 +895,7 @@ export function createMailList(api, pane, options = {}) {
         table.destroy();
         table = null;
       }
+      paintNav();
     },
   };
 }

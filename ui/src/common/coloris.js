@@ -4,6 +4,7 @@
    colors saved on the profile. */
 
 import { colorTip } from "./colornames.js";
+import { appliedIcons, iconNode } from "./icons/registry.js";
 import { zoomStatus } from "./status.js";
 
 const ZOOM_MIN = 1;
@@ -264,10 +265,8 @@ function labelSwatches(shown) {
   paintAdd(shown);
 }
 
-function actionIcon(doc, name) {
-  const icon = doc.createElement("i");
-  icon.className = `icon fa-solid fa-${name}`;
-  icon.setAttribute("aria-hidden", "true");
+function actionIcon(doc, key) {
+  const icon = iconNode(key, { icons: appliedIcons(), documentRef: doc });
   icon.draggable = false;
   return icon;
 }
@@ -289,10 +288,10 @@ function ensureActions(picker) {
   if (!row) {
     row = doc.createElement("div");
     row.className = "pav-color-actions";
-    const add = actionButton(doc, "plus", "Add this color");
+    const add = actionButton(doc, "ui.color.add", "Add this color");
     add.dataset.pavColorAction = "add";
     add.addEventListener("click", onAddClick);
-    const remove = actionButton(doc, "minus", "Remove this color");
+    const remove = actionButton(doc, "ui.color.remove", "Remove this color");
     remove.dataset.pavColorAction = "remove";
     remove.addEventListener("click", onRemoveClick);
     row.append(add, remove);
@@ -303,7 +302,7 @@ function ensureActions(picker) {
     close.classList.add("pav-color-action");
     if (!close.querySelector(".icon")) {
       close.textContent = "";
-      close.append(actionIcon(doc, "xmark"));
+      close.append(actionIcon(doc, "ui.cancel"));
     }
     close.setAttribute("aria-label", "Close");
     close.setAttribute("data-pav-tip", "Close");
@@ -386,10 +385,18 @@ function ensurePickerExtras(doc) {
 function placePicker(input) {
   const picker = input.ownerDocument.getElementById("clr-picker");
   const host = pickerHost(input);
-  if (!picker || !host || !colorisApi || picker.parentElement === host) {
+  if (!host || !colorisApi || picker?.parentElement === host) {
     return;
   }
   colorisApi({ parent: host });
+}
+
+// Coloris owns one picker. Don't remove it along with the Wizard dialog.
+export function releasePicker(dialog) {
+  const root = dialog.closest(".pav-root");
+  if (!root || !colorisApi || !dialog.querySelector("#clr-picker")) return;
+  colorisApi.close();
+  placePicker(root);
 }
 
 /* A fixed layer over the viewport. A field inside a dialog gets its own
@@ -415,7 +422,9 @@ function keepHex(input) {
     return;
   }
   input.dataset.pavHex = "1";
-  input.addEventListener("pointerdown", () => {
+  // The swatch is a sibling button. Coloris forwards a synthetic click
+  // (no pointerdown) to the input, including on keyboard activation.
+  input.addEventListener("click", () => {
     placePicker(input);
     applySwatches();
   }, true);
@@ -443,6 +452,7 @@ export async function mountColoris(input, swatches) {
   }
   const { default: Coloris } = await import("@melloware/coloris");
   await import("@melloware/coloris/dist/coloris.css");
+  if (!input.isConnected) return;
   colorisApi = Coloris;
   if (!swatchesBound && Array.isArray(swatches)) {
     userSwatches = swatchList(swatches);

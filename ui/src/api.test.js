@@ -18,6 +18,16 @@ describe("createApi over the mock transport", () => {
     expect(status.selftest).toBe(false);
   });
 
+  test("system.version returns the shown version and the build facts", async () => {
+    const { api } = apiWith(mockTransport());
+    const version = await api.system.version();
+    expect(version.apiVersion).toBe(3);
+    expect(version.version).toBe("0.74.1");
+    expect(version.releaseDate).toBe("2026-12-21");
+    expect(version.os).toBe("linux");
+    expect(version.arch).toBe("x86_64");
+  });
+
   test("prefs.set keeps keys it does not send", async () => {
     const { api } = apiWith(mockTransport());
     const saved = await api.prefs.set({ theme: "light", windowWidth: 900 });
@@ -100,6 +110,15 @@ describe("createApi over the mock transport", () => {
       cmd: "message.print",
       args: { id: "msg:foods/a1:e1", tab: "plain" },
     });
+    await api.account.add({
+      name: "Print Me",
+      kind: "jmap",
+      sessionUrl: "https://example.test/.well-known/jmap",
+      username: "print@example.test",
+      secret: "pw",
+    });
+    await expect(api.account.print("print-me")).resolves.toEqual({ url: "pav-html://print/1" });
+    expect(transport.seen.at(-1)).toEqual({ cmd: "account.print", args: { id: "print-me" } });
     await expect(api.link.open({ url: "https://example.test/a" })).resolves.toEqual({});
     expect(transport.seen.at(-1)).toEqual({
       cmd: "link.open",

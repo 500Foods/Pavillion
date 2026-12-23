@@ -2,6 +2,7 @@
    through the shared icon sanitizer on the account color. A refused snippet
    draws the envelope. */
 import { paintIcon } from "../common/iconsan.js";
+import { appliedIcons, iconNode } from "../common/icons/registry.js";
 
 export const DEFAULT_ICON = "envelope";
 
@@ -44,8 +45,7 @@ export function accountSwatch(account, documentRef = globalThis.document) {
     icon = painted.ok ? painted.fragment.firstElementChild : null;
   }
   if (!icon) {
-    icon = documentRef.createElement("i");
-    icon.className = `fa-solid fa-${DEFAULT_ICON}`;
+    icon = iconNode("accounts.default", { icons: appliedIcons(), documentRef });
   }
   icon.classList.add("account-icon");
   icon.setAttribute("aria-hidden", "true");

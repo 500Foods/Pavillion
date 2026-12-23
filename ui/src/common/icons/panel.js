@@ -803,6 +803,15 @@ export function mountIconsPanel(root, ctx) {
             view.collapseAll();
           }
         },
+        onAll() {
+          const field = root.querySelector("#icons-search");
+          if (field) {
+            field.value = "";
+            field.dispatchEvent(new Event("input", { bubbles: true }));
+          } else if (view && typeof view.applySearch === "function") {
+            view.applySearch("");
+          }
+        },
       });
     }
     const treeEl = root.querySelector("#icons-tree");

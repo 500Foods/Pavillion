@@ -7,10 +7,12 @@ import { clampSavedSearches, dropSavedSearch, editSavedSearchIcon, paintSavedSea
 import { hasMarks, marksOf, toggleMark } from "../common/marks.js";
 import { bindRowMenu } from "../common/radial-menu.js";
 import { createTable, INDICATOR_WIDTH } from "../common/table.js";
-import { appliedIcons, iconClass, iconNode } from "../common/icons/registry.js";
+import { appliedIcons, iconNode, resolveIcon } from "../common/icons/registry.js";
 import { storeSvgText } from "../common/icons/panel.js";
 import { accountSwatch } from "./account-icon.js";
-import { moduleFooter, moduleToolbar, mountBar, paintFooterNav, tableNavAction } from "../common/module-bar.js";
+import { dbNavigator, detailFooter, moduleToolbar, mountBar, paintFooterNav, tableNavAction } from "../common/module-bar.js";
+import { saveListCsv } from "../common/list-csv.js";
+import { accountDocument, accountFromText } from "./account-transfer.js";
 import { openColumnChooser } from "../common/column-chooser.js";
 import { cleanOrder, orderColumns } from "./split-table.js";
 import {
@@ -32,6 +34,7 @@ import {
 export function createAccountsView(api, root, options = {}) {
   let table = null;
   let footerEl = null;
+  let detailEl = null;
   let toolbarEl = null;
   /* D-10: the toolbar search text. */
   let query = "";
@@ -51,6 +54,8 @@ export function createAccountsView(api, root, options = {}) {
   let selectedId = null;
   let lastShown = [];
   let blankForm = false;
+  let returnId = null;
+  let saving = false;
   let testPending = false;
   let testResult = { ok: false, capabilities: [], error: "" };
   /* IMAP/SMTP Test has no server call. These lines replace the JMAP result. */
@@ -100,6 +105,47 @@ export function createAccountsView(api, root, options = {}) {
     smtpPort: "",
     smtpSecurity: "ssl",
   };
+  const empty = { ...formState, email: "" };
+  let baseline = empty;
+
+  // Compare editable fields, not the derived routing flags or test results.
+  // Never copy a typed password into the baseline.
+  function changes() {
+    const fields = Object.keys(formState).filter((key) =>
+      key !== "kind" && key !== "mailVia" && formState[key] !== baseline[key]);
+    if (effectiveEmail() !== baseline.email) fields.push("email");
+    return fields;
+  }
+
+  function appearancePatch(fields) {
+    if (!selectedId || !fields.length || fields.some((key) => key !== "color" && key !== "icon")) return null;
+    return Object.fromEntries(fields.map((key) => [key, formState[key]]));
+  }
+
+  function draftState() {
+    const fields = changes();
+    const pending = (blankForm && Boolean(returnId)) || fields.length > 0;
+    const idle = !saving && !detectPending && !testPending;
+    const save = idle && pending && (Boolean(appearancePatch(fields)) || isSaveReady());
+    return {
+      save, cancel: idle && pending,
+      saveTip: pending && idle && !save && switchOn("#account-session-on") && !testResult.ok
+        ? "Test the account before saving" : "Save",
+    };
+  }
+
+  function cancel() {
+    const id = selectedId || returnId;
+    if (id && accounts.some((account) => account.id === id)) {
+      selectAccount(id);
+      return;
+    }
+    clearForm();
+    clearSecretField();
+    paintTree();
+    paintForm();
+    paintNavState();
+  }
 
   function textContent(el, text) {
     if (el) {
@@ -149,6 +195,8 @@ export function createAccountsView(api, root, options = {}) {
     formState.smtpPort = "";
     formState.smtpSecurity = "ssl";
     selectedId = null;
+    blankForm = false;
+    baseline = empty;
     testResult = { ok: false, capabilities: [], error: "" };
     probeLines = null;
     formError = "";
@@ -424,6 +472,7 @@ export function createAccountsView(api, root, options = {}) {
       return;
     }
     selectedId = id;
+    returnId = id;
     blankForm = false;
     if (typeof options.saveTableSelected === "function") {
       options.saveTableSelected("accounts", id);
@@ -481,8 +530,11 @@ export function createAccountsView(api, root, options = {}) {
         columns,
         data: rows,
         rowId: "id",
-        onRowClick: (row) => selectAccount(row.id),
+        onRowClick: (row) => {
+          if (row.id !== selectedId) selectAccount(row.id);
+        },
         groupBy: "server",
+        keepGroupSelection: true,
         groupHeader: (value, count) => serverGroupHeader(value, count, document),
         groupOrder: (data) => [...new Set(data.map((row) => row.server))],
         select: true,
@@ -564,7 +616,9 @@ export function createAccountsView(api, root, options = {}) {
     const sized = columns.map((c) => (c.field !== "name" && Number.isFinite(live[c.field]) ? { ...c, width: live[c.field] } : c));
     /* K-Q14: base (100%) widths, so zoom never moves the pane. */
     const bar = table && typeof table.scrollbarWidth === "function" ? table.scrollbarWidth() : 0;
-    pane.style.minWidth = `${Math.ceil(tableMinWidth(sized) + INDICATOR_WIDTH + bar) + 2}px`;
+    const panel = root.querySelector("#accounts-filter-panel");
+    const stripWidth = panel?.getBoundingClientRect().width || 0;
+    pane.style.minWidth = `${Math.ceil(tableMinWidth(sized) + INDICATOR_WIDTH + bar + stripWidth) + 2}px`;
   }
 
   function currentColumns() {
@@ -657,15 +711,12 @@ export function createAccountsView(api, root, options = {}) {
     const ids = table ? table.ids() : [];
     if (footerEl) {
       paintFooterNav(footerEl, ids, selectedId);
-      const exportButton = footerEl.querySelector('button[data-module-action="export"]');
-      if (exportButton) {
-        exportButton.disabled = ids.length === 0;
-      }
     }
-    for (const id of ["#account-clone", "#account-delete"]) {
-      const button = toolbarEl && toolbarEl.querySelector(id);
-      if (button) {
-        button.disabled = !selectedAccount();
+    if (detailEl) {
+      const saved = Boolean(selectedAccount());
+      for (const action of ["print", "export"]) {
+        const button = detailEl.querySelector(`[data-module-action="${action}"]`);
+        if (button) button.disabled = !saved;
       }
     }
   }
@@ -762,7 +813,7 @@ export function createAccountsView(api, root, options = {}) {
   }
 
   function bindAccountStrip() {
-    const pane = root.querySelector(".accounts-tree-pane");
+    const pane = root.querySelector(".accounts-list");
     const toolbar = root.querySelector("#accounts-toolbar");
     let panel = root.querySelector("#accounts-filter-panel");
     if (pane && !panel) {
@@ -805,7 +856,6 @@ export function createAccountsView(api, root, options = {}) {
         },
         onChange(pressed) {
           markPressed = pressed;
-          applyAccountFilter();
           applySearch(query);
         },
         onExpand() {
@@ -817,6 +867,13 @@ export function createAccountsView(api, root, options = {}) {
           if (table && typeof table.collapseAll === "function") {
             table.collapseAll();
           }
+        },
+        onAll() {
+          query = "";
+          if (accountSearch) {
+            accountSearch.setValue("");
+          }
+          applySearch("");
         },
       });
     }
@@ -919,11 +976,6 @@ export function createAccountsView(api, root, options = {}) {
     toolbarEl = mountBar(root.querySelector("#accounts-toolbar"), moduleToolbar({
       title: "Accounts",
       iconKey: "settings.nav.accounts",
-      actions: [
-        { id: "account-new", action: "add", icon: iconClass("accounts.add"), text: "Add", label: "Add an account", onClick: newAccount },
-        { id: "account-clone", action: "clone", icon: iconClass("accounts.clone"), text: "Clone", label: "Clone the selected account", onClick: cloneSelected },
-        { id: "account-delete", action: "delete", icon: iconClass("accounts.delete"), text: "Delete", label: "Delete the selected account", onClick: () => void removeSelected() },
-      ],
     }, document));
     accountSearch = createSearch({
       id: "accounts-search",
@@ -975,12 +1027,32 @@ export function createAccountsView(api, root, options = {}) {
         applySearch("");
       }
     });
-    footerEl = mountBar(root.querySelector("#accounts-footer"), moduleFooter({
-      label: "Account actions",
+    footerEl = mountBar(root.querySelector("#accounts-footer"), dbNavigator({
+      label: "Account navigation",
       noun: "account",
       onRefresh: () => void refreshAndRefit(),
-      onNav: navigate,
-      end: [{ action: "export", icon: iconClass("accounts.export"), text: "Export", label: "Export the account list as CSV", onClick: () => void exportCsv() }],
+      onNav: (action) => navigate(action, action === "pagePrev" || action === "pageNext"
+        ? (table && typeof table.pageCount === "function" ? table.pageCount() : 1)
+        : 1),
+      menu: options.menu,
+      chooseColumns,
+      actions: {
+        add: { id: "account-new", onClick: newAccount },
+        clone: { id: "account-clone", onClick: cloneSelected },
+        delete: { id: "account-delete", onClick: () => void removeSelected() },
+        export: { onClick: () => void exportCsv() },
+      },
+    }, document));
+    detailEl = mountBar(root.querySelector("#accounts-detail-footer"), detailFooter({
+      actions: [
+        { id: "account-detect", iconKey: "accounts.detect", text: "Autodetect", label: "Autodetect account settings", onClick: runDetect },
+        { id: "account-test", iconKey: "accounts.test", text: "Test", label: "Test account", onClick: runTest },
+      ],
+      end: [
+        { action: "print", iconKey: "accounts.print", text: "Print", label: "Print this account", onClick: () => void printAccount() },
+        { action: "import", iconKey: "accounts.import", text: "Import", label: "Import an account", onClick: () => void importAccount() },
+        { action: "export", iconKey: "accounts.export", text: "Export", label: "Export this account as JSON", onClick: () => void exportAccount() },
+      ],
     }, document));
     paintNavState();
   }
@@ -1010,29 +1082,37 @@ export function createAccountsView(api, root, options = {}) {
     navigate(action, page);
   }
 
-  /* K-Q12: CSV of the visible columns plus server and email; never secrets. */
+  function outputRows() {
+    const byId = new Map(accountRows(accounts, timeZone()).map((row) => [row.id, row]));
+    return table.ids().map((id) => byId.get(id)).filter(Boolean);
+  }
+
+  async function printAccount() {
+    const selected = selectedAccount();
+    const host = options.host;
+    if (!selected || !host || typeof host.printUrl !== "function") {
+      showBanner("Print is not available");
+      return;
+    }
+    try {
+      const data = await api.account.print(selected.id);
+      const url = data && typeof data.url === "string" ? data.url : "";
+      if (!url.startsWith("pav-html:")) {
+        throw new Error("Print is not available");
+      }
+      host.printUrl(url);
+    } catch (err) {
+      showBanner(err);
+    }
+  }
+
   /* D-10: the shown rows in display order, as CSV, to a path from the host
      save dialog, written by the core (export.write_text). */
   async function exportCsv() {
-    const host = options.host;
-    if (!table || !host || !host.dialog || typeof host.dialog.save !== "function") {
-      showBanner("Export is not available");
-      return;
-    }
-    const byId = new Map(accountRows(accounts, timeZone()).map((row) => [row.id, row]));
-    const rows = table.ids().map((id) => byId.get(id)).filter(Boolean);
-    let path;
+    if (!table) return;
+    const rows = outputRows();
     try {
-      path = await host.dialog.save({
-        title: "Export accounts",
-        defaultPath: "pavillion-accounts.csv",
-        filters: [{ name: "CSV", extensions: ["csv"] }],
-      });
-      if (!path) {
-        return;
-      }
-      await api.exports.writeText({ path, text: accountsCsv(rows) });
-      postStatus("Exported");
+      if (!await saveListCsv(api, options.host, "accounts", accountsCsv(rows))) return;
     } catch (err) {
       showBanner(err);
       return;
@@ -1041,6 +1121,52 @@ export function createAccountsView(api, root, options = {}) {
     void Promise.resolve(api.log && api.log.client
       ? api.log.client({ subsystem: "accounts", level: "info", message: `exported ${count} ${count === 1 ? "account" : "accounts"} to CSV` })
       : null).catch(() => {});
+  }
+
+  async function exportAccount() {
+    const selected = selectedAccount();
+    const host = options.host;
+    if (!selected || !host?.dialog?.save) {
+      showBanner("Export is not available");
+      return;
+    }
+    try {
+      const text = await accountDocument(api, selected);
+      const path = await host.dialog.save({
+        title: "Export account",
+        defaultPath: "pavillion-account.json",
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (!path) return;
+      await api.exports.writeText({ path, text });
+      postStatus("Exported");
+    } catch (err) {
+      showBanner(err);
+    }
+  }
+
+  async function importAccount() {
+    const host = options.host;
+    if (!host?.dialog?.open) {
+      showBanner("Import is not available");
+      return;
+    }
+    try {
+      const path = await host.dialog.open({ title: "Import account" });
+      if (!path) return;
+      const reply = await api.exports.readText({ path });
+      const account = await accountFromText(api, reply && reply.text);
+      clearForm();
+      blankForm = true;
+      clearSecretField();
+      syncFormState(account);
+      if (table) table.select(null);
+      paintHeader();
+      paintForm();
+      paintNavState();
+    } catch (err) {
+      showBanner(err);
+    }
   }
 
   /* K-Q9: the account icon is chosen in the Icon Wizard. The button shows the current swatch. */
@@ -1056,11 +1182,12 @@ export function createAccountsView(api, root, options = {}) {
     if (typeof options.openIconWizard !== "function") {
       return;
     }
+    const defaultHtml = resolveIcon("accounts.default", { icons: appliedIcons() }).html;
     const result = await options.openIconWizard(root, {
       title: "Account icon",
       section: "Accounts",
       current: formState.icon,
-      defaultHtml: '<i class="fa-solid fa-envelope"></i>',
+      defaultHtml,
       maxBytes: 4096,
       libraries: typeof options.iconLibraries === "function" ? options.iconLibraries() : [],
       recent: typeof options.iconRecent === "function" ? options.iconRecent() : [],
@@ -1073,7 +1200,7 @@ export function createAccountsView(api, root, options = {}) {
     if (!result || typeof result.html !== "string") {
       return;
     }
-    formState.icon = result.html === '<i class="fa-solid fa-envelope"></i>' ? "" : result.html;
+    formState.icon = result.html === defaultHtml ? "" : result.html;
     paintForm();
   }
 
@@ -1211,12 +1338,11 @@ export function createAccountsView(api, root, options = {}) {
     const enabledBox = formEl.querySelector("#account-enabled");
     if (enabledBox) enabledBox.checked = formValue("enabled") !== false;
 
-    const testBtn = formEl.querySelector("#account-test");
-    testBtn.disabled = testPending || !isTestReady();
+    const testBtn = detailEl.querySelector("#account-test");
+    testBtn.disabled = saving || testPending || detectPending || !isTestReady();
     textContent(formEl.querySelector("#account-test-status"), "");
 
-    const saveBtn = formEl.querySelector("#account-save");
-    saveBtn.disabled = !isSaveReady();
+    options.onDraftChange?.();
 
     const capabilitiesEl = formEl.querySelector("#account-test-capabilities");
     capabilitiesEl.textContent = "";
@@ -1224,33 +1350,23 @@ export function createAccountsView(api, root, options = {}) {
     const errorEl = formEl.querySelector("#account-test-error");
     errorEl.textContent = formError || "";
 
-    const addBtn = formEl.querySelector("#account-add");
-    const removeBtn = formEl.querySelector("#account-remove");
-    addBtn.hidden = editing;
-    removeBtn.hidden = !editing;
-    removeBtn.disabled = !editing;
-
     const secretInput = formEl.querySelector("#account-secret-input");
     if (secretInput && document.activeElement !== secretInput) {
       secretInput.placeholder = editing && !formState.secret ? "••••••••••••" : "";
-    }
-    const formClone = formEl.querySelector("#account-form-clone");
-    if (formClone) {
-      formClone.hidden = !editing;
-      formClone.disabled = !editing;
     }
 
     const emailInput = formEl.querySelector("#account-email-input");
     if (emailInput && emailInput.value !== effectiveEmail()) {
       emailInput.value = effectiveEmail();
     }
-    const detectBtn = formEl.querySelector("#account-detect");
+    const detectBtn = detailEl.querySelector("#account-detect");
     if (detectBtn) {
-      detectBtn.disabled = detectPending || !looksLikeEmail(effectiveEmail());
+      detectBtn.disabled = saving || testPending || detectPending || !looksLikeEmail(effectiveEmail());
     }
     textContent(formEl.querySelector("#account-detect-status"), detectPending ? "Detecting…" : detectResult.text);
     textContent(formEl.querySelector("#account-detect-error"), detectResult.error);
     textContent(formEl.querySelector("#account-url-note"), urlNote);
+    paintNavState();
     paintIconChoices(formEl);
     paintHeader();
   }
@@ -1360,10 +1476,10 @@ export function createAccountsView(api, root, options = {}) {
       formState.groupName = typeof selected.groupName === "string" ? selected.groupName : "";
       formState.organization = typeof selected.organization === "string" ? selected.organization : "";
       formState.replyAddress = typeof selected.replyAddress === "string" ? selected.replyAddress : "";
-      formState.sessionUrl = selected.sessionUrl;
+      formState.sessionUrl = selected.sessionUrl || "";
       formState.apiUrl = selected.apiUrl || "";
       formState.apiUrlDetected = selected.apiUrlDetected || "";
-      formState.username = selected.username;
+      formState.username = selected.username || "";
       formState.color = selected.color || "#2a7";
       formState.icon = typeof selected.icon === "string" ? selected.icon : "";
       formState.kind = selected.kind || "jmap";
@@ -1389,6 +1505,10 @@ export function createAccountsView(api, root, options = {}) {
       formState.smtpSecurity = securityOk(selected.smtpSecurity) ? selected.smtpSecurity : "ssl";
       email = selected.email || "";
       emailTouched = Boolean(selected.email);
+      if (selected.id) {
+        returnId = selected.id;
+        baseline = { ...formState, secret: "", email: effectiveEmail() };
+      }
     }
   }
 
@@ -1418,7 +1538,7 @@ export function createAccountsView(api, root, options = {}) {
           clearForm();
         }
       }
-      if (!selectedId && typeof options.tableSelected === "function") {
+      if (!blankForm && !selectedId && typeof options.tableSelected === "function") {
         const savedId = options.tableSelected("accounts");
         const match = accounts.find((a) => a.id === savedId);
         if (match) {
@@ -1429,7 +1549,7 @@ export function createAccountsView(api, root, options = {}) {
       paintTree();
       paintHeader();
       paintForm();
-      if (!selectedId && accounts.length > 0) {
+      if (!blankForm && !selectedId && accounts.length > 0) {
         selectedId = accounts[0].id;
         syncFormState(accounts[0]);
         if (table) {
@@ -1450,14 +1570,6 @@ export function createAccountsView(api, root, options = {}) {
       input.value = "";
     }
     formState.secret = "";
-  }
-
-  function bindAdd() {
-    const addBtn = root.querySelector("#account-add");
-    if (!addBtn) {
-      return;
-    }
-    addBtn.addEventListener("click", () => void addAccount());
   }
 
   /* K-Q13: add the form as a new account. Used by the form Add button and by
@@ -1577,88 +1689,71 @@ export function createAccountsView(api, root, options = {}) {
     }
   }
 
-  function bindSave() {
-    const saveBtn = root.querySelector("#account-save");
-    if (!saveBtn) {
-      return;
-    }
-    saveBtn.addEventListener("click", async () => {
-      if (!selectedId) {
+  function accountPatch() {
+    const patch = {
+      name: formState.name,
+      apiUrl: formState.apiUrl,
+      apiUrlDetected: formState.apiUrlDetected,
+      username: formState.username,
+      email: effectiveEmail().trim(),
+      color: formState.color,
+      icon: formState.icon,
+      syncMail: formState.syncMail,
+      syncContacts: formState.syncContacts,
+      syncCalendars: formState.syncCalendars,
+      syncFiles: formState.syncFiles !== false,
+      fetchBodies: "recent",
+      enabled: formState.enabled,
+      displayName: formState.displayName,
+      groupName: formState.groupName,
+      organization: formState.organization,
+      replyAddress: formState.replyAddress,
+      sessionOn: boxOn("#account-session-on", formState.sessionOn, formState.sessionUrl),
+      apiOn: boxOn("#account-api-on", formState.apiOn, formState.apiUrl),
+      imapOn: boxOn("#account-imap-on", formState.imapOn, formState.imapHost),
+      smtpOn: boxOn("#account-smtp-on", formState.smtpOn, formState.smtpHost),
+      caOn: boxOn("#account-ca-on", formState.caOn, formState.caFile),
+      caFile: formState.caFile,
+      mailVia: formState.mailVia === "imap" ? "imap" : "jmap",
+      kind: kindForStore(),
+    };
+    if ((formState.sessionUrl || "").trim()) patch.sessionUrl = formState.sessionUrl;
+    putEndpoint(patch, "imap", imapReady(), formState.imapHost, formState.imapPort, formState.imapSecurity);
+    putEndpoint(patch, "smtp", smtpReady(), formState.smtpHost, formState.smtpPort, formState.smtpSecurity);
+    patch.imapHost ??= "";
+    patch.smtpHost ??= "";
+    return patch;
+  }
+
+  async function save() {
+    if (saving) return;
+    updateFormState();
+    const id = selectedId;
+    if (id && !draftState().save) return;
+    saving = true;
+    paintForm();
+    try {
+      if (!id) {
         await addAccount();
         return;
       }
-      updateFormState();
-      try {
-        const patch = {
-          name: formState.name,
-          apiUrl: formState.apiUrl,
-          apiUrlDetected: formState.apiUrlDetected,
-          username: formState.username,
-          email: effectiveEmail().trim(),
-          color: formState.color,
-          icon: formState.icon,
-          syncMail: formState.syncMail,
-          syncContacts: formState.syncContacts,
-          syncCalendars: formState.syncCalendars,
-          syncFiles: formState.syncFiles !== false,
-          fetchBodies: "recent",
-          enabled: formState.enabled,
-          displayName: formState.displayName,
-          groupName: formState.groupName,
-          organization: formState.organization,
-          replyAddress: formState.replyAddress,
-          sessionOn: boxOn("#account-session-on", formState.sessionOn, formState.sessionUrl),
-          apiOn: boxOn("#account-api-on", formState.apiOn, formState.apiUrl),
-          imapOn: boxOn("#account-imap-on", formState.imapOn, formState.imapHost),
-          smtpOn: boxOn("#account-smtp-on", formState.smtpOn, formState.smtpHost),
-          caOn: boxOn("#account-ca-on", formState.caOn, formState.caFile),
-          caFile: formState.caFile,
-          mailVia: formState.mailVia === "imap" ? "imap" : "jmap",
-          kind: kindForStore(),
-        };
-        if ((formState.sessionUrl || "").trim()) {
-          patch.sessionUrl = formState.sessionUrl;
-        }
-        if (imapReady()) {
-          patch.imapHost = formState.imapHost.trim();
-          patch.imapPort = formState.imapPort;
-          patch.imapSecurity = formState.imapSecurity;
-        } else {
-          patch.imapHost = "";
-        }
-        if (smtpReady()) {
-          patch.smtpHost = formState.smtpHost.trim();
-          patch.smtpPort = formState.smtpPort;
-          patch.smtpSecurity = formState.smtpSecurity;
-        } else {
-          patch.smtpHost = "";
-        }
-        await api.account.update(selectedId, patch);
-        if (typeof formState.secret === "string" && formState.secret !== "") {
-          await api.account.setSecret(selectedId, formState.secret);
-        }
-        await refresh();
+      const patch = appearancePatch(changes()) || accountPatch();
+      const secret = formState.secret;
+      await api.account.update(id, patch);
+      if (secret) await api.account.setSecret(id, secret);
+      await refresh();
+      if (id === selectedId && selectedAccount()) {
         clearSecretField();
-        const selected = accounts.find((a) => a.id === selectedId);
-        if (selected) {
-          syncFormState(selected);
-          paintHeader();
-          paintForm();
-        }
-        postStatus("Account saved");
-      } catch (err) {
-        logFailure("account update", err);
-        showBanner(err);
+        syncFormState(selectedAccount());
       }
-    });
-  }
-
-  function bindRemove() {
-    const removeBtn = root.querySelector("#account-remove");
-    if (!removeBtn) {
-      return;
+      postStatus("Account saved");
+    } catch (err) {
+      logFailure("account update", err);
+      showBanner(err);
+    } finally {
+      saving = false;
+      paintForm();
     }
-    removeBtn.addEventListener("click", () => void removeSelected());
   }
 
   /* K-Q15: fill API URL from the session when the field is empty or still
@@ -1688,8 +1783,11 @@ export function createAccountsView(api, root, options = {}) {
     if (!selectedId || Object.keys(patch).length === 0) {
       return false;
     }
-    await api.account.update(selectedId, patch);
-    accounts = accounts.map((a) => (a.id === selectedId ? { ...a, ...patch } : a));
+    const id = selectedId;
+    await api.account.update(id, patch);
+    if (id !== selectedId) return false;
+    baseline = { ...baseline, ...patch };
+    accounts = accounts.map((a) => (a.id === id ? { ...a, ...patch } : a));
     if (patch.apiUrl === "") {
       const row = accounts.find((a) => a.id === selectedId);
       if (row) {
@@ -1949,23 +2047,6 @@ export function createAccountsView(api, root, options = {}) {
     }
   }
 
-  function bindDetect() {
-    const detectBtn = root.querySelector("#account-detect");
-    if (detectBtn) {
-      detectBtn.addEventListener("click", (event) => {
-        event.preventDefault();
-        void runDetect();
-      });
-    }
-  }
-
-  function bindTest() {
-    const testBtn = root.querySelector("#account-test");
-    if (testBtn) {
-      testBtn.addEventListener("click", () => void runTest());
-    }
-  }
-
   function bindSecretInput() {
     const secretInput = root.querySelector("#account-secret-input");
     if (secretInput) {
@@ -1992,8 +2073,7 @@ export function createAccountsView(api, root, options = {}) {
       void chooseAccountIcon();
     });
     const colorInput = formEl.querySelector("#account-color-input");
-    if (colorInput && !colorInput.dataset.coloris) {
-      colorInput.dataset.coloris = "1";
+    if (colorInput) {
       void import("../common/coloris.js").then(({ mountColoris }) => {
         mountColoris(colorInput, typeof options.swatches === "function" ? options.swatches() : undefined);
       });
@@ -2013,8 +2093,6 @@ export function createAccountsView(api, root, options = {}) {
         });
       });
     }
-    const formClone = formEl.querySelector("#account-form-clone");
-    if (formClone) formClone.addEventListener("click", () => cloneSelected());
     const stamp = formEl.querySelector("#account-form-title");
     if (stamp) stamp.addEventListener("click", () => toggleStamp());
     formEl.addEventListener("submit", (event) => event.preventDefault());
@@ -2030,13 +2108,9 @@ export function createAccountsView(api, root, options = {}) {
 
   bindBars();
   bindAccountStrip();
-  bindAdd();
-  bindSave();
-  bindRemove();
-  bindTest();
-  bindDetect();
   bindSecretInput();
   bindFormInputs();
+  paintForm();
 
   function repaintTimes() {
     if (table) {
@@ -2046,6 +2120,9 @@ export function createAccountsView(api, root, options = {}) {
   }
 
   return {
+    draftState,
+    save,
+    cancel,
     refresh,
     repaintTimes,
     setZoom(widthScale, fontScale) {

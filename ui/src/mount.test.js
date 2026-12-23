@@ -194,7 +194,8 @@ test("mount renders inside the element and unmount leaves the page", async () =>
     expect(declared.get(".pav-root .pav-search-glass, .pav-root .pav-search-clear").getPropertyValue("font-size")).toBe("var(--pav-bar-font-size)");
     expect(declared.get(".pav-root .tabs-history").getPropertyValue("border-left")).toBe(tabBorder);
     expect(declared.get(".pav-root .tabs-history[aria-disabled=\"true\"]").getPropertyValue("opacity")).toBe("");
-    expect(declared.get(".pav-root .tabs-history[aria-disabled=\"true\"] :is(.icon, svg, i)").getPropertyValue("opacity")).toBe("0.4");
+    expect(declared.get(".pav-root .tabs-history[aria-disabled=\"true\"] > .icon").getPropertyValue("opacity")).toBe("0.25");
+    expect(declared.get(".pav-root .tabs-history[aria-disabled=\"true\"] > .icon").getPropertyValue("filter")).toBe("grayscale(1)");
     expect(declared.get(".pav-root .tab-close").getPropertyValue("width")).toBe("calc(1rem * var(--pav-bar-zoom))");
     expect(declared.get(".pav-root .tab-close").getPropertyValue("opacity")).toBe("0.25");
     expect(declared.get(".pav-root .tab-close:hover, .pav-root .tab-close:focus-visible").getPropertyValue("opacity")).toBe("1");

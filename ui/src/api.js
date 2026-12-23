@@ -19,6 +19,9 @@ export function createApi(transport) {
       status() {
         return call("system.status", {});
       },
+      version() {
+        return call("system.version", {});
+      },
     },
     cache: {
       usage(args) {
@@ -68,6 +71,9 @@ export function createApi(transport) {
      account: {
        list() {
          return call("account.list", {});
+       },
+       print(id) {
+         return call("account.print", { id });
        },
        add(body) {
          return call("account.add", body ?? {});

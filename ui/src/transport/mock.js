@@ -222,6 +222,15 @@ export function mockTransport() {
         selftest: false,
       };
     }
+    if (cmd === "system.version") {
+      return {
+        apiVersion: 3,
+        version: "0.74.1",
+        releaseDate: "2026-12-21",
+        os: "linux",
+        arch: "x86_64",
+      };
+    }
     if (cmd === "cache.usage") {
       if (input.measure !== undefined && typeof input.measure !== "boolean") {
         throw fail("bad_args", "measure is not a boolean");
@@ -489,6 +498,10 @@ export function mockTransport() {
          })),
        };
      }
+     if (cmd === "account.print") {
+       if (!accounts.some((a) => a.id === input.id)) throw fail("not_found", "account not found");
+       return { url: "pav-html://print/1" };
+     }
      if (cmd === "account.add") {
        if (typeof input.name !== "string" || input.name.trim() === "") {
          throw fail("bad_args", "name is required");
@@ -509,7 +522,9 @@ export function mockTransport() {
        if (typeof input.secret !== "string" || input.secret === "") {
          throw fail("bad_args", "secret is required");
        }
-       const id = input.id || input.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+       const base = input.id || input.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+       let id = base;
+       for (let n = 2; accounts.some((a) => a.id === id); n++) id = `${base}-${n}`;
        const number = String(nextNumber).padStart(3, "0");
        nextNumber += 1;
        const endpoint = (prefix) => {

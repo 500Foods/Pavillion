@@ -553,3 +553,27 @@ test("a row with raId opens as msg:<raId>:<id>", async () => {
   keys.destroy();
   root.remove();
 });
+
+test("the mail navigator uses the shared slots and leaves message edits unavailable", async () => {
+  const pane = document.createElement("div");
+  const footer = document.createElement("div");
+  footer.className = "button-bar";
+  document.body.append(pane, footer);
+  const list = createMailList(fakeApi([first]), pane, {
+    footer,
+    menu: { open() {} },
+  });
+  expect([...footer.querySelectorAll(".pav-module-nav button")].map((b) => b.dataset.moduleAction || b.dataset.step)).toEqual([
+    "refresh", "first", "prev", "pagePrev", "add", "clone", "delete", "export", "pageNext", "next", "last", "options",
+  ]);
+  expect(footer.querySelector('[data-module-action="add"]').disabled).toBe(true);
+  expect(footer.querySelector('[data-module-action="clone"]').disabled).toBe(true);
+  expect(footer.querySelector('[data-module-action="delete"]').disabled).toBe(true);
+  await list.open("mbx:foods/a1:in");
+  await vi.waitFor(() => expect(made.length).toBeGreaterThan(0));
+  made.at(-1).handlers.tableBuilt();
+  expect(footer.querySelector('[data-module-action="export"]').disabled).toBe(false);
+  list.stop();
+  pane.remove();
+  footer.remove();
+});

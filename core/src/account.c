@@ -776,6 +776,27 @@ int pav_account_list(json_t *args, json_t **data, PavError *err) {
     return 0;
 }
 
+int pav_cmd_account_print(json_t *args, json_t **data, PavError *err) {
+    const char *id = json_string_value(json_object_get(args, "id"));
+    json_t *accounts;
+    json_t *account;
+
+    if (json_object_size(args) != 1 || !id_is_valid(id)) {
+        pav_error_set(err, "bad_args", "expected only a valid account id", 0);
+        return -1;
+    }
+    if (!profile_is_ready(err)) {
+        return -1;
+    }
+    accounts = json_object_get((json_t *)pav_core_load()->profile->doc, "accounts");
+    account = account_find(accounts, id);
+    if (account == NULL) {
+        pav_error_set(err, "not_found", "account not found", 0);
+        return -1;
+    }
+    return pav_print_account_sheet(account, data, err);
+}
+
 int pav_account_saved_api_url(const char *account_id, char *out, size_t out_len) {
     PavConfigLoad *load = pav_core_load();
     json_t *accounts;

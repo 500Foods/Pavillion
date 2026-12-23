@@ -79,6 +79,8 @@ void pav_platform_install(const PavPlatform *p);
 const PavPlatform *pav_platform(void);
 ```
 
+- `pav_platform_arch()` returns the machine architecture (`x86_64`, `aarch64`, or `unknown`). The `#ifdef` stays under `core/platform/`. `system.version` reports it with the platform name.
+
 - `srv_lookup` (K-Q5, Andrew 2026-10-19) is the one OS DNS call. Linux and macOS share `core/platform/posix/srv_resolv.c` (`res_query`, `ns_initparse`, `dn_expand`), linked with `-lresolv` on those two only. Windows uses `core/platform/windows/srv_dnsapi.c` (`DnsQuery_A` with `DNS_TYPE_SRV`, plain MinGW C), linked with `-ldnsapi`. Until G-6 the macOS and Windows host is the fake table with `srv_lookup` replaced by that OS lookup (`core/platform/fake/host.c`). CMake, the Makefile test link, and `build.rs` pick the library per OS.
 - `volume_free(path, *out)` (L-2) returns 0 and sets `*out` to the bytes available to this user on the volume that holds `path`. `path` may be a file or a directory. -1 when the volume cannot be read. Linux and macOS use `statvfs` (`f_bavail` times the fragment size) in `core/platform/posix/posix.c`. Windows uses `GetDiskFreeSpaceExA`. The fake returns -1 until `pav_platform_fake_set_volume_free`. `cache.usage` calls it for the blob directory, or the profile file when that directory is not there, and returns `volumeFreeBytes` or null.
 - Paths are joined only through `pav_path_join(out, len, a, b)`. Code never contains `/` literals for joining or `~` expansion.
@@ -390,3 +392,4 @@ G-2 writes `docs/API.md` from this list. The planned header line is `API version
 - 2026-12-03 Not a phase. `pav-html://<paneId>/<emailRowid>` is the sanitized message document. The handler stamps the pane id as it serves. N-4 was not started. D-9 stays in progress.
 - 2026-12-21 N-4 still in progress. L3 owns a hidden print webview, a PDF of that print, and opening that PDF in the system document viewer. The window is not accepted. The agent does not commit.
 - 2026-12-21 N-4 complete. Andrew accepted the window. L3 still owns the hidden print webview, the PDF, and opening that PDF in the system document viewer. The agent does not commit.
+- 2026-12-22 Not a phase. `system.version` returns the API version, the shown version, the release date, the operating system, and the architecture. `pav_platform_arch()` lives under `core/platform/`. The core compiles the shown version and the release date in. Adding the command left `PAVILLION_API_VERSION` at 3. The G Lock was written first. `make test`: 294 Unity, 2 Rust, 624 Vitest, exit 0. Stamp stays `0.74.0`. M-6 was not started. The agent does not commit.

@@ -207,6 +207,13 @@ test("Icons has a search field and the Accounts filter strip", async () => {
   expect(host.querySelector('[data-row-id="nav.update"]')).toBeNull();
   host.querySelector('#icons-filter-panel [data-filter="all"]').click();
   expect(host.querySelector('[data-row-id="nav.update"]')).not.toBeNull();
+  const search = host.querySelector("#icons-search");
+  search.value = "PNG";
+  search.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(host.querySelector('[data-row-id="nav.update"]')).toBeNull();
+  host.querySelector('#icons-filter-panel [data-filter="all"]').click();
+  expect(search.value).toBe("");
+  expect(host.querySelector('[data-row-id="nav.update"]')).not.toBeNull();
   host.remove();
 });
 

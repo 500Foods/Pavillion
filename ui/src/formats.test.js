@@ -124,7 +124,7 @@ test("Help lists the format tokens and the export split", () => {
   expect(patternError("date", "EE")).toBe("Unknown token EE");
   expect(patternError("date", "SS")).toBe("Unknown token SS");
   expect(patternError("duration", "EEE")).toBe("Unknown token EEE");
-  const activity = helpPages.find((page) => page.id === "activity").paragraphs.join("\n");
+  const activity = helpPages.find((page) => page.id === "activity.log").paragraphs.join("\n");
   expect(activity).toContain("display lines");
   const logging = helpPages.find((page) => page.id === "developer.logging").paragraphs.join("\n");
   expect(logging).toContain("export.write_text");

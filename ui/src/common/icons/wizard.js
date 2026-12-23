@@ -1,5 +1,5 @@
 /* Icon Wizard. Its own dialog. Foundry text is never inserted as HTML. */
-import { colorZoomOf, mountColoris, pickerZoomAfter } from "../coloris.js";
+import { colorZoomOf, mountColoris, pickerZoomAfter, releasePicker } from "../coloris.js";
 import { zoomStatus } from "../status.js";
 import { paintIcon, removedText, sanitizeIconHtml } from "../iconsan.js";
 import { SYSTEM_ICONS, iconNode } from "./registry.js";
@@ -2817,6 +2817,7 @@ export function openIconWizard(parent, options = {}) {
       for (const disconnect of menuObservers) {
         disconnect();
       }
+      releasePicker(dialog);
       dialog.remove();
       resolve(value);
     }

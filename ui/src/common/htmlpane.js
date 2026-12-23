@@ -25,12 +25,13 @@
    Ctrl+wheel is posted as pav-zoom-wheel. A made-up wheel event does not
    keep ctrlKey on this WebKit, so the shell would treat it as a scroll
    whenever the host can scroll.
-   Opening a pav-html message fades a panel over the host. The panel reads
-   Loading message. Once it is opaque the previous iframe is removed and the
+   Opening a pav-html message fades a panel over the host. The reader can
+   show loading in its footer instead of on that panel. Once the panel is
+   opaque the previous iframe is removed and the
    next frame is created under it. Choosing a message can start that panel
    before message.get returns. A later openUrl for that same open leaves the
-   panel up. When the script posts ready, the panel reads Loaded message and
-   fades out. show() stays an empty sandbox. A missing nonce, or no ready
+   panel up. When the script posts ready, the panel fades out.
+   show() stays an empty sandbox. A missing nonce, or no ready
    within 12 seconds, leaves the src frame and the document inside it
    scrolls. A fragment load does not put the message back at the top.
    Changing sandbox on an iframe that still holds the last document reloads
@@ -591,7 +592,7 @@ function fitDelta(value) {
   return value;
 }
 
-export function createHtmlPane(el) {
+export function createHtmlPane(el, { onLoading } = {}) {
   fitSizeCache.clear();
   el.addEventListener("scroll", placeCover);
   let frame = null;
@@ -624,6 +625,7 @@ export function createHtmlPane(el) {
   let againCount = 0;
   let againTimer = 0;
   let cover = null;
+  let loading = false;
   let coverGen = 0;
   let coverArm = 0;
   let coverTimer = 0;
@@ -826,15 +828,31 @@ export function createHtmlPane(el) {
     const doc = el.ownerDocument;
     const node = doc.createElement("div");
     node.className = "mail-reader-load";
-    node.setAttribute("role", "status");
-    node.setAttribute("aria-live", "polite");
-    const label = doc.createElement("p");
-    label.className = "mail-reader-load-label";
-    node.append(label);
+    if (onLoading) {
+      node.setAttribute("aria-hidden", "true");
+    } else {
+      node.setAttribute("role", "status");
+      node.setAttribute("aria-live", "polite");
+      const label = doc.createElement("p");
+      label.className = "mail-reader-load-label";
+      node.append(label);
+    }
     cover = node;
     el.append(node);
     placeCover();
     return node;
+  }
+
+  function setLoading(active) {
+    if (loading === active) {
+      return;
+    }
+    loading = active;
+    if (onLoading) {
+      onLoading(active);
+    } else if (cover) {
+      cover.querySelector(".mail-reader-load-label").textContent = active ? "Loading message" : "Loaded message";
+    }
   }
 
   /* The frame on screen only. A measuring frame for this open stays. */
@@ -911,6 +929,7 @@ export function createHtmlPane(el) {
       cover.remove();
     }
     cover = null;
+    setLoading(false);
   }
 
   function settleCover() {
@@ -926,10 +945,7 @@ export function createHtmlPane(el) {
       return;
     }
     const generation = coverGen;
-    const label = cover.querySelector(".mail-reader-load-label");
-    if (label) {
-      label.textContent = "Loaded message";
-    }
+    setLoading(false);
     const view = viewOfPane();
     const fade = () => {
       if (generation !== coverGen || !cover || !cover.isConnected) {
@@ -958,21 +974,9 @@ export function createHtmlPane(el) {
     }
   }
 
-  function coverLoading() {
-    if (!cover || !cover.isConnected || cover.classList.contains("is-out")) {
-      return false;
-    }
-    const label = cover.querySelector(".mail-reader-load-label");
-    return Boolean(label && label.textContent === "Loading message");
-  }
-
   function beginCover() {
     /* A selection already started this panel. Keep that fade. */
-    if (coverLoading()) {
-      const label = cover.querySelector(".mail-reader-load-label");
-      if (label) {
-        label.textContent = "Loading message";
-      }
+    if (loading && cover && cover.isConnected) {
       placeCover();
       return;
     }
@@ -991,10 +995,7 @@ export function createHtmlPane(el) {
       coverFade = 0;
     }
     const node = ensureCover();
-    const label = node.querySelector(".mail-reader-load-label");
-    if (label) {
-      label.textContent = "Loading message";
-    }
+    setLoading(true);
     node.classList.remove("is-out");
     const view = viewOfPane();
     if (!coverWaits(el.ownerDocument)) {

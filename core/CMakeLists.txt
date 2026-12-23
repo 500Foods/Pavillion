@@ -6,6 +6,30 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# Shown version and release date for system.version. The page and the shell
+# compose the same 0.phase.build. The core does not read these files at runtime.
+set(PAV_REPO ${CMAKE_CURRENT_SOURCE_DIR}/..)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${PAV_REPO}/PAVILLION_BUILD
+    ${PAV_REPO}/ui/src/version.js
+    ${PAV_REPO}/src-tauri/build.rs)
+set(PAV_BUILD_TEXT "1")
+if(EXISTS ${PAV_REPO}/PAVILLION_BUILD)
+    file(READ ${PAV_REPO}/PAVILLION_BUILD PAV_BUILD_TEXT)
+    string(STRIP "${PAV_BUILD_TEXT}" PAV_BUILD_TEXT)
+endif()
+file(READ ${PAV_REPO}/ui/src/version.js PAV_VERSION_JS)
+if(NOT PAV_VERSION_JS MATCHES "APP_PHASE = \"([0-9]+\\.[0-9]+)\"")
+    message(FATAL_ERROR "APP_PHASE is missing from ui/src/version.js")
+endif()
+set(PAV_PHASE ${CMAKE_MATCH_1})
+file(READ ${PAV_REPO}/src-tauri/build.rs PAV_BUILD_RS)
+if(NOT PAV_BUILD_RS MATCHES "release_date = \"([0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9])\"")
+    message(FATAL_ERROR "release_date is missing from src-tauri/build.rs")
+endif()
+set(PAV_RELEASE_DATE ${CMAKE_MATCH_1})
+set(PAV_SHOWN_VERSION "${PAV_PHASE}.${PAV_BUILD_TEXT}")
+
 set(MIGRATION_EMBED ${CMAKE_CURRENT_BINARY_DIR}/migrations_embed.c)
 file(GLOB MIGRATION_SQL CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/migrations/*.sql")
 add_custom_command(
@@ -95,6 +119,9 @@ add_library(pavillion_core STATIC
 target_include_directories(pavillion_core PUBLIC include)
 target_include_directories(pavillion_core PRIVATE platform src ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_options(pavillion_core PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_definitions(pavillion_core PRIVATE
+    PAV_SHOWN_VERSION="${PAV_SHOWN_VERSION}"
+    PAV_RELEASE_DATE="${PAV_RELEASE_DATE}")
 target_link_libraries(pavillion_core PUBLIC pthread)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

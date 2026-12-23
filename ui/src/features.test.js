@@ -443,7 +443,7 @@ test("the Features help icon opens that topic", async () => {
   root.querySelector('[data-help-section="features"]').click();
   expect(root.querySelector("#panel-help").hidden).toBe(false);
   expect(root.querySelector("#help-article h2").textContent).toBe("Features");
-  expect(root.querySelector("#help-article").textContent).toContain("Dragging an icon");
+  expect(root.querySelector("#help-article").textContent).toContain("Dragging the button itself");
   expect(root.querySelector('#help-index button[data-help-section="features"]').getAttribute("aria-current")).toBe("true");
   expect(root.querySelector('#help-index [data-node-id="settings"] [role="treeitem"]').getAttribute("aria-expanded")).toBe("true");
 });

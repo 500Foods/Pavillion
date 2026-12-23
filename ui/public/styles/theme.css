@@ -566,8 +566,21 @@
   cursor: default;
 }
 
-.pav-root .tabs-history[aria-disabled="true"] :is(.icon, svg, i) {
-  opacity: 0.4;
+.pav-root #draft-save {
+  color: var(--pav-status-ok);
+}
+
+.pav-root #draft-cancel {
+  color: var(--pav-status-error);
+}
+
+.pav-root .tabs-history > .icon {
+  opacity: 1;
+}
+
+.pav-root .tabs-history[aria-disabled="true"] > .icon {
+  opacity: 0.25;
+  filter: grayscale(1);
 }
 
 .pav-root .tabs-history :is(.icon, svg) {
@@ -623,10 +636,47 @@
   background: var(--pav-surface-list);
 }
 
+.pav-root .mail-workspace > .pane-list,
+.pav-root .mail-detail-stack,
 .pav-root #mail-list {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.pav-root .mail-detail-stack,
+.pav-root #mail-list {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pav-root .mail-detail-stack {
+  flex: 1;
+  min-width: 20rem;
+}
+
+.pav-root .mail-workspace > .pane-list {
+  border-right: 1px solid var(--pav-border);
+}
+
+.pav-root #mail-detail-footer {
+  align-items: center;
+  gap: var(--pav-bar-pad-x);
+  padding-inline: var(--pav-bar-pad-x);
+}
+
+.pav-root #mail-detail-footer > * {
+  margin-block: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pav-root .mail-footer-stats {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
 }
 
 .pav-root #panel-mail {
@@ -2076,6 +2126,14 @@
   padding: 0.55rem 0.9rem;
 }
 
+.pav-root .bots-bar button.help-jump {
+  padding: 0;
+  border-right: 0;
+  border-left: calc(1px / var(--pav-bar-zoom)) solid var(--pav-border);
+  width: var(--pav-bar-cell);
+  min-width: var(--pav-bar-cell);
+}
+
 .pav-root .bots-add-host {
   display: inline-flex;
 }
@@ -2657,6 +2715,19 @@
   font-family: var(--pav-font-mono);
   font-size: 0.85rem;
   white-space: pre;
+}
+
+.pav-root .help-license {
+  margin: 0;
+  padding: 0;
+  max-width: 40rem;
+  overflow: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: var(--pav-font-mono);
+  font-size: 0.9rem;
+  white-space: pre-wrap;
 }
 
 .pav-root .help-article table {
@@ -3258,11 +3329,42 @@
   z-index: 2;
 }
 
+/* The pane owns the single line from toolbar to footer. The hit target
+   straddles it without WebKit's native button bevel or a second edge. */
+.pav-root .accounts-split > .split-resize {
+  appearance: none;
+  box-shadow: none;
+  background: transparent;
+}
+
 .pav-root :is(.accounts-form-pane, .settings-form-pane) {
   flex: 1;
   min-width: 20rem;
   min-height: 0;
   overflow: auto;
+}
+
+.pav-root .accounts-tree-pane,
+.pav-root .accounts-detail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.pav-root .accounts-detail {
+  container-type: inline-size;
+  flex: 1;
+  min-width: 20rem;
+}
+
+.pav-root .accounts-detail .accounts-form-pane {
+  min-width: 0;
+}
+
+.pav-root .accounts-list {
+  display: flex;
+  flex: 1;
+  min-height: 0;
 }
 
 .pav-root :is(.accounts-tree, .settings-tree) {
@@ -3360,10 +3462,6 @@
 .pav-root .accounts-empty {
   padding: 1rem 0.75rem;
   color: var(--pav-text-muted);
-}
-
-.pav-root .accounts-form {
-  padding: 1rem 1.25rem;
 }
 
 .pav-root .accounts-form-header {
@@ -3534,6 +3632,7 @@
 }
 
 .pav-root .clr-field:has(> .accounts-color) > button {
+  pointer-events: none;
   width: 100%;
   height: 100%;
   left: 0;
@@ -3750,6 +3849,7 @@
   white-space: nowrap;
 }
 .pav-root .pav-table .tabulator-header .tabulator-col {
+  vertical-align: top;
   justify-content: center;
 }
 .pav-root .pav-table .tabulator-header .tabulator-col-content,
@@ -3760,6 +3860,7 @@
 .pav-root .pav-table .tabulator-headers {
   position: relative;
   display: inline-block;
+  vertical-align: top; /* no baseline gap below either header wrapper */
   overflow: hidden;
 }
 .pav-root .pav-table .tabulator-col {
@@ -3828,6 +3929,7 @@
 .pav-root .pav-table .tabulator-table {
   position: relative;
   display: inline-block;
+  vertical-align: top;
   white-space: nowrap;
 }
 .pav-root .pav-table .tabulator-row {
@@ -3877,7 +3979,7 @@
   display: flex;
   align-items: center;
   gap: 0.4em;
-  padding: 0.3em 0.4em;
+  padding: 0.3em 0.4em 0.3em 0;
   cursor: pointer;
   color: var(--pav-table-group-fg);
   background: var(--pav-table-group-bg);
@@ -3901,6 +4003,9 @@
 .pav-root .pav-table .pav-group-toggle {
   display: inline-flex;
   flex: none;
+  width: var(--pav-indicator-width, 1.75em);
+  justify-content: center;
+  align-items: center;
   color: var(--pav-table-group-toggle);
   transition: transform var(--pav-motion) ease-out;
 }
@@ -3912,7 +4017,7 @@
   transition: max-height var(--pav-motion) ease-out;
 }
 /* Row indicator column (TABULATOR.md): frozen, centred icon, no padding.
-   The header button fills the 40 px cell so the chooser is easy to click. */
+   The header button fills the cell so the chooser is easy to click. */
 .pav-root .pav-table .tabulator-cell.pav-table-indicator,
 .pav-root .pav-table .tabulator-col.pav-table-indicator,
 .pav-root .pav-table .tabulator-col.pav-table-indicator .tabulator-col-content {
@@ -3931,6 +4036,11 @@
 .pav-root .pav-table .tabulator-cell.pav-table-indicator {
   color: var(--pav-table-indicator);
   background: inherit;
+}
+.pav-root .pav-table :is(.pav-table-indicator, .pav-group-toggle, .tabulator-col-title, .tabulator-col-sorter) img.icon {
+  width: 1em;
+  height: 1em;
+  object-fit: contain;
 }
 .pav-root .pav-table .tabulator-row.tabulator-selected .tabulator-cell.pav-table-indicator,
 .pav-root .pav-table .tabulator-row.pav-row-selected .tabulator-cell.pav-table-indicator {
@@ -3997,6 +4107,9 @@
 .pav-root .pav-column-chooser {
   position: fixed;
   z-index: 50;
+  max-height: calc(100vh - 8px);
+  box-sizing: border-box;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
@@ -4280,46 +4393,8 @@
   color: var(--pav-text-muted);
 }
 
-.pav-root .accounts-funcs {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 0.4rem;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.pav-root .accounts-funcs button {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 0.35rem;
-  box-sizing: border-box;
-  height: 2rem;
-  padding: 0.3rem 0.55rem;
-  border: 1px solid var(--pav-border);
-  background: var(--pav-surface-button);
-  color: var(--pav-text);
-  font: inherit;
-}
-
-.pav-root .accounts-funcs button .icon {
-  width: 0.95rem;
-  height: 0.95rem;
-  pointer-events: none;
-  -webkit-user-drag: none;
-}
-
-.pav-root .accounts-funcs button[hidden] {
-  display: none;
-}
-
 .pav-root .accounts-feedback {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .pav-root .accounts-feedback > span + span:not(:empty)::before {
@@ -4335,6 +4410,48 @@
 .pav-root .pav-module-footer {
   justify-content: flex-start;
   border-top: calc(1px / var(--pav-bar-zoom)) solid var(--pav-border);
+}
+.pav-root .pav-module-footer.pav-navigator {
+  justify-content: center;
+}
+.pav-root .pav-module-footer:is(.pav-navigator, .pav-detail-footer) {
+  background: var(--pav-surface-canvas);
+}
+.pav-root #accounts-toolbar > .pav-filter-chevron,
+.pav-root .pav-navigator .pav-module-nav {
+  border-right: calc(1px / var(--pav-bar-zoom)) solid var(--pav-border);
+}
+.pav-root .pav-navigator .pav-module-nav {
+  box-sizing: border-box;
+  max-width: 100%;
+  container-type: inline-size;
+  width: calc(12 * var(--pav-bar-cell) + 2px);
+  border-left: calc(1px / var(--pav-bar-zoom)) solid var(--pav-border);
+}
+.pav-root .pav-module-footer.pav-navigator .pav-module-nav button[data-module-action] {
+  min-width: 0;
+  flex: 1 1 0;
+  font-size: min(calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom)), 6cqw);
+}
+.pav-root .pav-detail-footer button[hidden] {
+  display: none;
+}
+.pav-root #accounts-detail-footer > button:first-child {
+  border-left: 0;
+}
+@container (max-width: 40rem) {
+  .pav-root .pav-detail-footer .pav-action-label {
+    display: none;
+  }
+  .pav-root #accounts-detail-footer button {
+    flex: 1;
+    justify-content: center;
+    padding-inline: 0;
+    min-width: 0;
+  }
+  .pav-root #accounts-detail-footer .pav-module-footer-end {
+    flex: 0 0 60%;
+  }
 }
 .pav-root .pav-module-title {
   display: flex;
@@ -4491,6 +4608,33 @@
   }
 }
 
+/* D-UI filter strip: All flips once per click. The wrapper owns the
+   animation, so replacing the glyph does not restart it. */
+.pav-root .pav-filter-chip .pav-filter-flip {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pav-root .pav-filter-chip.is-flipping .pav-filter-flip {
+  animation: pav-filter-flip var(--pav-refresh-spin-duration) ease-in-out 1;
+}
+@keyframes pav-filter-flip {
+  from {
+    transform: scaleX(1);
+  }
+  50% {
+    transform: scaleX(-1);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pav-root .pav-filter-chip.is-flipping .pav-filter-flip {
+    animation: none;
+  }
+}
+
 /* Mark above the version line, exactly as wide as it (D-UI.md Help mark):
    the image adds nothing to max-content, so the text sets the width. */
 .pav-mark-lockup {
@@ -4565,6 +4709,7 @@
   .theme-list,
   #bots-transcript,
   .help-code,
+  .help-license,
   .activity-scroll,
   .accounts-form-pane,
   .settings-form-pane,
@@ -4591,6 +4736,7 @@
   .theme-list,
   #bots-transcript,
   .help-code,
+  .help-license,
   .activity-scroll,
   .accounts-form-pane,
   .settings-form-pane,

@@ -94,6 +94,16 @@ Args: `{}`.
 
 Result: `{accounts: [account]}`. Each account also carries `marks`, the six names that are on in its `keywords` (Andrew, 2026-12-21).
 
+### account.print
+
+State: real (Accounts, 2026-12-22)
+
+Args: `{id}` of one saved account. Prepares an escaped, non-secret account detail sheet in the same temporary print slot as `message.print`. Neither keyring contents nor external files are read.
+
+Result: `{url: "pav-html://print/1"}`. The next print replaces this document.
+
+Errors: `bad_args`, `not_found`, `internal`.
+
 ### account.remove
 
 State: real (K-2)
@@ -444,7 +454,7 @@ Reads a text file the user picked in the host open dialog (`host.dialog.open`). 
 
 Args: `{path}`. `path` follows the `export.write_text` rules, and the path must name an existing regular file.
 
-Result: `{text}`. The file is at most 1 MiB. An embedded NUL is refused. The core does not log the text.
+Result: `{text}`. The file is at most 1.5 MiB, enough for an account transfer with a 1 MiB icon encoded in base64. An embedded NUL is refused. The core does not log the text.
 
 Logs one `INFO` line (`export`): `read <bytes> bytes from <file name>` (the name only, not the directory).
 
@@ -1088,9 +1098,13 @@ Errors: `bad_args`, `not_ready`, `internal`.
 
 ### system.version
 
-State: planned (not sequenced)
+State: real (not a phase, 2026-12-22)
 
-Returns the API version and the program version. No phase owns this command yet.
+Args: `{}`.
+
+Result: `{apiVersion, version, releaseDate, os, arch}`. `apiVersion` is `PAVILLION_API_VERSION`. `version` is `0.phase.build`. `releaseDate` is the date in `src-tauri/build.rs`. `os` is the platform name. `arch` is the machine architecture. The core reads the shown version and the release date at compile time.
+
+Errors: `bad_args`, `not_ready`, `internal`.
 
 ### thread.get
 

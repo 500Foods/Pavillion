@@ -42,7 +42,8 @@ vi.mock("tabulator-tables", () => {
     deselectRow() {
       this.selected = [];
     }
-    scrollToRow(id) {
+    scrollToRow(id, position, ifVisible) {
+      this.lastScroll = { id, position, ifVisible };
       this.calls.push(["scrollToRow", id]);
       return Promise.resolve();
     }
@@ -243,14 +244,22 @@ test("Expand all during collapse cancels the leftover hide", async () => {
   await vi.waitFor(() => expect(made.length).toBe(before + 1));
   const t = made.at(-1);
   t.handlers.tableBuilt();
+  for (const group of t.getGroups()) {
+    const node = group.getRows()[0].getElement();
+    node.dataset.pavGroup = group.getKey();
+    el.append(node);
+  }
   vi.useFakeTimers();
   try {
     handle.collapseAll();
+    expect(el.querySelectorAll(".pav-group-anim")).toHaveLength(2);
     expect(t.getGroups().every((group) => group.isVisible() === true)).toBe(true);
     t.handlers.renderComplete();
     expect(t.getGroups().every((group) => group.isVisible() === true)).toBe(true);
     handle.expandAll();
+    expect(el.querySelector(".pav-group-anim").style.maxHeight).toBe("24px");
     vi.advanceTimersByTime(600);
+    expect(el.querySelector(".pav-group-anim")).toBeNull();
     expect(t.getGroups().every((group) => group.isVisible() === true)).toBe(true);
     handle.collapseAll();
     vi.advanceTimersByTime(600);
@@ -265,6 +274,69 @@ test("Expand all during collapse cancels the leftover hide", async () => {
     handle.destroy();
     el.remove();
     applyMotion(600);
+  }
+});
+
+test("bulk group motion touches only mounted rows and settles the virtual scroll", async () => {
+  const el = document.createElement("div");
+  const holder = document.createElement("div");
+  holder.className = "tabulator-tableholder";
+  el.append(holder);
+  const data = Array.from({ length: 10000 }, (_, i) => ({ id: `r${i}`, g: i < 5000 ? "A" : "B" }));
+  const before = made.length;
+  const handle = createTable(el, {
+    columns: [{ field: "id", headerSort: false }], data, groupBy: "g", keepGroupSelection: true, select: true,
+  });
+  await vi.waitFor(() => expect(made.length).toBe(before + 1));
+  const t = made.at(-1);
+  t.handlers.tableBuilt();
+  const group = t.getGroups()[0];
+  holder.append(group.getRows()[0].getElement());
+  holder.firstChild.dataset.pavGroup = "A";
+  applyMotion(300);
+  vi.useFakeTimers();
+  try {
+    handle.select("r8000");
+    handle.collapseAll();
+    expect(Object.keys(t.rowEls)).toHaveLength(1);
+    t.handlers.renderComplete();
+    expect(t.groupOpen.A).toBe(true);
+    vi.advanceTimersByTime(300);
+    expect(t.groupOpen).toEqual({ A: false, B: true });
+    expect(t.lastScroll).toEqual({ id: "r8000", position: "center", ifVisible: true });
+    handle.expandAll();
+    expect(holder.firstChild.classList.contains("pav-group-anim")).toBe(true);
+    vi.advanceTimersByTime(300);
+    expect(t.groupOpen.A).toBe(true);
+    handle.select(null);
+    holder.scrollTop = 1200;
+    handle.collapseAll();
+    vi.advanceTimersByTime(300);
+    expect(t.groupOpen).toEqual({ A: false, B: false });
+    expect(holder.scrollTop).toBe(0);
+    applyMotion(0);
+    holder.scrollTop = 400;
+    handle.expandAll();
+    expect(holder.scrollTop).toBe(0);
+    expect(t.groupOpen).toEqual({ A: true, B: true });
+  } finally {
+    handle.destroy();
+    vi.useRealTimers();
+    applyMotion(600);
+  }
+});
+
+test("table sort, selection and feature titles use the applied icon registry", () => {
+  const previous = appliedIcons();
+  try {
+    const override = '<i class="fa-solid fa-rocket"></i>';
+    setAppliedIcons({ "table.sort.desc": override, "table.current": override, "accounts.column.mail": override });
+    expect(sortIcon("desc").classList.contains("fa-rocket")).toBe(true);
+    const col = indicatorColumn(() => "current");
+    expect(col.formatter({ getRow: () => ({ getData: () => ({ id: 1 }) }) }).dataset.iconSource).toBe("override");
+    expect(accountColumns().find((col) => col.field === "mail").titleFormatter().querySelector(".fa-rocket")).not.toBeNull();
+  } finally {
+    setAppliedIcons(previous);
   }
 });
 
@@ -308,17 +380,17 @@ test("the indicator option adds the frozen first column and follows select and s
   const ind = t.options.columns[0];
   const icon = (id) => {
     const out = ind.formatter({ getRow: () => ({ getData: () => ({ id }) }) });
-    return out === "" ? "" : out.className.split(" ").at(-1);
+    return out === "" ? "" : out.dataset.iconKey;
   };
   expect(icon("a")).toBe("");
   handle.select("a");
-  expect(icon("a")).toBe("fa-caret-right");
+  expect(icon("a")).toBe("table.current");
   handle.select("b");
   expect(icon("a")).toBe("");
-  expect(icon("b")).toBe("fa-caret-right");
+  expect(icon("b")).toBe("table.current");
   expect(t.calls.filter((c) => c[0] === "reformat").map((c) => c[1])).toEqual(["a", "a", "b"]);
   handle.setRowState("a", "editing");
-  expect(icon("a")).toBe("fa-pen");
+  expect(icon("a")).toBe("table.editing");
   expect(handle.rowState("a")).toBe("editing");
   handle.setRowState("a", null);
   expect(icon("a")).toBe("");

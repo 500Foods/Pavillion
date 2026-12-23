@@ -433,6 +433,14 @@ export function createMailSearch(api, pane, options = {}) {
     run,
     leave,
     dismiss,
+    clear() {
+      control.setValue("");
+      control.closeMenus();
+      if (activeQuery !== "") {
+        return leave();
+      }
+      return Promise.resolve();
+    },
     active() {
       return activeQuery !== "";
     },

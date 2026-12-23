@@ -89,18 +89,17 @@ function register(lib, names) {
 
 /* Tri-state header sort icon in the kit style (K-Q12). */
 export function sortIcon(dir, documentRef = globalThis.document) {
-  const icon = documentRef.createElement("i");
-  const name = dir === "asc" ? iconClass("table.sort.asc") : dir === "desc" ? iconClass("table.sort.desc") : iconClass("table.sort");
-  icon.className = `pav-sort-icon ${name}`;
-  icon.setAttribute("aria-hidden", "true");
+  const key = dir === "asc" || dir === "desc" ? `table.sort.${dir}` : "table.sort";
+  const icon = iconNode(key, { icons: appliedIcons(), documentRef });
+  icon.classList.add("pav-sort-icon");
   return icon;
 }
 
 /* Row indicator column (TABULATOR.md): a frozen narrow first column showing
    the current row (caret) or a row state set by the page (editing: pen). */
 export const INDICATOR_FIELD = "__pav_indicator";
-export const INDICATOR_WIDTH = 40;
-const INDICATOR_ICONS = { current: iconClass("table.current"), editing: iconClass("table.editing") };
+export const INDICATOR_WIDTH = 30;
+const INDICATOR_ICONS = { current: "table.current", editing: "table.editing" };
 
 function faIcon(name, documentRef) {
   const icon = documentRef.createElement("i");
@@ -186,18 +185,19 @@ export function indicatorColumn(stateOf, rowId = "id", documentRef = globalThis.
     formatter: (cell) => {
       const state = stateOf(cell.getRow().getData()[rowId]);
       const name = INDICATOR_ICONS[state];
-      return name ? faIcon(name, documentRef) : "";
+      return name ? iconNode(name, { icons: appliedIcons(), documentRef }) : "";
     },
   };
 }
 
 /* rowClass(data) names one pav-row-* class (or none) for the row. */
-function markRow(row, rowClass) {
+function markRow(row, rowClass, groupBy) {
   const el = row.getElement();
   if (!el) {
     return;
   }
   const data = row.getData() || {};
+  if (groupBy) el.dataset.pavGroup = String(data[groupBy]);
   if (data.id !== undefined && data.id !== null) {
     el.dataset.rowId = String(data.id);
   }
@@ -270,136 +270,6 @@ function layoutColumns(columns) {
   return ensureGrow(columns.map(prepareColumn));
 }
 
-function groupRowElements(group) {
-  const rows = group && typeof group.getRows === "function" ? group.getRows() : [];
-  const out = [];
-  for (const row of rows) {
-    const node = row && typeof row.getElement === "function" ? row.getElement() : null;
-    if (node) {
-      out.push(node);
-    }
-  }
-  return out;
-}
-
-function clearGroupAnim(rowEl) {
-  rowEl.classList.remove("pav-group-anim");
-  rowEl.style.maxHeight = "";
-  rowEl.style.overflow = "";
-  delete rowEl.dataset.pavGroupHeight;
-}
-
-function animView(documentRef) {
-  return (documentRef && documentRef.defaultView) || globalThis;
-}
-
-function cancelGroupAnim(anims, key, documentRef) {
-  if (!anims || !key) {
-    return;
-  }
-  const anim = anims.get(key);
-  if (!anim) {
-    return;
-  }
-  if (anim.timer) {
-    animView(documentRef).clearTimeout(anim.timer);
-  }
-  for (const rowEl of anim.rows || []) {
-    clearGroupAnim(rowEl);
-  }
-  anims.delete(key);
-}
-
-function cancelAllGroupAnims(anims, documentRef) {
-  if (!anims) {
-    return;
-  }
-  for (const key of [...anims.keys()]) {
-    cancelGroupAnim(anims, key, documentRef);
-  }
-}
-
-function groupIsCollapsing(anims, key) {
-  const anim = key && anims ? anims.get(key) : null;
-  return Boolean(anim && anim.open === false);
-}
-
-function setGroupOpen(group, open, documentRef, anims, key) {
-  if (!group || typeof group.show !== "function" || typeof group.hide !== "function") {
-    return;
-  }
-  cancelGroupAnim(anims, key, documentRef);
-  const ms = motionDuration(documentRef);
-  const header = typeof group.getElement === "function" ? group.getElement() : null;
-  if (!open && header) {
-    header.classList.remove("tabulator-group-visible");
-  }
-  if (ms <= 0) {
-    if (open) {
-      group.show();
-    } else {
-      group.hide();
-    }
-    return;
-  }
-  if (!open) {
-    const rows = groupRowElements(group);
-    if (rows.length === 0) {
-      group.hide();
-      return;
-    }
-    for (const rowEl of rows) {
-      rowEl.classList.add("pav-group-anim");
-      rowEl.style.overflow = "hidden";
-      rowEl.style.maxHeight = `${rowEl.offsetHeight}px`;
-    }
-    void rows[0].offsetHeight;
-    for (const rowEl of rows) {
-      rowEl.style.maxHeight = "0px";
-    }
-    const timer = animView(documentRef).setTimeout(() => {
-      if (anims && key) {
-        anims.delete(key);
-      }
-      group.hide();
-      for (const rowEl of rows) {
-        clearGroupAnim(rowEl);
-      }
-    }, ms);
-    if (anims && key) {
-      anims.set(key, { timer, rows, open: false });
-    }
-    return;
-  }
-  group.show();
-  const rows = groupRowElements(group);
-  if (rows.length === 0) {
-    return;
-  }
-  for (const rowEl of rows) {
-    const height = rowEl.offsetHeight;
-    rowEl.classList.add("pav-group-anim");
-    rowEl.style.overflow = "hidden";
-    rowEl.dataset.pavGroupHeight = String(height);
-    rowEl.style.maxHeight = "0px";
-  }
-  void rows[0].offsetHeight;
-  for (const rowEl of rows) {
-    rowEl.style.maxHeight = `${rowEl.dataset.pavGroupHeight}px`;
-  }
-  const timer = animView(documentRef).setTimeout(() => {
-    if (anims && key) {
-      anims.delete(key);
-    }
-    for (const rowEl of rows) {
-      clearGroupAnim(rowEl);
-    }
-  }, ms);
-  if (anims && key) {
-    anims.set(key, { timer, rows, open: true });
-  }
-}
-
 /* The Tabulator options for a createTable call (exported for tests). */
 export function tabulatorOptions(options, data, gate, documentRef = globalThis.document, closedGroups = null) {
   const allColumns = options.indicator
@@ -433,7 +303,7 @@ export function tabulatorOptions(options, data, gate, documentRef = globalThis.d
     ...(options.movable !== false ? { movableColumns: true } : {}),
     ...(options.download ? { downloadRowRange: "all", downloadConfig: { rowGroups: false, columnCalcs: false } } : {}),
     ...(options.footerElement ? { footerElement: options.footerElement } : {}),
-    rowFormatter: (row) => markRow(row, options.rowClass),
+    rowFormatter: (row) => markRow(row, options.rowClass, options.groupBy),
   };
 }
 
@@ -446,7 +316,8 @@ export function createTable(el, options) {
   let built = false;
   let destroyed = false;
   const closedGroups = new Set();
-  const groupAnims = new Map();
+  let groupMotion = null;
+  let syncingGroups = false;
   let data = options.data || [];
   let current = null;
   let filterFn = null;
@@ -743,6 +614,14 @@ export function createTable(el, options) {
 
   function revealRow(id) {
     if (built && rowPresent(id) && table.getRow(id)) {
+      if (options.keepGroupSelection) {
+        const key = selectedGroup();
+        if (key === null) return;
+        if (closedGroups.delete(key)) {
+          stopGroupMotion();
+          syncGroups();
+        }
+      }
       void table.scrollToRow(id, "nearest", false);
     }
   }
@@ -879,20 +758,16 @@ export function createTable(el, options) {
     }
     event.preventDefault();
     event.stopPropagation();
-    const open = !groupIntendedOpen(group);
-    rememberGroup(group, open);
-    setGroupOpen(group, open, documentRef, groupAnims, groupKey(group));
+    const key = groupKey(group);
+    if (closedGroups.has(key)) closedGroups.delete(key);
+    else closedGroups.add(key);
+    animateGroups(false);
   }
 
-  function groupIntendedOpen(group) {
-    const key = groupKey(group);
-    if (key && closedGroups.has(key)) {
-      return false;
-    }
-    if (group && typeof group.isVisible === "function") {
-      return Boolean(group.isVisible());
-    }
-    return true;
+  function selectedGroup() {
+    if (current == null) return null;
+    const row = data.find((item) => item[options.rowId || "id"] === current);
+    return row && (!filterFn || filterFn(row)) ? String(row[options.groupBy]) : null;
   }
 
   function groupKey(group) {
@@ -918,35 +793,97 @@ export function createTable(el, options) {
     return "";
   }
 
-  function rememberGroup(group, open) {
-    const key = groupKey(group);
-    if (key === "") {
-      return;
-    }
-    if (open) {
-      closedGroups.delete(key);
-    } else {
-      closedGroups.add(key);
+  // A show/hide can synchronously fire renderComplete. Commit one batch
+  // against fresh group components; never let a repaint end a collapse.
+  function syncGroups(openOnly = false) {
+    if (!built || destroyed || syncingGroups || !options.groupBy) return;
+    const changed = table.getGroups().filter((group) => {
+      const closed = closedGroups.has(groupKey(group));
+      return (!openOnly || !closed) && group.isVisible() === closed;
+    });
+    if (!changed.length) return;
+    syncingGroups = true;
+    const batch = changed.length > 1 && typeof table.blockRedraw === "function";
+    try {
+      if (batch) table.blockRedraw();
+      for (const group of changed) {
+        if (closedGroups.has(groupKey(group))) group.hide();
+        else group.show();
+      }
+    } finally {
+      if (batch) table.restoreRedraw();
+      syncingGroups = false;
     }
   }
 
-  function restoreClosedGroups(force) {
-    if (!built || !options.groupBy || closedGroups.size === 0 || typeof table.getGroups !== "function") {
-      return;
+  function stopGroupMotion() {
+    if (!groupMotion) return;
+    clearTimeout(groupMotion.timer);
+    for (const row of groupMotion.rows) {
+      row.classList.remove("pav-group-anim");
+      row.style.maxHeight = "";
     }
+    groupMotion = null;
+  }
+
+  function finishGroups(center) {
+    stopGroupMotion();
+    syncGroups();
+    if (!center) return;
+    if (selectedGroup() !== null) {
+      void table.scrollToRow(current, "center", true);
+    } else {
+      writeScroll({ top: 0, left: 0 });
+      jumpVirtual(0);
+    }
+  }
+
+  function animateGroups(center) {
+    const ms = motionDuration(documentRef);
+    const interrupted = new Map();
+    if (groupMotion && ms) {
+      for (const row of groupMotion.rows) interrupted.set(row, row.offsetHeight);
+    }
+    stopGroupMotion();
+    if (!ms) return finishGroups(center);
+    const opening = new Set(table.getGroups().filter((g) => !g.isVisible() && !closedGroups.has(groupKey(g))).map(groupKey));
+    syncGroups(true);
     for (const group of table.getGroups()) {
-      const key = groupKey(group);
-      if (!key || !closedGroups.has(key)) {
-        continue;
-      }
-      if (!force && groupIsCollapsing(groupAnims, key)) {
-        continue;
-      }
-      cancelGroupAnim(groupAnims, key, documentRef);
-      if (typeof group.isVisible === "function" && group.isVisible() && typeof group.hide === "function") {
-        group.hide();
+      group.getElement()?.classList.toggle("tabulator-group-visible", !closedGroups.has(groupKey(group)));
+    }
+
+    // Only measure mounted rows. Calling getElement on every row in a
+    // group would materialize thousands of offscreen nodes. Batch reads
+    // and writes around a single layout flush, including on reversal.
+    const rows = [...el.querySelectorAll(".tabulator-row[data-pav-group]")].filter((row) =>
+      closedGroups.has(row.dataset.pavGroup) || opening.has(row.dataset.pavGroup) || interrupted.has(row));
+    if (!rows.length) return finishGroups(center);
+    const heights = rows.map((row) => row.offsetHeight);
+    rows.forEach((row, i) => {
+      const start = interrupted.get(row) ?? (opening.has(row.dataset.pavGroup) ? 0 : heights[i]);
+      row.style.maxHeight = `${start}px`;
+    });
+    void el.offsetHeight;
+    rows.forEach((row, i) => {
+      row.classList.add("pav-group-anim");
+      row.style.maxHeight = closedGroups.has(row.dataset.pavGroup) ? "0px" : `${heights[i]}px`;
+    });
+    groupMotion = { rows, timer: setTimeout(() => finishGroups(center), ms) };
+  }
+
+  function allGroups(open) {
+    if (!built || !options.groupBy) return;
+    stopRestore();
+    const center = Boolean(options.keepGroupSelection);
+    const keep = center ? selectedGroup() : null;
+    closedGroups.clear();
+    if (!open) {
+      for (const group of table.getGroups()) {
+        const key = groupKey(group);
+        if (key !== keep) closedGroups.add(key);
       }
     }
+    animateGroups(center);
   }
 
   function applyGroupOrder() {
@@ -1260,6 +1197,9 @@ export function createTable(el, options) {
         continue;
       }
       const rect = colEl.getBoundingClientRect();
+      if (colEl.classList.contains("pav-table-indicator")) {
+        el.style.setProperty("--pav-indicator-width", `${rect.width / scale}px`);
+      }
       if (colEl.classList.contains("pav-col-divider-left")) {
         xs.push(Math.round((rect.left - base) / scale + holder.scrollLeft));
       }
@@ -1358,7 +1298,7 @@ export function createTable(el, options) {
       if (data !== initial) {
         /* setData arrived while the table was building. */
         void table.replaceData(data).then(() => {
-          restoreClosedGroups(true);
+          syncGroups();
           markSelected();
           rendered();
         });
@@ -1367,7 +1307,7 @@ export function createTable(el, options) {
         table.setFilter(filterFn);
       }
       applyGroupOrder();
-      restoreClosedGroups(true);
+      syncGroups();
       markSelected();
       rendered();
       settleScroll();
@@ -1380,7 +1320,7 @@ export function createTable(el, options) {
     /* A full redraw puts the holder back at the top. Write the saved
        position again until the user moves the list. */
     table.on("renderComplete", () => {
-      restoreClosedGroups(false);
+      if (!groupMotion && closedGroups.size) syncGroups();
       relayout();
       if (restoring) {
         pumpRestore();
@@ -1487,13 +1427,14 @@ export function createTable(el, options) {
 
   return {
     setData(next) {
+      stopGroupMotion();
       data = next;
       if (built) {
         const keep = captureScroll();
         const epoch = holdScroll(keep);
         applyGroupOrder();
         pending = table.replaceData(next).then(() => {
-          restoreClosedGroups(true);
+          syncGroups();
           markSelected();
           rendered();
           if (epoch !== 0 && epoch === scrollEpoch) {
@@ -1629,6 +1570,7 @@ export function createTable(el, options) {
     },
     /* D-10: a row predicate (null clears); groups with no match disappear. */
     setFilter(fn) {
+      stopGroupMotion();
       filterFn = typeof fn === "function" ? fn : null;
       if (built && options.filter) {
         if (filterFn) {
@@ -1720,33 +1662,15 @@ export function createTable(el, options) {
       return Math.max(1, Math.floor(holder.clientHeight / height));
     },
     expandAll() {
-      cancelAllGroupAnims(groupAnims, documentRef);
-      closedGroups.clear();
-      if (built && options.groupBy && typeof table.getGroups === "function") {
-        for (const group of table.getGroups()) {
-          if (group && typeof group.isVisible === "function" && group.isVisible()) {
-            continue;
-          }
-          setGroupOpen(group, true, documentRef, groupAnims, groupKey(group));
-        }
-      }
+      allGroups(true);
     },
     collapseAll() {
-      cancelAllGroupAnims(groupAnims, documentRef);
-      if (built && options.groupBy && typeof table.getGroups === "function") {
-        for (const group of table.getGroups()) {
-          rememberGroup(group, false);
-          if (group && typeof group.isVisible === "function" && !group.isVisible()) {
-            continue;
-          }
-          setGroupOpen(group, false, documentRef, groupAnims, groupKey(group));
-        }
-      }
+      allGroups(false);
     },
     destroy() {
       destroyed = true;
       stopRestore();
-      cancelAllGroupAnims(groupAnims, documentRef);
+      stopGroupMotion();
       if (showObserver) {
         showObserver.disconnect();
         showObserver = null;

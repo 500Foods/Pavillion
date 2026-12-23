@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import { expect, test, vi } from "vitest";
+import licenseText from "../../../LICENSE.md?raw";
 import { createApi } from "../api.js";
 import { createHelpView, filterHelp } from "./view.js";
 import { helpPages } from "./pages.js";
@@ -13,7 +14,16 @@ import { mockTransport } from "../transport/mock.js";
 test("help search matches one page, and every row is a page", () => {
   expect(helpPages[0].id).toBe("app");
   expect(helpPages[0].title).toBe(`Pavillion ${APP_VERSION}`);
-  expect(helpPages[1].id).toBe("introduction");
+  expect(helpPages[1].id).toBe("license");
+  expect(helpPages[2].id).toBe("introduction");
+  expect(helpPages.find((page) => page.id === "introduction").title).toBe("User Guide");
+  expect(helpPages.find((page) => page.id === "developer").title).toBe("Developer Guide");
+  expect(helpPages.find((page) => page.id === "license").title).toBe("Software License");
+  expect(helpPages.find((page) => page.id === "license").paragraphs).toEqual([]);
+  expect(helpPages.find((page) => page.id === "license").code).toContain("MIT License");
+  expect(helpPages.find((page) => page.id === "app").paragraphs).toEqual([]);
+  expect(helpPages.some((page) => page.id === "introduction.licenses")).toBe(false);
+  expect(helpPages.find((page) => page.id === "introduction.about").title).toBe("About Pavillion");
   expect(filterHelp(helpPages, "").map((page) => page.id)).toContain("developer");
   expect(filterHelp(helpPages, "").length).toBe(helpPages.length);
   expect(filterHelp(helpPages, "Mail").some((page) => page.id === "mail")).toBe(true);
@@ -51,14 +61,24 @@ test("the help button opens the index and search opens a page", async () => {
     expect(document.querySelector("#help-article h2").textContent).toBe(`Pavillion ${APP_VERSION}`);
     expect(document.querySelector("#help-article .pav-mark-lockup img").getAttribute("src")).toBe("/mark.png");
     expect(document.querySelector("#help-article .pav-mark-lockup h2")).not.toBeNull();
-    expect(document.querySelector("#help-index").textContent).toContain("Developer");
+    expect(document.querySelector("#help-index").textContent).toContain("Developer Guide");
+    expect(document.querySelector("#help-index").textContent).toContain("User Guide");
     expect(document.querySelector("#open-test-tab").hidden).toBe(true);
+    await vi.waitFor(() => {
+      expect(document.querySelector("#help-article").textContent).toContain("API version: 3");
+    });
+    expect(document.querySelector("#help-article").textContent).toContain("Release date: 2026-12-21");
+    expect(document.querySelector("#help-article").textContent).toMatch(/API version: 3$/);
+    expect(document.querySelectorAll("#help-article > p")).toHaveLength(0);
+    expect(document.querySelector("#help-index").textContent).toContain("Software License");
+    expect(document.querySelector("#help-index").textContent).not.toContain("Licenses");
 
     const search = document.querySelector("#help-search");
     search.value = "toward";
     search.dispatchEvent(new Event("input", { bubbles: true }));
     expect(document.querySelector("#help-index").textContent).toContain("Zoom");
-    expect(document.querySelector("#help-index").textContent).not.toContain("Introduction");
+    expect(document.querySelector("#help-index").textContent).toContain("User Guide");
+    expect(document.querySelector("#help-index").textContent).not.toContain("Mail");
 
     document.querySelector('#help-index button[data-help-section="zoom"]').click();
     expect(document.querySelector("#help-article h2").textContent).toBe("Zooms");
@@ -73,7 +93,7 @@ test("the help button opens the index and search opens a page", async () => {
     search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(search.value).toBe("");
     expect(document.querySelector("#help-article h2").textContent).toBe("Zooms");
-    expect(document.querySelector("#help-index").textContent).toContain("Introduction");
+    expect(document.querySelector("#help-index").textContent).toContain("User Guide");
   } finally {
     unmount();
     el.remove();
@@ -162,9 +182,20 @@ test("D-10: the Help toolbar has the title, search, then Back to the opener", as
     const mailJump = document.querySelector("#mail-workspace-toolbar .help-jump");
     expect(mailJump).not.toBeNull();
     expect(document.querySelector("#mail-workspace-toolbar #mail-toolbar-search").nextElementSibling).toBe(mailJump);
+    const treeJump = document.querySelector(".mail-nav-head .help-jump");
+    expect(treeJump).not.toBeNull();
+    expect(treeJump.dataset.helpSection).toBe("tree");
     mailJump.click();
     expect(document.querySelector("#panel-help").hidden).toBe(false);
     expect(document.querySelector("#help-article h2").textContent).toBe("Mail");
+    treeJump.click();
+    expect(document.querySelector("#help-article h2").textContent).toBe("Mail folders");
+    const botsJump = document.querySelector(".bots-bar .help-jump");
+    expect(botsJump).not.toBeNull();
+    expect(botsJump.dataset.helpPage).toBe("bots");
+    expect(botsJump.dataset.helpSection).toBe("section");
+    botsJump.click();
+    expect(document.querySelector("#help-article h2").textContent).toBe("Grok Bots");
     document.querySelector("#help-back").click();
     document.querySelector('[data-section="settings"]').click();
     document.querySelector('[data-heading="accounts"]').click();
@@ -249,19 +280,56 @@ test("the filter strip shows pages that carry a pressed mark", async () => {
     await vi.waitFor(() => {
       expect(document.querySelector('#help-index [data-node-id="developer"] .pav-row-mark')).not.toBeNull();
     });
-    expect(document.querySelector("#help-index").textContent).toContain("Introduction");
+    expect(document.querySelector("#help-index").textContent).toContain("User Guide");
 
     heart.click();
     expect(heart.getAttribute("aria-pressed")).toBe("true");
-    expect(document.querySelector("#help-index").textContent).toContain("Developer");
-    expect(document.querySelector("#help-index").textContent).not.toContain("Introduction");
+    expect(document.querySelector("#help-index").textContent).toContain("Developer Guide");
+    expect(document.querySelector("#help-index").textContent).not.toContain("User Guide");
 
     all.click();
     expect(all.getAttribute("aria-pressed")).toBe("true");
-    expect(document.querySelector("#help-index").textContent).toContain("Introduction");
+    expect(document.querySelector("#help-index").textContent).toContain("User Guide");
+
+    const search = document.querySelector("#help-search");
+    search.value = "toward";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(document.querySelector("#help-index").textContent).toContain("User Guide");
+    expect(document.querySelector("#help-index").textContent).not.toContain("Mail");
+    heart.click();
+    all.click();
+    expect(search.value).toBe("");
+    expect(heart.getAttribute("aria-pressed")).toBe("false");
+    expect(document.querySelector("#help-index").textContent).toContain("User Guide");
+    expect(document.querySelector('#help-index [data-node-id="developer"] .pav-row-mark')).not.toBeNull();
+    const article = document.querySelector("#help-article").firstElementChild;
+    all.click();
+    expect(document.querySelector("#help-article").firstElementChild).toBe(article);
   } finally {
     unmount();
     el.remove();
+  }
+});
+
+test("the Software License page is only the license text", () => {
+  const root = document.createElement("div");
+  // html-ok: static test fixture, not outside data.
+  root.innerHTML = '<div id="help-toolbar"></div><div class="help-content"><div id="help-index"></div><div id="help-article"></div></div><div id="help-toolbar-bottom"></div>';
+  document.body.append(root);
+  const view = createHelpView(root, helpPages, { state: { expanded: [], selected: "app" } });
+  try {
+    expect(view.open("license", "mit")).toBe(true);
+    const article = root.querySelector("#help-article");
+    expect(article.getAttribute("aria-label")).toBe("Software License");
+    expect(article.querySelector("h2, .help-code")).toBeNull();
+    expect(article.querySelector(".help-license")).not.toBeNull();
+    expect(article.textContent).toBe(licenseText);
+    expect(view.open("introduction", "about")).toBe(true);
+    expect(article.hasAttribute("aria-label")).toBe(false);
+    expect(article.querySelector("h2").textContent).toBe("About Pavillion");
+  } finally {
+    view.destroy();
+    root.remove();
   }
 });
 
@@ -297,7 +365,7 @@ test("the Formats page links to Tokens", () => {
     const link = root.querySelector("#help-article .help-page-link");
     expect(link).not.toBeNull();
     expect(link.textContent).toBe("Tokens");
-    expect(link.closest("p").textContent).toBe("Every token these rows accept is on Tokens.");
+    expect(link.closest("p").textContent).toContain("see Tokens.");
     expect(root.querySelector('[data-node-id="settings.formats"] [role="treeitem"]').getAttribute("aria-expanded")).toBe("false");
     link.click();
     expect(root.querySelector("#help-article h2").textContent).toBe("Tokens");

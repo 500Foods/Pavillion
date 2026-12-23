@@ -1,9 +1,9 @@
 /* D-10 module bar convention (D-UI.md): every module has a module toolbar
    (title left, actions, search right, buttons right of search) and a
-   module footer (navigator bottom left, Refresh always first; list actions
-   on the right). DOM built with textContent; look on --pav-* in theme.css. */
+   module footer (navigator under the list, Refresh always first; record actions
+   under the detail). DOM built with textContent; look on --pav-* in theme.css. */
 
-import { appliedIcons, iconClass, iconNode } from "./icons/registry.js";
+import { appliedIcons, iconNode } from "./icons/registry.js";
 
 function iconClassName(specIcon) {
   const text = typeof specIcon === "string" ? specIcon.trim() : "";
@@ -35,29 +35,60 @@ function iconButton(spec, documentRef) {
   if (spec.text) {
     button.classList.add("pav-labeled-action");
   }
-  if (spec.icon) {
+  if (spec.iconKey) {
+    const icon = iconNode(spec.iconKey, { icons: appliedIcons(), documentRef });
+    icon.draggable = false;
+    button.append(icon);
+  } else if (spec.icon) {
     const icon = documentRef.createElement("i");
     icon.className = iconClassName(spec.icon);
     icon.setAttribute("aria-hidden", "true");
     button.append(icon);
   }
   if (spec.text) {
-    button.append(spec.icon ? ` ${spec.text}` : spec.text);
+    const label = documentRef.createElement("span");
+    label.className = "pav-action-label";
+    label.textContent = spec.text;
+    button.append(label);
   }
   if (typeof spec.onClick === "function") {
-    button.addEventListener("click", () => spec.onClick());
+    button.addEventListener("click", (event) => spec.onClick(event));
   }
   return button;
 }
 
-export const REFRESH = { action: "refresh", icon: iconClass("module.refresh"), label: "Refresh" };
+export const REFRESH = { action: "refresh", iconKey: "module.refresh", label: "Refresh" };
 
 export const NAV_BUTTONS = [
-  { action: "first", icon: iconClass("module.first"), label: "First" },
-  { action: "prev", icon: iconClass("module.prev"), label: "Previous" },
-  { action: "next", icon: iconClass("module.next"), label: "Next" },
-  { action: "last", icon: iconClass("module.last"), label: "Last" },
+  { action: "first", iconKey: "module.first", label: "First" },
+  { action: "prev", iconKey: "module.prev", label: "Previous" },
+  { action: "next", iconKey: "module.next", label: "Next" },
+  { action: "last", iconKey: "module.last", label: "Last" },
 ];
+
+const DB_BUTTONS = [
+  ...NAV_BUTTONS.slice(0, 2),
+  { action: "pagePrev", iconKey: "module.pagePrev", label: "Previous page" },
+  { action: "add", iconKey: "module.add", label: "Add", record: true },
+  { action: "clone", iconKey: "module.clone", label: "Clone selected", record: true },
+  { action: "delete", iconKey: "module.delete", label: "Delete selected", record: true },
+  { action: "export", iconKey: "module.export", label: "Export list as CSV", record: true },
+  { action: "pageNext", iconKey: "module.pageNext", label: "Next page" },
+  ...NAV_BUTTONS.slice(2),
+];
+
+// Every tabview has the same slots. Missing handlers stay visibly unavailable.
+export function dbNavigator({ noun, actions, menu, chooseColumns, ...options }, documentRef = globalThis.document) {
+  return moduleFooter({
+    ...options, noun, centerNav: true, records: actions,
+    onOptions(anchor) {
+      menu.open(anchor, [
+        { label: "Summary: table totals", current: true, disabled: true },
+        { label: "Choose columns…", onSelect: () => chooseColumns(anchor) },
+      ]);
+    },
+  }, documentRef);
+}
 
 /* options: { title, label, actions: [spec], tools: [spec] (right side, before search), search: { label, placeholder,
    onInput(value) }, after: [spec] }. Returns the bar element. */
@@ -120,14 +151,18 @@ export function reducedMotion(documentRef = globalThis.document) {
   return Boolean(view && typeof view.matchMedia === "function" && view.matchMedia("(prefers-reduced-motion: reduce)").matches);
 }
 
-export function spinOnce(button, documentRef = globalThis.document) {
-  button.classList.remove("is-spinning");
+export function restartButtonAnimation(button, className, documentRef = button.ownerDocument) {
+  button.classList.remove(className);
   if (reducedMotion(documentRef)) {
     return false;
   }
   void button.offsetWidth; /* reflow, so a re-added class restarts the keyframes */
-  button.classList.add("is-spinning");
+  button.classList.add(className);
   return true;
+}
+
+export function spinOnce(button, documentRef = globalThis.document) {
+  return restartButtonAnimation(button, "is-spinning", documentRef);
 }
 
 /* options: { label, noun ("account": "First account"), onRefresh, onNav(action) (omit: no navigator),
@@ -151,19 +186,52 @@ export function moduleFooter(options, documentRef = globalThis.document) {
   refresh.addEventListener("animationend", () => refresh.classList.remove("is-spinning"));
   nav.append(refresh);
   if (typeof options.onNav === "function") {
-    for (const spec of NAV_BUTTONS) {
-      const label = options.noun ? `${spec.label} ${options.noun}` : spec.label;
+    for (const spec of options.records ? DB_BUTTONS : NAV_BUTTONS) {
+      const standalone = spec.action.startsWith("page") || spec.action === "export";
+      const label = options.noun && !standalone ? `${spec.label} ${options.noun}` : spec.label;
+      if (spec.record) {
+        const handler = options.records[spec.action];
+        const button = iconButton({ ...spec, label, ...handler }, documentRef);
+        if (!handler?.onClick) {
+          button.disabled = true;
+          button.dataset.unavailable = "true";
+        }
+        nav.append(button);
+        continue;
+      }
       const button = iconButton({ ...spec, label, onClick: () => options.onNav(spec.action) }, documentRef);
       button.dataset.step = spec.action;
       nav.append(button);
     }
   }
+  if (options.onOptions) {
+    const button = iconButton({
+      action: "options", iconKey: "table.options", label: "Table options",
+      onClick: () => options.onOptions(button),
+    }, documentRef);
+    button.setAttribute("aria-haspopup", "menu");
+    nav.append(button);
+  }
+  bar.append(nav);
+  if (options.centerNav) bar.classList.add("pav-navigator");
+  if (options.end?.length) bar.append(footerEnd(options.end, documentRef));
+  return bar;
+}
+
+function footerEnd(actions, documentRef) {
   const end = documentRef.createElement("span");
   end.className = "pav-module-footer-end";
-  for (const spec of options.end || []) {
+  for (const spec of actions) {
     end.append(iconButton(spec, documentRef));
   }
-  bar.append(nav, end);
+  return end;
+}
+
+export function detailFooter({ actions, end }, documentRef = globalThis.document) {
+  const bar = documentRef.createElement("div");
+  bar.className = "button-bar pav-module-footer pav-detail-footer";
+  for (const action of actions) bar.append(iconButton(action, documentRef));
+  bar.append(footerEnd(end, documentRef));
   return bar;
 }
 
@@ -181,8 +249,17 @@ export function navState(ids, currentId) {
 
 export function paintFooterNav(bar, ids, currentId) {
   const state = navState(ids, currentId);
+  state.pagePrev = state.prev;
+  state.pageNext = state.next;
   for (const button of bar.querySelectorAll("button[data-step]")) {
     button.disabled = !state[button.dataset.step];
+  }
+  if (bar.classList.contains("pav-navigator")) {
+    for (const button of bar.querySelectorAll(".pav-module-nav button:not([data-unavailable])")) {
+      const action = button.dataset.moduleAction;
+      if (action === "export") button.disabled = !ids.length;
+      if (action === "clone" || action === "delete") button.disabled = !ids.includes(currentId);
+    }
   }
 }
 

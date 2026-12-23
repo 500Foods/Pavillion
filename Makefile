@@ -89,7 +89,8 @@ $(LIB): core/CMakeLists.txt core/include/pavillion.h core/include/pav_config.h \
 	core/src/icon_mark.h core/embed_bytes.cmake ui/public/mark.png \
 	core/src/account_test.c \
 	core/src/sanitize.c core/src/css_filter.c core/include/pav_sanitize.h \
-	third_party/lexbor/CMakeLists.txt third_party/lexbor/PAVILLION_PIN
+	third_party/lexbor/CMakeLists.txt third_party/lexbor/PAVILLION_PIN \
+	PAVILLION_BUILD ui/src/version.js src-tauri/build.rs
 	cmake -S core -B $(BUILD_DIR)
 	cmake --build $(BUILD_DIR)
 

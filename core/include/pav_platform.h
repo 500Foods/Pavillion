@@ -96,6 +96,9 @@ int64_t pav_file_size(const char *path);
    directory cannot be opened. A non-zero visit result stops the walk. */
 int pav_dir_each(const char *path, int (*visit)(const char *name, void *user), void *user);
 
+/* Machine architecture: "x86_64", "aarch64", or "unknown". */
+const char *pav_platform_arch(void);
+
 /* The installed clock, or the real clock when no platform is installed yet. */
 int64_t pav_now_ms(void);
 /* Returns the process RSS in kilobytes, or -1. Wraps platform->usage_kb. */

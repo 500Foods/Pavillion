@@ -88,8 +88,10 @@ export function openColumnChooser(anchor, options, documentRef = anchor.ownerDoc
   paint();
   host.append(box);
   const rect = anchor.getBoundingClientRect();
-  box.style.top = `${Math.round(rect.bottom)}px`;
-  const width = box.getBoundingClientRect().width;
+  const { width, height } = box.getBoundingClientRect();
+  const available = documentRef.documentElement.clientHeight || documentRef.defaultView.innerHeight;
+  const above = rect.bottom + height > available && rect.top > available - rect.bottom;
+  box.style.top = `${Math.round(above ? Math.max(4, rect.top - height) : rect.bottom)}px`;
   const view = documentRef.documentElement.clientWidth || Infinity;
   const left = options.placement === "below-right"
     ? Math.min(rect.left, view - width - 4)

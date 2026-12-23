@@ -31,7 +31,7 @@ import { marksOf, toggleMark } from "./common/marks.js";
 import { bindRowMenu } from "./common/radial-menu.js";
 import { renderRow } from "./tree/render.js";
 import { defaultLibraries, mergeShippedLibraries } from "./common/iconhosts.js";
-import { iconNode, navEntries, registryEntry, setAppliedIcons } from "./common/icons/registry.js";
+import { iconNode, navEntries, paintedKey, registryEntry, setAppliedIcons } from "./common/icons/registry.js";
 import { refreshIconLabels, setAppliedLabels } from "./common/icons/labels.js";
 import { refreshTableMenuIcons } from "./common/table.js";
 import { librariesFromKit } from "./common/icons/libraries.js";
@@ -741,7 +741,8 @@ function fileDecl(name) {
 
 /* Classes the markup adds around the glyph: toggle layers, the table menu. */
 function keepIconClasses(from, to) {
-  const extras = (from.getAttribute("class") || "").split(/\s+/).filter((cls) => cls && cls !== "icon" && !cls.startsWith("fa-"));
+  const extras = (from.getAttribute("class") || "").split(/\s+/).filter((cls) =>
+    cls && cls !== "icon" && cls !== "svg-inline--fa" && !cls.startsWith("fa-") && !cls.startsWith("pav-key-"));
   for (const cls of extras) {
     try {
       to.classList.add(cls);
@@ -773,10 +774,10 @@ function keepIconClasses(from, to) {
    A saved override was reaching the nav and the Icons table, and stopping there. */
 function paintKeyedIcons() {
   const file = activeFile();
-  const nodes = [...mountRoot.querySelectorAll("[data-icon-key]")];
+  const nodes = [...mountRoot.querySelectorAll("[data-icon-key], svg.icon")];
   for (const el of nodes) {
-    const key = el.getAttribute("data-icon-key");
-    if (!key || key.startsWith("nav.")) {
+    const key = paintedKey(el);
+    if (!key || (key.startsWith("nav.") && !el.closest(".pav-table"))) {
       continue;
     }
     /* Scroll arrows are painted from the button. The kit drops the key, and
@@ -1382,6 +1383,25 @@ function repaintFormatSurfaces() {
   }
 }
 
+function activeEditor() {
+  const pane = mountRoot?.querySelector('[data-settings="accounts"]');
+  return pane && !pane.closest("[hidden]") ? accountsView : null;
+}
+
+function paintDraftActions() {
+  if (!mountRoot) return;
+  const state = activeEditor()?.draftState();
+  for (const action of ["save", "cancel"]) {
+    const button = mountRoot.querySelector(`#draft-${action}`);
+    if (!button) continue;
+    button.disabled = !state?.[action];
+    button.setAttribute("aria-disabled", String(button.disabled));
+    const tip = action === "save" ? state?.saveTip || "Save" : "Cancel";
+    button.dataset.pavTip = tip;
+    button.setAttribute("aria-label", tip);
+  }
+}
+
 function paintHistory(undoBtn, redoBtn) {
   if (!historyCtl || !undoBtn || !redoBtn) {
     return;
@@ -1389,6 +1409,8 @@ function paintHistory(undoBtn, redoBtn) {
   const next = historyCtl.view();
   const undoTip = next.canUndo ? `Undo ${next.undoLabel}` : "Nothing to undo";
   const redoTip = next.canRedo ? `Redo ${next.redoLabel}` : "Nothing to redo";
+  undoBtn.disabled = !next.canUndo;
+  redoBtn.disabled = !next.canRedo;
   undoBtn.setAttribute("aria-disabled", next.canUndo ? "false" : "true");
   redoBtn.setAttribute("aria-disabled", next.canRedo ? "false" : "true");
   undoBtn.setAttribute("aria-label", undoTip);
@@ -2770,6 +2792,7 @@ function bindSettings() {
       for (const pane of mountRoot.querySelectorAll("[data-settings]")) {
         pane.hidden = pane.dataset.settings !== button.dataset.heading;
       }
+      paintDraftActions();
       if (button.dataset.heading === "theme") {
         refreshThemes(session);
       }
@@ -3576,6 +3599,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
       applyHomeContext(active);
       helpBack.note(active);
     }
+    paintDraftActions();
     paintHelpBack();
     if (!restoring && change.type !== "limit") {
       noteSession();
@@ -3969,6 +3993,11 @@ export async function startShell(surface, nextApi, nextHost, result) {
             mailTree.collapseAllReset();
           }
         },
+        onAll() {
+          if (mailSearch && typeof mailSearch.clear === "function") {
+            void mailSearch.clear();
+          }
+        },
       });
     }
     if (mailTree && mailTree.container) {
@@ -4157,8 +4186,16 @@ export async function startShell(surface, nextApi, nextHost, result) {
   paintHelpMarks();
   paintHelpBack();
   mountRoot.addEventListener("click", onHelpJump);
+  for (const action of ["save", "cancel"]) {
+    mountRoot.querySelector(`#draft-${action}`).addEventListener("click", () => {
+      const editor = activeEditor();
+      if (editor?.draftState()[action]) void editor[action]();
+    });
+  }
   accountsView = createAccountsView(api, mountRoot, {
     host,
+    menu: widgets.menus,
+    onDraftChange: paintDraftActions,
     ...tableStore(),
     timeZone: () => logTimeZone,
     stampKind: () => (ui.accountStamp === "relative" ? "relative" : "datetime"),
@@ -4268,6 +4305,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
     mailReader = createMailReader(mailDetail, {
       api,
       hostServices: host,
+      footer: mountRoot.querySelector("#mail-detail-footer"),
       confirm(spec) {
         if (!widgets || !widgets.dialogs) {
           return Promise.resolve(false);
@@ -4299,6 +4337,11 @@ export async function startShell(surface, nextApi, nextHost, result) {
       onFilter(pressed) {
         if (mailList && typeof mailList.setMarkFilter === "function") {
           mailList.setMarkFilter(pressed);
+        }
+      },
+      onAll() {
+        if (mailSearch && typeof mailSearch.clear === "function") {
+          void mailSearch.clear();
         }
       },
     });
@@ -4363,10 +4406,12 @@ export async function startShell(surface, nextApi, nextHost, result) {
     });
     mailList = createMailList(api, mailSearch.listPane, {
       keys,
+      footer: mountRoot.querySelector("#mail-list-footer"),
+      host,
+      menu: widgets.menus,
+      onError: showBanner,
       onSearchChange() {
-        if (mailSearch) {
-          void mailSearch.reload();
-        }
+        return mailSearch?.reload();
       },
       onSelect(id) {
         if (mailReader) {

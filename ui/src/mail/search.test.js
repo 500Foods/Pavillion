@@ -77,6 +77,12 @@ test("Enter runs the query and Escape clears then leaves", async () => {
   await tick();
   expect(field.value).toBe("");
   expect(left).toEqual(["mbx:foods/a1:in"]);
+  field.value = "again";
+  field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await tick();
+  await search.clear();
+  expect(field.value).toBe("");
+  expect(left).toEqual(["mbx:foods/a1:in", "mbx:foods/a1:in"]);
   search.stop();
   pane.remove();
 });

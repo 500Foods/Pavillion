@@ -95,6 +95,11 @@ export function createMailToolbar(bar, panel, options = {}) {
       },
       onExpand() {},
       onCollapse() {},
+      onAll() {
+        if (typeof options.onAll === "function") {
+          options.onAll();
+        }
+      },
     });
   }
 

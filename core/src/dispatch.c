@@ -64,6 +64,7 @@ static int cmd_prefs_ui_get(json_t *args, json_t **data, PavError *err);
 static int cmd_prefs_ui_set(json_t *args, json_t **data, PavError *err);
 static int cmd_status(json_t *args, json_t **data, PavError *err);
 static int cmd_sync_now(json_t *args, json_t **data, PavError *err);
+static int cmd_version(json_t *args, json_t **data, PavError *err);
 int pav_cache_usage(json_t *args, json_t **data, PavError *err);
 #ifndef NDEBUG
 int pav_cmd_secret_smoke(json_t *args, json_t **data, PavError *err);
@@ -75,6 +76,7 @@ static const PavCommand k_commands[] = {
     {"account.add", pav_account_add, 0},
     {"account.discover", pav_account_discover, PAV_CMD_WORKER | PAV_CMD_NET},
     {"account.list", pav_account_list, 0},
+    {"account.print", pav_cmd_account_print, 0},
     {"account.remove", pav_account_remove, 0},
     {"account.set_secret", pav_account_set_secret, 0},
     {"account.test", pav_account_test, PAV_CMD_WORKER | PAV_CMD_NET},
@@ -122,6 +124,7 @@ static const PavCommand k_commands[] = {
     {"search.run", pav_cmd_search_run, PAV_CMD_WORKER | PAV_CMD_NET},
     {"sync.now", cmd_sync_now, 0},
     {"system.status", cmd_status, 0},
+    {"system.version", cmd_version, 0},
     {"themes.ensure", pav_themes_ensure, 0},
     {"themes.folder.set", pav_themes_folder_set, 0},
     {"themes.list", pav_themes_list, 0},
@@ -300,6 +303,42 @@ static int cmd_status(json_t *args, json_t **data, PavError *err) {
         return -1;
     }
     return pav_core_status_data(data, err);
+}
+
+#ifndef PAV_SHOWN_VERSION
+#define PAV_SHOWN_VERSION "0.0.0"
+#endif
+#ifndef PAV_RELEASE_DATE
+#define PAV_RELEASE_DATE "1970-01-01"
+#endif
+
+static int cmd_version(json_t *args, json_t **data, PavError *err) {
+    const PavPlatform *platform;
+    const char *os;
+    json_t *obj;
+
+    if (reject_unknown_args(args, err) != 0) {
+        return -1;
+    }
+    if (data == NULL) {
+        pav_error_set(err, "internal", "missing data", 0);
+        return -1;
+    }
+    *data = NULL;
+    platform = pav_platform();
+    os = (platform != NULL && platform->name != NULL) ? platform->name : "unknown";
+    obj = json_pack("{s:i,s:s,s:s,s:s,s:s}",
+                    "apiVersion", pavillion_api_version(),
+                    "version", PAV_SHOWN_VERSION,
+                    "releaseDate", PAV_RELEASE_DATE,
+                    "os", os,
+                    "arch", pav_platform_arch());
+    if (obj == NULL) {
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    *data = obj;
+    return 0;
 }
 
 static int cmd_prefs_get(json_t *args, json_t **data, PavError *err) {
@@ -901,9 +940,9 @@ static int out_path_check(const char *path, PavError *err) {
 }
 
 #define EXPORT_TEXT_MAX (8u * 1024u * 1024u)
-#define EXPORT_READ_MAX (1u * 1024u * 1024u)
+#define EXPORT_READ_MAX (1536u * 1024u) /* account JSON with a 1 MiB icon in base64 */
 
-/* D-9: read a dialog-picked text file (icon import). The text is not logged. */
+/* Read a dialog-picked text file (icon or account import). The text is not logged. */
 static int cmd_export_read_text(json_t *args, json_t **data, PavError *err) {
     const char *key;
     json_t *value;

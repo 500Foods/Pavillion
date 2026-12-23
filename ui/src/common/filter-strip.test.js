@@ -51,9 +51,13 @@ test("the strip combines pressed marks and All clears them", () => {
   const panel = document.createElement("div");
   document.body.append(panel);
   const seen = [];
+  const cleared = [];
   const strip = createFilterStrip(panel, {
     onChange(pressed) {
       seen.push(pressed);
+    },
+    onAll() {
+      cleared.push(true);
     },
   });
   expect(panel.querySelector('[data-filter="all"]').getAttribute("aria-pressed")).toBe("true");
@@ -63,8 +67,82 @@ test("the strip combines pressed marks and All clears them", () => {
   expect(seen.at(-1)).toEqual(["heart", "star"]);
   panel.querySelector('[data-filter="all"]').click();
   expect(strip.pressed()).toEqual([]);
+  expect(cleared).toEqual([true]);
   strip.stop();
   panel.remove();
+});
+
+test("All flips once per click, restarts mid-flip, and stops on animationend", () => {
+  window.matchMedia = vi.fn(() => ({ matches: false }));
+  const panel = document.createElement("div");
+  document.body.append(panel);
+  const strip = createFilterStrip(panel);
+  const all = panel.querySelector('[data-filter="all"]');
+  all.click();
+  expect(all.classList.contains("is-flipping")).toBe(true);
+  all.click();
+  expect(all.classList.contains("is-flipping")).toBe(true);
+  const other = new Event("animationend", { bubbles: true });
+  Object.defineProperty(other, "animationName", { value: "pav-refresh-spin" });
+  all.querySelector(".pav-filter-flip").dispatchEvent(other);
+  expect(all.classList.contains("is-flipping")).toBe(true);
+  const icon = all.querySelector(".icon, svg, i");
+  const replacement = icon.cloneNode(true);
+  icon.replaceWith(replacement);
+  expect(all.classList.contains("is-flipping")).toBe(true);
+  expect(all.querySelector(".pav-filter-flip").contains(replacement)).toBe(true);
+  const end = new Event("animationend", { bubbles: true });
+  Object.defineProperty(end, "animationName", { value: "pav-filter-flip" });
+  replacement.dispatchEvent(end);
+  expect(all.classList.contains("is-flipping")).toBe(true);
+  all.querySelector(".pav-filter-flip").dispatchEvent(end);
+  expect(all.classList.contains("is-flipping")).toBe(false);
+  strip.stop();
+  panel.remove();
+  delete window.matchMedia;
+});
+
+test("All starts the flip after clearing marks and refreshing search results", () => {
+  const panel = document.createElement("div");
+  const order = [];
+  const strip = createFilterStrip(panel, {
+    onChange(pressed, action) {
+      if (action === "all") {
+        expect(pressed).toEqual([]);
+        order.push("marks");
+      }
+    },
+    onAll() {
+      expect(panel.querySelector(".is-flipping")).toBeNull();
+      order.push("search");
+    },
+  });
+  panel.querySelector('[data-mark="heart"]').click();
+  const all = panel.querySelector('[data-filter="all"]');
+  all.click();
+  expect(order).toEqual(["marks", "search"]);
+  expect(all.classList.contains("is-flipping")).toBe(true);
+  strip.stop();
+});
+
+test("All does not flip under prefers-reduced-motion, but still clears", () => {
+  window.matchMedia = vi.fn((query) => ({ matches: query === "(prefers-reduced-motion: reduce)" }));
+  const panel = document.createElement("div");
+  document.body.append(panel);
+  const cleared = [];
+  const strip = createFilterStrip(panel, {
+    onAll() {
+      cleared.push(true);
+    },
+  });
+  panel.querySelector('[data-mark="heart"]').click();
+  panel.querySelector('[data-filter="all"]').click();
+  expect(panel.querySelector('[data-filter="all"]').classList.contains("is-flipping")).toBe(false);
+  expect(strip.pressed()).toEqual([]);
+  expect(cleared).toEqual([true]);
+  strip.stop();
+  panel.remove();
+  delete window.matchMedia;
 });
 
 test("a saved mark label is the strip tooltip and the radial hint", () => {

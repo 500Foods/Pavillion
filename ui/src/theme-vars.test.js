@@ -125,7 +125,7 @@ test("theme.css only references variables", () => {
   expect(css).toMatch(/\.pav-root \.button-bar \{[\s\S]*?--pav-bar-cell:\s*calc\(var\(--pav-bar-icon-size\) \* var\(--pav-bar-zoom, 1\) \+ var\(--pav-bar-pad-y\) \* 2\);/);
   expect(css).toMatch(/\.pav-root \.button-bar \{[\s\S]*?height:\s*var\(--pav-bar-cell\);/);
   expect(css).toMatch(/\.pav-root \.tabs-history \{[\s\S]*?width:\s*var\(--pav-bar-cell\);/);
-  expect(css).toMatch(/\.pav-root \.tabs-history\[aria-disabled="true"\] :is\(\.icon, svg, i\) \{\s*opacity:\s*0\.4;/);
+  expect(css).toMatch(/\.pav-root \.tabs-history\[aria-disabled="true"\] > \.icon \{\s*opacity:\s*0\.25;\s*filter:\s*grayscale\(1\);/);
   expect(css).toMatch(/\.pav-root \.tab-close \{[\s\S]*?width:\s*calc\(1rem \* var\(--pav-bar-zoom\)\);[\s\S]*?opacity:\s*0\.25;/);
   expect(css).toMatch(/\.pav-root \.tab-close:hover,[\s\S]*?\.pav-root \.tab-close:focus-visible \{[\s\S]*?opacity:\s*1;/);
   expect(css).not.toMatch(/\.pav-root \.tab-close \{[^}]*1\.9rem/);

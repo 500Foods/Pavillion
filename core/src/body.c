@@ -4824,6 +4824,112 @@ static int print_text_tab(MailRow *row, const char *pane, PrintBuf *body) {
     return 0;
 }
 
+/* Consume the body and replace the held document only on success. */
+static int print_finish(PrintBuf *body, int built, json_t **data, PavError *err) {
+    char *doc = NULL;
+    size_t doc_n = 0;
+    json_t *obj;
+
+    if (built != 0 || print_wrap(body, &doc, &doc_n) != 0) {
+        free(body->p);
+        pav_error_set(err, "internal", "cannot build print document", 0);
+        return -1;
+    }
+    free(body->p);
+    obj = json_pack("{s:s}", "url", "pav-html://print/1");
+    if (obj == NULL) {
+        free(doc);
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    pthread_mutex_lock(&g_print_mu);
+    free(g_print_html);
+    g_print_html = doc;
+    g_print_n = doc_n;
+    pthread_mutex_unlock(&g_print_mu);
+    *data = obj;
+    return 0;
+}
+
+static int print_account_fields(PrintBuf *body, json_t *account) {
+    /* Only these settings, as text. Never render an icon or open a CA file. */
+    static const struct {
+        const char *key;
+        const char *label;
+    } fields[] = {
+        {NULL, "Account"}, {"number", "Number"}, {"name", "Name"}, {"id", "Account ID"},
+        {"enabled", "Enabled"}, {"groupName", "Group"}, {"color", "Color"},
+        {"displayName", "Display name"}, {"organization", "Organization"},
+        {"email", "Email"}, {"replyAddress", "Reply address"},
+        {NULL, "Connection"}, {"username", "Username"}, {"auth", "Authentication"},
+        {"kind", "Account type"}, {"mailVia", "Mail protocol"},
+        {"sessionUrl", "Session URL"}, {"sessionOn", "Session enabled"},
+        {"apiUrl", "API URL"}, {"apiOn", "API enabled"}, {"apiUrlDetected", "Detected API URL"},
+        {"imapHost", "IMAP host"}, {"imapPort", "IMAP port"}, {"imapSecurity", "IMAP security"},
+        {"imapOn", "IMAP enabled"}, {"smtpHost", "SMTP host"}, {"smtpPort", "SMTP port"},
+        {"smtpSecurity", "SMTP security"}, {"smtpOn", "SMTP enabled"},
+        {"caFile", "CA bundle path"}, {"caOn", "CA bundle enabled"},
+        {NULL, "Synchronization"}, {"syncMail", "Mail"}, {"syncContacts", "Contacts"},
+        {"syncCalendars", "Calendars"}, {"syncFiles", "Files"}, {"fetchBodies", "Fetch message bodies"}
+    };
+    size_t i;
+
+    if (print_puts(body, "<table style=\"width:calc(100% - 2rem);table-layout:fixed;overflow-wrap:anywhere;"
+                         "font-size:12px\"><caption style=\"font-size:20px;font-weight:bold;text-align:left;"
+                         "padding-bottom:8px\">Account settings</caption><colgroup><col style=\"width:30%\">"
+                         "<col></colgroup><tbody>") != 0) {
+        return -1;
+    }
+    for (i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+        const char *key = fields[i].key;
+        json_t *value;
+        const char *text;
+        char number[32];
+        size_t n;
+
+        if (key == NULL) {
+            if (print_puts(body, "<tr><th colspan=\"2\" style=\"background:#eee;font-size:14px\">") != 0 ||
+                print_puts(body, fields[i].label) != 0 || print_puts(body, "</th></tr>") != 0) {
+                return -1;
+            }
+            continue;
+        }
+        value = json_object_get(account, key);
+        text = json_string_value(value);
+        if (json_is_boolean(value)) {
+            text = json_is_true(value) ? "Yes" : "No";
+        } else if (json_is_integer(value)) {
+            snprintf(number, sizeof(number), "%lld", (long long)json_integer_value(value));
+            text = number;
+        }
+        if (text == NULL || text[0] == '\0') {
+            continue;
+        }
+        n = strlen(text);
+        if (strcmp(key, "sessionUrl") == 0 || strcmp(key, "apiUrl") == 0 || strcmp(key, "apiUrlDetected") == 0) {
+            /* Queries, fragments and URL credentials do not belong on paper. */
+            n = strcspn(text, "?#");
+            if (memchr(text, '@', n) != NULL) {
+                text = "Withheld";
+                n = strlen(text);
+            }
+        }
+        if (print_puts(body, "<tr><th scope=\"row\">") != 0 || print_puts(body, fields[i].label) != 0 ||
+            print_puts(body, "</th><td>") != 0 || print_esc(body, text, n) != 0 ||
+            print_puts(body, "</td></tr>") != 0) {
+            return -1;
+        }
+    }
+    return print_puts(body, "</tbody></table>");
+}
+
+int pav_print_account_sheet(json_t *account, json_t **data, PavError *err) {
+    PrintBuf body = {0};
+    int built = print_account_fields(&body, account);
+
+    return print_finish(&body, built, data, err);
+}
+
 int pav_cmd_message_print(json_t *args, json_t **data, PavError *err) {
     const char *key;
     json_t *value;
@@ -4833,10 +4939,7 @@ int pav_cmd_message_print(json_t *args, json_t **data, PavError *err) {
     int saw_tab = 0;
     MailRow row;
     PrintBuf body = {0};
-    char *doc = NULL;
-    size_t doc_n = 0;
     int built;
-    json_t *obj;
 
     if (!json_is_object(args)) {
         pav_error_set(err, "bad_args", "arguments are not an object", 0);
@@ -4902,24 +5005,5 @@ int pav_cmd_message_print(json_t *args, json_t **data, PavError *err) {
         pav_error_set(err, "not_ready", "print document is not stored", 0);
         return -1;
     }
-    if (built != 0 || print_wrap(&body, &doc, &doc_n) != 0) {
-        free(body.p);
-        free(doc);
-        pav_error_set(err, "internal", "cannot build print document", 0);
-        return -1;
-    }
-    free(body.p);
-    pthread_mutex_lock(&g_print_mu);
-    free(g_print_html);
-    g_print_html = doc;
-    g_print_n = doc_n;
-    pthread_mutex_unlock(&g_print_mu);
-    obj = json_object();
-    if (obj == NULL || json_object_set_new(obj, "url", json_string("pav-html://print/1")) != 0) {
-        json_decref(obj);
-        pav_error_set(err, "internal", "out of memory", 0);
-        return -1;
-    }
-    *data = obj;
-    return 0;
+    return print_finish(&body, built, data, err);
 }

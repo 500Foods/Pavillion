@@ -7,15 +7,16 @@
    account syncs it.
    Files uses syncFiles the same way (K-Q18). Absent means on. */
 import { clampWidth } from "../common/column-widths.js";
-import { appliedIcons, iconClass, iconNode } from "../common/icons/registry.js";
+import { listCsv } from "../common/list-csv.js";
+import { appliedIcons, iconNode } from "../common/icons/registry.js";
 import { formatInstant } from "../formats.js";
 import { accountSwatch } from "./account-icon.js";
 
 export const FEATURES = [
-  { key: "mail", section: "mail", title: "Mail", fallback: iconClass("accounts.column.mail"), cap: "mail", flag: "syncMail" },
-  { key: "contacts", section: "contacts", title: "Contacts", fallback: iconClass("nav.contacts"), cap: "contacts", flag: "syncContacts" },
-  { key: "calendars", section: "calendars", title: "Calendars", fallback: iconClass("nav.calendars"), cap: "calendars", flag: "syncCalendars" },
-  { key: "files", section: "files", title: "Files", fallback: iconClass("nav.files"), cap: "files", flag: "syncFiles" },
+  { key: "mail", title: "Mail", iconKey: "accounts.column.mail", cap: "mail", flag: "syncMail" },
+  { key: "contacts", title: "Contacts", iconKey: "nav.contacts", cap: "contacts", flag: "syncContacts" },
+  { key: "calendars", title: "Calendars", iconKey: "nav.calendars", cap: "calendars", flag: "syncCalendars" },
+  { key: "files", title: "Files", iconKey: "nav.files", cap: "files", flag: "syncFiles" },
 ];
 
 /* Protocol columns (K-Q11, header-row round): JMAP is on when the account
@@ -32,13 +33,6 @@ export function protocolOn(protocol, caps) {
     return false;
   }
   return protocol.cap === null ? true : caps.includes(protocol.cap);
-}
-
-/* The nav button's live icon classes (user overrides included). */
-export function navIconClass(feature, documentRef = globalThis.document) {
-  const icon = documentRef.querySelector(`.nav-buttons [data-section="${feature.section}"] i[data-icon-definition], [data-rail="${feature.section}"] i[data-icon-definition]`);
-  const value = icon ? icon.getAttribute("data-icon-definition") : "";
-  return value || feature.fallback;
 }
 
 /* Whether a feature box is on: stored capability (K-Q10; null: unknown,
@@ -162,9 +156,7 @@ export function accountRows(accounts, timeZone) {
 
 function headerIcon(feature, documentRef) {
   const span = documentRef.createElement("span");
-  const icon = documentRef.createElement("i");
-  icon.className = `icon ${navIconClass(feature, documentRef)}`;
-  icon.setAttribute("aria-hidden", "true");
+  const icon = iconNode(feature.iconKey, { icons: appliedIcons(), documentRef });
   span.dataset.pavTip = feature.title;
   span.setAttribute("aria-label", feature.title);
   span.append(icon);
@@ -372,18 +364,6 @@ export function accountMatches(row, query) {
    apostrophe so a spreadsheet does not run it as a formula. */
 export const EXPORT_TITLES = ["Number", "Name", "Server", "JMAP", "IMAP", "SMTP", "Mail", "Contacts", "Calendars", "Files", "Email"];
 
-function csvCell(value) {
-  let text = typeof value === "boolean" ? yesNo(value) : String(value ?? "");
-  if (/^[=+\-@]/.test(text)) {
-    text = `'${text}`;
-  }
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-
 export function accountsCsv(rows) {
-  const lines = [EXPORT_TITLES.map(csvCell).join(",")];
-  for (const row of rows) {
-    lines.push(EXPORT_FIELDS.map((field) => csvCell(row[field])).join(","));
-  }
-  return `${lines.join("\r\n")}\r\n`;
+  return listCsv(rows, EXPORT_FIELDS, EXPORT_TITLES);
 }

@@ -185,6 +185,18 @@ int pav_dir_each(const char *path, int (*visit)(const char *name, void *user), v
     return 0;
 }
 
+const char *pav_platform_arch(void) {
+#if defined(__x86_64__) || defined(_M_X64)
+    return "x86_64";
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    return "aarch64";
+#elif defined(__i386__) || defined(_M_IX86)
+    return "x86";
+#else
+    return "unknown";
+#endif
+}
+
 int64_t pav_posix_now_ms(void) {
     struct timespec ts;
 

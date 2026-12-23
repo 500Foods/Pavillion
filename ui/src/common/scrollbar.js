@@ -20,6 +20,7 @@ const SCROLL_SELECTOR = [
   ".theme-list",
   "#bots-transcript",
   ".help-code",
+  ".help-license",
   ".activity-scroll",
   ".accounts-form-pane",
   ".settings-form-pane",

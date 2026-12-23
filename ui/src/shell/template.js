@@ -44,6 +44,10 @@ export const shellMarkup = `<div class="shell">
                 </span>
               </button>
               <div class="help-filter-separator" aria-hidden="true"></div>
+              <span class="log-bar-spacer"></span>
+              <button type="button" class="help-jump" data-help-page="mail" data-help-section="tree" aria-label="Help for Mailboxes">
+                <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
+              </button>
             </div>
             <div class="mail-nav-split">
               <div class="pav-filter-panel" id="mail-tree-filter-panel" aria-hidden="true"></div>
@@ -134,10 +138,16 @@ export const shellMarkup = `<div class="shell">
             <div class="tabs-spacer" data-tauri-drag-region></div>
           </div>
           <p class="tabs-message" id="tabs-message" role="status" aria-live="polite" hidden></p>
-          <button type="button" class="tabs-history" id="undo" aria-label="Nothing to undo" aria-disabled="true" data-pav-tip="Nothing to undo">
+          <button type="button" class="tabs-history" id="draft-save" aria-label="Save" aria-disabled="true" data-pav-tip="Save" disabled>
+            <i class="icon fa-solid fa-floppy-disk fa-fw" data-icon-key="ui.save" draggable="false" aria-hidden="true"></i>
+          </button>
+          <button type="button" class="tabs-history" id="draft-cancel" aria-label="Cancel" aria-disabled="true" data-pav-tip="Cancel" disabled>
+            <i class="icon fa-solid fa-xmark fa-fw" data-icon-key="ui.cancel" draggable="false" aria-hidden="true"></i>
+          </button>
+          <button type="button" class="tabs-history" id="undo" aria-label="Nothing to undo" aria-disabled="true" data-pav-tip="Nothing to undo" disabled>
             <i class="icon fa-solid fa-rotate-left fa-fw" data-icon-key="ui.undo" data-icon-definition="fa-solid fa-rotate-left" draggable="false" aria-hidden="true"></i>
           </button>
-          <button type="button" class="tabs-history" id="redo" aria-label="Nothing to redo" aria-disabled="true" data-pav-tip="Nothing to redo">
+          <button type="button" class="tabs-history" id="redo" aria-label="Nothing to redo" aria-disabled="true" data-pav-tip="Nothing to redo" disabled>
             <i class="icon fa-solid fa-rotate-right fa-fw" data-icon-key="ui.redo" data-icon-definition="fa-solid fa-rotate-right" draggable="false" aria-hidden="true"></i>
           </button>
         </div>
@@ -146,9 +156,15 @@ export const shellMarkup = `<div class="shell">
           <div class="button-bar pav-module-toolbar mail-workspace-toolbar" id="mail-workspace-toolbar" role="toolbar" aria-label="Mail"></div>
           <div class="mail-workspace split">
             <div class="mail-filter-panel" id="mail-filter-panel" aria-hidden="true"></div>
-            <div class="pane pane-list" id="mail-list"></div>
+            <div class="pane pane-list">
+              <div id="mail-list"></div>
+              <div class="button-bar" id="mail-list-footer"></div>
+            </div>
             <button type="button" class="split-resize" data-split="mail" aria-label="Resize mail panes"></button>
-            <div class="pane pane-detail"></div>
+            <div class="mail-detail-stack">
+              <div class="pane pane-detail"></div>
+              <div class="button-bar pav-module-footer pav-detail-footer" id="mail-detail-footer"></div>
+            </div>
           </div>
         </div>
         <div class="panel split" id="panel-contacts" role="tabpanel" hidden>
@@ -180,6 +196,10 @@ export const shellMarkup = `<div class="shell">
             <span id="bots-add-host" class="bots-add-host">
               <button type="button" id="bots-add" disabled>Add</button>
             </span>
+            <span class="log-bar-spacer"></span>
+            <button type="button" class="help-jump" data-help-page="bots" data-help-section="section" aria-label="Help for Grok Bots">
+              <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
+            </button>
           </div>
           <div id="bots-transcript">
             <p class="empty">No bots yet.</p>
@@ -589,12 +609,15 @@ export const shellMarkup = `<div class="shell">
             <div class="settings-body">
               <div class="accounts-split">
                 <div class="accounts-tree-pane">
-                  <div class="pav-filter-panel" id="accounts-filter-panel" aria-hidden="true"></div>
-                  <div id="accounts-tree" class="accounts-tree"></div>
+                  <div class="accounts-list">
+                    <div class="pav-filter-panel" id="accounts-filter-panel" aria-hidden="true"></div>
+                    <div id="accounts-tree" class="accounts-tree"></div>
+                  </div>
+                  <div class="button-bar pav-module-footer" id="accounts-footer" role="toolbar" aria-label="Account navigation"></div>
                 </div>
                 <button type="button" class="split-resize" data-split="accounts" aria-label="Resize accounts panes"></button>
-                <div class="accounts-form-pane">
-                  <div id="accounts-form" class="accounts-form">
+                <div class="accounts-detail">
+                  <div id="accounts-form" class="accounts-form accounts-form-pane">
                     <form id="account-form" autocomplete="off">
                       <section class="accounts-band" data-group="account" id="accounts-form-header">
                         <h3 class="accounts-spine" data-pav-tip-anchor=".icon" data-pav-tip="Account" aria-label="Account"><i class="icon fa-solid fa-mailbox-flag-up" data-icon-key="accounts.section.account" aria-hidden="true" draggable="false"></i></h3>
@@ -743,30 +766,13 @@ export const shellMarkup = `<div class="shell">
                           </div>
                         </div>
                       </section>
-                      <section class="accounts-band" data-group="functions">
-                        <h3 class="accounts-spine" data-pav-tip-anchor=".icon" data-pav-tip="Functions" aria-label="Functions"><i class="icon fa-solid fa-bolt" data-icon-key="accounts.section.functions" aria-hidden="true" draggable="false"></i></h3>
-                        <div class="accounts-band-body">
-                          <div class="accounts-row">
-                            <span class="accounts-check"></span>
-                            <span class="accounts-label"></span>
-                            <div class="accounts-funcs">
-                              <button type="button" id="account-detect" disabled><i class="icon fa-solid fa-wand-magic-sparkles" data-icon-key="accounts.detect" aria-hidden="true" draggable="false"></i>Autodetect</button>
-                              <button type="button" id="account-test" disabled><i class="icon fa-solid fa-flask" data-icon-key="accounts.test" aria-hidden="true" draggable="false"></i>Test</button>
-                              <button type="button" id="account-save" disabled><i class="icon fa-solid fa-floppy-disk" data-icon-key="accounts.save" aria-hidden="true" draggable="false"></i>Save</button>
-                              <button type="button" id="account-add"><i class="icon fa-solid fa-plus" data-icon-key="accounts.add" aria-hidden="true" draggable="false"></i>Add</button>
-                              <button type="button" id="account-form-clone"><i class="icon fa-solid fa-clone" data-icon-key="accounts.clone" aria-hidden="true" draggable="false"></i>Clone</button>
-                              <button type="button" id="account-remove" disabled><i class="icon fa-solid fa-trash" data-icon-key="accounts.delete" aria-hidden="true" draggable="false"></i>Delete</button>
-                              <span class="accounts-feedback"><span id="account-test-status" class="accounts-test-status"></span><span id="account-url-note" class="accounts-test-status"></span><span id="account-detect-status" class="accounts-test-status"></span><span id="account-detect-error" class="accounts-error"></span><span id="account-test-error" class="accounts-error"></span><span id="account-test-capabilities" class="accounts-capabilities"></span></span>
-                            </div>
-                          </div>
-                        </div>
-                      </section>
+                      <div class="accounts-feedback" role="status"><span id="account-test-status" class="accounts-test-status"></span><span id="account-url-note" class="accounts-test-status"></span><span id="account-detect-status" class="accounts-test-status"></span><span id="account-detect-error" class="accounts-error"></span><span id="account-test-error" class="accounts-error"></span><span id="account-test-capabilities" class="accounts-capabilities"></span></div>
                     </form>
                   </div>
+                  <div class="button-bar pav-module-footer" id="accounts-detail-footer" role="toolbar" aria-label="Account actions"></div>
                 </div>
               </div>
             </div>
-            <div class="button-bar pav-module-footer" id="accounts-footer" role="toolbar" aria-label="Account actions"></div>
           </div>
         </div>
         <div class="panel" id="panel-activity" role="tabpanel" hidden>
