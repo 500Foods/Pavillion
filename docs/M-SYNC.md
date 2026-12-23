@@ -1,6 +1,6 @@
 # M — SYNC
 
-**Status:** M-1 through M-5 complete (M-5 on 2026-10-22). Q-2 complete (2026-12-21). M-6 is in progress (2026-12-23). M-7 and M-8 are not started. The index names M-6.
+**Status:** M-1 through M-6 complete (M-6 on 2026-12-23). Q-2 complete (2026-12-21). M-7 and M-8 are not started. The index names N-5.
 **Resume:** The index ([PAVILLION_PLAN.md](../PAVILLION_PLAN.md)) names the one phase that may be worked. If that id is not in this file, do not start here.
 
 The network and the sync engine: HTTP through libcurl, JMAP session discovery, initial and delta sync, the mutation queue, and push. Mail first; contacts, calendars, and files reuse the same engine with their own types ([S-CONTACTS.md](S-CONTACTS.md), [T-CALENDAR.md](T-CALENDAR.md), [U-FILES.md](U-FILES.md)). Tasks ([X-TASKS.md](X-TASKS.md)) sync over CalDAV after T-7, on that DAV client, not as a JMAP tasks capability. Notes ([Y-NOTES.md](Y-NOTES.md)) reuse the files sync of one account. Sending is [O-COMPOSE.md](O-COMPOSE.md).
@@ -16,7 +16,7 @@ One phase is one session. Do not start the next one in the same conversation.
 | M-3 | Sync supervisor, Identity and Mailbox sync, `mailbox.list`, `sync.state` | Medium | Complete |
 | M-4 | Email initial sync: headers, first page, background backfill, threads | Medium | Complete |
 | M-5 | Delta sync: `/changes`, `cannotCalculateChanges`, deletes | Medium | Complete |
-| M-6 | Mutation queue: optimistic apply, `ifInState`, conflicts, coalescing, undo | Hard | In progress |
+| M-6 | Mutation queue: optimistic apply, `ifInState`, conflicts, coalescing, undo | Hard | Complete |
 | M-7 | Push: EventSource, debounce, backoff, polling fallback, network and resume | Medium | Not started |
 | M-8 | IMAP/SMTP backend behind the same table (mail only) | Hard | Not started |
 
@@ -486,7 +486,7 @@ Andrew opened the live profile. Courses was idle in under a second. Foods took a
 ## M-6: Mutation queue
 
 **Kind:** Hard
-**Status:** In progress (2026-12-23). Last finished work item: Unity queue tests. `make test` and the container check passed. Stamp stays `0.76.0`. Waiting for Andrew.
+**Status:** Complete (2026-12-23, step 64). Andrew accepted it the same day. `make test`: 310 Unity, 2 Rust, 655 Vitest, exit 0. The container check passed the same day. The phase stamp is `0.77.0`. Andrew pushes this change. The agent does not commit. The three CI jobs are the confirmation of that push.
 
 **Goal:** Local changes apply instantly, reach the server reliably, survive restarts and offline time, and resolve conflicts without data loss.
 
@@ -511,6 +511,27 @@ Andrew opened the live profile. Courses was idle in under a second. Foods took a
 **Done means:** Offline, flag, move, and delete 20 messages; reconnect; the server matches (plan P3 acceptance).
 
 **Exit gate:** `make test` exits 0. Unity covers the fixture proxy cut. Against the container: 20 operations, reconnect, server state equals local state. A conflicting change from another client resolves without loss.
+
+**Accomplished:** `core/src/opqueue.c` registers op kinds with `pav_op_register`. This phase registers `email.flags`, `email.move`, `email.destroy`, and `mailbox.set`. A later kind can register after start. Each mutation writes the local apply and the `op_queue` row in one `pav_db_write` job. Flag ops flush at once. Move, delete, and archive stay held for 5 s. `undo.run` reverts the local change and drops a held op. FIFO is per remote account. Consecutive flag ops on the same email coalesce. Flush sends `Email/set` or `Mailbox/set` with `ifInState`. `stateMismatch` runs delta sync and reapplies when the change still matters. `notFound` on an email drops the op. A network error keeps the row and retries with backoff. A restart turns `sending` back to `pending`. A dropped change emits `queue.conflict`. Failed ops show in Activity as kind `queue.flush`. Commands: `message.set_flags`, `message.move`, `message.archive`, `message.delete`, `undo.run`, `mailbox.create`, `mailbox.rename`, `mailbox.delete`, `mailbox.move`, `mailbox.subscribe`. `message.set_flags` writes `$seen`. Mail marks stay local. `docs/API.md` lists those commands and `queue.conflict` as real. Help's developer Network and sync page describes the queue.
+
+Unity: `test_queue_optimistic_then_flush`, `test_queue_survives_restart`, `test_queue_coalesces_flags`, `test_queue_state_mismatch_reapplies`, `test_queue_not_found_dropped`, `test_queue_offline_then_flush`, `test_undo_within_hold`, `test_op_kind_registered_later_flushes`. Fixture tests also cover the proxy cut. `test_queue_container` returns immediately unless `PAV_QUEUE_CONTAINER=1`. That run used `andrew@test-a.local` as `m6gate`: flagged 10, moved 5 to Later, deleted 5 to Trash. After stop, start, and `sync.now`, the store and the server still matched. Another client's `$answered` arrived on `sync.now` and the local flag stayed. `account.remove` deleted the keyring entry. The live profile was not opened. The window was not launched.
+
+Andrew accepted M-6 on 2026-12-23. `PAVILLION_API_VERSION` stays 3. `make test`: 310 Unity, 2 Rust, 655 Vitest, exit 0.
+
+**Lessons learned:**
+
+- The fake keyring holds 32 secrets. A test that adds an account removes it, or a later `account.add` fails with `cannot store secret`.
+- The fixture session for `test-a.local` has mail accounts `a1` and `a2`. Both sync. An `Email/changes` count that assumes only `a1` is wrong. Count the paging traces.
+- GET `/jmap/session` must not reset Email/set patches. The client's session URL includes `?emails=N`. Isolation is `POST /jmap/proxy?emailReset=1`.
+- Queue flush owns retry. The net request uses one attempt (`retry_count = PAV_NET_RETRY_MAX - 1`). Extra net retries left rows in `sending`.
+- The core idle loop holds `g_core_mu` while it computes deadlines. `pav_opqueue_deadline` reads through the read pool. A `pav_db_call` there stalled the writer and made `test_log_client_rate_limited` see 60 instead of 50.
+- A `jq` def used by a later def must be defined first. `eindex` above `apply_email_set` stopped a JMAP 400.
+- After `stateMismatch`, do not kick the queue from `on_result`. `finish_idle` calls `pav_opqueue_kick`. `pav_sync_now` from the sync thread fails the `g_sync_op` trylock and queues `SYNC_JOB_NOW`.
+- Boot holds launch until `sync.now` and does not open Session on its own. Queue flush uses the stored session and API URL.
+- `PAV_QUEUE_CONTAINER=1` runs the container gate. `make test` leaves it unset, and `test_queue_container` returns at once. Unity `main` ignores `-n`.
+- Restart turns `sending` into `pending`. Every `sync.now` re-GETs the account Session URL.
+
+**Handoff:** M-6 is complete (2026-12-23, step 64). Andrew accepted it the same day. The index names N-5 next (step 65, [N-MAIL.md](N-MAIL.md)). N-5 wires the toolbar, the radial mail actions, the shortcuts, the tab-bar Undo button, and the 1 s mark-read timer. It was not started here. Mail marks stay local. M-7 stays step 68. `PAVILLION_API_VERSION` stays 3. The phase stamp is `0.77.0`. The container was left up. Andrew pushes this change. The agent does not commit. The three CI jobs are the confirmation of that push.
 
 ## M-7: Push
 
@@ -625,3 +646,4 @@ Andrew opened the live profile. Courses was idle in under a second. Foods took a
 - 2026-12-21 Not a phase. Windows still closed `/bytes/3m` before the full 3145728-byte body arrived. The route now sends that file in 16 KiB blocks and waits one second before the handler exits. The test still requires the exact length. M-6 was not started. The agent does not commit.
 - 2026-12-23 M-6 in progress, step 64. Qualifying answers: commands and the queue only; `message.set_flags` writes `$seen`, and N-5 starts the mark-read timer; mail marks stay local; hold only move, delete, and archive; Unity uses the fixture proxy cut, and the container check is 20 ops, reconnect, and a conflicting change. The Lock is written. Stamp stays `0.76.0`. The agent does not commit.
 - 2026-12-23 M-6 in progress, step 64. Last finished work item: Unity queue tests. Local apply and the `op_queue` row are one write job. Mail kinds flush with `ifInState`. Fixture tests cover optimistic flush, restart, coalesce, mismatch, notFound, proxy cut, undo, and a kind registered after start. Against the container, `andrew@test-a.local` as `m6gate` flagged 10 messages, moved 5 to Later, and deleted 5 to Trash. After reconnect the store and the server still matched. Another client's `$answered` on one flagged message arrived on `sync.now` and the local flag stayed. `account.remove` deleted the keyring entry. The live profile was not opened. The window was not launched. That container run was Unity with `PAV_QUEUE_CONTAINER=1`. `make test`: 310 Unity, 2 Rust, 655 Vitest, exit 0. Stamp stays `0.76.0`. N-5 was not started. The container was left up. The agent does not commit.
+- 2026-12-23 M-6 complete, step 64. Andrew accepted it. Stamp `0.77.0`. `make test`: 310 Unity, 2 Rust, 655 Vitest, exit 0. The container check passed. The index names N-5 next. N-5 was not started. The agent does not commit.
