@@ -27,7 +27,9 @@
 # A parallel Unity worker prefixes every path with /w/<id>. The handler
 # strips that prefix, uses build/fixture-run/<id>, seeds that directory on
 # first use, and writes Session URLs with the same prefix. A request with
-# no prefix still uses build/fixture-run.
+# no prefix still uses build/fixture-run. Windows jq is a native binary, so
+# a --arg value that starts with / is rewritten as a Windows path. Session
+# rewrite passes the worker id and lets jq write /w/<id>.
 #
 # Scripted cases (query parameters on the request URL):
 #
@@ -837,8 +839,15 @@ EOF
       # resolve. Serve the host the client actually connected to, port included.
       # maxObjectsInGet lives on the core capability. A query argument can
       # lower it so a test can force a second mailbox page.
-      send_json 200 "$(jq -c --arg host "${host:-localhost}" --arg prefix "$worker_prefix" --argjson cap "$cap" \
-        '.apiUrl = "https://\($host)\($prefix)/jmap/api"
+      # MSYS2 rewrites a native jq argument that starts with / into a Windows
+      # path. Pass the worker id, not /w/<id>, and let jq write the prefix.
+      worker_id=""
+      case "$worker_prefix" in
+        /w/*) worker_id=${worker_prefix#/w/} ;;
+      esac
+      send_json 200 "$(jq -c --arg host "${host:-localhost}" --arg wid "$worker_id" --argjson cap "$cap" \
+        '(if $wid == "" then "" else "/w/" + $wid end) as $prefix
+         | .apiUrl = "https://\($host)\($prefix)/jmap/api"
          | .downloadUrl = "https://\($host)\($prefix)/jmap/download"
          | .uploadUrl = "https://\($host)\($prefix)/jmap/upload"
          | .eventSourceUrl = "https://\($host)\($prefix)/jmap/events?types={types}&closeafter={closeafter}&ping={ping}"

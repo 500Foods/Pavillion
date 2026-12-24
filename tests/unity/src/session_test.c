@@ -237,6 +237,16 @@ void test_session_parse_stalwart(void) {
     rc = pav_jmap_parse_session(body, strlen(body), &sess, err, sizeof(err));
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, rc, "pav_jmap_parse_session must succeed");
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(sess.api_url, "/jmap/api"), "apiUrl must be parsed");
+    {
+        const char *pref = strstr(url, "/w/");
+
+        if (pref != NULL) {
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(sess.api_url, pref),
+                                         "apiUrl must keep the worker prefix");
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(sess.event_source_url, pref),
+                                         "eventSourceUrl must keep the worker prefix");
+        }
+    }
     TEST_ASSERT_TRUE_MESSAGE(sess.has_mail, "session must have mail capability");
     TEST_ASSERT_TRUE_MESSAGE(sess.has_submission, "session must have submission capability");
     TEST_ASSERT_TRUE_MESSAGE(sess.has_contacts, "session must have contacts capability");

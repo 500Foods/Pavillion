@@ -139,7 +139,7 @@ static size_t row_bytes(const char *id, const char *from, const char *to, const 
                         const char *preview, int64_t received_at, int seen, int flagged, int answered,
                         int forwarded, int has_attachment, const char *account_id, const char *ra_id,
                         json_t *marks) {
-    return (sizeof(k_row_skel) - 1) + json_string_bytes(id) + json_string_bytes(from) + json_string_bytes(to) +
+    return strlen(k_row_skel) + json_string_bytes(id) + json_string_bytes(from) + json_string_bytes(to) +
            json_string_bytes(subject) + json_string_bytes(preview) + json_string_bytes(account_id) +
            json_string_bytes(ra_id) + dec_digits(received_at) + (seen ? 4 : 5) + (flagged ? 4 : 5) +
            (answered ? 4 : 5) + (forwarded ? 4 : 5) + (has_attachment ? 4 : 5) + marks_bytes(marks) - 2;
