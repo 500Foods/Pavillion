@@ -98,7 +98,7 @@ The shared look is the [D-UI.md](D-UI.md) Lock, Form bands. A later form reads t
 - CardDAV, CalDAV, and WebDAV server rows wait for S-5, T-7, and U. The service lines name those protocols when the servers are absent.
 - The Account spine is `accounts.section.account` (`fa-solid fa-mailbox-flag-up`). `mail.role.account` and `tree.account` stay `fa-user`.
 - A Vitest that paints a saved icon calls `prefs.ui.set` with `iconsResetD9: true` before mount. The mock replaces the whole `ui` object, and a missing flag clears `icons` once. The check and cancel marks sit in the label beside `#account-enabled`. A selector under the input misses them.
-- `./build/core_test` without `scripts/run-test.sh` runs with `PAV_FIXTURE_URL` unset. Those failures are the fixture.
+- `./build/unity/<name>_test` without `scripts/run-test.sh` runs with `PAV_FIXTURE_URL` unset. Those failures are the fixture.
 
 ### 1Password (recorded 2026-10-17, build it in K, not before)
 

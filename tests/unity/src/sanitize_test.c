@@ -1,6 +1,7 @@
 #include "sanitize_test.h"
 
 #include "pav_body.h"
+#include "pav_platform.h"
 #include "pav_sanitize.h"
 #include "unity.h"
 
@@ -1451,4 +1452,28 @@ void test_remote_substitute_limits(void) {
     free(big);
     free(over);
     free(ten);
+}
+
+int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    pav_platform_install(pav_platform_fake());
+    UNITY_BEGIN();
+    RUN_TEST(test_sanitize_links_and_remote);
+    RUN_TEST(test_sanitize_newsletter);
+    RUN_TEST(test_sanitize_hostile_dir);
+    RUN_TEST(test_sanitize_huge);
+    RUN_TEST(test_sanitize_extra_property);
+    RUN_TEST(test_sanitize_dashboard);
+    RUN_TEST(test_sanitize_svg_href_and_tip);
+    RUN_TEST(test_sanitize_font_face);
+    RUN_TEST(test_sanitize_css_filter);
+    RUN_TEST(test_sanitize_lazy_paint);
+    RUN_TEST(test_sanitize_anchor_text);
+    RUN_TEST(test_sanitize_bad_pane);
+    RUN_TEST(test_sanitize_trusted_checkbox);
+    RUN_TEST(test_sanitize_url_space);
+    RUN_TEST(test_sanitize_selectors);
+    RUN_TEST(test_remote_substitute_embeds_images);
+    RUN_TEST(test_remote_substitute_limits);
+    return UNITY_END();
 }

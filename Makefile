@@ -1,4 +1,4 @@
-# build/ is the C library and the Unity binary. ui/dist/ is the page Tauri embeds.
+# build/ is the C library and the Unity executables. ui/dist/ is the page Tauri embeds.
 # src-tauri/target/ is Cargo's tree. dist/pavillion is the program make build publishes.
 # dist/pavillion-mini is make mini: a size build, then UPX. It is not the rpm.
 # The shell links the archive from src-tauri/build.rs.
@@ -10,7 +10,7 @@ export PKG_CONFIG_PATH := $(HOME)/.local/lib/pkgconfig:$(PKG_CONFIG_PATH)
 BUILD_DIR := build
 DIST_DIR := dist
 LIB := $(BUILD_DIR)/libpavillion_core.a
-TEST_BIN := $(BUILD_DIR)/core_test
+TEST_BIN := $(BUILD_DIR)/unity
 RELEASE_BIN := src-tauri/target/release/pavillion
 MINI_CMAKE_DIR := build-mini
 MINI_BIN := src-tauri/target/mini/pavillion
@@ -23,7 +23,7 @@ BUILD_START := $(shell date +%s)
 PRINT_ELAPSED = elapsed=$$(( $$(date +%s) - $(BUILD_START) )); printf 'build time    %dh%dm%ds\n' $$((elapsed / 3600)) $$(((elapsed % 3600) / 60)) $$((elapsed % 60))
 
 UNITY_DIR := tests/unity/framework/src
-TEST_SRC := tests/unity/src/core_test.c tests/unity/src/sanitize_test.c tests/unity/src/icon_test.c
+TEST_SRC := tests/unity/src/harness.c tests/unity/src/harness.h $(wildcard tests/unity/src/*_test.c)
 UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Linux)
 PLATFORM_TEST_SRC := core/platform/fake/fake.c
@@ -109,21 +109,8 @@ LEXBOR_LINK := -Wl,--whole-archive $(LEXBOR_A) -Wl,--no-whole-archive
 endif
 
 $(TEST_BIN): $(LIB) $(TEST_SRC) $(PLATFORM_TEST_SRC) $(UNITY_DIR)/unity.c $(UNITY_DIR)/unity.h \
-		$(UNITY_DIR)/unity_internals.h
-	$(CC) -std=c11 -Wall -Wextra -Wpedantic -pthread -DUNITY_INCLUDE_DOUBLE \
-		-Icore/include -Icore/src -I$(UNITY_DIR) -DLEXBOR_STATIC -Ithird_party/lexbor/source \
-		$(PLATFORM_TEST_INC) $(CFLAGS) \
-		-o $@ $(TEST_SRC) $(UNITY_DIR)/unity.c $(PLATFORM_TEST_SRC) $(LIB) \
-		$(LEXBOR_LINK) -lm \
-		-ljansson -lsqlite3 $(PLATFORM_TEST_LIBS) $(LDFLAGS) \
-		$(shell pkg-config --libs libsecret-1 2>/dev/null) \
-		$(shell pkg-config --libs libcurl 2>/dev/null) \
-		$(shell pkg-config --libs dbus-1 2>/dev/null) \
-		$(shell pkg-config --libs gmime-3.0) \
-		$(if $(filter Windows_NT,$(OS)),-liconv,) \
-		$(if $(filter Darwin,$(shell uname -s)),-liconv,) \
-		$(if $(filter Windows_NT,$(OS)),,-Wl,-rpath,$(shell pkg-config --variable=libdir gmime-3.0)) \
-		$(if $(wildcard core/platform/stronghold/target/release/libpav_stronghold.a),core/platform/stronghold/target/release/libpav_stronghold.a -ldl -lm,)
+		$(UNITY_DIR)/unity_internals.h scripts/build-unity.sh
+	bash scripts/build-unity.sh
 
 # dev, build, and mini add one to PAVILLION_BUILD before they compile.
 # test does not. The shell and the page read that file. The file is local and

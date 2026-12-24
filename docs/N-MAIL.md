@@ -1,6 +1,6 @@
 # N — MAIL
 
-**Status:** N-3 complete (step 61, 2026-10-24). D-9 is Done (2026-12-19). N-4 complete (step 63, 2026-12-21). Andrew accepted the window the same day. N-5 complete (step 65, 2026-12-23). Andrew accepted the window the same day. N-6a complete (step 66, 2026-12-23). Andrew accepted the window the same day. N-6b is in progress (step 138, 2026-12-24). Scoped 2026-10-16 from plan §6, §7, §10, §13. Andrew split N-6 into N-6a through N-6d on 2026-12-23.
+**Status:** N-3 complete (step 61, 2026-10-24). D-9 is Done (2026-12-19). N-4 complete (step 63, 2026-12-21). Andrew accepted the window the same day. N-5 complete (step 65, 2026-12-23). Andrew accepted the window the same day. N-6a complete (step 66, 2026-12-23). Andrew accepted the window the same day. N-6b complete (step 138, 2026-12-24). Andrew asked to close it the same day. Scoped 2026-10-16 from plan §6, §7, §10, §13. Andrew split N-6 into N-6a through N-6d on 2026-12-23.
 **Resume:** The index ([PAVILLION_PLAN.md](../PAVILLION_PLAN.md)) names the one phase that may be worked. If that id is not in this file, do not start here.
 
 Reading and organizing mail: MIME, the sanitizer, the message list, the reading pane, threads, unified views, flags and moves, attachments, notifications, shortcuts, and folder retention. Sync is [M-SYNC.md](M-SYNC.md). Compose is [O-COMPOSE.md](O-COMPOSE.md). Search is [Q-SEARCH.md](Q-SEARCH.md). The mailbox tree is [E-TREE.md](E-TREE.md). The isolation rules are the [F-HARDEN.md](F-HARDEN.md) Lock and are not restated here.
@@ -18,7 +18,7 @@ One phase is one session. Do not start the next one in the same conversation.
 | N-4 | Reading pane: sanitized HTML in the sandbox, remote content, `cid:`, links, plain text | Medium | Done |
 | N-5 | Flags, move, delete, archive, junk, undo, mailbox management | Medium | Done |
 | N-6a | Smart folders | Medium | Done |
-| N-6b | Settings → Shortcuts | Medium | In progress |
+| N-6b | Settings → Shortcuts | Medium | Done |
 | N-6c | Threads | Medium | Not started |
 | N-6d | Message tabs | Medium | Not started |
 | N-7 | Attachments: save, open, inline display, raw `.eml` | Medium | Not started |
@@ -542,7 +542,7 @@ Andrew accepted the window on 2026-12-23. `PAVILLION_API_VERSION` stays 3. `make
 ## N-6b: Settings → Shortcuts
 
 **Kind:** Medium
-**Status:** In progress (2026-12-24, step 138). Last finished work item: Defaults has no divider line before it and none after it. Stamp stays `0.80.0`. The window is Andrew's.
+**Status:** Complete (2026-12-24, step 138). Andrew asked to close the phase the same day. `make test`: 318 Unity, 2 Rust, 686 Vitest, exit 0. The phase stamp is `0.81.0`. Andrew commits. The agent does not commit.
 
 **Goal:** Settings → Shortcuts lists the registered chords and can change them.
 
@@ -580,6 +580,22 @@ Andrew accepted the window on 2026-12-23. `PAVILLION_API_VERSION` stays 3. `make
 **Done means:** Settings → Shortcuts lists the registered chords, a change takes effect at once, a collision is refused, None unbinds the action, a rail digit stays in step with Features, Defaults restores the shipped chords, and a restart keeps the remaps.
 
 **Exit gate:** `make test` exits 0. Andrew confirms the window: Shortcuts sits between Mail and Tabs, the table lists the registered chords, search narrows the rows, a remap works, a collision is refused, None clears a chord, a rail digit matches Features, the navigator walks the rows, Defaults asks and restores the shipped chords, a restart keeps the change.
+
+**Accomplished:** Settings → Shortcuts sits between Mail and Tabs. The page lists every registered chord, including None and a mail-list binding while Mail is closed. Columns are Action, Scope, and Shortcut. The shared search field matches those three. Click the Shortcut cell, then press the new keys. Escape cancels. Backspace or Delete clears the row to None. A second key within 1000 ms makes a two-step chord. A colliding chord is refused and the old chord stays. Rail rows accept Ctrl+1 through Ctrl+9, or None, write `preferences.ui.chords`, and Features stays in sync. Every other remap is `preferences.ui.keys`. The footer is the database navigator. First, Previous page, Previous, Next, Next page, and Last stay. Reload, Add, Clone, Delete, Export, and Settings stay hidden. Labeled Defaults sits in the middle, with no divider line before it and none after it. Defaults asks first, then restores every shipped chord, including rail digits. A restart keeps the remaps.
+
+Andrew asked to close the phase on 2026-12-24. `PAVILLION_API_VERSION` stays 3. `make test`: 318 Unity, 2 Rust, 686 Vitest, exit 0.
+
+**Lessons learned:**
+
+- The visible line around Defaults was the labeled-action `border-left`, not the flex `pav-nav-gap` spacers. Zero that border on `#shortcuts-footer`. Keep the gaps.
+- Destroying the Shortcuts table after `stopCapture()` painted and called `setData`, then `table.destroy()`, and Tabulator deselected a null row. Destroy stops capture without a paint. The `replaceData` then-handler returns if the table is already destroyed.
+- jsdom Tabulator reports a 0-height box. The Shortcuts tests stub layout the same way the Activity tables do.
+- A displayed chord is `J` in the table and `j` in the registry. The test reads the registry, not the painted letter.
+- Ctrl+Q closed Settings when that tab was focused. The Shortcuts tests move focus to Mail first.
+- A remap writes `preferences.ui` and remounts. The test waits for that write before it asserts the new chord.
+- Full `make test` timed out Vitest mounts at 5 s while `pavillion-mini` held a CPU. Isolation passed. Do not raise the timeout to hide that load. The later quiet run passed.
+
+**Handoff:** N-6b is complete (2026-12-24, step 138). Andrew asked to close it the same day. He asked for the parallel Unity runner before N-6c. That runner is in. N-6c was not started. Its entry gate is N-6b complete. Threaded mode keeps one row per message, newest first, and the reader shows the conversation. `PAVILLION_API_VERSION` stays 3. The phase stamp is `0.81.0`. The uncommitted close-out is not on CI. Andrew commits. The agent does not commit. Do not start N-6c in this sitting.
 
 ## N-6c: Threads
 
@@ -819,3 +835,4 @@ N-4 stays Done. The next session does not need to reconstruct these sittings fro
 - 2026-12-24 N-6b still in progress. The Shortcuts footer is the navigator, with labeled Defaults in the middle. Defaults asks, then restores the shipped chords and the rail digits. Features stays in sync. `make test`: 318 Unity, 2 Rust, 686 Vitest, exit 0. The window is Andrew's. Stamp stays `0.80.0`. The agent does not commit.
 - 2026-12-24 N-6b still in progress. Andrew asked that Defaults have neither a divider line before it nor one after it. The N Lock, the D Lock, and UI-FILTER were written first. Stamp stays `0.80.0`. The agent does not commit.
 - 2026-12-24 N-6b still in progress. Defaults has no divider before it and none after it. File-scoped Vitest for theme, Shortcuts, Help, and the navigator passed. Full `make test` did not exit 0: Unity 318 and Rust 2 passed, and Vitest hit the 5 s mount timeout under load. `pavillion-mini` was using a full CPU. The agent did not kill the mini. Last finished work item: Defaults has no divider line before it and none after it. Stamp stays `0.80.0`. The agent does not commit.
+- 2026-12-24 N-6b complete, step 138. Andrew asked to close the phase. Stamp `0.81.0`. `make test`: 318 Unity, 2 Rust, 686 Vitest, exit 0. He asked for the parallel Unity runner before N-6c. N-6c was not started. The agent does not commit.

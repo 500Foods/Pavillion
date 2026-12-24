@@ -22,6 +22,10 @@
 # mailstate.json (Identity and Mailbox objects, changed by Mailbox/set).
 # A directory lock covers the read-modify-write. socat forks one process
 # per connection, so the lock cannot live in memory.
+# A parallel Unity worker prefixes every path with /w/<id>. The handler
+# strips that prefix, uses build/fixture-run/<id>, seeds that directory on
+# first use, and writes Session URLs with the same prefix. A request with
+# no prefix still uses build/fixture-run.
 #
 # Scripted cases (query parameters on the request URL):
 #
@@ -108,6 +112,7 @@ self="$self_dir/$(basename -- "$0")"
 root=$(CDPATH='' cd -- "$self_dir/../.." && pwd)
 build="$root/build"
 run="$build/fixture-run"
+worker_prefix=""
 ca_dir="$build/test-ca"
 key_file="$ca_dir/test-ca.key"
 cert_file="$ca_dir/test-ca.crt"
@@ -378,7 +383,7 @@ serve_events() {
 }
 
 synth_fixture_blob() {
-  local blob=$1 n kind host http html
+  local blob=$1 n kind host http html tmp
   case "$blob" in
     b[0-9]*) n=${blob#b} ;;
     *) return 1 ;;
@@ -391,11 +396,14 @@ synth_fixture_blob() {
   if [ -f "$run/mail-http" ]; then http=$(tr -d '\n' < "$run/mail-http"); fi
   html="<p>Hello e${n}</p>"
   if [ "$kind" = "remote" ] && [ "$n" = "0" ]; then
-    html="<p>Hello e0</p><img src=\"https://${host}/img/pixel.png\">"
+    html="<p>Hello e0</p><img src=\"https://${host}${worker_prefix}/img/pixel.png\">"
   elif [ "$kind" = "redirect" ] && [ "$n" = "0" ]; then
-    html="<p>Hello e0</p><img src=\"http://127.0.0.1:${http}/img/moved.png\">"
+    html="<p>Hello e0</p><img src=\"http://127.0.0.1:${http}${worker_prefix}/img/moved.png\">"
   fi
   mkdir -p "$run/blobs"
+  # Write beside the live file and rename. A second download of the same
+  # blob must not truncate the bytes another handler is already sending.
+  tmp="$run/blobs/$blob.tmp.$$"
   {
     printf 'From: Ann <ann@example.com>\r\n'
     printf 'To: Andrew <andrew@test-a.local>\r\n'
@@ -414,7 +422,8 @@ synth_fixture_blob() {
     printf '\r\n'
     printf '%s\r\n' "$html"
     printf -- '--alt--\r\n'
-  } > "$run/blobs/$blob"
+  } > "$tmp"
+  mv "$tmp" "$run/blobs/$blob"
 }
 
 serve_download() {
@@ -464,7 +473,7 @@ body_file=""
 # Take the request body off the socket before any reply. See the note at the
 # top: an unread body becomes a RST, and Windows curl then sees a partial file.
 slurp_body() {
-  body_file="$run/body.$$"
+  body_file="$build/fixture-body.$$"
   if [ "${content_length:-0}" -gt 0 ] 2>/dev/null; then
     head -c "$content_length" > "$body_file"
   else
@@ -684,15 +693,15 @@ do_get() {
   case "$path" in
     /.well-known/jmap)
       status_line 302
-      printf 'Location: https://%s/jmap/session\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "${host:-localhost}"
+      printf 'Location: https://%s%s/jmap/session\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "${host:-localhost}" "$worker_prefix"
       ;;
     /rel/well-known)
       status_line 307
-      printf 'location: /jmap/session\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+      printf 'location: %s/jmap/session\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "${worker_prefix:-}"
       ;;
     /rel/insecure)
       status_line 302
-      printf 'Location: http://%s/jmap/session\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "${host:-localhost}"
+      printf 'Location: http://%s%s/jmap/session\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "${host:-localhost}" "$worker_prefix"
       ;;
     /html)
       body='<!DOCTYPE html><html><body>Portal</body></html>'
@@ -702,7 +711,9 @@ do_get() {
     /img/pixel.png)
       png="$run/pixel.png"
       if [ ! -f "$png" ]; then
-        printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' | openssl base64 -d -A > "$png"
+        tmp="$png.tmp.$$"
+        printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' | openssl base64 -d -A > "$tmp"
+        mv "$tmp" "$png"
       fi
       size=$(wc -c < "$png" | tr -d ' ')
       status_line 200
@@ -713,7 +724,7 @@ do_get() {
       httpsport=""
       if [ -f "$run/https-port" ]; then httpsport=$(cat "$run/https-port"); fi
       status_line 301
-      printf 'Location: https://127.0.0.1:%s/img/pixel.png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "$httpsport"
+      printf 'Location: https://127.0.0.1:%s%s/img/pixel.png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "$httpsport" "$worker_prefix"
       ;;
     /bytes/3m)
       bytes="$run/bytes-3m"
@@ -739,7 +750,7 @@ do_get() {
       ;;
     /xhost)
       status_line 302
-      printf 'Location: https://localhost:%s/authcheck\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "${host##*:}"
+      printf 'Location: https://localhost:%s%s/authcheck\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "${host##*:}" "$worker_prefix"
       ;;
     /authcheck)
       if [ -n "$auth_seen" ]; then
@@ -813,11 +824,11 @@ EOF
       # resolve. Serve the host the client actually connected to, port included.
       # maxObjectsInGet lives on the core capability. A query argument can
       # lower it so a test can force a second mailbox page.
-      send_json 200 "$(jq -c --arg host "${host:-localhost}" --argjson cap "$cap" \
-        '.apiUrl = "https://\($host)/jmap/api"
-         | .downloadUrl = "https://\($host)/jmap/download"
-         | .uploadUrl = "https://\($host)/jmap/upload"
-         | .eventSourceUrl = "https://\($host)/jmap/events?types={types}&closeafter={closeafter}&ping={ping}"
+      send_json 200 "$(jq -c --arg host "${host:-localhost}" --arg prefix "$worker_prefix" --argjson cap "$cap" \
+        '.apiUrl = "https://\($host)\($prefix)/jmap/api"
+         | .downloadUrl = "https://\($host)\($prefix)/jmap/download"
+         | .uploadUrl = "https://\($host)\($prefix)/jmap/upload"
+         | .eventSourceUrl = "https://\($host)\($prefix)/jmap/events?types={types}&closeafter={closeafter}&ping={ping}"
          | .capabilities["urn:ietf:params:jmap:core"] = {
              maxSizeUpload: 50000000, maxConcurrentUpload: 4,
              maxSizeRequest: 10000000, maxConcurrentRequests: 4,
@@ -888,6 +899,66 @@ do_options() {
   printf 'Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization\r\n\r\n'
 }
 
+# A worker path is /w/<id>/... . Seed that directory once, then serve from it.
+worker_seeded() {
+  [ -f "$run/mailstate.json" ] && [ -f "$run/session-test-a.local.json" ] && [ -f "$run/session-test-b.local.json" ]
+}
+
+seed_worker_run() {
+  local d base="$build/fixture-run"
+  if worker_seeded; then
+    return 0
+  fi
+  mkdir -p "$run"
+  if mkdir "$run/seed.lockd" 2>/dev/null; then
+    mkdir -p "$run/blobs"
+    for d in $DOMAINS; do
+      session_json "$d" > "$run/session-$d.json" || { rmdir "$run/seed.lockd"; return 1; }
+    done
+    if [ -f "$base/https-port" ]; then
+      cp "$base/https-port" "$run/https-port"
+    fi
+    if [ -f "$base/mail-http" ]; then
+      cp "$base/mail-http" "$run/mail-http"
+    fi
+    # mailstate.json is last so a waiter that sees it also sees the Session files.
+    seed_mailstate > "$run/mailstate.json" || { rmdir "$run/seed.lockd"; return 1; }
+    rmdir "$run/seed.lockd"
+    return 0
+  fi
+  for _ in $(seq 1 100); do
+    worker_seeded && return 0
+    sleep 0.05
+  done
+  return 1
+}
+
+bind_worker_run() {
+  local rest id
+  worker_prefix=""
+  run="$build/fixture-run"
+  case "$path" in
+    /w/*)
+      rest=${path#/w/}
+      id=${rest%%/*}
+      case "$id" in
+        ''|*[!A-Za-z0-9_-]*)
+          not_found
+          exit 0
+          ;;
+      esac
+      worker_prefix="/w/$id"
+      run="$build/fixture-run/$id"
+      if [ "$rest" = "$id" ]; then
+        path=/
+      else
+        path=/${rest#*/}
+      fi
+      seed_worker_run || { send_json 500 '{"error":{"code":"fixture","description":"worker run failed"}}'; exit 0; }
+      ;;
+  esac
+}
+
 handle() {
   local line method target version h name value expect=""
   host="" content_length=0 path="" query=""
@@ -923,6 +994,9 @@ handle() {
   esac
 
   # After 100 Continue, so a client that waits for it still sends the body.
+  # The body file lives beside the fixture state, not in a worker directory:
+  # the worker prefix is not known until the path is bound, and an unread
+  # body becomes a RST.
   slurp_body
   trap 'rm -f "$body_file"' EXIT
 
@@ -931,6 +1005,7 @@ handle() {
   case "$target" in
     *\?*) query=${target#*\?}; query=${query%%#*} ;;
   esac
+  bind_worker_run
 
   case "$method" in
     GET) do_get ;;

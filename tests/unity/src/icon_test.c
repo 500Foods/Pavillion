@@ -7,6 +7,7 @@
 
 #include "icon_mark.h"
 #include "pav_icon.h"
+#include "pav_platform.h"
 #include "pavillion.h"
 #include "unity.h"
 
@@ -395,4 +396,15 @@ void test_undo_payload_files(void) {
     data = call_ok("undo.put", args);
     json_decref(data);
     halt();
+}
+
+int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    pav_platform_install(pav_platform_fake());
+    UNITY_BEGIN();
+    RUN_TEST(test_icon_sha256_vectors);
+    RUN_TEST(test_icon_system_mark);
+    RUN_TEST(test_icon_assets_and_catalog);
+    RUN_TEST(test_undo_payload_files);
+    return UNITY_END();
 }

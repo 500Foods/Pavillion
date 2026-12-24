@@ -66,14 +66,20 @@ static void *work_main(void *arg) {
             job->result = 0;
         }
         pav_watchdog_beat(slot);
-        pthread_mutex_lock(&job->mu);
-        job->done = 1;
-        pthread_cond_signal(&job->cv);
-        pthread_mutex_unlock(&job->mu);
-        if (job->async_fn != NULL) {
-            pthread_mutex_destroy(&job->mu);
-            pthread_cond_destroy(&job->cv);
-            free(job);
+        /* pav_work_call keeps job on the caller's stack and returns as soon
+           as done is set. Do not read job after the signal. */
+        {
+            int async = job->async_fn != NULL;
+
+            pthread_mutex_lock(&job->mu);
+            job->done = 1;
+            pthread_cond_signal(&job->cv);
+            pthread_mutex_unlock(&job->mu);
+            if (async) {
+                pthread_mutex_destroy(&job->mu);
+                pthread_cond_destroy(&job->cv);
+                free(job);
+            }
         }
     }
     pav_watchdog_unregister(slot);

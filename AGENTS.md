@@ -72,7 +72,7 @@ The Font Awesome kit replaces `<i class="fa-...">` with `<svg>`. A grip or other
 
 | Command | What |
 | --- | --- |
-| `make test` | Unity (`build/core_test`), then Vitest (`npm --prefix ui test`). Does not bump the build count. A file-scoped `npm --prefix ui test -- <file>` is a check while editing. It is not this gate. The count in a phase Status is the last full `make test`. |
+| `make test` | Unity (`build/unity/*_test`, up to `nproc` at once), then Vitest (`npm --prefix ui test`). Does not bump the build count. A file-scoped `npm --prefix ui test -- <file>` is a check while editing. It is not this gate. The count in a phase Status is the last full `make test`. |
 | `make dev` | Library, bump, Vite, window. Optional working directory: `make dev DEV_DIR=...` |
 | `make build` | Release binary at `dist/pavillion`. Also the CSP check. |
 | `make mini` | Size build at `dist/pavillion-mini`. Needs `upx`, `strip`, and ImageMagick. Not the rpm. |
