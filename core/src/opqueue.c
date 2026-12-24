@@ -328,35 +328,54 @@ static int apply_flags(sqlite3 *db, const char *ra_id, json_t *payload, json_t *
         json_decref(undo);
         return -1;
     }
-    if (json_is_boolean(json_object_get(payload, "seen"))) {
-        set_keyword_flag(kw, "$seen", json_is_true(json_object_get(payload, "seen")));
-    }
-    if (json_is_boolean(json_object_get(payload, "flagged"))) {
-        set_keyword_flag(kw, "$flagged", json_is_true(json_object_get(payload, "flagged")));
-    }
-    if (json_is_boolean(json_object_get(payload, "answered"))) {
-        set_keyword_flag(kw, "$answered", json_is_true(json_object_get(payload, "answered")));
-    }
-    if (json_is_boolean(json_object_get(payload, "forwarded"))) {
-        set_keyword_flag(kw, "$forwarded", json_is_true(json_object_get(payload, "forwarded")));
-    }
-    add = json_object_get(payload, "add");
-    remove = json_object_get(payload, "remove");
-    if (json_is_array(add)) {
-        for (i = 0; i < json_array_size(add); i++) {
-            const char *name = json_string_value(json_array_get(add, i));
+    if (json_is_object(json_object_get(payload, "replace"))) {
+        json_t *next = json_deep_copy(json_object_get(payload, "replace"));
+        static const char *const marks[] = {"heart", "star", "bookmark", "tag", "clock", "briefcase", NULL};
+        int mi;
 
-            if (name != NULL && name[0] != '\0') {
-                json_object_set_new(kw, name, json_true());
+        if (next == NULL) {
+            json_decref(kw);
+            json_decref(undo);
+            return -1;
+        }
+        for (mi = 0; marks[mi] != NULL; mi++) {
+            if (json_is_true(json_object_get(kw, marks[mi]))) {
+                json_object_set_new(next, marks[mi], json_true());
             }
         }
-    }
-    if (json_is_array(remove)) {
-        for (i = 0; i < json_array_size(remove); i++) {
-            const char *name = json_string_value(json_array_get(remove, i));
+        json_decref(kw);
+        kw = next;
+    } else {
+        if (json_is_boolean(json_object_get(payload, "seen"))) {
+            set_keyword_flag(kw, "$seen", json_is_true(json_object_get(payload, "seen")));
+        }
+        if (json_is_boolean(json_object_get(payload, "flagged"))) {
+            set_keyword_flag(kw, "$flagged", json_is_true(json_object_get(payload, "flagged")));
+        }
+        if (json_is_boolean(json_object_get(payload, "answered"))) {
+            set_keyword_flag(kw, "$answered", json_is_true(json_object_get(payload, "answered")));
+        }
+        if (json_is_boolean(json_object_get(payload, "forwarded"))) {
+            set_keyword_flag(kw, "$forwarded", json_is_true(json_object_get(payload, "forwarded")));
+        }
+        add = json_object_get(payload, "add");
+        remove = json_object_get(payload, "remove");
+        if (json_is_array(add)) {
+            for (i = 0; i < json_array_size(add); i++) {
+                const char *name = json_string_value(json_array_get(add, i));
 
-            if (name != NULL) {
-                json_object_del(kw, name);
+                if (name != NULL && name[0] != '\0') {
+                    json_object_set_new(kw, name, json_true());
+                }
+            }
+        }
+        if (json_is_array(remove)) {
+            for (i = 0; i < json_array_size(remove); i++) {
+                const char *name = json_string_value(json_array_get(remove, i));
+
+                if (name != NULL) {
+                    json_object_del(kw, name);
+                }
             }
         }
     }
@@ -443,7 +462,11 @@ static int apply_move(sqlite3 *db, const char *ra_id, json_t *payload, json_t **
     int64_t received_at = 0;
     int found;
 
-    if (email_id == NULL || mailbox_id == NULL || mailbox_id[0] == '\0') {
+    if (email_id == NULL) {
+        return -1;
+    }
+    if (!json_is_object(json_object_get(payload, "mailboxIds")) &&
+        (mailbox_id == NULL || mailbox_id[0] == '\0')) {
         return -1;
     }
     found = email_rowid(db, ra_id, email_id, &rowid);
@@ -458,9 +481,13 @@ static int apply_move(sqlite3 *db, const char *ra_id, json_t *payload, json_t **
         received_at = sqlite3_column_int64(stmt, 0);
     }
     prev = mailbox_ids_of(db, rowid);
-    next = json_object();
+    next = json_is_object(json_object_get(payload, "mailboxIds"))
+               ? json_deep_copy(json_object_get(payload, "mailboxIds"))
+               : json_object();
     undo = json_object();
-    if (prev == NULL || next == NULL || undo == NULL || json_object_set_new(next, mailbox_id, json_true()) != 0 ||
+    if (prev == NULL || next == NULL || undo == NULL ||
+        (!json_is_object(json_object_get(payload, "mailboxIds")) &&
+         json_object_set_new(next, mailbox_id, json_true()) != 0) ||
         json_object_set_new(undo, "id", json_string(email_id)) != 0 || json_object_set(undo, "mailboxIds", prev) != 0) {
         json_decref(prev);
         json_decref(next);
@@ -603,12 +630,68 @@ static int apply_mailbox(sqlite3 *db, const char *ra_id, json_t *payload, json_t
         }
     } else if (strcmp(action, "delete") == 0) {
         int exists = mailbox_id != NULL ? mailbox_exists(db, ra_id, mailbox_id) : -1;
+        json_t *links = json_array();
 
-        if (mailbox_id == NULL || exists <= 0) {
+        if (mailbox_id == NULL || exists <= 0 || links == NULL) {
+            json_decref(links);
             json_decref(undo);
             return exists == 0 ? 1 : -1;
         }
+        if (pav_db_prepare(db, "op.mbx_snap",
+                           "SELECT IFNULL(name, ''), parent_id, role, IFNULL(sort_order, 0), "
+                           "IFNULL(is_subscribed, 1), IFNULL(keywords, '{}'), IFNULL(my_rights, '{}') "
+                           "FROM mailbox WHERE ra_id = ? AND id = ?",
+                           &stmt) != 0 ||
+            pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, mailbox_id) != 0 ||
+            pav_db_step(stmt) != SQLITE_ROW) {
+            json_decref(links);
+            json_decref(undo);
+            return -1;
+        }
         json_object_set_new(undo, "id", json_string(mailbox_id));
+        json_object_set_new(undo, "name",
+                            json_string(sqlite3_column_text(stmt, 0) != NULL ? (const char *)sqlite3_column_text(stmt, 0)
+                                                                            : ""));
+        if (sqlite3_column_text(stmt, 1) != NULL) {
+            json_object_set_new(undo, "parentId", json_string((const char *)sqlite3_column_text(stmt, 1)));
+        } else {
+            json_object_set_new(undo, "parentId", json_null());
+        }
+        if (sqlite3_column_text(stmt, 2) != NULL && ((const char *)sqlite3_column_text(stmt, 2))[0] != '\0') {
+            json_object_set_new(undo, "role", json_string((const char *)sqlite3_column_text(stmt, 2)));
+        } else {
+            json_object_set_new(undo, "role", json_null());
+        }
+        json_object_set_new(undo, "sortOrder", json_integer(sqlite3_column_int(stmt, 3)));
+        json_object_set_new(undo, "subscribed", sqlite3_column_int(stmt, 4) ? json_true() : json_false());
+        json_object_set_new(undo, "keywords",
+                            json_string(sqlite3_column_text(stmt, 5) != NULL ? (const char *)sqlite3_column_text(stmt, 5)
+                                                                            : "{}"));
+        json_object_set_new(undo, "myRights",
+                            json_string(sqlite3_column_text(stmt, 6) != NULL ? (const char *)sqlite3_column_text(stmt, 6)
+                                                                            : "{}"));
+        if (pav_db_prepare(db, "op.mbx_links",
+                           "SELECT email_rowid, received_at FROM email_mailbox WHERE ra_id = ? AND mailbox_id = ?",
+                           &stmt) != 0 ||
+            pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, mailbox_id) != 0) {
+            json_decref(links);
+            json_decref(undo);
+            return -1;
+        }
+        while (pav_db_step(stmt) == SQLITE_ROW) {
+            json_t *link = json_object();
+
+            if (link == NULL ||
+                json_object_set_new(link, "rowid", json_integer(sqlite3_column_int64(stmt, 0))) != 0 ||
+                json_object_set_new(link, "receivedAt", json_integer(sqlite3_column_int64(stmt, 1))) != 0 ||
+                json_array_append_new(links, link) != 0) {
+                json_decref(link);
+                json_decref(links);
+                json_decref(undo);
+                return -1;
+            }
+        }
+        json_object_set_new(undo, "links", links);
         if (pav_db_prepare(db, "op.mbx_del", "DELETE FROM mailbox WHERE ra_id = ? AND id = ?", &stmt) != 0 ||
             pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, mailbox_id) != 0 ||
             pav_db_step(stmt) != SQLITE_DONE) {
@@ -725,6 +808,10 @@ static int build_flags(const char *jmap_account_id, const char *if_in_state, jso
     if (patch == NULL) {
         return -1;
     }
+    if (json_is_object(json_object_get(payload, "replace"))) {
+        json_object_set(patch, "keywords", json_object_get(payload, "replace"));
+        return build_email_update(jmap_account_id, if_in_state, payload, method_calls, patch);
+    }
     if (json_is_boolean(json_object_get(payload, "seen"))) {
         json_object_set_new(patch, "keywords/$seen",
                             json_is_true(json_object_get(payload, "seen")) ? json_true() : json_null());
@@ -771,14 +858,23 @@ static int build_flags(const char *jmap_account_id, const char *if_in_state, jso
 static int build_move(const char *jmap_account_id, const char *if_in_state, json_t *payload, json_t **method_calls) {
     const char *mailbox_id = json_string_value(json_object_get(payload, "mailboxId"));
     json_t *patch = json_object();
-    json_t *ids = json_object();
+    json_t *ids;
 
-    if (mailbox_id == NULL || patch == NULL || ids == NULL) {
+    if (json_is_object(json_object_get(payload, "mailboxIds"))) {
+        ids = json_deep_copy(json_object_get(payload, "mailboxIds"));
+    } else {
+        ids = json_object();
+        if (mailbox_id == NULL || ids == NULL || json_object_set_new(ids, mailbox_id, json_true()) != 0) {
+            json_decref(patch);
+            json_decref(ids);
+            return -1;
+        }
+    }
+    if (patch == NULL || ids == NULL) {
         json_decref(patch);
         json_decref(ids);
         return -1;
     }
-    json_object_set_new(ids, mailbox_id, json_true());
     json_object_set_new(patch, "mailboxIds", ids);
     return build_email_update(jmap_account_id, if_in_state, payload, method_calls, patch);
 }
@@ -963,10 +1059,45 @@ static int result_mailbox_set(sqlite3 *db, const char *ra_id, json_t *payload, c
         const char *sid = row != NULL ? json_string_value(json_object_get(row, "id")) : NULL;
 
         if (cid != NULL && sid != NULL && strcmp(cid, sid) != 0) {
+            json_t *undo;
+            char *undo_text;
+            char *next_text;
+
             if (pav_db_prepare(db, "op.mbx_reid", "UPDATE mailbox SET id = ? WHERE ra_id = ? AND id = ?", &stmt) != 0 ||
                 pav_db_bind_text(stmt, 1, sid) != 0 || pav_db_bind_text(stmt, 2, ra_id) != 0 ||
                 pav_db_bind_text(stmt, 3, cid) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
                 return -1;
+            }
+            if (pav_db_prepare(db, "op.mbx_undo",
+                               "SELECT undo_payload FROM op_queue WHERE ra_id = ? AND kind = 'mailbox.set' "
+                               "AND status = 'sending' ORDER BY id DESC LIMIT 1",
+                               &stmt) != 0 ||
+                pav_db_bind_text(stmt, 1, ra_id) != 0) {
+                return -1;
+            }
+            if (pav_db_step(stmt) == SQLITE_ROW) {
+                undo_text = dup_text((const char *)sqlite3_column_text(stmt, 0));
+                undo = load_json(undo_text);
+                free(undo_text);
+                if (undo != NULL && json_is_string(json_object_get(undo, "id")) &&
+                    strcmp(json_string_value(json_object_get(undo, "id")), cid) == 0) {
+                    json_object_set_new(undo, "id", json_string(sid));
+                    next_text = dump_json(undo);
+                    json_decref(undo);
+                    if (next_text == NULL ||
+                        pav_db_prepare(db, "op.mbx_undou",
+                                       "UPDATE op_queue SET undo_payload = ? WHERE ra_id = ? AND kind = 'mailbox.set' "
+                                       "AND status = 'sending'",
+                                       &stmt) != 0 ||
+                        pav_db_bind_text(stmt, 1, next_text) != 0 || pav_db_bind_text(stmt, 2, ra_id) != 0 ||
+                        pav_db_step(stmt) != SQLITE_DONE) {
+                        free(next_text);
+                        return -1;
+                    }
+                    free(next_text);
+                } else {
+                    json_decref(undo);
+                }
             }
         }
     }
@@ -1123,7 +1254,54 @@ static int undo_mailbox(sqlite3 *db, const char *ra_id, json_t *undo) {
         json_object_set(payload, "id", json_object_get(undo, "id"));
         json_object_set(payload, "subscribed", json_object_get(undo, "subscribed"));
     } else if (strcmp(action, "delete") == 0) {
+        const char *mailbox_id = json_string_value(json_object_get(undo, "id"));
+        const char *name = json_string_value(json_object_get(undo, "name"));
+        const char *parent = json_string_value(json_object_get(undo, "parentId"));
+        const char *role = json_string_value(json_object_get(undo, "role"));
+        const char *keywords = json_string_value(json_object_get(undo, "keywords"));
+        const char *rights = json_string_value(json_object_get(undo, "myRights"));
+        json_t *links = json_object_get(undo, "links");
+        sqlite3_stmt *stmt = NULL;
+        size_t i;
+
         json_decref(payload);
+        if (mailbox_id == NULL) {
+            return -1;
+        }
+        if (pav_db_prepare(db, "op.mbx_reins",
+                           "INSERT OR REPLACE INTO mailbox (ra_id, id, parent_id, name, role, sort_order, total, "
+                           "unread, total_threads, unread_threads, my_rights, is_subscribed, keywords) "
+                           "VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?, ?)",
+                           &stmt) != 0 ||
+            pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, mailbox_id) != 0 ||
+            pav_db_bind_text(stmt, 3, parent) != 0 || pav_db_bind_text(stmt, 4, name != NULL ? name : "") != 0 ||
+            pav_db_bind_text(stmt, 5, role) != 0 ||
+            pav_db_bind_int(stmt, 6, (int)json_integer_value(json_object_get(undo, "sortOrder"))) != 0 ||
+            pav_db_bind_text(stmt, 7, rights != NULL ? rights : "{}") != 0 ||
+            pav_db_bind_int(stmt, 8, json_is_false(json_object_get(undo, "subscribed")) ? 0 : 1) != 0 ||
+            pav_db_bind_text(stmt, 9, keywords != NULL ? keywords : "{}") != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+            return -1;
+        }
+        if (json_is_array(links)) {
+            for (i = 0; i < json_array_size(links); i++) {
+                json_t *link = json_array_get(links, i);
+                int64_t rowid = json_integer_value(json_object_get(link, "rowid"));
+                int64_t received_at = json_integer_value(json_object_get(link, "receivedAt"));
+
+                if (rowid <= 0) {
+                    continue;
+                }
+                if (pav_db_prepare(db, "op.mbx_relink",
+                                   "INSERT OR IGNORE INTO email_mailbox (email_rowid, ra_id, mailbox_id, received_at) "
+                                   "VALUES (?, ?, ?, ?)",
+                                   &stmt) != 0 ||
+                    pav_db_bind_int64(stmt, 1, rowid) != 0 || pav_db_bind_text(stmt, 2, ra_id) != 0 ||
+                    pav_db_bind_text(stmt, 3, mailbox_id) != 0 || pav_db_bind_int64(stmt, 4, received_at) != 0 ||
+                    pav_db_step(stmt) != SQLITE_DONE) {
+                    return -1;
+                }
+            }
+        }
         return 0;
     } else {
         json_decref(payload);
@@ -1159,7 +1337,8 @@ static int coalesce_flags(sqlite3 *db, EnqJob *job, const char *payload_text) {
     json_t *merged;
 
     last_kind[0] = '\0';
-    if (email_id == NULL || strcmp(job->kind, "email.flags") != 0) {
+    if (email_id == NULL || strcmp(job->kind, "email.flags") != 0 ||
+        json_is_object(json_object_get(job->payload, "replace"))) {
         return 0;
     }
     if (pav_db_prepare(db, "op.last",
@@ -1331,6 +1510,58 @@ int pav_op_enqueue(const char *ra_id, const char *kind, json_t *payload, int hol
     return 0;
 }
 
+static json_t *inverse_payload(const char *kind, json_t *undo) {
+    json_t *payload = json_object();
+    const char *action;
+
+    if (payload == NULL || undo == NULL) {
+        json_decref(payload);
+        return NULL;
+    }
+    if (strcmp(kind, "email.flags") == 0) {
+        json_object_set(payload, "id", json_object_get(undo, "id"));
+        json_object_set(payload, "replace", json_object_get(undo, "keywords"));
+        return payload;
+    }
+    if (strcmp(kind, "email.move") == 0) {
+        json_object_set(payload, "id", json_object_get(undo, "id"));
+        json_object_set(payload, "mailboxIds", json_object_get(undo, "mailboxIds"));
+        return payload;
+    }
+    if (strcmp(kind, "mailbox.set") == 0) {
+        action = json_string_value(json_object_get(undo, "action"));
+        if (action == NULL) {
+            json_decref(payload);
+            return NULL;
+        }
+        if (strcmp(action, "create") == 0) {
+            json_object_set_new(payload, "action", json_string("delete"));
+            json_object_set(payload, "id", json_object_get(undo, "id"));
+            return payload;
+        }
+        if (strcmp(action, "rename") == 0) {
+            json_object_set_new(payload, "action", json_string("rename"));
+            json_object_set(payload, "id", json_object_get(undo, "id"));
+            json_object_set(payload, "name", json_object_get(undo, "name"));
+            return payload;
+        }
+        if (strcmp(action, "move") == 0) {
+            json_object_set_new(payload, "action", json_string("move"));
+            json_object_set(payload, "id", json_object_get(undo, "id"));
+            json_object_set(payload, "parentId", json_object_get(undo, "parentId"));
+            return payload;
+        }
+        if (strcmp(action, "subscribe") == 0) {
+            json_object_set_new(payload, "action", json_string("subscribe"));
+            json_object_set(payload, "id", json_object_get(undo, "id"));
+            json_object_set(payload, "subscribed", json_object_get(undo, "subscribed"));
+            return payload;
+        }
+    }
+    json_decref(payload);
+    return NULL;
+}
+
 static int undo_job(void *ctx, sqlite3 *db) {
     UndoJob *job = ctx;
     sqlite3_stmt *stmt = NULL;
@@ -1339,11 +1570,13 @@ static int undo_job(void *ctx, sqlite3 *db) {
     char ra_id[RA_MAX];
     char *undo_text = NULL;
     json_t *undo;
-    int64_t not_before = 0;
+    json_t *inverse;
+    EnqJob enq;
+    const char *action;
 
     status[0] = '\0';
     if (pav_db_prepare(db, "op.undo_get",
-                       "SELECT status, kind, ra_id, undo_payload, not_before FROM op_queue WHERE id = ?", &stmt) != 0 ||
+                       "SELECT status, kind, ra_id, undo_payload FROM op_queue WHERE id = ?", &stmt) != 0 ||
         pav_db_bind_int64(stmt, 1, job->op_id) != 0) {
         return -1;
     }
@@ -1355,37 +1588,76 @@ static int undo_job(void *ctx, sqlite3 *db) {
     copy_fit(kind, sizeof(kind), (const char *)sqlite3_column_text(stmt, 1));
     copy_fit(ra_id, sizeof(ra_id), (const char *)sqlite3_column_text(stmt, 2));
     undo_text = dup_text((const char *)sqlite3_column_text(stmt, 3));
-    not_before = sqlite3_column_int64(stmt, 4);
-    if (strcmp(status, "held") != 0 || (not_before > 0 && job->now_ms >= not_before)) {
-        job->too_late = 1;
-        free(undo_text);
-        return -1;
-    }
     undo = load_json(undo_text);
     free(undo_text);
-    if (strcmp(kind, "email.flags") == 0) {
-        if (undo_flags(db, ra_id, undo) != 0) {
-            json_decref(undo);
-            return -1;
-        }
-    } else if (strcmp(kind, "email.move") == 0) {
-        if (undo_move(db, ra_id, undo) != 0) {
-            json_decref(undo);
-            return -1;
-        }
-    } else if (strcmp(kind, "email.destroy") == 0) {
-        if (undo_destroy(db, ra_id, undo) != 0) {
-            json_decref(undo);
-            return -1;
-        }
-    } else if (strcmp(kind, "mailbox.set") == 0) {
-        if (undo_mailbox(db, ra_id, undo) != 0) {
-            json_decref(undo);
-            return -1;
-        }
+    if (strcmp(status, "sending") == 0 || strcmp(status, "undone") == 0 || strcmp(status, "dropped") == 0) {
+        job->too_late = 1;
+        json_decref(undo);
+        return -1;
     }
+    if (strcmp(status, "pending") == 0 || strcmp(status, "held") == 0) {
+        if (strcmp(kind, "email.flags") == 0) {
+            if (undo_flags(db, ra_id, undo) != 0) {
+                json_decref(undo);
+                return -1;
+            }
+        } else if (strcmp(kind, "email.move") == 0) {
+            if (undo_move(db, ra_id, undo) != 0) {
+                json_decref(undo);
+                return -1;
+            }
+        } else if (strcmp(kind, "email.destroy") == 0) {
+            if (undo_destroy(db, ra_id, undo) != 0) {
+                json_decref(undo);
+                return -1;
+            }
+        } else if (strcmp(kind, "mailbox.set") == 0) {
+            if (undo_mailbox(db, ra_id, undo) != 0) {
+                json_decref(undo);
+                return -1;
+            }
+        }
+        json_decref(undo);
+        if (pav_db_prepare(db, "op.undo_drop", "UPDATE op_queue SET status = 'dropped' WHERE id = ?", &stmt) != 0 ||
+            pav_db_bind_int64(stmt, 1, job->op_id) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+            return -1;
+        }
+        return 0;
+    }
+    if (strcmp(status, "done") != 0) {
+        job->too_late = 1;
+        json_decref(undo);
+        return -1;
+    }
+    if (strcmp(kind, "email.destroy") == 0) {
+        job->too_late = 1;
+        json_decref(undo);
+        return -1;
+    }
+    action = json_string_value(json_object_get(undo, "action"));
+    if (strcmp(kind, "mailbox.set") == 0 && action != NULL && strcmp(action, "delete") == 0) {
+        job->too_late = 1;
+        json_decref(undo);
+        return -1;
+    }
+    inverse = inverse_payload(kind, undo);
     json_decref(undo);
-    if (pav_db_prepare(db, "op.undo_drop", "UPDATE op_queue SET status = 'dropped' WHERE id = ?", &stmt) != 0 ||
+    if (inverse == NULL) {
+        return -1;
+    }
+    memset(&enq, 0, sizeof(enq));
+    copy_fit(enq.ra_id, sizeof(enq.ra_id), ra_id);
+    copy_fit(enq.kind, sizeof(enq.kind), kind);
+    enq.payload = inverse;
+    enq.hold = 0;
+    enq.now_ms = job->now_ms;
+    enq.hold_ms = g_hold_ms;
+    if (enqueue_job(&enq, db) != 0) {
+        json_decref(inverse);
+        return -1;
+    }
+    json_decref(inverse);
+    if (pav_db_prepare(db, "op.undo_done", "UPDATE op_queue SET status = 'undone' WHERE id = ?", &stmt) != 0 ||
         pav_db_bind_int64(stmt, 1, job->op_id) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
         return -1;
     }
@@ -2374,7 +2646,7 @@ int pav_cmd_message_move(json_t *args, json_t **data, PavError *err) {
         return -1;
     }
     json_object_set_new(base, "mailboxId", json_string(mailbox_id));
-    if (enqueue_each(ids, ra != NULL ? ra : ra_id, "email.move", base, 1, data, err) != 0) {
+    if (enqueue_each(ids, ra != NULL ? ra : ra_id, "email.move", base, 0, data, err) != 0) {
         json_decref(base);
         return -1;
     }
@@ -2414,7 +2686,7 @@ int pav_cmd_message_archive(json_t *args, json_t **data, PavError *err) {
         return -1;
     }
     json_object_set_new(base, "mailboxId", json_string(mailbox_id));
-    if (enqueue_each(ids, ra != NULL ? ra : ra_id, "email.move", base, 1, data, err) != 0) {
+    if (enqueue_each(ids, ra != NULL ? ra : ra_id, "email.move", base, 0, data, err) != 0) {
         json_decref(base);
         return -1;
     }
@@ -2446,7 +2718,7 @@ int pav_cmd_message_delete(json_t *args, json_t **data, PavError *err) {
     }
     if (permanent) {
         base = json_object();
-        if (base == NULL || enqueue_each(ids, ra, "email.destroy", base, 1, data, err) != 0) {
+        if (base == NULL || enqueue_each(ids, ra, "email.destroy", base, 0, data, err) != 0) {
             json_decref(base);
             return -1;
         }
@@ -2468,7 +2740,7 @@ int pav_cmd_message_delete(json_t *args, json_t **data, PavError *err) {
         return -1;
     }
     json_object_set_new(base, "mailboxId", json_string(mailbox_id));
-    if (enqueue_each(ids, ra != NULL ? ra : ra_id, "email.move", base, 1, data, err) != 0) {
+    if (enqueue_each(ids, ra != NULL ? ra : ra_id, "email.move", base, 0, data, err) != 0) {
         json_decref(base);
         return -1;
     }
@@ -2645,12 +2917,13 @@ int pav_cmd_undo_run(json_t *args, json_t **data, PavError *err) {
         if (job.missing) {
             pav_error_set(err, "not_found", "op not found", 0);
         } else if (job.too_late) {
-            pav_error_set(err, "conflict", "hold expired", 0);
+            pav_error_set(err, "conflict", "cannot undo", 0);
         } else {
             pav_error_set(err, "internal", "cannot undo", 0);
         }
         return -1;
     }
+    pav_opqueue_kick();
     *data = json_object();
     if (*data == NULL || json_object_set_new(*data, "opId", json_integer(job.op_id)) != 0) {
         pav_error_set(err, "internal", "out of memory", 0);

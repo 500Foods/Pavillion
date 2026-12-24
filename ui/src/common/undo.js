@@ -7,6 +7,16 @@ const RAW_MAX = 1024 * 1024;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const KIND_RE = /^[a-z][a-z0-9_-]{0,15}$/;
 
+function asBytes(value) {
+  if (value instanceof Uint8Array) {
+    return value;
+  }
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  return null;
+}
+
 function clip(value, max) {
   if (typeof value !== "string") {
     return "";
@@ -185,10 +195,11 @@ export function createUndo(options = {}) {
   }
 
   async function push(raw) {
-    if (busy || !raw || !(raw.bytes instanceof Uint8Array) || raw.bytes.length === 0) {
+    const incoming = raw ? asBytes(raw.bytes) : null;
+    if (busy || !raw || !incoming || incoming.length === 0) {
       return false;
     }
-    if (raw.bytes.length > RAW_MAX) {
+    if (incoming.length > RAW_MAX) {
       status("That edit is too large to undo");
       return false;
     }
@@ -202,7 +213,7 @@ export function createUndo(options = {}) {
     if (!entry) {
       return false;
     }
-    const bytes = raw.bytes.slice();
+    const bytes = incoming.slice();
     busy = true;
     const prevUndo = undo;
     const prevRedo = redo;
@@ -261,17 +272,26 @@ export function createUndo(options = {}) {
     const prevUndo = undo.map(copyEntry);
     const prevRedo = redo.map(copyEntry);
     try {
-      const bytes = typeof get === "function" ? await get(entry.id) : null;
-      const current = typeof handler.current === "function" ? handler.current() : null;
-      if (!(bytes instanceof Uint8Array) || bytes.length === 0 || !(current instanceof Uint8Array) || current.length === 0) {
+      const bytes = asBytes(typeof get === "function" ? await get(entry.id) : null);
+      const current = asBytes(typeof handler.current === "function" ? handler.current() : null);
+      const needsCurrent = handler.needsCurrent !== false;
+      if (!bytes || bytes.length === 0) {
         const name = entry.target || "that icon";
         status(`Open ${name} to ${verb}`);
         return false;
       }
-      if (typeof put === "function") {
+      if (needsCurrent && (!current || current.length === 0)) {
+        const name = entry.target || "that icon";
+        status(`Open ${name} to ${verb}`);
+        return false;
+      }
+      if (needsCurrent && typeof put === "function") {
         await put(entry.id, current.slice());
       }
-      handler.restore(bytes);
+      const nextBytes = asBytes(await handler.restore(bytes, verb));
+      if (nextBytes && nextBytes.length > 0 && typeof put === "function") {
+        await put(entry.id, nextBytes.slice());
+      }
       if (fromName === "undo") {
         undo = undo.slice(0, -1);
         redo = redo.concat([copyEntry(entry)]);

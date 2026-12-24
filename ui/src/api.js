@@ -107,6 +107,21 @@ export function createApi(transport) {
         }
         return call("mailbox.list", args);
       },
+      create(body) {
+        return call("mailbox.create", body ?? {});
+      },
+      rename(body) {
+        return call("mailbox.rename", body ?? {});
+      },
+      delete(body) {
+        return call("mailbox.delete", body ?? {});
+      },
+      move(body) {
+        return call("mailbox.move", body ?? {});
+      },
+      subscribe(body) {
+        return call("mailbox.subscribe", body ?? {});
+      },
     },
     search: {
       run(body) {
@@ -156,6 +171,18 @@ export function createApi(transport) {
           args.tab = body.tab;
         }
         return call("message.print", args);
+      },
+      setFlags(body) {
+        return call("message.set_flags", body ?? {});
+      },
+      move(body) {
+        return call("message.move", body ?? {});
+      },
+      archive(body) {
+        return call("message.archive", body ?? {});
+      },
+      delete(body) {
+        return call("message.delete", body ?? {});
       },
     },
     link: {
@@ -253,6 +280,9 @@ export function createApi(transport) {
       },
       drop(body) {
         return call("undo.drop", body ?? {});
+      },
+      run(body) {
+        return call("undo.run", body ?? {});
       },
     },
     iconlib: {

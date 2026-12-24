@@ -52,6 +52,7 @@ function defaultPrefs() {
       remoteImageSec: 8,
       remoteImagesSec: 20,
       readingWpm: 250,
+      markReadMs: 1000,
     },
     sync: { maxInFlightPerServer: 6, maxInFlightPerAccount: 2 },
   };
@@ -94,6 +95,7 @@ const MAIL_LOAD = {
   remoteImageSec: { min: 1, max: 16, def: 8 },
   remoteImagesSec: { min: 1, max: 40, def: 20 },
   readingWpm: { min: 50, max: 1000, def: 250 },
+  markReadMs: { min: 0, max: 60000, def: 1000 },
 };
 
 function storedMailInt(current, key) {
@@ -121,6 +123,7 @@ function takeMail(value, current) {
     remoteImageSec: storedMailInt(current, "remoteImageSec"),
     remoteImagesSec: storedMailInt(current, "remoteImagesSec"),
     readingWpm: storedMailInt(current, "readingWpm"),
+    markReadMs: storedMailInt(current, "markReadMs"),
   };
   for (const key of keys) {
     if (key !== "cssExtra" && key !== "messageTheme" && !Object.prototype.hasOwnProperty.call(MAIL_LOAD, key)) {
@@ -180,10 +183,12 @@ function defaultUi() {
    them; mailbox.list on the mock is this stand-in, and a scoped account id
    matches nothing here. */
 const SAMPLE_MAILBOXES = [
-  { id: "inbox", parentId: null, kind: "mailbox", label: "Inbox", role: "inbox", order: 0, unread: 3, total: 3, hasChildren: false, swatch: null, marks: [] },
-  { id: "drafts", parentId: null, kind: "mailbox", label: "Drafts", role: "drafts", order: 1, unread: 0, total: 0, hasChildren: false, swatch: null, marks: [] },
-  { id: "sent", parentId: null, kind: "mailbox", label: "Sent", role: "sent", order: 2, unread: 0, total: 0, hasChildren: false, swatch: null, marks: [] },
-  { id: "archive", parentId: null, kind: "mailbox", label: "Archive", role: "archive", order: 3, unread: 12, total: 12, hasChildren: false, swatch: null, marks: [] },
+  { id: "inbox", parentId: null, kind: "mailbox", label: "Inbox", role: "inbox", order: 0, unread: 3, total: 3, hasChildren: false, swatch: null, marks: [], subscribed: true },
+  { id: "drafts", parentId: null, kind: "mailbox", label: "Drafts", role: "drafts", order: 1, unread: 0, total: 0, hasChildren: false, swatch: null, marks: [], subscribed: true },
+  { id: "sent", parentId: null, kind: "mailbox", label: "Sent", role: "sent", order: 2, unread: 0, total: 0, hasChildren: false, swatch: null, marks: [], subscribed: true },
+  { id: "archive", parentId: null, kind: "mailbox", label: "Archive", role: "archive", order: 3, unread: 12, total: 12, hasChildren: false, swatch: null, marks: [], subscribed: true },
+  { id: "junk", parentId: null, kind: "mailbox", label: "Junk", role: "junk", order: 4, unread: 0, total: 0, hasChildren: false, swatch: null, marks: [], subscribed: true },
+  { id: "trash", parentId: null, kind: "mailbox", label: "Trash", role: "trash", order: 5, unread: 0, total: 0, hasChildren: false, swatch: null, marks: [], subscribed: true },
 ];
 
 /* In-memory stand-in for the real commands. emit() is for Vitest and the
@@ -208,6 +213,7 @@ export function mockTransport() {
   let logCapMb = 10;
   const LOG_ROW_BYTES = 200;
   const exportFiles = new Map();
+  let mockOp = 0;
 
   async function call(cmd, args) {
     const input = args ?? {};
@@ -383,6 +389,20 @@ export function mockTransport() {
         return { nodes: [] };
       }
       return { nodes: structuredClone(SAMPLE_MAILBOXES) };
+    }
+    if (cmd === "message.set_flags" || cmd === "message.move" || cmd === "message.archive" || cmd === "message.delete") {
+      mockOp += 1;
+      return { opId: mockOp, opIds: [mockOp] };
+    }
+    if (cmd === "mailbox.create" || cmd === "mailbox.rename" || cmd === "mailbox.delete" || cmd === "mailbox.move" || cmd === "mailbox.subscribe") {
+      mockOp += 1;
+      return { opId: mockOp };
+    }
+    if (cmd === "undo.run") {
+      if (!Number.isInteger(input.opId) || input.opId <= 0) {
+        throw fail("bad_args", "opId must be a positive integer");
+      }
+      return {};
     }
     if (cmd === "message.get") {
       const extra = Object.keys(input).filter((key) => key !== "id" && key !== "allowRemote" && key !== "trusted" && key !== "headers");

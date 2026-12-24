@@ -11,7 +11,7 @@ import { iconClass } from "../common/icons/registry.js";
 import { keepSelected, shownIds } from "../common/row-select.js";
 import { hasMarks, marksOf, toggleMark } from "../common/marks.js";
 import { queryWithMarkLabels } from "../common/icons/labels.js";
-import { bindRowMenu } from "../common/radial-menu.js";
+import { bindRowMenu, openRadialMenu } from "../common/radial-menu.js";
 import { createTable } from "../common/table.js";
 import { openColumnChooser } from "../common/column-chooser.js";
 import { dbNavigator, mountBar, navTarget, paintFooterNav } from "../common/module-bar.js";
@@ -97,6 +97,10 @@ export function createMailList(api, pane, options = {}) {
   let searchQuery = "";
   let accountId = "";
   let selected = "";
+  let picked = [];
+  let markReadMs = 1000;
+  let markReadTimer = 0;
+  let heldUnread = "";
   let markPressed = [];
   let rowMenu = null;
   let shown = [];
@@ -380,7 +384,7 @@ export function createMailList(api, pane, options = {}) {
         columns: columns(),
         data: rows,
         rowId: "id",
-        select: true,
+        select: "many",
         filter: true,
         indicator: true,
         onIndicatorHeader: chooseColumns,
@@ -398,8 +402,8 @@ export function createMailList(api, pane, options = {}) {
           }
           return marks.join(" ");
         },
-        onRowClick(data) {
-          chooseMessage(data && typeof data.id === "string" ? data.id : "");
+        onRowClick(data, event) {
+          onListClick(data, event);
         },
         onColumnResized(field, width) {
           if (typeof options.saveTableWidths !== "function") {
@@ -480,11 +484,35 @@ export function createMailList(api, pane, options = {}) {
   }
 
   function publish(id) {
+    const stored = typeof id === "string" ? id : "";
+    armMarkRead(stored);
     if (typeof options.onSelect !== "function") {
       return undefined;
     }
-    const stored = typeof id === "string" ? id : "";
     return options.onSelect(stored === "" ? "" : wireId(stored));
+  }
+
+  function paintPicked() {
+    if (table && typeof table.selectMany === "function") {
+      table.selectMany(picked);
+    }
+    if (table && selected !== "") {
+      table.select(selected, { reveal: false });
+    }
+  }
+
+  function keepOne(next) {
+    const ids = Array.isArray(next) ? next.filter((id) => typeof id === "string" && id !== "") : [];
+    if (ids.length > 0) {
+      return ids;
+    }
+    return selected !== "" ? [selected] : [];
+  }
+
+  function clearHoldIfOther(id) {
+    if (heldUnread !== "" && heldUnread !== id) {
+      heldUnread = "";
+    }
   }
 
   function chooseMessage(id) {
@@ -492,13 +520,69 @@ export function createMailList(api, pane, options = {}) {
     if (typeof id !== "string" || id === "") {
       return;
     }
+    clearHoldIfOther(id);
     selected = id;
+    picked = [id];
     savePlace({ selected });
-    if (table) {
-      table.select(selected);
-    }
+    paintPicked();
     paintNav();
     publish(selected);
+  }
+
+  function togglePick(id) {
+    if (typeof id !== "string" || id === "") {
+      return;
+    }
+    host.focus();
+    const next = picked.includes(id) ? picked.filter((item) => item !== id) : picked.concat([id]);
+    picked = keepOne(next);
+    paintPicked();
+  }
+
+  function rangePick(id) {
+    if (typeof id !== "string" || id === "") {
+      return;
+    }
+    host.focus();
+    const rows = ids();
+    const from = rows.indexOf(selected);
+    const to = rows.indexOf(id);
+    if (from < 0 || to < 0) {
+      chooseMessage(id);
+      return;
+    }
+    const start = Math.min(from, to);
+    const end = Math.max(from, to);
+    picked = rows.slice(start, end + 1);
+    paintPicked();
+  }
+
+  function onListClick(data, event) {
+    const id = data && typeof data.id === "string" ? data.id : "";
+    if (id === "") {
+      return;
+    }
+    const target = event && event.target instanceof Element ? event.target : null;
+    const indicator = Boolean(target && target.closest(".pav-table-indicator"));
+    if (indicator || (event && (event.ctrlKey || event.metaKey))) {
+      togglePick(id);
+      return;
+    }
+    if (event && event.shiftKey) {
+      rangePick(id);
+      return;
+    }
+    chooseMessage(id);
+  }
+
+  function selectedRows() {
+    const byId = new Map(shown.map((row) => [row && row.id, row]));
+    const rows = picked.map((id) => byId.get(id)).filter(Boolean);
+    if (rows.length > 0) {
+      return rows;
+    }
+    const one = byId.get(selected);
+    return one ? [one] : [];
   }
 
   function rowIds(rows) {
@@ -518,12 +602,19 @@ export function createMailList(api, pane, options = {}) {
     }
     rowMenu = bindRowMenu(host, {
       rowSelector: ".tabulator-row:not(.tabulator-calcs)",
+      shiftOpensMenu: false,
       rowData(row) {
         const id = row.dataset.rowId || "";
         return shown.find((item) => item && item.id === id) || null;
       },
       onSelect(row) {
-        chooseMessage(row.dataset.rowId || "");
+        const id = row.dataset.rowId || "";
+        if (id !== "" && !picked.includes(id)) {
+          chooseMessage(id);
+        }
+      },
+      actions() {
+        return typeof options.mailMenu === "function" ? options.mailMenu() : undefined;
       },
       selectedRow() {
         if (!selected) {
@@ -584,7 +675,15 @@ export function createMailList(api, pane, options = {}) {
     lastShown = nextIds;
     if (next !== "") {
       const changed = selected !== next;
+      if (changed) {
+        clearHoldIfOther(next);
+      }
       selected = next;
+      picked = keepOne(picked.filter((id) => nextIds.includes(id)));
+      if (!picked.includes(selected)) {
+        picked = [selected];
+      }
+      table.selectMany(picked);
       table.select(selected, { reveal: switching ? !pinnedScroll(scroll) : false });
       if (changed) {
         savePlace({ selected });
@@ -592,6 +691,8 @@ export function createMailList(api, pane, options = {}) {
     } else {
       const had = selected !== "";
       selected = "";
+      picked = [];
+      table.selectMany([]);
       table.select(null, { reveal: false });
       if (had) {
         savePlace({ selected: "" });
@@ -621,7 +722,10 @@ export function createMailList(api, pane, options = {}) {
     if (rows[next] === selected) {
       return;
     }
+    clearHoldIfOther(rows[next]);
     selected = rows[next];
+    picked = [selected];
+    paintPicked();
     table.select(selected);
     savePlace({ selected });
     host.focus();
@@ -647,7 +751,8 @@ export function createMailList(api, pane, options = {}) {
     const rows = ids();
     if (selected === "" && rows.length > 0) {
       selected = rows[0];
-      table.select(selected);
+      picked = [selected];
+      paintPicked();
       savePlace({ selected });
     }
     host.focus();
@@ -670,7 +775,9 @@ export function createMailList(api, pane, options = {}) {
       return;
     }
     accountId = "";
+    heldUnread = "";
     selected = "";
+    picked = [];
     shown = [];
     lastShown = [];
     publish("");
@@ -688,6 +795,7 @@ export function createMailList(api, pane, options = {}) {
     searchQuery = "";
     const switchingMailbox = nextId !== mailboxId;
     if (switchingMailbox) {
+      heldUnread = "";
       selected = "";
       shown = [];
       lastShown = [];
@@ -844,6 +952,63 @@ export function createMailList(api, pane, options = {}) {
     stops.push(keys.register({ id: "list.home", scope: "list", chords: [["Home"]], run: () => moveTo(0) }));
     stops.push(keys.register({ id: "list.end", scope: "list", chords: [["End"]], run: () => moveTo(1e6) }));
     stops.push(keys.register({ id: "list.open", scope: "list", chords: [["Enter"]], run: () => choose() }));
+    const act = (name) => () => {
+      if (options.actions && typeof options.actions[name] === "function") {
+        void options.actions[name]();
+      }
+    };
+    stops.push(keys.register({ id: "list.archive", scope: "list", chords: [["e"]], run: act("archive") }));
+    stops.push(keys.register({ id: "list.delete", scope: "list", chords: [["#"], ["Delete"]], run: act("remove") }));
+    stops.push(keys.register({ id: "list.move", scope: "list", chords: [["m"]], run: act("move") }));
+    stops.push(keys.register({ id: "list.flag", scope: "list", chords: [["s"], ["*"]], run: act("toggleFlag") }));
+    stops.push(keys.register({ id: "list.unread", scope: "list", chords: [["Shift+U"]], run: act("markUnread") }));
+    stops.push(keys.register({ id: "list.read", scope: "list", chords: [["Shift+I"]], run: act("markSeen") }));
+  }
+
+  function clearMarkRead() {
+    if (markReadTimer) {
+      clearTimeout(markReadTimer);
+      markReadTimer = 0;
+    }
+  }
+
+  function armMarkRead(id) {
+    clearMarkRead();
+    if (markReadMs <= 0 || typeof id !== "string" || id === "") {
+      return;
+    }
+    if (heldUnread !== "" && heldUnread === id) {
+      return;
+    }
+    const row = shown.find((item) => item && item.id === id);
+    if (!row || row.seen === true) {
+      return;
+    }
+    markReadTimer = setTimeout(() => {
+      markReadTimer = 0;
+      if (selected !== id) {
+        return;
+      }
+      if (options.actions && typeof options.actions.markRead === "function") {
+        void Promise.resolve(options.actions.markRead(row)).then(() => {
+          if (table && typeof table.setData === "function") {
+            void table.setData(shown);
+          }
+        });
+      }
+    }, markReadMs);
+  }
+
+  if (api.prefs && typeof api.prefs.get === "function") {
+    void Promise.resolve(api.prefs.get()).then((prefs) => {
+      const value = prefs && prefs.mail && prefs.mail.markReadMs;
+      if (Number.isInteger(value) && value >= 0 && value <= 60000) {
+        markReadMs = value;
+      }
+      if (selected !== "") {
+        armMarkRead(selected);
+      }
+    }).catch(() => {});
   }
 
   return {
@@ -851,6 +1016,20 @@ export function createMailList(api, pane, options = {}) {
     showSearch,
     mailboxId() {
       return mailboxId;
+    },
+    selectedRows,
+    holdUnread() {
+      heldUnread = selected;
+      clearMarkRead();
+    },
+    openActions(anchor) {
+      const row = shown.find((item) => item && item.id === selected) || { marks: [] };
+      openRadialMenu(anchor, row, {
+        actions: typeof options.mailMenu === "function" ? options.mailMenu() : undefined,
+        onMark(name, on) {
+          void setMessageMark(row, name, on);
+        },
+      });
     },
     searching() {
       return searchQuery !== "";
@@ -870,10 +1049,13 @@ export function createMailList(api, pane, options = {}) {
     },
     stop() {
       generation += 1;
+      clearMarkRead();
+      heldUnread = "";
       mailboxId = "";
       searchQuery = "";
       accountId = "";
       selected = "";
+      picked = [];
       lastShown = [];
       if (typeof stopEvents === "function") {
         stopEvents();

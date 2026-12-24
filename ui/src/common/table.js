@@ -344,7 +344,7 @@ export function tabulatorOptions(options, data, gate, documentRef = globalThis.d
       ? { groupHeader: (value, count, rows) => options.groupHeader(value, count, rows) }
       : {}),
     ...(columns.some((c) => c.bottomCalc) ? { columnCalcs: "table" } : {}),
-    ...(options.select ? { selectableRows: 1, selectableRowsCheck: () => gate.open } : {}),
+    ...(options.select ? { selectableRows: options.select === "many" ? true : 1, selectableRowsCheck: () => gate.open } : {}),
     ...(options.movable !== false ? { movableColumns: true } : {}),
     ...(options.download ? { downloadRowRange: "all", downloadConfig: { rowGroups: false, columnCalcs: false } } : {}),
     ...(options.footerElement ? { footerElement: options.footerElement } : {}),
@@ -365,6 +365,8 @@ export function createTable(el, options) {
   let syncingGroups = false;
   let data = options.data || [];
   let current = null;
+  let picked = [];
+  const many = options.select === "many";
   let filterFn = null;
   const gate = { open: false, stateOf: null };
   /* TABULATOR.md zoom in place: base (100%) widths of the fixed columns, and
@@ -944,8 +946,11 @@ export function createTable(el, options) {
     gate.open = true;
     try {
       table.deselectRow();
-      if (rowPresent(current) && table.getRow(current)) {
-        table.selectRow(current);
+      const ids = many ? picked : (current != null ? [current] : []);
+      for (const id of ids) {
+        if (rowPresent(id) && table.getRow(id)) {
+          table.selectRow(id);
+        }
       }
     } finally {
       gate.open = false;
@@ -1491,7 +1496,7 @@ export function createTable(el, options) {
       options.onColumnMoved(order);
     });
     if (typeof options.onRowClick === "function") {
-      table.on("rowClick", (_event, row) => options.onRowClick(row.getData()));
+      table.on("rowClick", (event, row) => options.onRowClick(row.getData(), event));
     }
   });
 
@@ -1661,12 +1666,18 @@ export function createTable(el, options) {
         queueMicrotask(rendered);
       }
     },
-    /* Single selection, set only here. The default scrolls the row into
+    /* Current row (caret). The default scrolls the row into
        view and ends the saved-scroll restore. reveal:false leaves a restored
-       pixel scroll alone. */
+       pixel scroll alone. On a many-select table this does not replace the
+       picked set; call selectMany for that. */
     select(id, opts) {
       const previous = current;
       current = id;
+      if (!many) {
+        picked = id != null && id !== "" ? [id] : [];
+      } else if (picked.length === 0 && id != null && id !== "") {
+        picked = [id];
+      }
       const reveal = !opts || opts.reveal !== false;
       reformat(previous);
       reformat(id);
@@ -1681,6 +1692,25 @@ export function createTable(el, options) {
       if (reveal) {
         revealRow(id);
       }
+    },
+    selectMany(ids) {
+      const next = [];
+      const seen = new Set();
+      for (const id of Array.isArray(ids) ? ids : []) {
+        if (typeof id !== "string" || id === "" || seen.has(id)) {
+          continue;
+        }
+        seen.add(id);
+        next.push(id);
+      }
+      picked = next;
+      if (!built) {
+        return;
+      }
+      markSelected();
+    },
+    selectedIds() {
+      return many ? picked.slice() : (current != null && current !== "" ? [current] : []);
     },
     /* Folder changes. replaceData keeps the previous scroll, so the caller
        sets the position for the rows just loaded. */

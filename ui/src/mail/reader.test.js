@@ -114,11 +114,15 @@ test("a selected message is text plus the sandboxed html url", async () => {
   document.body.append(pane);
   const confirms = [];
   const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  const openedActions = [];
   const reader = createMailReader(pane, {
     api,
     confirm(spec) {
       confirms.push(spec);
       return Promise.resolve(spec.okLabel === "Open");
+    },
+    onActions(button) {
+      openedActions.push(button.getAttribute("aria-label"));
     },
   });
   await reader.open("msg:foods/a1:e1");
@@ -154,7 +158,9 @@ test("a selected message is text plus the sandboxed html url", async () => {
     "mail.tab.source",
   );
   expect(pane.querySelector(".mail-reader-own-tab").getAttribute("aria-label")).toBe("Open in a tab");
-  expect(pane.querySelector(".mail-reader-palette").getAttribute("aria-label")).toBe("Palette");
+  expect(pane.querySelector(".mail-reader-palette").getAttribute("aria-label")).toBe("Actions");
+  pane.querySelector(".mail-reader-palette").click();
+  expect(openedActions).toEqual(["Actions"]);
   const side = pane.querySelector(".mail-reader-side");
   expect([...side.children].map((node) => node.className)).toEqual([
     "mail-reader-theme",

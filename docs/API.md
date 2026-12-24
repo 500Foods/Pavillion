@@ -684,7 +684,7 @@ State: real (M-3)
 
 Args: `{accountId?}`. Omitted lists every profile account. An unknown id returns `{nodes:[]}`.
 
-Result: `{nodes:[{id, parentId, kind, label, role, order, unread, total, hasChildren, swatch, marks}]}`. `marks` is the six names that are on for that mailbox or account (Andrew, 2026-12-21). One root per profile account (`kind` `account`, `id` the account id, `swatch` the account color or null, `order` the account's index). `unread` and `total` are counted from local messages in that mailbox. `total` skips a message whose keywords contain `$deleted`. `unread` also requires not seen and not draft. The account root sums those recounted numbers. A parent mailbox does not add its children. A message in two mailboxes counts in each. The stored `mailbox.unread` and `mailbox.total` stay the server's `unreadEmails` and `totalEmails`. Mailbox `id` is `mbx:<accountId>/<jmapAccountId>:<mailboxId>`, `kind` `mailbox`, `swatch` null, `role` null when the mailbox has none. A mailbox whose parent is missing hangs off the account root. `order` is the sibling index after `sortOrder`, then role (inbox, drafts, sent, archive, junk, trash, then any other role, then none), then name, then id.
+Result: `{nodes:[{id, parentId, kind, label, role, order, unread, total, hasChildren, swatch, marks, subscribed}]}`. `marks` is the six names that are on for that mailbox or account (Andrew, 2026-12-21). `subscribed` is true or false on a mailbox node, from `mailbox.is_subscribed`. An account node omits `subscribed`. Adding `subscribed` does not bump `PAVILLION_API_VERSION`. One root per profile account (`kind` `account`, `id` the account id, `swatch` the account color or null, `order` the account's index). `unread` and `total` are counted from local messages in that mailbox. `total` skips a message whose keywords contain `$deleted`. `unread` also requires not seen and not draft. The account root sums those recounted numbers. A parent mailbox does not add its children. A message in two mailboxes counts in each. The stored `mailbox.unread` and `mailbox.total` stay the server's `unreadEmails` and `totalEmails`. Mailbox `id` is `mbx:<accountId>/<jmapAccountId>:<mailboxId>`, `kind` `mailbox`, `swatch` null, `role` null when the mailbox has none. A mailbox whose parent is missing hangs off the account root. `order` is the sibling index after `sortOrder`, then role (inbox, drafts, sent, archive, junk, trash, then any other role, then none), then name, then id.
 
 Errors: `bad_args`, `not_ready`, `internal`.
 
@@ -716,7 +716,7 @@ Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 State: real (M-6)
 
-Moves messages to the Archive mailbox. Args: `{ids, raId?}`. Each id is a stored email id with `raId`, or `msg:<raId>:<id>`. A missing archive mailbox is `not_found`. The op is held for 5 s. Returns `{opId, opIds}`.
+Moves messages to the Archive mailbox. Args: `{ids, raId?}`. Each id is a stored email id with `raId`, or `msg:<raId>:<id>`. A missing archive mailbox is `not_found`. The op flushes at once. Returns `{opId, opIds}`.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
@@ -724,7 +724,7 @@ Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 State: real (M-6)
 
-`{ids, raId?, permanent?}`. Moves to Trash, or destroys when `permanent` is true. The op is held for 5 s. Returns `{opId, opIds}`.
+`{ids, raId?, permanent?}`. Moves to Trash, or destroys when `permanent` is true. The op flushes at once. Returns `{opId, opIds}`.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
@@ -847,7 +847,7 @@ Errors: `bad_args`, `not_found`, `not_ready`, `internal`, `too_large`.
 
 State: real (M-6)
 
-Moves messages to another mailbox. Args: `{ids, mailboxId, raId?}`. `mailboxId` is a stored mailbox id with `raId`, or `mbx:<raId>:<mailboxId>`. The op is held for 5 s. Returns `{opId, opIds}`.
+Moves messages to another mailbox. Args: `{ids, mailboxId, raId?}`. `mailboxId` is a stored mailbox id with `raId`, or `mbx:<raId>:<mailboxId>`. The op flushes at once. Returns `{opId, opIds}`.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
@@ -944,7 +944,7 @@ Result:
   "chrome": "system",
   "logLevel": "info",
   "cache": { "bodiesMb": 2048, "blobsMb": 4096, "listRows": 10000, "inlineMb": 2 },
-  "mail": { "cssExtra": [], "messageTheme": null, "remoteImageMb": 10, "remoteImageCount": 500, "remoteImagesMb": 50, "remoteImageSec": 8, "remoteImagesSec": 20, "readingWpm": 250 },
+  "mail": { "cssExtra": [], "messageTheme": null, "remoteImageMb": 10, "remoteImageCount": 500, "remoteImagesMb": 50, "remoteImageSec": 8, "remoteImagesSec": 20, "readingWpm": 250, "markReadMs": 1000 },
   "sync": { "maxInFlightPerServer": 6, "maxInFlightPerAccount": 2 }
 }
 ```
@@ -963,7 +963,7 @@ Args: any subset of the `prefs.get` result. Booleans are JSON booleans. Width, h
 
 `cache` is an object with `bodiesMb`, `blobsMb`, `listRows`, `inlineMb`, or any subset of those. `bodiesMb`, `blobsMb`, and `inlineMb` are integers from 1 to 1048576. `inlineMb` defaults to 2 and is the largest plain-text file `message.get` includes. `listRows` is an integer from 1 to 10000. An empty `cache` object, or any other cache key, is `bad_args`. Absent cache keys stay as stored.
 
-`mail` is an object with `cssExtra`, `messageTheme`, `remoteImageMb`, `remoteImageCount`, `remoteImagesMb`, `remoteImageSec`, `remoteImagesSec`, `readingWpm`, or any subset of those. `cssExtra` is an array of property names. A name matches `^[a-z][a-z0-9-]{0,39}$`. `position`, `behavior`, and a leading `-` are rejected. At most 32 names. Duplicates are allowed. An empty array clears the extras. `messageTheme` is `light` or `dark`. `remoteImageMb` is an integer from 1 to 20. `remoteImageCount` is an integer from 1 to 1000. `remoteImagesMb` is an integer from 1 to 100. `remoteImageSec` is an integer from 1 to 16. `remoteImagesSec` is an integer from 1 to 40. `readingWpm` is an integer from 50 to 1000. Absent mail keys stay as stored. An empty `mail` object, a non-string, an unknown mail key, a `messageTheme` outside that pair, a Load cap or `readingWpm` that is not an integer or is outside its range, or a name outside that rule is `bad_args`. The built-in CSS list does not change. `prefs.get` returns `messageTheme` as the stored string, or null when it is unset. `prefs.get` returns the five Load caps and `readingWpm` as stored integers.
+`mail` is an object with `cssExtra`, `messageTheme`, `remoteImageMb`, `remoteImageCount`, `remoteImagesMb`, `remoteImageSec`, `remoteImagesSec`, `readingWpm`, `markReadMs`, or any subset of those. `cssExtra` is an array of property names. A name matches `^[a-z][a-z0-9-]{0,39}$`. `position`, `behavior`, and a leading `-` are rejected. At most 32 names. Duplicates are allowed. An empty array clears the extras. `messageTheme` is `light` or `dark`. `remoteImageMb` is an integer from 1 to 20. `remoteImageCount` is an integer from 1 to 1000. `remoteImagesMb` is an integer from 1 to 100. `remoteImageSec` is an integer from 1 to 16. `remoteImagesSec` is an integer from 1 to 40. `readingWpm` is an integer from 50 to 1000. `markReadMs` is an integer from 0 to 60000. Absent mail keys stay as stored. An empty `mail` object, a non-string, an unknown mail key, a `messageTheme` outside that pair, a Load cap, `readingWpm`, or `markReadMs` that is not an integer or is outside its range, or a name outside that rule is `bad_args`. The built-in CSS list does not change. `prefs.get` returns `messageTheme` as the stored string, or null when it is unset. `prefs.get` returns the five Load caps, `readingWpm`, and `markReadMs` as stored integers.
 
 `sync` is an object with `maxInFlightPerServer`, `maxInFlightPerAccount`, or both. Each is an integer from 1 to 32. The account cap is stored no higher than the server cap. An empty `sync` object, or any other sync key, is `bad_args`. Absent sync keys stay as stored. The running caps change with the write.
 
@@ -1137,7 +1137,7 @@ Returns one thread, oldest message first.
 
 State: real (M-6)
 
-`{opId}`. Reverts the local change and drops a held move, delete, or archive. The hold is 5 s. After the hold the op is `conflict`. N-5 wires the tab-bar Undo button.
+`{opId}`. Reverts that mail op. When the op is still `pending`, it reverts the local change and drops the op. When the op is already `done`, it applies the inverse locally and enqueues that inverse. A permanent delete or a mailbox delete that has already flushed is `conflict`. An op that is `sending` is `conflict`. There is no 5 s hold (Andrew, 2026-12-23).
 
 Errors: `bad_args`, `not_found`, `conflict`, `not_ready`, `internal`.
 

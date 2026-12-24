@@ -39,6 +39,26 @@ test("confirm resolves true, false, and escape", async () => {
   dialogs.destroy();
 });
 
+test("choose resolves the selected id or null", async () => {
+  const { root, dialogs } = setup();
+  const picked = dialogs.choose({
+    title: "Move to",
+    items: [{ id: "inbox", label: "Inbox" }, { id: "archive", label: "<b>Archive</b>" }],
+  });
+  const select = root.querySelector(".pav-dialog-choice");
+  expect(select).not.toBeNull();
+  expect(select.querySelector("b")).toBeNull();
+  expect([...select.options].map((option) => option.textContent)).toEqual(["Inbox", "<b>Archive</b>"]);
+  select.value = "archive";
+  root.querySelector(".pav-dialog-ok").click();
+  await expect(picked).resolves.toBe("archive");
+
+  const cancelled = dialogs.choose({ title: "Move to", items: [{ id: "inbox", label: "Inbox" }] });
+  root.querySelector(".pav-dialog-cancel").click();
+  await expect(cancelled).resolves.toBeNull();
+  dialogs.destroy();
+});
+
 test("prompt resolves the typed value or null", async () => {
   const { root, dialogs } = setup();
   const named = dialogs.prompt({ title: "Name", text: "Who", value: "Ada" });

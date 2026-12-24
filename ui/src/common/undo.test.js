@@ -101,3 +101,31 @@ test("undo waits until that icon is open, then swaps the bytes", async () => {
   expect(saved().undo).toHaveLength(2);
   expect(saved().redo).toHaveLength(0);
 });
+
+test("a mail entry undoes from its file and redo can replace the bytes", async () => {
+  const { history, files } = memoryHistory({ undo: [], redo: [] });
+  const seen = [];
+  history.register("mail", {
+    needsCurrent: false,
+    async restore(bytes, verb) {
+      seen.push(verb);
+      if (verb === "redo") {
+        return new TextEncoder().encode("{\"opIds\":[2]}");
+      }
+      return undefined;
+    },
+  });
+  expect(await history.push({
+    kind: "mail",
+    label: "Flag",
+    iconKey: "nav.mail",
+    target: "Mail",
+    bytes: new TextEncoder().encode("{\"opIds\":[1]}"),
+  })).toBe(true);
+  expect(await history.undo()).toBe(true);
+  expect(seen).toEqual(["undo"]);
+  expect(await history.redo()).toBe(true);
+  expect(seen).toEqual(["undo", "redo"]);
+  const stored = [...files.values()][0];
+  expect(new TextDecoder().decode(stored)).toBe("{\"opIds\":[2]}");
+});

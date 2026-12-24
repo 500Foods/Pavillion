@@ -313,7 +313,12 @@ export function createMailReader(pane, options = {}) {
   const revealBtn = toolButton(doc, "mail-reader-reveal", "Cc, Bcc, and Reply-To", "mail.reveal");
   revealBtn.setAttribute("aria-expanded", "false");
   const ownTab = toolButton(doc, "mail-reader-own-tab", "Open in a tab", "mail.ownTab");
-  const palette = toolButton(doc, "mail-reader-palette", "Palette", "mail.palette");
+  const palette = toolButton(doc, "mail-reader-palette", "Actions", "mail.palette");
+  palette.addEventListener("click", () => {
+    if (typeof options.onActions === "function") {
+      options.onActions(palette);
+    }
+  });
   tools.append(revealBtn, ownTab, palette);
 
   const head = doc.createElement("header");

@@ -341,6 +341,7 @@ The core is the only writer. Hand-edits are allowed while the process is stopped
 B-5 stays Done. The next session does not need to reconstruct this sitting from the Working log.
 
 - `preferences.mail.readingWpm` is the reading-time rate, default 250, from 50 to 1000. A missing key is filled on load. Settings → Limits edits it. The N Lock owns the note that word count and grade are calculated when a message is first stored.
+- `preferences.mail.markReadMs` is the mark-read delay, default 1000, from 0 to 60000. 0 means never. A missing key is filled on load. Settings → Mail edits it in N-8. The N Lock owns the timer.
 - The window is the check. The agent does not open the window and does not commit.
 
 ## Working log

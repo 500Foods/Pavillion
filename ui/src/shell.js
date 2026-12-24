@@ -30,6 +30,7 @@ import { createMailReader } from "./mail/reader.js";
 import { createMailNav } from "./mail/nav.js";
 import { createMailSearch } from "./mail/search.js";
 import { createMailToolbar, mailboxPath } from "./mail/toolbar.js";
+import { createMailActions } from "./mail/actions.js";
 import { createFilterStrip, refreshFilterLabels } from "./common/filter-strip.js";
 import { marksOf, toggleMark } from "./common/marks.js";
 import { bindRowMenu } from "./common/radial-menu.js";
@@ -1524,6 +1525,9 @@ function bindHistory() {
   }
   if (historyCtl) {
     historyCtl.subscribe(() => paintHistory(undoBtn, redoBtn));
+    if (mailActions) {
+      historyCtl.register("mail", mailActions.historyHandler());
+    }
   }
   paintHistory(undoBtn, redoBtn);
 }
@@ -1908,6 +1912,7 @@ let profileTimeFormat = "24h";
 let profileZone = "";
 let logTimeZone = "America/Vancouver";
 let mailTree = null;
+let mailActions = null;
 let mailNav = null;
 let mailList = null;
 let mailSearch = null;
@@ -3530,6 +3535,7 @@ export function stopShell() {
     mailList.stop();
     mailList = null;
   }
+  mailActions = null;
   if (mailNav) {
     mailNav.stop();
     mailNav = null;
@@ -4136,6 +4142,24 @@ export async function startShell(surface, nextApi, nextHost, result) {
         },
       });
     }
+    mailActions = createMailActions({
+      api,
+      dialogs: () => (widgets && widgets.dialogs) || null,
+      history: () => historyCtl,
+      list: () => mailList,
+      tree: () => mailTree,
+      mailboxOf(id) {
+        if (!mailTree || typeof mailTree.getNode !== "function") {
+          return { role: "", swatch: "" };
+        }
+        const node = mailTree.getNode(id);
+        return { role: node && typeof node.role === "string" ? node.role : "", swatch: "" };
+      },
+      onError: showBanner,
+    });
+    if (historyCtl) {
+      historyCtl.register("mail", mailActions.historyHandler());
+    }
     if (mailTree && mailTree.container) {
       bindRowMenu(mailTree.container, {
         rowData(row) {
@@ -4154,6 +4178,9 @@ export async function startShell(surface, nextApi, nextHost, result) {
         },
         onMark(data, name, on) {
           void setMailboxMark(data, name, on);
+        },
+        actions(data) {
+          return mailActions ? mailActions.treeMenu(data) : undefined;
         },
       });
     }
@@ -4453,6 +4480,11 @@ export async function startShell(surface, nextApi, nextHost, result) {
         paintZoomSliders();
         paintMailDetailZoom();
       },
+      onActions(button) {
+        if (mailList && typeof mailList.openActions === "function") {
+          mailList.openActions(button);
+        }
+      },
       ...tableStore(),
     });
     /* Prefs applied zoom before this body existed. Paint it now. */
@@ -4543,12 +4575,29 @@ export async function startShell(surface, nextApi, nextHost, result) {
         showBanner(text);
       },
     });
+    if (!mailActions) {
+      mailActions = createMailActions({
+        api,
+        dialogs: () => (widgets && widgets.dialogs) || null,
+        history: () => historyCtl,
+        list: () => mailList,
+        tree: () => mailTree,
+        onError: showBanner,
+      });
+      if (historyCtl) {
+        historyCtl.register("mail", mailActions.historyHandler());
+      }
+    }
     mailList = createMailList(api, mailSearch.listPane, {
       keys,
       footer: mountRoot.querySelector("#mail-list-footer"),
       host,
       menu: widgets.menus,
       onError: showBanner,
+      actions: mailActions,
+      mailMenu() {
+        return mailActions ? mailActions.mailMenu() : undefined;
+      },
       onSearchChange() {
         return mailSearch?.reload();
       },

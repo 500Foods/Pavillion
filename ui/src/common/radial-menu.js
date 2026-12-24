@@ -320,6 +320,9 @@ export function bindRowMenu(root, options = {}) {
   }
 
   function onShiftClick(event) {
+    if (options.shiftOpensMenu === false) {
+      return;
+    }
     if (!event.shiftKey || event.button !== 0) {
       return;
     }

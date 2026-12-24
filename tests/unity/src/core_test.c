@@ -791,7 +791,8 @@ static const char k_default_profile[] =
     "      \"remoteImagesMb\": 50,\n"
     "      \"remoteImageSec\": 8,\n"
     "      \"remoteImagesSec\": 20,\n"
-    "      \"readingWpm\": 250\n"
+    "      \"readingWpm\": 250,\n"
+    "      \"markReadMs\": 1000\n"
     "    },\n"
     "    \"window\": {\n"
     "      \"maximized\": false,\n"
@@ -6500,7 +6501,7 @@ void test_profile_mail_css_extra_fill(void) {
                           "    \"mail\": {\n      \"cssExtra\": [],\n      \"remoteImageMb\": 10,\n"
                           "      \"remoteImageCount\": 500,\n      \"remoteImagesMb\": 50,\n"
                           "      \"remoteImageSec\": 8,\n      \"remoteImagesSec\": 20,\n"
-                          "      \"readingWpm\": 250\n    },\n",
+                          "      \"readingWpm\": 250,\n      \"markReadMs\": 1000\n    },\n",
                           "");
     TEST_ASSERT_NOT_NULL(nomail);
     err[0] = '\0';
@@ -6542,7 +6543,7 @@ void test_profile_mail_css_extra_fill(void) {
                        "    \"mail\": {\n      \"cssExtra\": [],\n      \"remoteImageMb\": 10,\n"
                        "      \"remoteImageCount\": 500,\n      \"remoteImagesMb\": 50,\n"
                        "      \"remoteImageSec\": 8,\n      \"remoteImagesSec\": 20,\n"
-                       "      \"readingWpm\": 250\n    },\n",
+                       "      \"readingWpm\": 250,\n      \"markReadMs\": 1000\n    },\n",
                        "    \"mail\": {\n      \"split\": 0.5,\n      \"min\": 0.25,\n      \"max\": 0.75,\n"
                        "      \"cssExtra\": [\"gap\"]\n    },\n");
     TEST_ASSERT_NOT_NULL(bad);
@@ -6701,11 +6702,12 @@ void test_prefs_mail_load_caps(void) {
     TEST_ASSERT_EQUAL_INT(8, (int)json_integer_value(json_object_get(mail, "remoteImageSec")));
     TEST_ASSERT_EQUAL_INT(20, (int)json_integer_value(json_object_get(mail, "remoteImagesSec")));
     TEST_ASSERT_EQUAL_INT(250, (int)json_integer_value(json_object_get(mail, "readingWpm")));
+    TEST_ASSERT_EQUAL_INT(1000, (int)json_integer_value(json_object_get(mail, "markReadMs")));
     json_decref(root);
 
     root = call_reply("prefs.set",
                       "{\"mail\":{\"remoteImageMb\":12,\"remoteImageCount\":40,\"remoteImagesMb\":30,"
-                      "\"remoteImageSec\":4,\"remoteImagesSec\":10,\"readingWpm\":300}}");
+                      "\"remoteImageSec\":4,\"remoteImagesSec\":10,\"readingWpm\":300,\"markReadMs\":0}}");
     TEST_ASSERT_TRUE(json_is_true(json_object_get(root, "ok")));
     mail = json_object_get(json_object_get(root, "data"), "mail");
     TEST_ASSERT_EQUAL_INT(12, (int)json_integer_value(json_object_get(mail, "remoteImageMb")));
@@ -6714,6 +6716,7 @@ void test_prefs_mail_load_caps(void) {
     TEST_ASSERT_EQUAL_INT(4, (int)json_integer_value(json_object_get(mail, "remoteImageSec")));
     TEST_ASSERT_EQUAL_INT(10, (int)json_integer_value(json_object_get(mail, "remoteImagesSec")));
     TEST_ASSERT_EQUAL_INT(300, (int)json_integer_value(json_object_get(mail, "readingWpm")));
+    TEST_ASSERT_EQUAL_INT(0, (int)json_integer_value(json_object_get(mail, "markReadMs")));
     json_decref(root);
 
     root = call_reply("prefs.set", "{\"mail\":{\"cssExtra\":[\"gap\"]}}");
@@ -6747,6 +6750,12 @@ void test_prefs_mail_load_caps(void) {
     root = call_reply("prefs.set", "{\"mail\":{\"readingWpm\":1001}}");
     assert_call_error(root, "bad_args", "out of range");
     json_decref(root);
+    root = call_reply("prefs.set", "{\"mail\":{\"markReadMs\":-1}}");
+    assert_call_error(root, "bad_args", "out of range");
+    json_decref(root);
+    root = call_reply("prefs.set", "{\"mail\":{\"markReadMs\":60001}}");
+    assert_call_error(root, "bad_args", "out of range");
+    json_decref(root);
     root = call_reply("prefs.set", "{\"mail\":{\"remoteImageMb\":\"no\"}}");
     assert_call_error(root, "bad_args", "integer");
     json_decref(root);
@@ -6756,7 +6765,7 @@ void test_prefs_mail_load_caps(void) {
                            "      \"cssExtra\": [],\n      \"remoteImageMb\": 10,\n"
                            "      \"remoteImageCount\": 500,\n      \"remoteImagesMb\": 50,\n"
                            "      \"remoteImageSec\": 8,\n      \"remoteImagesSec\": 20,\n"
-                           "      \"readingWpm\": 250\n",
+                           "      \"readingWpm\": 250,\n      \"markReadMs\": 1000\n",
                            "      \"cssExtra\": []\n");
     TEST_ASSERT_NOT_NULL(missing);
     err[0] = '\0';
@@ -6768,6 +6777,7 @@ void test_prefs_mail_load_caps(void) {
     TEST_ASSERT_EQUAL_INT(8, profile->remote_image_sec);
     TEST_ASSERT_EQUAL_INT(20, profile->remote_images_sec);
     TEST_ASSERT_EQUAL_INT(250, profile->reading_wpm);
+    TEST_ASSERT_EQUAL_INT(1000, profile->mark_read_ms);
     pav_profile_free(profile);
     free(missing);
 }
@@ -6943,6 +6953,11 @@ void test_foreign_keys_on(void) {
 }
 
 static void assert_ok(json_t *root) {
+    if (!json_is_true(json_object_get(root, "ok"))) {
+        char *text = json_dumps(root, JSON_COMPACT);
+        fprintf(stderr, "assert_ok failed: %s\n", text != NULL ? text : "(null)");
+        free(text);
+    }
     TEST_ASSERT_TRUE(json_is_true(json_object_get(root, "ok")));
     TEST_ASSERT_NULL(json_object_get(root, "error"));
 }
@@ -9906,9 +9921,31 @@ void test_delta_destroy_removes_blobs(void) {
 }
 
 static void wait_queue_idle(const char *path, const char *id, char *got, size_t got_n) {
-    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
-        "SELECT count(*) FROM op_queue WHERE status IN ('pending', 'held', 'sending')", 0, id, got, got_n),
-        got);
+    sqlite3 *db = NULL;
+    sqlite3_stmt *stmt = NULL;
+
+    if (wait_count(path, "SELECT count(*) FROM op_queue WHERE status IN ('pending', 'held', 'sending')", 0, id, got,
+                   got_n) != 0) {
+        if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK &&
+            sqlite3_prepare_v2(db,
+                               "SELECT id, ra_id, kind, status, attempts, last_error, not_before FROM op_queue "
+                               "ORDER BY id",
+                               -1, &stmt, NULL) == SQLITE_OK) {
+            while (sqlite3_step(stmt) == SQLITE_ROW) {
+                fprintf(stderr, "op %lld %s %s %s attempts=%d err=%s not_before=%lld\n",
+                        (long long)sqlite3_column_int64(stmt, 0),
+                        sqlite3_column_text(stmt, 1) ? (const char *)sqlite3_column_text(stmt, 1) : "",
+                        sqlite3_column_text(stmt, 2) ? (const char *)sqlite3_column_text(stmt, 2) : "",
+                        sqlite3_column_text(stmt, 3) ? (const char *)sqlite3_column_text(stmt, 3) : "",
+                        sqlite3_column_int(stmt, 4),
+                        sqlite3_column_text(stmt, 5) ? (const char *)sqlite3_column_text(stmt, 5) : "",
+                        (long long)sqlite3_column_int64(stmt, 6));
+            }
+        }
+        sqlite3_finalize(stmt);
+        sqlite3_close(db);
+        TEST_FAIL_MESSAGE(got);
+    }
 }
 
 static void start_queue_account(const char *id, char *path, size_t path_n, char *got, size_t got_n) {
@@ -10069,7 +10106,9 @@ void test_queue_offline_then_flush(void) {
     remove_fixture_account("qoff");
 }
 
-/* undo.run inside the hold restores the mailbox and drops the op. */
+/* undo.run while the move is still pending restores the mailbox and drops the op.
+   There is no 5 s hold. The fixture proxy is cut so the flush cannot finish.
+   After that failed send the row is pending, and undo drops it. */
 void test_undo_within_hold(void) {
     char path[160];
     char got[192];
@@ -10077,10 +10116,12 @@ void test_undo_within_hold(void) {
     json_t *data;
     int64_t op_id;
     char args[80];
+    char sql[160];
     int before;
 
-    pav_opqueue_set_hold_ms(5000);
     start_queue_account("qund", path, sizeof(path), got, sizeof(got));
+    TEST_ASSERT_EQUAL_INT(0, fixture_proxy_cut(1));
+    g_proxy_cut = 1;
     before = trace_count("Email/set");
     TEST_ASSERT_TRUE(before >= 0);
     root = call_reply("message.move", "{\"ids\":[\"e0\"],\"raId\":\"qund/a1\",\"mailboxId\":\"later\"}");
@@ -10092,6 +10133,10 @@ void test_undo_within_hold(void) {
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path,
         "SELECT count(*) FROM email_mailbox WHERE ra_id='qund/a1' AND mailbox_id='later' "
         "AND email_rowid=(SELECT rowid FROM email WHERE ra_id='qund/a1' AND id='e0')"));
+    snprintf(sql, sizeof(sql),
+             "SELECT count(*) FROM op_queue WHERE id=%lld AND status='pending' AND attempts>=1",
+             (long long)op_id);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path, sql, 1, "qund", got, sizeof(got)), got);
     snprintf(args, sizeof(args), "{\"opId\":%lld}", (long long)op_id);
     root = call_reply("undo.run", args);
     assert_ok(root);
@@ -10101,7 +10146,68 @@ void test_undo_within_hold(void) {
         "AND email_rowid=(SELECT rowid FROM email WHERE ra_id='qund/a1' AND id='e0')"));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM op_queue WHERE status='dropped'"));
     TEST_ASSERT_EQUAL_INT(before, trace_count("Email/set"));
+    TEST_ASSERT_EQUAL_INT(0, fixture_proxy_cut(0));
+    g_proxy_cut = 0;
     remove_fixture_account("qund");
+}
+
+/* After the move has flushed, undo.run applies the inverse and enqueues it. */
+void test_undo_after_flush(void) {
+    char path[160];
+    char got[192];
+    json_t *root;
+    json_t *data;
+    int64_t op_id;
+    char args[80];
+
+    start_queue_account("qund2", path, sizeof(path), got, sizeof(got));
+    root = call_reply("message.move", "{\"ids\":[\"e0\"],\"raId\":\"qund2/a1\",\"mailboxId\":\"later\"}");
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    op_id = json_integer_value(json_object_get(data, "opId"));
+    TEST_ASSERT_TRUE(op_id > 0);
+    json_decref(root);
+    wait_queue_idle(path, "qund2", got, sizeof(got));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path,
+        "SELECT count(*) FROM email_mailbox WHERE ra_id='qund2/a1' AND mailbox_id='later' "
+        "AND email_rowid=(SELECT rowid FROM email WHERE ra_id='qund2/a1' AND id='e0')"));
+    snprintf(args, sizeof(args), "{\"opId\":%lld}", (long long)op_id);
+    root = call_reply("undo.run", args);
+    assert_ok(root);
+    json_decref(root);
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path,
+        "SELECT count(*) FROM email_mailbox WHERE ra_id='qund2/a1' AND mailbox_id='in' "
+        "AND email_rowid=(SELECT rowid FROM email WHERE ra_id='qund2/a1' AND id='e0')"));
+    wait_queue_idle(path, "qund2", got, sizeof(got));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path,
+        "SELECT count(*) FROM email_mailbox WHERE ra_id='qund2/a1' AND mailbox_id='in' "
+        "AND email_rowid=(SELECT rowid FROM email WHERE ra_id='qund2/a1' AND id='e0')"));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM op_queue WHERE status='undone'"));
+    remove_fixture_account("qund2");
+}
+
+/* A flushed permanent delete cannot be undone. */
+void test_undo_destroy_after_flush_conflicts(void) {
+    char path[160];
+    char got[192];
+    json_t *root;
+    json_t *data;
+    int64_t op_id;
+    char args[80];
+
+    start_queue_account("qund3", path, sizeof(path), got, sizeof(got));
+    root = call_reply("message.delete", "{\"ids\":[\"e0\"],\"raId\":\"qund3/a1\",\"permanent\":true}");
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    op_id = json_integer_value(json_object_get(data, "opId"));
+    TEST_ASSERT_TRUE(op_id > 0);
+    json_decref(root);
+    wait_queue_idle(path, "qund3", got, sizeof(got));
+    snprintf(args, sizeof(args), "{\"opId\":%lld}", (long long)op_id);
+    root = call_reply("undo.run", args);
+    assert_call_error(root, "conflict", "cannot undo");
+    json_decref(root);
+    remove_fixture_account("qund3");
 }
 
 static int later_apply(sqlite3 *db, const char *ra_id, json_t *payload, json_t **undo_out) {
@@ -10672,6 +10778,9 @@ void test_mailbox_list_tree_shape(void) {
     TEST_ASSERT_EQUAL_STRING("inbox", json_string_value(json_object_get(inbox, "role")));
     TEST_ASSERT_TRUE(json_is_null(json_object_get(inbox, "swatch")));
     TEST_ASSERT_EQUAL_STRING("mailbox", json_string_value(json_object_get(inbox, "kind")));
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(inbox, "subscribed")) ||
+                     json_is_false(json_object_get(inbox, "subscribed")));
+    TEST_ASSERT_NULL(json_object_get(account, "subscribed"));
 
     TEST_ASSERT_EQUAL_STRING("mbx:tree/a1:in", json_string_value(json_object_get(later, "parentId")));
     TEST_ASSERT_EQUAL_INT(0, (int)json_integer_value(json_object_get(later, "unread")));
@@ -14912,6 +15021,8 @@ int main(void) {
     RUN_TEST(test_queue_not_found_dropped);
     RUN_TEST(test_queue_offline_then_flush);
     RUN_TEST(test_undo_within_hold);
+    RUN_TEST(test_undo_after_flush);
+    RUN_TEST(test_undo_destroy_after_flush_conflicts);
     RUN_TEST(test_op_kind_registered_later_flushes);
     RUN_TEST(test_queue_container);
     RUN_TEST(test_delta_container);

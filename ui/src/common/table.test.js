@@ -37,6 +37,12 @@ vi.mock("tabulator-tables", () => {
       if (this.options.selectableRowsCheck && !this.options.selectableRowsCheck()) {
         return;
       }
+      if (this.options.selectableRows === true) {
+        if (!this.selected.includes(id)) {
+          this.selected.push(id);
+        }
+        return;
+      }
       this.selected = [id];
     }
     deselectRow() {
@@ -1244,4 +1250,24 @@ test("a slow replaceData writes a TRACE end line with the duration", async () =>
   expect(lines[1].message).toMatch(/^replaceData activity rows 3 \d+ ms$/);
   handle.destroy();
   unbindTableTrace();
+});
+
+test("select many keeps every picked row and still tracks the current caret", async () => {
+  const el = document.createElement("div");
+  const data = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  const before = made.length;
+  const handle = createTable(el, {
+    select: "many",
+    columns: [{ field: "id", headerSort: false }],
+    data,
+  });
+  await vi.waitFor(() => expect(made.length).toBe(before + 1));
+  const t = made.at(-1);
+  expect(t.options.selectableRows).toBe(true);
+  t.handlers.tableBuilt();
+  handle.select("a");
+  handle.selectMany(["a", "c"]);
+  expect(handle.selectedIds()).toEqual(["a", "c"]);
+  expect(t.selected).toEqual(["a", "c"]);
+  handle.destroy();
 });

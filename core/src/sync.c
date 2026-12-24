@@ -3969,6 +3969,7 @@ typedef struct MbxLoad {
     int sort_order;
     int total;
     int unread;
+    int subscribed;
     char keywords[512];
 } MbxLoad;
 
@@ -3992,6 +3993,8 @@ typedef struct TreeNode {
     char ra_id[256];
     char account_id[64];
     char keywords[512];
+    int subscribed;
+    int subscribed_set;
 } TreeNode;
 
 static int add_node(TreeNode **nodes, int *n, const TreeNode *src) {
@@ -4128,6 +4131,11 @@ static json_t *node_json(const TreeNode *node) {
         json_decref(obj);
         return NULL;
     }
+    if (node->subscribed_set &&
+        put_json(obj, "subscribed", json_boolean(node->subscribed ? 1 : 0)) != 0) {
+        json_decref(obj);
+        return NULL;
+    }
     {
         json_t *marks = pav_marks_array(node->keywords);
 
@@ -4219,7 +4227,7 @@ int pav_cmd_mailbox_list(json_t *args, json_t **data, PavError *err) {
                             "(SELECT COUNT(*) FROM email_mailbox em JOIN email e ON e.rowid = em.email_rowid "
                             "WHERE em.ra_id = m.ra_id AND em.mailbox_id = m.id AND IFNULL(e.seen, 0) = 0 AND "
                             "IFNULL(e.draft, 0) = 0 AND json_type(e.keywords, '$.\"$deleted\"') IS NULL), "
-                            "IFNULL(m.keywords, '{}') "
+                            "IFNULL(m.keywords, '{}'), IFNULL(m.is_subscribed, 1) "
                             "FROM mailbox m JOIN remote_account r ON r.id = m.ra_id",
                             -1, &stmt, NULL);
     if (rc != SQLITE_OK) {
@@ -4249,6 +4257,7 @@ int pav_cmd_mailbox_list(json_t *args, json_t **data, PavError *err) {
         row.total = sqlite3_column_int(stmt, 7);
         row.unread = sqlite3_column_int(stmt, 8);
         copy_fit(row.keywords, sizeof(row.keywords), (const char *)sqlite3_column_text(stmt, 9));
+        row.subscribed = sqlite3_column_int(stmt, 10);
         grown = realloc(loaded, (size_t)(loaded_n + 1) * sizeof(*loaded));
         if (grown == NULL) {
             free(loaded);
@@ -4290,6 +4299,8 @@ int pav_cmd_mailbox_list(json_t *args, json_t **data, PavError *err) {
         node.sort_order = loaded[i].sort_order;
         node.total = loaded[i].total;
         node.unread = loaded[i].unread;
+        node.subscribed = loaded[i].subscribed;
+        node.subscribed_set = 1;
         copy_fit(node.keywords, sizeof(node.keywords), loaded[i].keywords[0] != '\0' ? loaded[i].keywords : "{}");
         if (add_node(&nodes, &node_n, &node) != 0) {
             free(loaded);

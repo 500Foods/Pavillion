@@ -162,10 +162,24 @@ describe("createApi over the mock transport", () => {
     const transport = mockTransport();
     const api = createApi(transport);
     const listed = await api.mailbox.list();
-    expect(listed.nodes.map((node) => node.id)).toEqual(["inbox", "drafts", "sent", "archive"]);
+    expect(listed.nodes.map((node) => node.id)).toEqual(["inbox", "drafts", "sent", "archive", "junk", "trash"]);
     expect(transport.seen.at(-1)).toEqual({ cmd: "mailbox.list", args: {} });
     await expect(api.mailbox.list({ accountId: "foods" })).resolves.toEqual({ nodes: [] });
     expect(transport.seen.at(-1)).toEqual({ cmd: "mailbox.list", args: { accountId: "foods" } });
+  });
+
+  test("mail mutations and undo.run go through the named commands", async () => {
+    const { api, transport } = apiWith(mockTransport());
+    await expect(api.message.setFlags({ ids: ["msg:foods/a1:e1"], seen: true })).resolves.toMatchObject({ opId: 1 });
+    await expect(api.message.archive({ ids: ["msg:foods/a1:e1"] })).resolves.toMatchObject({ opIds: [2] });
+    await expect(api.mailbox.create({ name: "Later", accountId: "foods" })).resolves.toEqual({ opId: 3 });
+    await expect(api.undo.run({ opId: 1 })).resolves.toEqual({});
+    expect(transport.seen.slice(-4).map((item) => item.cmd)).toEqual([
+      "message.set_flags",
+      "message.archive",
+      "mailbox.create",
+      "undo.run",
+    ]);
   });
 
   test("an unknown command is bad_args", async () => {

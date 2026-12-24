@@ -170,7 +170,7 @@ test("the mail list shows the folder columns as text and reloads for that accoun
   expect(table.options.height).toBe("100%");
   expect(table.options.renderVertical).toBe("virtual");
   expect(table.options.pagination).toBeUndefined();
-  expect(table.options.selectableRows).toBe(1);
+  expect(table.options.selectableRows).toBe(true);
   expect(typeof table.handlers.rowClick).toBe("function");
   expect(table.options.columns.map((item) => item.field)).toEqual([
     "__pav_indicator",
@@ -580,4 +580,154 @@ test("the mail navigator uses the shared slots and leaves message edits unavaila
   list.stop();
   pane.remove();
   footer.remove();
+});
+
+test("indicator and Ctrl toggle the selection, Shift ranges, and a plain click opens one row", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const opened = [];
+  const rows = {
+    accountId: "foods",
+    total: 3,
+    messages: [
+      { id: "a", from: "Ann", subject: "One", raId: "foods/a1" },
+      { id: "b", from: "Bea", subject: "Two", raId: "foods/a1" },
+      { id: "c", from: "Cy", subject: "Three", raId: "foods/a1" },
+    ],
+  };
+  const list = createMailList(fakeApi([rows]), pane, {
+    onSelect(id) {
+      opened.push(id);
+    },
+  });
+  const before = made.length;
+  await list.open("mbx:foods/a1:in");
+  await vi.waitFor(() => expect(made.length).toBe(before + 1));
+  const table = made[before];
+  table.handlers.tableBuilt();
+  expect(list.selectedRows().map((row) => row.id)).toEqual(["a"]);
+  const indicator = document.createElement("div");
+  indicator.className = "pav-table-indicator";
+  table.handlers.rowClick({ target: indicator, ctrlKey: false, metaKey: false, shiftKey: false }, { getData: () => rows.messages[1] });
+  expect(list.selectedRows().map((row) => row.id)).toEqual(["a", "b"]);
+  expect(opened.at(-1)).toBe("msg:foods/a1:a");
+  table.handlers.rowClick({ target: pane, ctrlKey: true, metaKey: false, shiftKey: false }, { getData: () => rows.messages[2] });
+  expect(list.selectedRows().map((row) => row.id)).toEqual(["a", "b", "c"]);
+  table.handlers.rowClick({ target: pane, ctrlKey: false, metaKey: false, shiftKey: true }, { getData: () => rows.messages[2] });
+  expect(list.selectedRows().map((row) => row.id)).toEqual(["a", "b", "c"]);
+  table.handlers.rowClick({ target: pane, ctrlKey: false, metaKey: false, shiftKey: false }, { getData: () => rows.messages[1] });
+  expect(list.selectedRows().map((row) => row.id)).toEqual(["b"]);
+  expect(opened.at(-1)).toBe("msg:foods/a1:b");
+  list.stop();
+  pane.remove();
+});
+
+test("archive shortcut and mark-read use the selected rows", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const keys = createKeys(pane);
+  const archived = [];
+  const marked = [];
+  const ran = [];
+  const rows = {
+    accountId: "foods",
+    total: 1,
+    messages: [{ id: "a", from: "Ann", subject: "One", raId: "foods/a1", seen: false }],
+  };
+  const api = fakeApi([rows]);
+  api.prefs = { get: async () => ({ mail: { markReadMs: 20 } }) };
+  const list = createMailList(api, pane, {
+    keys,
+    actions: {
+      archive() {
+        archived.push(list.selectedRows().map((row) => row.id));
+        ran.push("archive");
+      },
+      remove() {
+        ran.push("remove");
+      },
+      move() {
+        ran.push("move");
+      },
+      toggleFlag() {
+        ran.push("flag");
+      },
+      markUnread() {
+        ran.push("unread");
+      },
+      markSeen() {
+        ran.push("read");
+      },
+      markRead(row) {
+        marked.push(row.id);
+        row.seen = true;
+      },
+    },
+  });
+  const before = made.length;
+  await list.open("mbx:foods/a1:in");
+  await vi.waitFor(() => expect(made.length).toBe(before + 1));
+  made[before].handlers.tableBuilt();
+  const host = pane.querySelector(".mail-list-table");
+  host.focus();
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "e", bubbles: true }));
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "#", bubbles: true }));
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true }));
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "s", bubbles: true }));
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "*", bubbles: true }));
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "U", shiftKey: true, bubbles: true }));
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "I", shiftKey: true, bubbles: true }));
+  expect(archived).toEqual([["a"]]);
+  expect(ran).toEqual(["archive", "remove", "remove", "move", "flag", "flag", "unread", "read"]);
+  await vi.waitFor(() => expect(marked).toEqual(["a"]));
+  list.stop();
+  keys.destroy();
+  pane.remove();
+});
+
+test("explicit unread holds auto mark-read until another message is opened", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const marked = [];
+  const unread = {
+    accountId: "foods",
+    total: 2,
+    messages: [
+      { id: "a", from: "Ann", subject: "One", raId: "foods/a1", seen: false },
+      { id: "b", from: "Bea", subject: "Two", raId: "foods/a1", seen: true },
+    ],
+  };
+  const api = fakeApi([unread, unread, unread]);
+  api.prefs = { get: async () => ({ mail: { markReadMs: 20 } }) };
+  const list = createMailList(api, pane, {
+    actions: {
+      markRead(row) {
+        marked.push(row.id);
+        row.seen = true;
+      },
+    },
+  });
+  const before = made.length;
+  await list.open("mbx:foods/a1:in");
+  await vi.waitFor(() => expect(made.length).toBe(before + 1));
+  made[before].handlers.tableBuilt();
+  await vi.waitFor(() => expect(marked).toEqual(["a"]));
+  unread.messages[0].seen = false;
+  list.holdUnread();
+  api.emit("mail.messages_changed", { accountId: "foods", created: [], updated: ["a"], destroyed: [] });
+  await vi.waitFor(() => expect(api.calls.length).toBeGreaterThan(1));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(marked).toEqual(["a"]);
+  made[before].handlers.rowClick(
+    { target: pane, ctrlKey: false, metaKey: false, shiftKey: false },
+    { getData: () => unread.messages[1] },
+  );
+  made[before].handlers.rowClick(
+    { target: pane, ctrlKey: false, metaKey: false, shiftKey: false },
+    { getData: () => unread.messages[0] },
+  );
+  await vi.waitFor(() => expect(marked).toEqual(["a", "a"]));
+  list.stop();
+  pane.remove();
 });

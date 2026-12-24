@@ -144,6 +144,7 @@ export const helpPages = [
     section: "tree-filter",
     paragraphs: [
       "If you use just a few folders every day, right-click each one and choose Star. Open the arrow above the folder list and choose Star there to see just those folders.",
+      "Right-click a folder for New folder, Rename, Move, Delete, and Subscribe. Delete asks first. Move asks which folder should hold it.",
       "Choose All to show every folder again. This also clears the Mail search, but keeps your stars. Saved mail searches are at the bottom of the panel.",
     ],
   },
@@ -160,6 +161,7 @@ export const helpPages = [
       "A dot means you haven’t read a message yet. A paperclip means there’s an attachment. The color beside each message identifies the account, which is especially useful when a search brings up mail from several accounts.",
       "Use the wide button at the top left of the list to choose your columns. For example, hide the preview to give long subjects more room. Drag a heading to move a column or drag its edge to resize it. In Sent and Drafts you’ll see To instead of From.",
       "Use j and k to read one message at a time, Page Up and Page Down to move a page, or Home and End to jump to the first or last message. The buttons under the list do the same thing.",
+      "Click a message to open it. Click the narrow first column, or hold Ctrl, to add or remove a message from the selection without opening it. Hold Shift to select a range. Right-click, double-click, or the Menu key opens the circle of actions: Move, Archive, Unread, Delete, Read, and Flag. The same actions work on every selected message. e archives, Delete or # moves to Trash, m moves, s or * flags, Shift+U marks unread, and Shift+I marks read. Undo and Redo on the tab bar reverse those changes. Marking the open message unread leaves it unread until you open a different message.",
       "By default, the list shows the newest 10,000 messages. To see more, go to Settings → Limits and increase Message list.",
     ],
   },
@@ -179,6 +181,7 @@ export const helpPages = [
       "Offline? You can still open messages that have already downloaded. If a message isn’t on this computer yet, try again when you’re connected.",
       "While a message is opening, Loading message appears under the reader. When the letter is on screen, that left side keeps how long the open took. Hovering a link shows the address there, and leaving the link puts the load time back. The right side shows the size, the word count, how many files are attached, an estimated English reading grade, and the reading time. A part that is zero is left out. Reading time uses Reading speed on Settings → Limits.",
       "Closing the Mail tab clears the open message. Opening Mail again shows the message that was selected.",
+      "The palette button is Actions. It opens the same circle of mail actions as the list. After a message has been open for a second, Pavillion marks it read. Leaving sooner leaves it unread. If you mark that open message unread, it stays unread until you open a different message.",
     ],
   },
   {
@@ -1084,7 +1087,7 @@ export const helpPages = [
     section: "filters",
     paragraphs: [
       "Every list in Pavillion narrows the same way: a filter hides rows, it does not delete them. The selected row stays selected when it survives, and clearing the filter brings every row back. A tree or a table that shows at least one row always has a selected row.",
-      "The mailbox tree, the Mail list, Help, Accounts, Icons, Activities, Logs, and Watchdogs use the shared filter strip. All clears the selected filters and search, including Mail search from the mailbox tree. Right-click, double-click, Shift-click, or the Menu key opens the radial menu for changing marks. An unused action slot keeps the empty circle, with no icon and no center hint. Hovering an unused slot or a disabled action does not scale it. A disabled assigned action keeps its dimmed icon and still shows its name. Activities, Logs, and Watchdogs open the column chooser from the row-indicator header. Hidden columns, widths, and order are preferences.ui.tables.activity, preferences.ui.tables.log, and preferences.ui.tables.watchdog. Those footers hide Add, Clone, and Delete.",
+      "The mailbox tree, the Mail list, Help, Accounts, Icons, Activities, Logs, and Watchdogs use the shared filter strip. All clears the selected filters and search, including Mail search from the mailbox tree. Right-click, double-click, Shift-click, or the Menu key opens the radial menu for changing marks. On the Mail list, Shift-click selects a range. An unused action slot keeps the empty circle, with no icon and no center hint. Hovering an unused slot or a disabled action does not scale it. A disabled assigned action keeps its dimmed icon and still shows its name. Activities, Logs, and Watchdogs open the column chooser from the row-indicator header. Hidden columns, widths, and order are preferences.ui.tables.activity, preferences.ui.tables.log, and preferences.ui.tables.watchdog. Those footers hide Add, Clone, and Delete.",
       "Help handles both resets in onChange(pressed, action) when action is 'all', so it rebuilds the index only once. After the callbacks return, All uses the same animation restart and duration as Refresh. The wrapper owns the flip so replacing the icon cannot restart it. Reduced motion skips the flip.",
     ],
   },
@@ -1141,7 +1144,7 @@ export const helpPages = [
     section: "network",
     paragraphs: [
       "The core makes HTTPS requests on one net thread per server, each owning a curl multi handle. Caps limit concurrency. preferences.sync.maxInFlightPerServer defaults to 6. preferences.sync.maxInFlightPerAccount defaults to 2. 429 and 503 honor Retry-After, falling back to exponential backoff from 1s to 5 min with plus-or-minus 20% jitter. 401 and other 4xx are not retried. A worker never holds a sqlite3 pointer.",
-      "A mail change applies to the local store first, then waits on op_queue. Flag ops flush at once. Move, delete, and archive stay held for 5 s so undo.run can drop them. ifInState uses the last Email or Mailbox state. stateMismatch runs delta sync and reapplies the change when it still matters. A mail mark stays local. N-5 wires the toolbar and the tab-bar Undo button.",
+      "A mail change applies to the local store first, then waits on op_queue. Every mail op flushes at once. There is no 5 s hold. undo.run drops a pending op, or applies the inverse after flush. A flushed destroy or mailbox delete returns conflict. ifInState uses the last Email or Mailbox state. stateMismatch runs delta sync and reapplies the change when it still matters. A mail mark stays local. The tab-bar Undo button calls undo.run for each mail entry.",
       "A dropped change emits queue.conflict. Failed ops show in Activity as kind queue.flush. A restart turns sending back to pending. Queue flush uses the stored session URL, so it can send before the supervisor reconnects.",
     ],
   },
