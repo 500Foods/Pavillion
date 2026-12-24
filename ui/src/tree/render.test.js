@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import { expect, test } from "vitest";
+import { setAppliedIcons } from "../common/icons/registry.js";
 import { createTree, patchRow, renderRow } from "./render.js";
 
 function placeholderNodes() {
@@ -78,6 +79,22 @@ test("renderRow marks unread rows with the unread class", () => {
   const node = { id: "inbox", kind: "mailbox", label: "Inbox", selected: false, hasChildren: false, unread: 3, level: 1 };
   const row = renderRow(node, ["label"]);
   expect(row.classList.contains("tree-row-unread")).toBe(true);
+});
+
+test("renderRow paints a sanitized icon snippet", () => {
+  const node = {
+    id: "sf:u1",
+    kind: "smart",
+    label: "Starred",
+    selected: false,
+    hasChildren: false,
+    unread: 0,
+    level: 1,
+    icon: "fa-solid fa-folder",
+    iconHtml: "<i class=\"fa-solid fa-star\"></i>",
+  };
+  const row = renderRow(node, ["leading", "label"]);
+  expect(row.querySelector(".tree-row-leading i.fa-star")).not.toBeNull();
 });
 
 test("renderRow uses textContent for all outside data", () => {
@@ -202,6 +219,22 @@ test("createTree update replaces all nodes", () => {
   expect(initialCount).toBe(6);
   expect(afterCount).toBe(1);
   expect(container.querySelector('[data-node-id="only"]')).not.toBeNull();
+});
+
+test("renderRow paints a Settings → Icons override for a named key", () => {
+  setAppliedIcons({ "mail.role.inbox": "<i class=\"fa-solid fa-star\"></i>" });
+  const row = renderRow({
+    id: "inbox",
+    label: "Inbox",
+    icon: "fa-solid fa-inbox",
+    iconKey: "mail.role.inbox",
+    hasChildren: false,
+    level: 1,
+  }, ["leading", "label"]);
+  const icon = row.querySelector(".tree-row-leading [data-icon-key='mail.role.inbox']");
+  expect(icon).not.toBeNull();
+  expect(icon.className).toContain("fa-star");
+  setAppliedIcons({});
 });
 
 test("renderRow stamps data-icon-key when the node names one", () => {

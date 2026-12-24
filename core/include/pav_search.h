@@ -45,6 +45,9 @@ int pav_search_server_merge(const char *query, const PavQuery *parsed, const Pav
 
 int pav_search_exec(sqlite3 *db, const PavQuery *query, const PavSearchIn *in, json_t **data, PavError *err);
 
+/* Local search on an open read handle. Defaults match message.list kind search. */
+int pav_search_on_db(sqlite3 *db, const char *query, json_t **data, PavError *err);
+
 /* Drop reply rows that fail case or the archive and junk flags. */
 int pav_search_trim_flags(sqlite3 *db, const PavQuery *query, const PavSearchIn *in, json_t *data);
 

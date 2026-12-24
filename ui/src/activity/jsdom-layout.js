@@ -13,6 +13,7 @@ export function stubTableLayout() {
       cls.contains("tabulator-tableholder")
       || cls.contains("activity-table-host")
       || cls.contains("pav-table")
+      || cls.contains("shortcuts-table")
       || cls.contains("log-pane")
       || cls.contains("activity-view")
       || cls.contains("activity-body")

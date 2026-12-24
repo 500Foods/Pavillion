@@ -3,6 +3,7 @@
  */
 import { expect, test, vi } from "vitest";
 import { createApi } from "../api.js";
+import { setAppliedIcons } from "../common/icons/registry.js";
 import { createMailNav } from "./nav.js";
 
 function transport() {
@@ -11,6 +12,7 @@ function transport() {
   let waiter = null;
   let boxWaiter = null;
   let accounts = [{ id: "foods", number: "001", name: "Foods" }, { id: "courses", number: "002", name: "Courses" }];
+  let smart = [];
   let nodes = [
     { id: "foods", parentId: null, kind: "account", label: "Foods", role: null, order: 0, unread: 4, total: 10, hasChildren: true, swatch: "#2a6" },
     { id: "mbx:foods:in", parentId: "foods", kind: "mailbox", label: "Inbox", role: "inbox", order: 0, unread: 3, total: 8, hasChildren: false, swatch: null },
@@ -22,6 +24,9 @@ function transport() {
     calls,
     setNodes(next) {
       nodes = next;
+    },
+    setSmart(next) {
+      smart = next;
     },
     setAccounts(next) {
       accounts = next;
@@ -58,6 +63,9 @@ function transport() {
         const answer = { nodes: list };
         return gate ? gate.then(() => answer) : Promise.resolve(answer);
       }
+      if (cmd === "smartfolder.list") {
+        return Promise.resolve({ nodes: smart });
+      }
       if (cmd === "log.client") {
         return Promise.resolve({});
       }
@@ -85,6 +93,52 @@ function row(container, id) {
   return container.querySelector(`[data-node-id="${id}"][role="treeitem"]`);
 }
 
+test("smart folders sit above the accounts", async () => {
+  const el = document.createElement("div");
+  const raw = transport();
+  raw.setSmart([
+    { id: "sf:inbox", parentId: null, kind: "smart", label: "Inbox", role: "inbox", order: 0, unread: 4, total: 9, sizeBytes: 100, hasChildren: false, badge: "unread", starter: true },
+  ]);
+  const api = createApi(raw);
+  const nav = createMailNav(api, el);
+  await settled();
+
+  const roots = [...el.querySelectorAll("[role='treeitem']")].filter((row) => row.getAttribute("aria-level") === "1");
+  expect(roots[0].dataset.nodeId).toBe("sf:inbox");
+  expect(row(el, "sf:inbox").querySelector(".tree-row-text").textContent).toBe("Inbox");
+  expect(row(el, "foods")).not.toBeNull();
+
+  raw.setSmart([
+    { id: "sf:u1", parentId: null, kind: "smart", label: "Starred", role: null, order: 7, unread: 1, total: 1, sizeBytes: 10, hasChildren: false, badge: "unread", starter: false, icon: "<i class=\"fa-solid fa-star\"></i>", query: null },
+  ]);
+  raw.emit("mail.mailboxes_changed", { accountId: "" });
+  await vi.waitFor(() => expect(row(el, "sf:u1")).not.toBeNull());
+  expect(row(el, "sf:u1").querySelector(".tree-row-leading i.fa-star")).not.toBeNull();
+  expect(row(el, "sf:u1").querySelector(".tree-row-leading i.fa-star").getAttribute("data-icon-key")).toBeNull();
+
+  nav.stop();
+});
+
+test("Settings → Icons redraws a mailbox default, and a search folder uses Search", async () => {
+  setAppliedIcons({ "mail.role.inbox": "<i class=\"fa-solid fa-star\"></i>" });
+  const el = document.createElement("div");
+  const raw = transport();
+  raw.setSmart([
+    { id: "sf:inbox", parentId: null, kind: "smart", label: "Inbox", role: "inbox", order: 0, unread: 4, total: 9, sizeBytes: 100, hasChildren: false, badge: "unread", starter: true },
+    { id: "sf:u2", parentId: null, kind: "smart", label: "Unread", role: null, order: 8, unread: 1, total: 1, sizeBytes: 10, hasChildren: false, badge: "unread", starter: false, icon: null, query: "is:unread" },
+  ]);
+  const api = createApi(raw);
+  const nav = createMailNav(api, el);
+  await settled();
+
+  expect(row(el, "mbx:foods:in").querySelector(".tree-row-leading .fa-star")).not.toBeNull();
+  expect(row(el, "sf:inbox").querySelector("[data-icon-key='mail.role.inbox']")).not.toBeNull();
+  expect(row(el, "sf:u2").querySelector("[data-icon-key='ui.search.glass']")).not.toBeNull();
+
+  nav.stop();
+  setAppliedIcons({});
+});
+
 test("loads account roots with numbers and role icons", async () => {
   const el = document.createElement("div");
   const raw = transport();
@@ -99,7 +153,10 @@ test("loads account roots with numbers and role icons", async () => {
   expect(foods.querySelector(".tree-row-badge-unread").textContent).toBe("4");
   expect(foods.querySelector(".tree-row-swatch-color").style.backgroundColor).not.toBe("");
   expect(inbox.querySelector("i:not(.tree-row-disclosure)").className).toContain("fa-inbox");
+  expect(inbox.querySelector("[data-icon-key='mail.role.inbox']")).not.toBeNull();
   expect(later.querySelector("i:not(.tree-row-disclosure)").className).toContain("fa-folder");
+  expect(later.querySelector("[data-icon-key='mail.role.folder']")).not.toBeNull();
+  expect(foods.querySelector("[data-icon-key='mail.role.account']")).not.toBeNull();
   expect(inbox.closest("li").parentElement.parentElement.getAttribute("data-node-id")).toBe("foods");
   expect(raw.calls.some((call) => call.cmd === "mailbox.list" && Object.keys(call.args).length === 0)).toBe(true);
 
@@ -287,6 +344,8 @@ test("a reload marks the lists, the render, and a mailbox change", async () => {
     "reload 1 account.list returned all",
     "reload 1 mailbox.list sent all",
     "reload 1 mailbox.list returned all",
+    "reload 1 smartfolder.list sent",
+    "reload 1 smartfolder.list returned",
     "reload 1 render started 5",
     "reload 1 render finished 5",
     "reload 1 ready",
@@ -295,12 +354,14 @@ test("a reload marks the lists, the render, and a mailbox change", async () => {
   raw.emit("mail.mailboxes_changed", { accountId: "foods" });
   await settled();
 
-  expect(debugMarks(raw).slice(7)).toEqual([
+  expect(debugMarks(raw).slice(9)).toEqual([
     "mailboxes changed foods",
     "reload 2 account.list sent foods",
     "reload 2 account.list returned foods",
     "reload 2 mailbox.list sent foods",
     "reload 2 mailbox.list returned foods",
+    "reload 2 smartfolder.list sent",
+    "reload 2 smartfolder.list returned",
     "reload 2 render started 3",
     "reload 2 render finished 3",
     "reload 2 ready",
@@ -332,6 +393,8 @@ test("a mailbox change during the first account.list keeps every account", async
     "reload 1 account.list returned all",
     "reload 1 mailbox.list sent all",
     "reload 1 mailbox.list returned all",
+    "reload 1 smartfolder.list sent",
+    "reload 1 smartfolder.list returned",
     "reload 1 render started 5",
     "reload 1 render finished 5",
     "reload 1 ready",

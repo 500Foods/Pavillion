@@ -731,3 +731,42 @@ test("explicit unread holds auto mark-read until another message is opened", asy
   list.stop();
   pane.remove();
 });
+
+test("a smart folder opens as a smart view", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const reply = {
+    accountId: null,
+    total: 1,
+    messages: [{ id: "a", accountId: "foods", from: "A", subject: "One", receivedAt: 1, seen: true, flagged: false, answered: false, forwarded: false, hasAttachment: false }],
+  };
+  const api = fakeApi([reply]);
+  const list = createMailList(api, pane);
+  const before = made.length;
+  await list.open("sf:inbox");
+  await vi.waitFor(() => expect(api.calls[0]).toEqual({ view: { kind: "smart", id: "sf:inbox" } }));
+  await vi.waitFor(() => expect(made.length).toBe(before + 1));
+  list.stop();
+  pane.remove();
+});
+
+test("a smart folder reloads when any account's mail changes", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const reply = {
+    accountId: null,
+    total: 1,
+    messages: [{ id: "a", accountId: "foods", from: "A", subject: "One", receivedAt: 1, seen: true, flagged: false, answered: false, forwarded: false, hasAttachment: false }],
+  };
+  const api = fakeApi([reply, reply]);
+  const list = createMailList(api, pane);
+  const before = made.length;
+  await list.open("sf:inbox");
+  await vi.waitFor(() => expect(made.length).toBe(before + 1));
+  made[before].handlers.tableBuilt();
+  api.emit("mail.messages_changed", { accountId: "courses", created: [], updated: ["x"], destroyed: [] });
+  await vi.waitFor(() => expect(api.calls.length).toBe(2));
+  expect(api.calls[1]).toEqual({ view: { kind: "smart", id: "sf:inbox" } });
+  list.stop();
+  pane.remove();
+});

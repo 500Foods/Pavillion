@@ -2,7 +2,8 @@
    row regions. Outside data (labels, counts) is set via textContent, never
    innerHTML. The renderer owns DOM only; it does not fetch nodes. */
 
-import { appliedIcons, iconClass as registryIcon, iconNode } from "../common/icons/registry.js";
+import { paintIcon } from "../common/iconsan.js";
+import { appliedIcons, iconClass as registryIcon, iconNode, registryEntry } from "../common/icons/registry.js";
 
 export const DEFAULT_REGIONS = ["leading", "label", "status", "count", "trailing"];
 
@@ -58,13 +59,47 @@ function regionEl(kind, node, content) {
   return span;
 }
 
+function keyedIcon(key) {
+  if (typeof key !== "string" || key === "" || !registryEntry(key)) {
+    return null;
+  }
+  return iconNode(key, { icons: appliedIcons(), documentRef: document });
+}
+
 function buildLeadingIcon(node) {
+  if (typeof node.iconHtml === "string" && node.iconHtml !== "") {
+    const painted = paintIcon(node.iconHtml, document);
+    const paintedNode = painted.ok ? painted.fragment.firstElementChild : null;
+    if (paintedNode) {
+      paintedNode.classList.add("icon", "fa-fw");
+      paintedNode.setAttribute("aria-hidden", "true");
+      return paintedNode;
+    }
+  }
+  const keyed = keyedIcon(node.iconKey);
+  if (keyed) {
+    return keyed;
+  }
   const iconClass = node.icon || ICON_MAP[node.kind] || "fa-solid fa-circle";
   const icon = createIcon(iconClass);
   if (typeof node.iconKey === "string" && node.iconKey !== "") {
     icon.setAttribute("data-icon-key", node.iconKey);
   }
   return icon;
+}
+
+function leadingGlyph(row) {
+  const region = row.querySelector("[data-region='leading']");
+  if (!region) {
+    return null;
+  }
+  for (const child of region.children) {
+    if (child.classList.contains("tree-row-disclosure") || child.classList.contains("tree-row-swatch")) {
+      continue;
+    }
+    return child;
+  }
+  return null;
 }
 
 /* One Disclosure glyph. CSS turns it 90 degrees while the row is open. */
@@ -176,6 +211,13 @@ function buildStatusIcon(node) {
     return buildSyncPie(node);
   }
   const state = node.state || "idle";
+  if (isErrorState(state) || (typeof node.stateIcon === "string" && node.stateIcon !== "")) {
+    const keyed = keyedIcon("mail.role.error");
+    if (keyed) {
+      keyed.setAttribute("data-pav-tip", state);
+      return keyed;
+    }
+  }
   const iconClass = node.stateIcon || STATE_ICONS[state];
   if (!iconClass) {
     return null;
@@ -356,17 +398,24 @@ export function patchRow(node, row) {
     }
   }
 
-  if (typeof node.icon === "string" && node.icon !== "") {
-    const icons = row.querySelectorAll("[data-region='leading'] i");
-    for (const icon of icons) {
-      if (icon.classList.contains("tree-row-disclosure")) {
-        continue;
-      }
-      icon.className = node.icon;
+  if (
+    (typeof node.iconHtml === "string" && node.iconHtml !== "") ||
+    (typeof node.iconKey === "string" && node.iconKey !== "")
+  ) {
+    const current = leadingGlyph(row);
+    const next = buildLeadingIcon(node);
+    if (current && next) {
+      current.replaceWith(next);
+    }
+  } else if (typeof node.icon === "string" && node.icon !== "") {
+    const current = leadingGlyph(row);
+    if (current && current.localName === "i") {
+      current.className = node.icon;
       if (typeof node.iconKey === "string" && node.iconKey !== "") {
-        icon.setAttribute("data-icon-key", node.iconKey);
+        current.setAttribute("data-icon-key", node.iconKey);
       }
-      break;
+    } else if (current) {
+      current.replaceWith(buildLeadingIcon(node));
     }
   }
 

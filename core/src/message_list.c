@@ -11,6 +11,7 @@
 #include "pav_mark.h"
 #include "pav_search.h"
 #include "pavillion.h"
+#include "smartfolder.h"
 
 #include <jansson.h>
 #include <sqlite3.h>
@@ -27,7 +28,8 @@ enum {
     VIEW_MAILBOX = 0,
     VIEW_SEARCH = 1,
     VIEW_UNIFIED = 2,
-    VIEW_THREADED = 3
+    VIEW_THREADED = 3,
+    VIEW_SMART = 4
 };
 
 static char *dup_text(const char *text) {
@@ -302,8 +304,10 @@ static int take_view(json_t *args, int *kind, const char **id, const char **quer
                 *kind = VIEW_UNIFIED;
             } else if (text != NULL && strcmp(text, "threaded") == 0) {
                 *kind = VIEW_THREADED;
+            } else if (text != NULL && strcmp(text, "smart") == 0) {
+                *kind = VIEW_SMART;
             } else {
-                pav_error_set(err, "bad_args", "view.kind must be mailbox, search, unified, or threaded", 0);
+                pav_error_set(err, "bad_args", "view.kind must be mailbox, search, unified, threaded, or smart", 0);
                 return -1;
             }
             saw_kind = 1;
@@ -392,6 +396,25 @@ static int take_view(json_t *args, int *kind, const char **id, const char **quer
         }
         if (!unified_name_ok(*name)) {
             pav_error_set(err, "bad_args", "view.name must be inbox, unread, flagged, drafts, or sent", 0);
+            return -1;
+        }
+        return 0;
+    }
+    if (*kind == VIEW_SMART) {
+        if (*query != NULL) {
+            pav_error_set(err, "bad_args", "unknown argument view.query", 0);
+            return -1;
+        }
+        if (*name != NULL) {
+            pav_error_set(err, "bad_args", "unknown argument view.name", 0);
+            return -1;
+        }
+        if (*id == NULL) {
+            pav_error_set(err, "bad_args", "view.id must be a string", 0);
+            return -1;
+        }
+        if (strncmp(*id, "sf:", 3) != 0) {
+            pav_error_set(err, "bad_args", "view.id must be a smart folder id", 0);
             return -1;
         }
         return 0;
@@ -689,6 +712,90 @@ static int list_unified(sqlite3 *db, const char *name, int cap, json_t **data, P
     return finish_reply(root, messages, data, err);
 }
 
+static int list_smart(sqlite3 *db, const char *folder_id, int cap, json_t **data, PavError *err) {
+    char *members = NULL;
+    char *hits = NULL;
+    sqlite3_stmt *count_stmt = NULL;
+    sqlite3_stmt *stmt = NULL;
+    json_t *root = NULL;
+    json_t *messages = NULL;
+    int64_t total = 0;
+    size_t used = 0;
+    int rc;
+
+    if (pav_smart_member_json(db, folder_id, &members, err) != 0) {
+        return -1;
+    }
+    if (pav_smart_hit_json(db, folder_id, &hits, err) != 0) {
+        free(members);
+        return -1;
+    }
+    rc = sqlite3_prepare_v2(db,
+                            "SELECT COUNT(*) FROM email e WHERE ("
+                            "e.rowid IN ("
+                            "SELECT em.email_rowid FROM email_mailbox em, json_each(?1) "
+                            "WHERE em.ra_id = json_extract(json_each.value, '$[0]') "
+                            "AND em.mailbox_id = json_extract(json_each.value, '$[1]')) "
+                            "OR e.id IN (SELECT value FROM json_each(?2))) AND " PAV_SQL_NOT_DELETED,
+                            -1, &count_stmt, NULL);
+    if (rc != SQLITE_OK || pav_db_bind_text(count_stmt, 1, members) != 0 ||
+        pav_db_bind_text(count_stmt, 2, hits) != 0) {
+        sqlite3_finalize(count_stmt);
+        free(members);
+        free(hits);
+        pav_error_set(err, "internal", "cannot read messages", 0);
+        return -1;
+    }
+    rc = sqlite3_step(count_stmt);
+    if (rc != SQLITE_ROW) {
+        sqlite3_finalize(count_stmt);
+        free(members);
+        free(hits);
+        pav_error_set(err, "internal", "cannot read messages", 0);
+        return -1;
+    }
+    total = sqlite3_column_int64(count_stmt, 0);
+    sqlite3_finalize(count_stmt);
+    if (total < 0 || begin_reply(&root, &messages, NULL, total, &used, err) != 0) {
+        json_decref(root);
+        free(members);
+        free(hits);
+        if (total < 0) {
+            pav_error_set(err, "internal", "cannot read messages", 0);
+        }
+        return -1;
+    }
+    rc = sqlite3_prepare_v2(db,
+                            "SELECT e.id, IFNULL(e.subject, ''), IFNULL(e.from_json, ''), IFNULL(e.to_json, ''), "
+                            "IFNULL(e.preview, ''), IFNULL(e.received_at, 0), IFNULL(e.seen, 0), "
+                            "IFNULL(e.flagged, 0), IFNULL(e.answered, 0), IFNULL(e.forwarded, 0), "
+                            "IFNULL(e.has_attachment, 0), IFNULL(r.account_id, ''), IFNULL(e.ra_id, ''), "
+                            "IFNULL(e.keywords, '') FROM email e "
+                            "JOIN remote_account r ON r.id = e.ra_id "
+                            "WHERE (e.rowid IN ("
+                            "SELECT em.email_rowid FROM email_mailbox em, json_each(?1) "
+                            "WHERE em.ra_id = json_extract(json_each.value, '$[0]') "
+                            "AND em.mailbox_id = json_extract(json_each.value, '$[1]')) "
+                            "OR e.id IN (SELECT value FROM json_each(?2))) AND " PAV_SQL_NOT_DELETED " "
+                            "ORDER BY e.received_at DESC, e.rowid DESC LIMIT ?3",
+                            -1, &stmt, NULL);
+    if (rc != SQLITE_OK || pav_db_bind_text(stmt, 1, members) != 0 || pav_db_bind_text(stmt, 2, hits) != 0 ||
+        pav_db_bind_int(stmt, 3, cap) != 0 || step_rows(stmt, messages, &used, err) != 0) {
+        sqlite3_finalize(stmt);
+        json_decref(root);
+        free(members);
+        free(hits);
+        if (err != NULL && err->code[0] == '\0') {
+            pav_error_set(err, "internal", "cannot read messages", 0);
+        }
+        return -1;
+    }
+    sqlite3_finalize(stmt);
+    free(members);
+    free(hits);
+    return finish_reply(root, messages, data, err);
+}
+
 int pav_cmd_message_list(json_t *args, json_t **data, PavError *err) {
     const char *node_id = NULL;
     const char *search_query = NULL;
@@ -726,6 +833,8 @@ int pav_cmd_message_list(json_t *args, json_t **data, PavError *err) {
     }
     if (kind == VIEW_UNIFIED) {
         rc = list_unified(pav_db_read_handle(read), name, cap, data, err);
+    } else if (kind == VIEW_SMART) {
+        rc = list_smart(pav_db_read_handle(read), node_id, cap, data, err);
     } else {
         rc = list_mailbox(pav_db_read_handle(read), node_id, cap, data, err);
     }

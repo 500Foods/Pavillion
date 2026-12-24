@@ -800,9 +800,11 @@ State: real (N-3)
 
 One stored page, newest `receivedAt` first. The page loads this one reply. It does not ask again while scrolling.
 
-Args: `{view}`. `view.kind` is `mailbox`, `search`, `unified`, or `threaded`.
+Args: `{view}`. `view.kind` is `mailbox`, `search`, `unified`, `threaded`, or `smart`.
 
-`mailbox` and `threaded` take `{id}`. `id` is the mailbox tree node id (`mbx:<ra_id>:<mailboxId>`). `threaded` returns the same rows as `mailbox`. Grouping is N-6. A missing id is `bad_args`. An id that is not a stored mailbox is `not_found`.
+`mailbox` and `threaded` take `{id}`. `id` is the mailbox tree node id (`mbx:<ra_id>:<mailboxId>`). `threaded` returns the same rows as `mailbox`. Grouping is N-6c. A missing id is `bad_args`. An id that is not a stored mailbox is `not_found`.
+
+`smart` takes `{id}`. `id` is the smart folder id (`sf:…`). The reply is the distinct messages in that folder and every nested smart folder, one row per message, newest membership `received_at` first, then `email.rowid`. A search smart folder lists the local hits of its query, newest `received_at` first. A missing id is `bad_args`. An unknown id is `not_found`. `accountId` is null. Adding `smart` does not bump `PAVILLION_API_VERSION`.
 
 `unified` takes `{name}`. `name` is `inbox`, `unread`, `flagged`, `drafts`, or `sent`. `inbox`, `drafts`, and `sent` are those roles across accounts. `unread` is every unseen message, including an unseen draft. `flagged` is every flagged message. There is no `id`. An unknown name is `bad_args`. An empty match is `total` 0.
 
@@ -839,7 +841,7 @@ Result:
 }
 ```
 
-`messages` is at most `preferences.cache.listRows` (default 10,000, from 1 to 10,000). `total` counts every matching row, including rows past that cap and past the 2 MB cut. A row whose `keywords` object contains `$deleted` is omitted, and `total` counts the rows that remain. Null or invalid keywords stay. The keyword stays stored. Order for a mailbox, a role, or a flat thread is `received_at` descending, then `email.rowid` descending. `receivedAt` for those is the mailbox membership time. Unread, flagged, and search use the message's `received_at`. Search order is bm25, then that time, then `email.rowid`. `from` and `to` are the first address's name, or its email when the name is empty, or `""`. `subject` and `preview` are `""` when stored null. The result `accountId` is the profile account for `mailbox` and `threaded`, and null for `unified` and for a search that is not pinned to one account. Each row's `accountId` is the profile account that owns that message. Each row includes `raId`, the remote account id. Each row also includes `marks`, the six names `heart`, `star`, `bookmark`, `tag`, `clock`, and `briefcase` that are on in that message's keywords (Andrew, 2026-12-21). The row `id` stays the stored email id, and the page asks `message.get` for `msg:<raId>:<id>`. Strings are data. The reply stays under 2 MB: a further row that would pass that is left out, and the first row is kept even when it alone passes 2 MB. `total` does not change.
+`messages` is at most `preferences.cache.listRows` (default 10,000, from 1 to 10,000). `total` counts every matching row, including rows past that cap and past the 2 MB cut. A row whose `keywords` object contains `$deleted` is omitted, and `total` counts the rows that remain. Null or invalid keywords stay. The keyword stays stored. Order for a mailbox, a role, a smart folder, or a flat thread is `received_at` descending, then `email.rowid` descending. `receivedAt` for those is the mailbox membership time. A smart folder uses the newest membership time among its member mailboxes. Unread, flagged, and search use the message's `received_at`. Search order is bm25, then that time, then `email.rowid`. `from` and `to` are the first address's name, or its email when the name is empty, or `""`. `subject` and `preview` are `""` when stored null. The result `accountId` is the profile account for `mailbox` and `threaded`, and null for `unified`, `smart`, and for a search that is not pinned to one account. Each row's `accountId` is the profile account that owns that message. Each row includes `raId`, the remote account id. Each row also includes `marks`, the six names `heart`, `star`, `bookmark`, `tag`, `clock`, and `briefcase` that are on in that message's keywords (Andrew, 2026-12-21). The row `id` stays the stored email id, and the page asks `message.get` for `msg:<raId>:<id>`. Strings are data. The reply stays under 2 MB: a further row that would pass that is left out, and the first row is kept even when it alone passes 2 MB. `total` does not change.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `internal`, `too_large`.
 
@@ -1097,6 +1099,54 @@ State: planned (O-4)
 
 Stores one identity's signature.
 
+### smartfolder.create
+
+State: real (N-6a)
+
+Creates a custom smart folder. Args: `{name, parentId?, query?}`. `name` is a non-empty string under 128 bytes. `parentId`, when present, is an existing smart folder id. `query`, when present, is a non-empty Mail search string under 2000 bytes and makes a search smart folder. Returns `{id}`. The id is `sf:u` plus a number. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
+
+### smartfolder.delete
+
+State: real (N-6a)
+
+Deletes a smart folder and its nested smart folders. Args: `{id}`. Starters may be deleted. Returns `{}`. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
+
+### smartfolder.get
+
+State: real (N-6a)
+
+One smart folder. Args: `{id}`. Result: `{id, parentId, name, badge, matchRole, matchName, starter, members, icon, query}`. `members` is the mailbox node ids currently in that folder, not counting nested smart folders. `parentId`, `matchRole`, `matchName`, `icon`, and `query` are null when unset. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
+
+### smartfolder.list
+
+State: real (N-6a)
+
+Args: `{}`. Result: `{nodes:[{id, parentId, kind, label, role, order, unread, total, sizeBytes, hasChildren, badge, starter, icon, query}]}`. `kind` is `smart`. Counts are live from the store. Unread is not seen, not draft, and not `$deleted`. Total skips `$deleted`. Size sums `email.size` for the distinct messages. A parent includes every descendant. A message in two member mailboxes counts once. A search folder counts the local hits of its query. `badge` is `unread`, `total`, or `size`. `icon` and `query` are null when unset. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_ready`, `internal`.
+
+### smartfolder.rename
+
+State: real (N-6a)
+
+Renames a smart folder. Args: `{id, name}`. Returns `{}`. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
+
+### smartfolder.set
+
+State: real (N-6a)
+
+Updates a smart folder. Args: `{id, name?, badge?, members?, icon?, query?}`. `badge` is `unread`, `total`, or `size`. `members`, when present, is the complete list of mailbox node ids that should be on for that folder alone. The core stores include and exclude rows against the live match. `icon` is an Icon Wizard snippet, or null to clear it. A starter ignores `icon`. `query` is a Mail search string, or null to clear it. Returns `{}`. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
+
 ### sync.now
 
 State: real (M-3)
@@ -1129,7 +1179,7 @@ Errors: `bad_args`, `not_ready`, `internal`.
 
 ### thread.get
 
-State: planned (N-6)
+State: planned (N-6c)
 
 Returns one thread, oldest message first.
 

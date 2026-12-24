@@ -7,6 +7,7 @@ import { createTreeController } from "../tree/tree.js";
 
 const ACCOUNT_ICON = iconClass("mail.role.account");
 const FOLDER_ICON = iconClass("mail.role.folder");
+const SEARCH_ICON = iconClass("ui.search.glass");
 const ERROR_ICON = iconClass("mail.role.error");
 const TIP_PERIOD_MS = 1000;
 
@@ -18,6 +19,19 @@ const ROLE_ICONS = {
   junk: iconClass("mail.role.junk"),
   trash: iconClass("mail.role.trash"),
 };
+
+const ROLE_KEYS = {
+  inbox: "mail.role.inbox",
+  drafts: "mail.role.drafts",
+  sent: "mail.role.sent",
+  archive: "mail.role.archive",
+  junk: "mail.role.junk",
+  trash: "mail.role.trash",
+};
+
+function roleKey(role) {
+  return ROLE_KEYS[role] || "mail.role.folder";
+}
 
 const DEFAULT_REGIONS = ["leading", "label", "status", "count", "hover"];
 
@@ -137,6 +151,7 @@ export function createMailNav(api, container, options = {}) {
       const number = numbers.get(next.id);
       next.label = typeof number === "string" && number !== "" ? `${number} ${name}` : name;
       next.icon = ACCOUNT_ICON;
+      next.iconKey = "mail.role.account";
       const prev = tree.getNode(next.id);
       const pending = syncByAccount.get(next.id);
       if (prev && typeof prev.state === "string") {
@@ -156,6 +171,27 @@ export function createMailNav(api, container, options = {}) {
       }
     } else if (next.kind === "mailbox") {
       next.icon = ROLE_ICONS[next.role] || FOLDER_ICON;
+      next.iconKey = roleKey(next.role);
+    } else if (next.kind === "smart") {
+      const html = typeof next.icon === "string" && next.icon.startsWith("<") ? next.icon : "";
+      next.iconHtml = html;
+      if (html !== "") {
+        next.iconKey = "";
+      } else if (typeof next.query === "string" && next.query !== "") {
+        next.icon = SEARCH_ICON;
+        next.iconKey = "ui.search.glass";
+      } else {
+        next.icon = ROLE_ICONS[next.role] || FOLDER_ICON;
+        next.iconKey = roleKey(next.role);
+      }
+      if (next.badge === "total") {
+        next.unread = typeof next.total === "number" ? next.total : 0;
+      } else if (next.badge === "size") {
+        next.unread = typeof next.sizeBytes === "number" ? next.sizeBytes : 0;
+      }
+    }
+    if (next.kind === "account" && typeof next.order === "number") {
+      next.order += 1000;
     }
     return next;
   }
@@ -165,8 +201,13 @@ export function createMailNav(api, container, options = {}) {
       old.label !== node.label ||
       old.unread !== node.unread ||
       old.total !== node.total ||
+      old.sizeBytes !== node.sizeBytes ||
+      old.badge !== node.badge ||
       old.role !== node.role ||
       old.icon !== node.icon ||
+      old.iconHtml !== node.iconHtml ||
+      old.iconKey !== node.iconKey ||
+      old.query !== node.query ||
       old.swatch !== node.swatch ||
       old.state !== node.state ||
       old.stateIcon !== node.stateIcon ||
@@ -282,7 +323,18 @@ export function createMailNav(api, container, options = {}) {
         mark(`reload ${gen} dropped after mailbox.list`);
         return;
       }
-      const nodes = result && Array.isArray(result.nodes) ? result.nodes : [];
+      mark(`reload ${gen} smartfolder.list sent`);
+      const smart = api.smartfolder && typeof api.smartfolder.list === "function"
+        ? await api.smartfolder.list()
+        : { nodes: [] };
+      mark(`reload ${gen} smartfolder.list returned`);
+      if (stopped || gen !== generation) {
+        mark(`reload ${gen} dropped after smartfolder.list`);
+        return;
+      }
+      const boxes = result && Array.isArray(result.nodes) ? result.nodes : [];
+      const folders = smart && Array.isArray(smart.nodes) ? smart.nodes : [];
+      const nodes = folders.concat(boxes);
       mark(`reload ${gen} render started ${nodes.length}`);
       apply(nodes, listedScope);
       mark(`reload ${gen} render finished ${nodes.length}`);
@@ -440,6 +492,7 @@ export function createMailNav(api, container, options = {}) {
   }
 
   stops.push(api.on("mail.mailboxes_changed", onMailboxes));
+  stops.push(api.on("mail.messages_changed", onMailboxes));
   stops.push(api.on("sync.state", onSync));
   stops.push(api.on("activity.changed", onActivity));
   stops.push(api.on("accounts.changed", () => {

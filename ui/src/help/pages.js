@@ -128,8 +128,9 @@ export const helpPages = [
     page: "mail",
     section: "tree",
     paragraphs: [
+      "Smart folders sit at the top of the list. Inbox, Drafts, Sent, Archive, Junk, Trash, and Templates gather those folders from every account. Click one to see the combined messages. The gear on a smart folder chooses its name, its badge, and which folders belong to it. A custom folder can also take an icon there. Settings → Icons changes the default pictures for accounts, mailboxes, and the starter smart folders. The plus, folder, and magnifying glass on the mailbox header make a new smart folder, a new folder, or a search smart folder. A search smart folder lists the messages that match its query.",
       "Each account has its own set of folders and a color to help you tell accounts apart. Click an account name to show or hide its folders. An arrow next to a folder means there are more folders inside.",
-      "The number beside a folder counts unread messages in that folder alone. For a total across all its folders, look beside the account name.",
+      "The number beside a folder counts unread messages in that folder alone. For a total across all its folders, look beside the account name. A smart folder counts each message once, even when it sits in two folders.",
       "A circle fills as Pavillion checks for mail. If you see an error instead, open Activity → Logs for details. Folders and messages that change in another mail program appear within a few seconds when the server can notify Pavillion. If it cannot, Pavillion checks every 2 minutes.",
     ],
   },
@@ -240,7 +241,7 @@ export const helpPages = [
       "Press / in Mail or click the search box above the message list. Type a name or a few words. Results appear as you type. Press Escape to clear the search and return to your folder.",
       "Looking for an invoice from Ann? Try from:ann invoice. Add has:attachment if you remember it came with a file. You can also put a phrase in quotes, like \"order confirmation\", to find those words together.",
       "Search covers all accounts. Add in:Inbox to check just your inboxes, or account:001 to search the account numbered 001. If you think a message hasn’t downloaded yet, open the sliders button and choose Search server. Extra matches are marked “server”.",
-      "The history arrow shows your last 20 searches. For a search you use often, choose Save this search from the sliders menu. You can run it again from the bottom of the filter panel.",
+      "The history arrow shows your last 20 searches. For a search you use often, choose Save this search from the sliders menu. You can run it again from the bottom of the filter panel. The magnifying glass on the mailbox header makes a search smart folder, which stays at the top of the folder list.",
     ],
   },
   {
@@ -407,6 +408,21 @@ export const helpPages = [
     paragraphs: [
       "If search misses messages you know are on this computer, try Rebuild index. Pavillion goes through your downloaded mail again so search can find it. You can keep reading mail while it works, or cancel at any time.",
       "If you need extra formatting in HTML messages, enter up to 32 CSS property names, one per line, and choose Apply. To go back to the usual formatting rules, clear the box and choose Apply again.",
+    ],
+  },
+  {
+    id: "settings.shortcuts",
+    parentId: "settings",
+    title: "Shortcuts",
+    iconKey: "settings.nav.shortcuts",
+    order: 29,
+    cat: "settings",
+    page: "settings",
+    section: "shortcuts",
+    paragraphs: [
+      "Settings → Shortcuts lists the keys Pavillion already uses. Search to find an action. Click a shortcut, then press the new keys. Escape cancels. Backspace or Delete clears that row to None.",
+      "If another action that can run at the same time already uses that chord, Pavillion keeps the old shortcut. Feature buttons still use Ctrl+1 through Ctrl+9. Changing a number here also updates Settings → Features.",
+      "The bar under the table walks the shown rows. Defaults asks first, then puts every shortcut, including the feature numbers, back to the shipped keys.",
     ],
   },
   {
@@ -678,6 +694,7 @@ export const helpPages = [
       "Closed a tab by mistake? Press Ctrl+Shift+T to reopen it. You can work back through the last 20 tabs you closed.",
       "Ctrl+Tab moves to the next tab and Ctrl+Shift+Tab goes back. Alt+1 through Alt+9 jump to a position on the tab bar. Ctrl plus a number opens the feature you assigned in Settings → Features, wherever its tab happens to be.",
       "Press Ctrl+R to refresh the current tab. To open a tab’s menu from the keyboard, select the tab and press Shift+F10 or the Menu key. If a shortcut doesn’t respond, click outside the text box or close any open menu or dialog first.",
+      "To change a shortcut, open Settings → Shortcuts, click the current keys, and press the new ones. Defaults on that page asks first, then restores the shipped keys.",
     ],
   },
   {
@@ -870,7 +887,7 @@ export const helpPages = [
     page: "developer",
     section: "module-bars",
     paragraphs: [
-      "A module is one section of a view, such as Accounts or Help. Its toolbar and footer come from moduleToolbar and moduleFooter in ui/src/common/module-bar.js. The toolbar is the title, selection actions, the column chooser, search, then other actions, then the help jump. Mail list, Mail Attachments, Accounts, Icons, Libraries, and Assets use dbNavigator: First record, Previous page, Previous record, a blank space, Reload, Add, Clone, Delete, Export, Settings, a blank space, Next record, Next page, Last record. The two blank spaces share the spare width equally. Export opens CSV, XLS, and PDF. Settings shows the summary policy. Those views split the solid footer at the pane divider. The navigator sits under the table. The right footer belongs to the selected record, except Mail Attachments, which uses the same navigator under that table. Both bars are button bars, so Button bars zoom applies. Every Button bars toolbar has the same height, including Help.",
+      "A module is one section of a view, such as Accounts or Help. Its toolbar and footer come from moduleToolbar and moduleFooter in ui/src/common/module-bar.js. The toolbar is the title, selection actions, the column chooser, search, then other actions, then the help jump. Mail list, Mail Attachments, Accounts, Icons, Libraries, and Assets use dbNavigator: First record, Previous page, Previous record, a blank space, Reload, Add, Clone, Delete, Export, Settings, a blank space, Next record, Next page, Last record. The two blank spaces share the spare width equally. Export opens CSV, XLS, and PDF. Settings shows the summary policy. Those views split the solid footer at the pane divider. The navigator sits under the table. The right footer belongs to the selected record, except Mail Attachments, which uses the same navigator under that table. Settings → Shortcuts is full width. Its navigator keeps the six step buttons, hides the other middle actions, and puts labeled Defaults in the middle. Defaults has no divider line before it and none after it. Defaults asks first, then clears preferences.ui.keys and restores the shipped rail digits. Both bars are button bars, so Button bars zoom applies. Every Button bars toolbar has the same height, including Help.",
       "A later tab view or tree view copies docs/UI-FILTER.md. The shared search is createSearch. The shared filter strip is createFilterStrip. A later Tabulator split copies the split footer: the navigator under the table, and the right footer for the selected record. Mail, the mailbox tree, Help, Accounts, Icons, Activities, Logs, and Watchdogs use the strip. Mail, Help, Accounts, Icons, Libraries, Assets, Activities, Logs, and Watchdogs use the shared search. A vertical line sits to the left of the magnifying glass, including on the Activity tab row. Libraries and Assets have that search and do not yet have the strip.",
     ],
   },
@@ -976,7 +993,8 @@ export const helpPages = [
     page: "developer",
     section: "sync-list",
     paragraphs: [
-      "message.list takes a mailbox view, a unified view, a threaded view, or a search view. It returns accountId, total, and messages of id, raId, from, to, subject, preview, receivedAt, seen, flagged, answered, forwarded, hasAttachment, and accountId. Newest receivedAt first. The cap is preferences.cache.listRows. A row whose keywords contain $deleted is omitted. debug.seed_messages inserts local rows and is absent from a build with NDEBUG.",
+      "message.list takes a mailbox view, a unified view, a threaded view, a smart view, or a search view. A smart view id is sf: followed by the folder name. It returns accountId, total, and messages of id, raId, from, to, subject, preview, receivedAt, seen, flagged, answered, forwarded, hasAttachment, and accountId. Newest receivedAt first. The cap is preferences.cache.listRows. A row whose keywords contain $deleted is omitted. debug.seed_messages inserts local rows and is absent from a build with NDEBUG.",
+      "smartfolder.list returns the Mail nav smart folders with live unread, total, and sizeBytes. smartfolder.get, create, rename, delete, and set change those folders. Membership is a live role or name match plus include and exclude rows. A search smart folder stores a query. A custom folder may store an Icon Wizard snippet. Mail nav rows stamp Settings → Icons keys for the role defaults. A stored snippet is not one of those keys.",
     ],
   },
   {
@@ -1032,7 +1050,7 @@ export const helpPages = [
     page: "developer",
     section: "profile",
     paragraphs: [
-      "One profile stays loaded until the process stops. Paths are relative to the working directory unless they begin with a slash. The engine is sqlite. Message bodies are files under blobs. preferences.ui is opaque to the core. The page stores zoom, sidebar width, splits, fonts, icons, formats, the activity view, button order, shortcuts and open tabs there. preferences.ui.zoom.mailWrapper is Message Wrapper, default 1. A missing key starts at 1 and does not copy Message. preferences.mail.readingWpm is the reading-time rate, default 250, from 50 to 1000. A missing key is filled on load.",
+      "One profile stays loaded until the process stops. Paths are relative to the working directory unless they begin with a slash. The engine is sqlite. Message bodies are files under blobs. preferences.ui is opaque to the core. The page stores zoom, sidebar width, splits, fonts, icons, formats, the activity view, button order, shortcuts and open tabs there. Remapped chords other than rail digits are preferences.ui.keys. Rail digits stay in preferences.ui.chords. Defaults on Settings → Shortcuts clears preferences.ui.keys and writes the shipped rail digits back to preferences.ui.chords. preferences.ui.zoom.mailWrapper is Message Wrapper, default 1. A missing key starts at 1 and does not copy Message. preferences.mail.readingWpm is the reading-time rate, default 250, from 50 to 1000. A missing key is filled on load.",
       "The open tabs are preferences.ui.session.tabs. preferences.ui.session.restore defaults to on. preferences.ui.session.shutdown is clean after a quit and open while the app is running. Ctrl+C requests that same quit. A forced kill leaves it open.",
     ],
     code: "{\n  \"kind\": \"pavillion-profile\",\n  \"schema\": 1,\n  \"id\": \"default\",\n  \"name\": \"Default\",\n  \"storage\": { \"engine\": \"sqlite\", \"path\": \"default.sqlite\" },\n  \"logs\": \"default.log.db\",\n  \"blobs\": \"blobs/default\",\n  \"cache\": \"cache/default\",\n  \"accounts\": [],\n  \"preferences\": {\n    \"timezone\": \"America/Vancouver\",\n    \"week_start\": \"monday\",\n    \"time_format\": \"24h\",\n    \"theme\": \"system\",\n    \"density\": \"comfortable\"\n  }\n}",
@@ -1159,7 +1177,7 @@ export const helpPages = [
     page: "developer",
     section: "store",
     paragraphs: [
-      "Opening a profile migrates the database before the activity list is loaded. A fresh file is user_version 9. body_cache holds word_count and reading_grade for a stored body. Message bodies and attachments are files under the profile blobs directory, mode 0600. One writer thread owns the only write connection. Reads use two read-only connections. The page does not talk to the database.",
+      "Opening a profile migrates the database before the activity list is loaded. A fresh file is user_version 11. body_cache holds word_count and reading_grade for a stored body. smart_folder and smart_folder_member hold the Mail nav smart folders. smart_folder.icon and smart_folder.query hold a custom icon and a search query. Message bodies and attachments are files under the profile blobs directory, mode 0600. One writer thread owns the only write connection. Reads use two read-only connections. The page does not talk to the database.",
       "The untrusted sanitized HTML is body-san:<rowid>. The trusted sanitized HTML is body-trusted:<rowid>. Both are written when the body is stored. Trusted viewing is still sanitized.",
     ],
   },

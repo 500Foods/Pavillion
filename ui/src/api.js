@@ -99,6 +99,26 @@ export function createApi(transport) {
         return call("sync.now", body ?? {});
       },
     },
+    smartfolder: {
+      list() {
+        return call("smartfolder.list", {});
+      },
+      get(body) {
+        return call("smartfolder.get", body ?? {});
+      },
+      create(body) {
+        return call("smartfolder.create", body ?? {});
+      },
+      rename(body) {
+        return call("smartfolder.rename", body ?? {});
+      },
+      delete(body) {
+        return call("smartfolder.delete", body ?? {});
+      },
+      set(body) {
+        return call("smartfolder.set", body ?? {});
+      },
+    },
     mailbox: {
       list(body) {
         const args = {};

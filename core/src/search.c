@@ -1240,6 +1240,44 @@ int pav_cmd_message_search(const char *query, int case_sensitive, int include_ar
     return rc;
 }
 
+int pav_search_on_db(sqlite3 *db, const char *query, json_t **data, PavError *err) {
+    PavSearchIn in;
+    char zone_buf[64];
+    char pin[SEARCH_ID_MAX];
+    const char *use[SEARCH_ACCOUNT_MAX];
+    int use_n = 0;
+    PavQuery *parsed = NULL;
+    char msg[128];
+    int rc;
+
+    if (data == NULL) {
+        pav_error_set(err, "internal", "missing data", 0);
+        return -1;
+    }
+    *data = NULL;
+    if (db == NULL) {
+        pav_error_set(err, "internal", "cannot search", 0);
+        return -1;
+    }
+    msg[0] = '\0';
+    if (pav_query_parse(query, &parsed, msg, sizeof(msg)) != 0) {
+        pav_error_set(err, "bad_args", msg[0] != '\0' ? msg : "query is empty", 0);
+        return -1;
+    }
+    memset(&in, 0, sizeof(in));
+    pav_search_in_defaults(&in);
+    if (apply_account_query(parsed, NULL, 0, 0, pin, sizeof(pin), use, &use_n, &in, err) != 0) {
+        pav_query_free(parsed);
+        return -1;
+    }
+    in.account_id = NULL;
+    in.zone = profile_zone(zone_buf, sizeof(zone_buf));
+    in.limit = list_rows_cap();
+    rc = pav_search_exec(db, parsed, &in, data, err);
+    pav_query_free(parsed);
+    return rc;
+}
+
 int pav_cmd_search_run(json_t *args, json_t **data, PavError *err) {
     const char *key;
     json_t *value;

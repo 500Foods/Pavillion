@@ -75,6 +75,7 @@ Concept only. A production version animates the transitions and supports arbitra
 ## Expansion and animation
 
 - Disclosure is one icon, `ui.disclosure` (`fa-chevron-right`), in Settings → Icons under UI. Turn it 90 degrees while the row is open. The turn and the height change share 250 ms.
+- A row that names an `iconKey` paints that Settings → Icons key. A Mail nav row that stores its own Icon Wizard snippet paints that snippet and does not stamp a key (Andrew, 2026-12-23).
 - Animate the children container, not every descendant. Deep trees feel sluggish when each row animates on its own.
 - Make transitions interruptible: rapid preset switches move the tree toward the newest state instead of finishing each previous animation.
 - Respect `prefers-reduced-motion`: disable or shorten the transitions, as the shell already does for the nav glow and the update spin.
@@ -628,3 +629,4 @@ Settings → Accounts stays the Tabulator table. The mail tree uses the `mailbox
 - 2026-12-21 Not a phase. The mailbox nav uses the shared filter strip. Star and Heart are marks in `mailbox.keywords`. Ghost stays out. The old toolbar is gone. Right-click keeps the existing menu. The hover icon and the Menu key open the radial menu. E-5 was not started.
 - 2026-12-21 Not a phase. Right-click, Shift-click, or the Menu key opens the radial menu on the mailbox tree. Hide account, favorite, and infrequent wait for a later slot. E-5 was not started.
 - 2026-12-22 Not a phase. Right-click, double-click, and Shift-click select the mailbox row, then open the radial menu. E-5 was not started.
+- 2026-12-23 Not a phase. A tree row that names an `iconKey` paints that Settings → Icons key. The E Lock was written first. N-6a is in progress. Stamp stays `0.79.0`. The agent does not commit.

@@ -136,55 +136,61 @@ export function dbNavigator({ noun, actions, menu, onExport, canAdd, hideNever, 
     addStep(spec);
   }
   nav.append(navGap(documentRef));
-  for (const spec of DB_MID) {
-    if (spec.action === "refresh") {
-      const button = iconButton(spec, documentRef);
-      spinReload(button, documentRef, options.onRefresh);
-      nav.append(button);
-      continue;
+  if (Array.isArray(options.middle)) {
+    for (const spec of options.middle) {
+      nav.append(iconButton(spec, documentRef));
     }
-    if (spec.action === "export") {
-      const handler = records.export;
-      const button = iconButton({
-        ...spec,
-        ...handler,
-        onClick: (event) => {
-          popup.open(button, exportMenuItems((format) => {
-            if (typeof onExport === "function") {
-              onExport(format);
-            } else if (typeof handler?.onClick === "function") {
-              handler.onClick(format, event);
-            }
-          }));
-        },
-      }, documentRef);
-      button.setAttribute("aria-haspopup", "menu");
-      if (!onExport && !handler?.onClick) {
+  } else {
+    for (const spec of DB_MID) {
+      if (spec.action === "refresh") {
+        const button = iconButton(spec, documentRef);
+        spinReload(button, documentRef, options.onRefresh);
+        nav.append(button);
+        continue;
+      }
+      if (spec.action === "export") {
+        const handler = records.export;
+        const button = iconButton({
+          ...spec,
+          ...handler,
+          onClick: (event) => {
+            popup.open(button, exportMenuItems((format) => {
+              if (typeof onExport === "function") {
+                onExport(format);
+              } else if (typeof handler?.onClick === "function") {
+                handler.onClick(format, event);
+              }
+            }));
+          },
+        }, documentRef);
+        button.setAttribute("aria-haspopup", "menu");
+        if (!onExport && !handler?.onClick) {
+          button.disabled = true;
+          button.dataset.unavailable = "true";
+        }
+        nav.append(button);
+        continue;
+      }
+      if (spec.action === "settings") {
+        const button = iconButton({
+          ...spec,
+          onClick: () => popup.open(button, settingsMenuItems()),
+        }, documentRef);
+        button.setAttribute("aria-haspopup", "menu");
+        nav.append(button);
+        continue;
+      }
+      const handler = records[spec.action];
+      if (hideNever === true && !handler?.onClick) {
+        continue;
+      }
+      const button = iconButton({ ...spec, ...handler }, documentRef);
+      if (!handler?.onClick) {
         button.disabled = true;
         button.dataset.unavailable = "true";
       }
       nav.append(button);
-      continue;
     }
-    if (spec.action === "settings") {
-      const button = iconButton({
-        ...spec,
-        onClick: () => popup.open(button, settingsMenuItems()),
-      }, documentRef);
-      button.setAttribute("aria-haspopup", "menu");
-      nav.append(button);
-      continue;
-    }
-    const handler = records[spec.action];
-    if (hideNever === true && !handler?.onClick) {
-      continue;
-    }
-    const button = iconButton({ ...spec, ...handler }, documentRef);
-    if (!handler?.onClick) {
-      button.disabled = true;
-      button.dataset.unavailable = "true";
-    }
-    nav.append(button);
   }
   nav.append(navGap(documentRef));
   for (const spec of DB_RIGHT) {

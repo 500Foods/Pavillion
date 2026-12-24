@@ -381,6 +381,37 @@ export function mockTransport() {
       }
       return { kind: input.kind, id: input.id, marks: input.on ? [input.mark] : [] };
     }
+    if (cmd === "smartfolder.list") {
+      return {
+        nodes: [
+          { id: "sf:inbox", parentId: null, kind: "smart", label: "Inbox", role: "inbox", order: 0, unread: 3, total: 3, sizeBytes: 0, hasChildren: false, badge: "unread", starter: true },
+          { id: "sf:drafts", parentId: null, kind: "smart", label: "Drafts", role: "drafts", order: 1, unread: 0, total: 0, sizeBytes: 0, hasChildren: false, badge: "unread", starter: true },
+          { id: "sf:sent", parentId: null, kind: "smart", label: "Sent", role: "sent", order: 2, unread: 0, total: 0, sizeBytes: 0, hasChildren: false, badge: "unread", starter: true },
+          { id: "sf:archive", parentId: null, kind: "smart", label: "Archive", role: "archive", order: 3, unread: 12, total: 12, sizeBytes: 0, hasChildren: false, badge: "unread", starter: true },
+          { id: "sf:junk", parentId: null, kind: "smart", label: "Junk", role: "junk", order: 4, unread: 0, total: 0, sizeBytes: 0, hasChildren: false, badge: "unread", starter: true },
+          { id: "sf:trash", parentId: null, kind: "smart", label: "Trash", role: "trash", order: 5, unread: 0, total: 0, sizeBytes: 0, hasChildren: false, badge: "unread", starter: true },
+          { id: "sf:templates", parentId: null, kind: "smart", label: "Templates", role: null, order: 6, unread: 0, total: 0, sizeBytes: 0, hasChildren: false, badge: "unread", starter: true },
+        ],
+      };
+    }
+    if (cmd === "smartfolder.get") {
+      if (typeof input.id !== "string" || !input.id.startsWith("sf:")) {
+        throw fail("bad_args", "id must be a smart folder id");
+      }
+      return { id: input.id, parentId: null, name: "Inbox", badge: "unread", matchRole: "inbox", matchName: null, starter: true, members: [], icon: null, query: null };
+    }
+    if (cmd === "smartfolder.create") {
+      if (typeof input.name !== "string" || input.name.trim() === "") {
+        throw fail("bad_args", "name must be a string");
+      }
+      return { id: "sf:u1" };
+    }
+    if (cmd === "smartfolder.rename" || cmd === "smartfolder.delete" || cmd === "smartfolder.set") {
+      if (typeof input.id !== "string" || !input.id.startsWith("sf:")) {
+        throw fail("bad_args", "id must be a smart folder id");
+      }
+      return {};
+    }
     if (cmd === "mailbox.list") {
       if (input.accountId !== undefined && (typeof input.accountId !== "string" || input.accountId === "")) {
         throw fail("bad_args", "accountId must be a non-empty string");
@@ -478,8 +509,11 @@ export function mockTransport() {
       if (extra.length > 0) {
         throw fail("bad_args", `unknown argument ${extra[0]}`);
       }
-      if (!isObject(view) || (view.kind !== "mailbox" && view.kind !== "search")) {
+      if (!isObject(view) || (view.kind !== "mailbox" && view.kind !== "search" && view.kind !== "smart")) {
         throw fail("bad_args", "view.kind must be mailbox");
+      }
+      if (view.kind === "smart" && (typeof view.id !== "string" || view.id === "")) {
+        throw fail("bad_args", "view.id must be a string");
       }
       if (view.kind === "mailbox" && (typeof view.id !== "string" || view.id === "")) {
         throw fail("bad_args", "view.kind must be mailbox");
@@ -487,7 +521,7 @@ export function mockTransport() {
       if (view.kind === "search" && (typeof view.query !== "string" || view.query === "")) {
         throw fail("bad_args", "query is empty");
       }
-      return { accountId: view.kind === "search" ? null : "default", messages: [], total: 0 };
+      return { accountId: view.kind === "search" || view.kind === "smart" ? null : "default", messages: [], total: 0 };
     }
     if (cmd === "search.run") {
       if (typeof input.query !== "string" || input.query === "") {

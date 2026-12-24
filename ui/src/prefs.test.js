@@ -36,6 +36,22 @@ test("features default to mail, contacts, calendars, and files on", () => {
   });
 });
 
+test("shortcut remaps clamp and leave rail digits in chords", () => {
+  expect(clampUi({}).keys).toEqual({});
+  expect(clampUi({
+    keys: {
+      "tab.close": ["Ctrl+Q"],
+      "list.next": [],
+      "section.mail": ["Ctrl+8"],
+      "bad id": ["x"],
+      extra: "no",
+    },
+  }).keys).toEqual({
+    "tab.close": ["Ctrl+Q"],
+    "list.next": [],
+  });
+});
+
 test("the rail order and the chords clamp", () => {
   expect(clampUi({}).rail).toEqual({
     top: ["mail", "contacts", "calendars", "tasks", "files", "notes", "argent"],

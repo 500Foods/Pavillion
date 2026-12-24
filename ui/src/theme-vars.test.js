@@ -98,6 +98,7 @@ test("theme.css only references variables", () => {
   expect(css).not.toMatch(/#icons-search \{[^}]*border-right:/);
   expect(css).toMatch(/\.pav-module-toolbar > button\.pav-labeled-action:has\(> :is\(\.icon, svg, i\)\),/);
   expect(css).toMatch(/\.pav-module-footer button\.pav-labeled-action:has\(> :is\(\.icon, svg, i\)\) \{\s*font-size: var\(--pav-bar-font-size\);\s*border-left:/);
+  expect(css).toMatch(/#shortcuts-footer \.pav-module-nav button\.pav-labeled-action \{\s*border-left: 0;\s*border-right: 0;/);
   expect(css).toMatch(/\.pav-module-footer button\.pav-labeled-action :is\(\.icon, svg, i\) \{\s*position: static;/);
   expect(css).toMatch(/\.pav-module-footer button\.pav-labeled-action:has\(> :is\(\.icon, svg, i\)\)::after \{\s*content: none;/);
   expect(css).toMatch(/var\(--pav-surface-canvas\)/);

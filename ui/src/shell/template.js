@@ -44,6 +44,15 @@ export const shellMarkup = `<div class="shell">
                 </span>
               </button>
               <div class="help-filter-separator" aria-hidden="true"></div>
+              <button type="button" id="mail-nav-new-smart" aria-label="New smart folder" data-pav-tip="New smart folder">
+                <i class="icon fa-solid fa-plus" data-icon-key="mail.nav.newSmart" data-icon-definition="fa-solid fa-plus" aria-hidden="true"></i>
+              </button>
+              <button type="button" id="mail-nav-new-folder" aria-label="New folder" data-pav-tip="New folder">
+                <i class="icon fa-solid fa-folder" data-icon-key="mail.nav.newFolder" data-icon-definition="fa-solid fa-folder" aria-hidden="true"></i>
+              </button>
+              <button type="button" id="mail-nav-new-search" aria-label="New search smart folder" data-pav-tip="New search smart folder">
+                <i class="icon fa-solid fa-magnifying-glass" data-icon-key="mail.nav.newSearch" data-icon-definition="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+              </button>
               <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="mail" data-help-section="tree" aria-label="Help for Mailboxes">
                 <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
@@ -92,6 +101,7 @@ export const shellMarkup = `<div class="shell">
               <button type="button" data-heading="limits"><i class="icon fa-solid fa-gauge-high fa-fw" data-icon-key="settings.nav.limits" aria-hidden="true"></i>Limits</button>
               <button type="button" data-heading="log"><i class="icon fa-solid fa-scroll fa-fw" data-icon-key="settings.nav.log" aria-hidden="true"></i>Logs</button>
               <button type="button" data-heading="mail"><i class="icon fa-solid fa-envelope fa-fw" data-icon-key="settings.nav.mail" aria-hidden="true"></i>Mail</button>
+              <button type="button" data-heading="shortcuts"><i class="icon fa-solid fa-keyboard fa-fw" data-icon-key="settings.nav.shortcuts" aria-hidden="true"></i>Shortcuts</button>
               <button type="button" data-heading="tabs"><i class="icon fa-solid fa-window-restore fa-fw" data-icon-key="settings.nav.tabs" aria-hidden="true"></i>Tabs</button>
               <button type="button" data-heading="theme"><i class="icon fa-solid fa-palette fa-fw" data-icon-key="settings.nav.theme" aria-hidden="true"></i>Themes</button>
               <button type="button" data-heading="zoom"><i class="icon fa-solid fa-magnifying-glass fa-fw" data-icon-key="settings.nav.zoom" aria-hidden="true"></i>Zooms</button>
@@ -601,6 +611,17 @@ export const shellMarkup = `<div class="shell">
                   <div class="button-bar pav-module-footer pav-detail-footer" id="assets-detail-footer" role="toolbar" aria-label="Asset actions"></div>
                 </div>
               </div>
+            </div>
+          </div>
+          <div data-settings="shortcuts" hidden>
+            <div class="button-bar pav-module-toolbar" id="shortcuts-toolbar" role="toolbar" aria-label="Shortcuts">
+              <button type="button" class="help-jump" data-help-page="settings" data-help-section="shortcuts" aria-label="Help for Shortcuts">
+                <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
+              </button>
+            </div>
+            <div class="settings-body">
+              <div id="shortcuts-table" class="shortcuts-table"></div>
+              <div class="button-bar pav-module-footer" id="shortcuts-footer" role="toolbar" aria-label="Shortcut actions"></div>
             </div>
           </div>
            <div data-settings="tabs" hidden>

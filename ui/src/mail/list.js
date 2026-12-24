@@ -819,7 +819,11 @@ export function createMailList(api, pane, options = {}) {
       return Promise.resolve();
     }
     return Promise.resolve()
-      .then(() => api.message.list({ view: { kind: "mailbox", id: mailboxId } }))
+      .then(() => api.message.list({
+        view: mailboxId.startsWith("sf:")
+          ? { kind: "smart", id: mailboxId }
+          : { kind: "mailbox", id: mailboxId },
+      }))
       .then((data) => paintReply(data, mine))
       .catch(() => {
         failPaint(mine);
@@ -870,7 +874,14 @@ export function createMailList(api, pane, options = {}) {
         }
         return;
       }
-      if (mailboxId === "" || accountId === "" || !payload || payload.accountId !== accountId) {
+      if (mailboxId === "") {
+        return;
+      }
+      if (mailboxId.startsWith("sf:")) {
+        void open(mailboxId);
+        return;
+      }
+      if (accountId === "" || !payload || payload.accountId !== accountId) {
         return;
       }
       void open(mailboxId);

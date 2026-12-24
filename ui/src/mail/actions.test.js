@@ -8,6 +8,17 @@ function setup(rows, extras = {}) {
   const calls = [];
   const pushed = [];
   const api = {
+    account: {
+      async list() {
+        return { accounts: [{ id: "foods", name: "Foods" }] };
+      },
+    },
+    smartfolder: {
+      async create(args) {
+        calls.push({ cmd: "smartfolder.create", args });
+        return { id: "sf:u1" };
+      },
+    },
     mailbox: {
       async list() {
         return {
@@ -208,12 +219,12 @@ test("mailbox tree actions create, rename, delete, and subscribe", async () => {
   const { actions, calls, pushed } = setup([], { node, selected: node.id });
   const menu = actions.treeMenu(node);
   expect(menu.map((item) => item.label)).toEqual([
-    "New folder", "Rename", "Move", "Delete", "Unsubscribe",
+    "New folder", "New smart folder", "Rename", "Move", "Delete", "Unsubscribe",
   ]);
   await menu[0].onClick();
-  await menu[1].onClick();
-  await menu[3].onClick();
+  await menu[2].onClick();
   await menu[4].onClick();
+  await menu[5].onClick();
   expect(calls.map((item) => item.cmd)).toEqual([
     "mailbox.create",
     "mailbox.rename",
@@ -222,5 +233,39 @@ test("mailbox tree actions create, rename, delete, and subscribe", async () => {
   ]);
   expect(pushed.map((item) => item.label)).toEqual([
     "New folder", "Rename", "Delete folder", "Unsubscribe",
+  ]);
+});
+
+test("the mailbox header creates a smart folder, a folder, and a search folder", async () => {
+  const prompts = [];
+  const { actions, calls } = setup([], {
+    dialogs: {
+      confirm: async () => true,
+      prompt: async (opts) => {
+        prompts.push(opts.title);
+        if (opts.title === "Search") {
+          return "is:unread";
+        }
+        return "Later";
+      },
+      choose: async () => "foods",
+    },
+  });
+  await actions.newSmartFolder();
+  await actions.newFolderFromHeader();
+  await actions.newSearchFolder();
+  expect(prompts).toEqual(["New smart folder", "New folder", "New search smart folder", "Search"]);
+  expect(calls).toEqual([
+    { cmd: "smartfolder.create", args: { name: "Later" } },
+    { cmd: "mailbox.create", args: { name: "Later", accountId: "foods" } },
+    { cmd: "smartfolder.create", args: { name: "Later", query: "is:unread" } },
+  ]);
+});
+
+test("a smart folder radial names Settings, New, Rename, and Delete", () => {
+  const node = { id: "sf:inbox", kind: "smart", role: "inbox", label: "Inbox" };
+  const { actions } = setup([], { node, selected: node.id });
+  expect(actions.treeMenu(node).map((item) => item.label)).toEqual([
+    "Settings", "New smart folder", "Rename", "Delete",
   ]);
 });

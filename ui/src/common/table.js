@@ -1512,6 +1512,9 @@ export function createTable(el, options) {
         try {
           pending = table.replaceData(next).then(() => {
             finish();
+            if (destroyed || !table) {
+              return;
+            }
             syncGroups();
             markSelected();
             rendered();

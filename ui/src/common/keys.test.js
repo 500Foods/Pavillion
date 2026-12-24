@@ -106,6 +106,20 @@ test("a short binding waits out a longer chord and then fires", () => {
   expect(seen).toEqual(["g", "gi"]);
 });
 
+test("an override replaces the shipped chord, and an empty override unbinds it", () => {
+  const { keys, press } = setup();
+  const seen = [];
+  keys.register({ id: "tab.close", scope: "workspace", chords: [["Ctrl+W"]], run() { seen.push("close"); } });
+  keys.setOverrides({ "tab.close": ["Ctrl+Q"] });
+  press("w", { ctrlKey: true });
+  press("q", { ctrlKey: true });
+  expect(seen).toEqual(["close"]);
+  keys.setOverrides({ "tab.close": [] });
+  press("q", { ctrlKey: true });
+  expect(seen).toEqual(["close"]);
+  expect(keys.list()[0].chords).toEqual([]);
+});
+
 test("the same id replaces a binding", () => {
   const { keys, press } = setup();
   const seen = [];

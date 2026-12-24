@@ -21,6 +21,9 @@ import { createLogSettings } from "./settings/log.js";
 import { createLimitsSettings } from "./settings/limits.js";
 import { createFormatsSettings } from "./settings/formats.js";
 import { createMailSettings } from "./settings/mail.js";
+import { createShortcutsSettings } from "./settings/shortcuts.js";
+import { chordsToStored, clampKeyOverrides } from "./common/keys.js";
+import { collisionOf } from "./common/shortcut-catalog.js";
 import { configureFormats, currentZone, subscribeFormats } from "./formats.js";
 import { createHelpView } from "./help/view.js";
 import { createBackTracker } from "./help/back.js";
@@ -50,7 +53,7 @@ import { bindColorPicker, colorZoomOf } from "./common/coloris.js";
 import { applyMotion } from "./common/motion.js";
 import { postStatus, setStatusPoster, shortDuration, STATUS_FADE_MS, STATUS_HOLD_MS, zoomStatus } from "./common/status.js";
 import { base64ToBytes, bytesToBase64, createUndo } from "./common/undo.js";
-import { DEFAULT_UI, FEATURE_KEYS, RAIL_KEYS, chordsOf, clampUi, radialZoomOf, railOf, snapZoom } from "./prefs.js";
+import { DEFAULT_UI, FEATURE_KEYS, RAIL_ITEMS, RAIL_KEYS, chordsOf, clampUi, radialZoomOf, railOf, snapZoom } from "./prefs.js";
 import { installScrollbars, refreshScrollbarIcons, relayoutScrollbars, scrollbarZoomTarget, setScrollbarScale } from "./common/scrollbar.js";
 import { setMailViewScales } from "./common/htmlpane.js";
 import { cleanPlace, cleanScroll, cleanSelected } from "./common/table-place.js";
@@ -1615,6 +1618,10 @@ async function loadPrefs() {
    ui.features = stored.features;
   ui.rail = stored.rail;
   ui.chords = stored.chords;
+  ui.keys = clampKeyOverrides(stored.keys);
+  if (keys) {
+    keys.setOverrides(ui.keys);
+  }
   ui.trees = stored.trees || {};
   ui.tables = stored.tables && typeof stored.tables === "object" && !Array.isArray(stored.tables) ? stored.tables : {};
   paintFeatures();
@@ -1804,6 +1811,85 @@ function onFeatureChord(key, digit) {
     featureEditor.paint(ui.features, ui.chords);
   }
   applyChords();
+  if (shortcutsSettings) {
+    shortcutsSettings.refresh();
+  }
+  persistLayout();
+}
+
+function refuseShortcut(text) {
+  postStatus(text);
+}
+
+function onShortcutRail(key, digit) {
+  if (!RAIL_KEYS.includes(key) || !ui.chords) {
+    return;
+  }
+  const next = typeof digit === "string" && /^[1-9]$/.test(digit) ? digit : "";
+  if (next !== "") {
+    for (const other of RAIL_KEYS) {
+      if (other !== key && ui.chords[other] === next) {
+        const item = RAIL_ITEMS.find((row) => row.key === other);
+        refuseShortcut(`Ctrl+${next} is already used by ${item ? item.label : other}.`);
+        if (shortcutsSettings) {
+          shortcutsSettings.refresh();
+        }
+        return;
+      }
+    }
+    const clash = collisionOf(`section.${key}`, [[`Ctrl+${next}`]], ui);
+    if (clash) {
+      refuseShortcut(`Ctrl+${next} is already used by ${clash}.`);
+      if (shortcutsSettings) {
+        shortcutsSettings.refresh();
+      }
+      return;
+    }
+  }
+  ui.chords[key] = next;
+  if (featureEditor) {
+    featureEditor.paint(ui.features, ui.chords);
+  }
+  applyChords();
+  if (shortcutsSettings) {
+    shortcutsSettings.refresh();
+  }
+  persistLayout();
+}
+
+function onShortcutDefaults() {
+  ui.keys = {};
+  ui.chords = chordsOf(null, ui.rail);
+  if (keys) {
+    keys.setOverrides(ui.keys);
+  }
+  applyChords();
+  if (featureEditor) {
+    featureEditor.paint(ui.features, ui.chords);
+  }
+  if (shortcutsSettings) {
+    shortcutsSettings.refresh();
+  }
+  persistLayout();
+}
+
+function onShortcutKeys(id, chords) {
+  const nextChords = Array.isArray(chords) ? chords : [];
+  const clash = collisionOf(id, nextChords, ui);
+  if (clash) {
+    refuseShortcut(`${nextChords.length ? nextChords.map((chord) => chord.join(" ")).join(", ") : "That shortcut"} is already used by ${clash}.`);
+    if (shortcutsSettings) {
+      shortcutsSettings.refresh();
+    }
+    return;
+  }
+  ui.keys = clampKeyOverrides({ ...ui.keys, [id]: chordsToStored(nextChords) });
+  if (keys) {
+    keys.setOverrides(ui.keys);
+  }
+  if (shortcutsSettings) {
+    shortcutsSettings.refresh();
+  }
   persistLayout();
 }
 
@@ -1906,6 +1992,7 @@ let accountsView = null;
 let logSettings = null;
 let limitsSettings = null;
 let mailSettings = null;
+let shortcutsSettings = null;
 let formatsSettings = null;
 let unlistenFormats = null;
 let profileTimeFormat = "24h";
@@ -2255,6 +2342,9 @@ function applyHomeContext(entry) {
       }
       if (ctx.heading === "mail" && mailSettings) {
         mailSettings.refresh();
+      }
+      if (ctx.heading === "shortcuts" && shortcutsSettings) {
+        shortcutsSettings.refresh();
       }
       if (ctx.heading === "formats" && formatsSettings) {
         formatsSettings.refresh();
@@ -2893,6 +2983,9 @@ function bindSettings() {
       if (button.dataset.heading === "mail" && mailSettings) {
         mailSettings.refresh();
       }
+      if (button.dataset.heading === "shortcuts" && shortcutsSettings) {
+        shortcutsSettings.refresh();
+      }
       if (button.dataset.heading === "formats" && formatsSettings) {
         formatsSettings.refresh();
       }
@@ -3515,6 +3608,10 @@ export function stopShell() {
     mailSettings.destroy();
     mailSettings = null;
   }
+  if (shortcutsSettings) {
+    shortcutsSettings.destroy();
+    shortcutsSettings = null;
+  }
   iconsPanel = null;
   librariesPanel = null;
   assetsPanel = null;
@@ -4075,7 +4172,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
           },
         );
       }
-      if (node.kind === "mailbox" || node.kind === "folder") {
+      if (node.kind === "mailbox" || node.kind === "folder" || node.kind === "smart") {
         const isFav = mailTree.viewState.isFavorite(nodeId);
         items.push({
           label: isFav ? "Unmark favorite" : "Mark favorite",
@@ -4101,6 +4198,31 @@ export async function startShell(surface, nextApi, nextHost, result) {
 
     if (mailTree) {
       mailTree.setRowMenu((nodeId) => mailTreeMenu(nodeId));
+    }
+
+    const newSmart = mountRoot.querySelector("#mail-nav-new-smart");
+    const newFolderBtn = mountRoot.querySelector("#mail-nav-new-folder");
+    const newSearch = mountRoot.querySelector("#mail-nav-new-search");
+    if (newSmart) {
+      newSmart.addEventListener("click", () => {
+        if (mailActions && typeof mailActions.newSmartFolder === "function") {
+          void mailActions.newSmartFolder();
+        }
+      });
+    }
+    if (newFolderBtn) {
+      newFolderBtn.addEventListener("click", () => {
+        if (mailActions && typeof mailActions.newFolderFromHeader === "function") {
+          void mailActions.newFolderFromHeader();
+        }
+      });
+    }
+    if (newSearch) {
+      newSearch.addEventListener("click", () => {
+        if (mailActions && typeof mailActions.newSearchFolder === "function") {
+          void mailActions.newSearchFolder();
+        }
+      });
     }
 
     const treeChevron = mountRoot.querySelector("#mail-tree-filter-toggle");
@@ -4156,6 +4278,19 @@ export async function startShell(surface, nextApi, nextHost, result) {
         return { role: node && typeof node.role === "string" ? node.role : "", swatch: "" };
       },
       onError: showBanner,
+      openIconWizard: wizardForCaller,
+      iconLibraries: () => ui.iconLibraries,
+      iconRecent: () => ui.iconRecent,
+      swatches: () => ui.colorSwatches,
+      iconConfirm(opts) {
+        if (!widgets) {
+          return Promise.resolve(false);
+        }
+        return widgets.dialogs.confirm(opts);
+      },
+      pickFile: pickIconFile,
+      storePng: (bytes, transform) => storeRenderedPng(api, bytes, transform),
+      storeSvg: (svg) => storeSvgText(api, svg),
     });
     if (historyCtl) {
       historyCtl.register("mail", mailActions.historyHandler());
@@ -4433,6 +4568,20 @@ export async function startShell(surface, nextApi, nextHost, result) {
       showBanner(text);
     },
   });
+  shortcutsSettings = createShortcutsSettings(mountRoot, {
+    ui: () => ui,
+    keys,
+    onRail: onShortcutRail,
+    onKeys: onShortcutKeys,
+    onDefaults: onShortcutDefaults,
+    onStatus: refuseShortcut,
+    confirm(opts) {
+      if (!widgets) {
+        return Promise.resolve(false);
+      }
+      return widgets.dialogs.confirm(opts);
+    },
+  });
   formatsSettings = createFormatsSettings(api, mountRoot, {
     timeFormat: () => profileTimeFormat,
     getUi: () => ui,
@@ -4583,6 +4732,19 @@ export async function startShell(surface, nextApi, nextHost, result) {
         list: () => mailList,
         tree: () => mailTree,
         onError: showBanner,
+        openIconWizard: wizardForCaller,
+        iconLibraries: () => ui.iconLibraries,
+        iconRecent: () => ui.iconRecent,
+        swatches: () => ui.colorSwatches,
+        iconConfirm(opts) {
+          if (!widgets) {
+            return Promise.resolve(false);
+          }
+          return widgets.dialogs.confirm(opts);
+        },
+        pickFile: pickIconFile,
+        storePng: (bytes, transform) => storeRenderedPng(api, bytes, transform),
+        storeSvg: (svg) => storeSvgText(api, svg),
       });
       if (historyCtl) {
         historyCtl.register("mail", mailActions.historyHandler());

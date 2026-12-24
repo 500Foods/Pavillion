@@ -1,6 +1,8 @@
 /* N-5 mail and mailbox actions. Commands go through api.js. Each successful
    user action is one tab-bar undo entry. Auto mark-read is not an entry. */
 
+import { openSmartSettings } from "./smart-settings.js";
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -420,6 +422,15 @@ export function createMailActions(options = {}) {
     return menuNode || treeNode();
   }
 
+  async function createFolder(args) {
+    try {
+      const reply = await api.mailbox.create(args);
+      await remember("New folder", "mailbox.create", args, [reply]);
+    } catch (err) {
+      fail(err, "Could not create the folder");
+    }
+  }
+
   async function newFolder() {
     const node = activeTreeNode();
     const dialogs = dialogsOf();
@@ -442,12 +453,39 @@ export function createMailActions(options = {}) {
       }
       args.parentId = node.id;
     }
-    try {
-      const reply = await api.mailbox.create(args);
-      await remember("New folder", "mailbox.create", args, [reply]);
-    } catch (err) {
-      fail(err, "Could not create the folder");
+    await createFolder(args);
+  }
+
+  async function newFolderFromHeader() {
+    const dialogs = dialogsOf();
+    if (!dialogs || typeof dialogs.choose !== "function" || typeof dialogs.prompt !== "function") {
+      return;
     }
+    let listed;
+    try {
+      listed = await api.account.list();
+    } catch (err) {
+      fail(err, "Could not list the accounts");
+      return;
+    }
+    const items = [];
+    for (const account of (listed && listed.accounts) || []) {
+      if (account && typeof account.id === "string" && account.id !== "") {
+        items.push({ id: account.id, label: textOf(account.name) || account.id });
+      }
+    }
+    if (items.length === 0) {
+      return;
+    }
+    const accountId = await dialogs.choose({ title: "New folder", items, okLabel: "Create" });
+    if (typeof accountId !== "string" || accountId === "") {
+      return;
+    }
+    const name = await dialogs.prompt({ title: "New folder", value: "" });
+    if (typeof name !== "string" || name.trim() === "") {
+      return;
+    }
+    await createFolder({ name: name.trim(), accountId });
   }
 
   async function renameFolder() {
@@ -539,6 +577,93 @@ export function createMailActions(options = {}) {
     }
   }
 
+  async function newSmartFolder(parentId, query) {
+    const dialogs = dialogsOf();
+    if (!dialogs || typeof dialogs.prompt !== "function" || !api.smartfolder || typeof api.smartfolder.create !== "function") {
+      return;
+    }
+    const name = await dialogs.prompt({ title: query ? "New search smart folder" : "New smart folder", value: "" });
+    if (typeof name !== "string" || name.trim() === "") {
+      return;
+    }
+    const args = { name: name.trim() };
+    if (typeof parentId === "string" && parentId !== "") {
+      args.parentId = parentId;
+    }
+    if (query) {
+      const text = await dialogs.prompt({ title: "Search", value: "" });
+      if (typeof text !== "string" || text.trim() === "") {
+        return;
+      }
+      args.query = text.trim();
+    }
+    try {
+      await api.smartfolder.create(args);
+    } catch (err) {
+      fail(err, "Could not create the smart folder");
+    }
+  }
+
+  async function renameSmartFolder() {
+    const node = activeTreeNode();
+    const dialogs = dialogsOf();
+    if (!node || node.kind !== "smart" || !dialogs || typeof dialogs.prompt !== "function") {
+      return;
+    }
+    const name = await dialogs.prompt({ title: "Rename smart folder", value: textOf(node.label) });
+    if (typeof name !== "string" || name.trim() === "" || name.trim() === node.label) {
+      return;
+    }
+    try {
+      await api.smartfolder.rename({ id: node.id, name: name.trim() });
+    } catch (err) {
+      fail(err, "Could not rename the smart folder");
+    }
+  }
+
+  async function deleteSmartFolder() {
+    const node = activeTreeNode();
+    const dialogs = dialogsOf();
+    if (!node || node.kind !== "smart" || !dialogs || typeof dialogs.confirm !== "function") {
+      return;
+    }
+    const ok = await dialogs.confirm({
+      title: `Delete ${textOf(node.label) || "smart folder"}?`,
+      text: "The smart folder is removed. Mail stays in its folders.",
+      okLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) {
+      return;
+    }
+    try {
+      await api.smartfolder.delete({ id: node.id });
+    } catch (err) {
+      fail(err, "Could not delete the smart folder");
+    }
+  }
+
+  async function settingsSmartFolder() {
+    const node = activeTreeNode();
+    if (!node || node.kind !== "smart") {
+      return;
+    }
+    try {
+      await openSmartSettings(api, node.id, {
+        openIconWizard: options.openIconWizard,
+        iconLibraries: options.iconLibraries,
+        iconRecent: options.iconRecent,
+        swatches: options.swatches,
+        iconConfirm: options.iconConfirm,
+        storeSvg: options.storeSvg,
+        storePng: options.storePng,
+        pickFile: options.pickFile,
+      });
+    } catch (err) {
+      fail(err, "Could not save the smart folder");
+    }
+  }
+
   function treeMenu(data) {
     const tree = treeOf();
     const node = data && data.id && tree && typeof tree.getNode === "function"
@@ -547,8 +672,18 @@ export function createMailActions(options = {}) {
     menuNode = node;
     const mailbox = Boolean(node && node.kind === "mailbox");
     const account = Boolean(node && node.kind === "account");
+    const smart = Boolean(node && node.kind === "smart");
+    if (smart) {
+      return [
+        { id: "settings", label: "Settings", icon: "mail.tree.settings", enabled: true, onClick: () => void settingsSmartFolder() },
+        { id: "new-smart", label: "New smart folder", icon: "mail.role.folder", enabled: true, onClick: () => void newSmartFolder(node.id) },
+        { id: "rename", label: "Rename", icon: "row.copy", enabled: true, onClick: () => void renameSmartFolder() },
+        { id: "delete", label: "Delete", icon: "row.delete", enabled: true, onClick: () => void deleteSmartFolder() },
+      ];
+    }
     return [
       { id: "new", label: "New folder", icon: "mail.role.folder", enabled: mailbox || account, onClick: () => void newFolder() },
+      { id: "new-smart", label: "New smart folder", icon: "mail.role.folder", enabled: account, onClick: () => void newSmartFolder("") },
       { id: "rename", label: "Rename", icon: "row.copy", enabled: mailbox, onClick: () => void renameFolder() },
       { id: "move", label: "Move", icon: "row.move", enabled: mailbox, onClick: () => void moveFolder() },
       { id: "delete", label: "Delete", icon: "row.delete", enabled: mailbox, onClick: () => void deleteFolder() },
@@ -652,6 +787,13 @@ export function createMailActions(options = {}) {
   return {
     mailMenu,
     treeMenu,
+    newSmartFolder() {
+      return newSmartFolder("");
+    },
+    newSearchFolder() {
+      return newSmartFolder("", true);
+    },
+    newFolderFromHeader,
     markRead,
     archive,
     remove,

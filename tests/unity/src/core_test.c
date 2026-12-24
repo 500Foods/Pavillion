@@ -1289,7 +1289,7 @@ static void profile_text(char *dst, size_t dst_len, const char *storage) {
 }
 
 /* 001's seven tables, 002's mail tables, the contentless email_fts shadows, and 004's icon tables. */
-enum { PAV_STORE_TABLES = 26 };
+enum { PAV_STORE_TABLES = 28 };
 
 static int user_table_count(const char *path) {
     sqlite3 *db = NULL;
@@ -4695,7 +4695,7 @@ void test_activity_history_capped(void) {
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
     snprintf(path, sizeof(path), "%s/default.sqlite", g_cfg_dir);
-    TEST_ASSERT_EQUAL_INT(9, user_version(path));
+    TEST_ASSERT_EQUAL_INT(11, user_version(path));
     TEST_ASSERT_EQUAL_INT(PAV_STORE_TABLES, user_table_count(path));
 
     for (i = 0; i < 501; i++) {
@@ -4738,7 +4738,7 @@ void test_activity_history_capped(void) {
 
     pavillion_stop();
     TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
-    TEST_ASSERT_EQUAL_INT(9, user_version(path));
+    TEST_ASSERT_EQUAL_INT(11, user_version(path));
     rows = activity_rows(1);
     TEST_ASSERT_EQUAL_INT(501, (int)json_array_size(rows));
     TEST_ASSERT_NOT_NULL(find_act(rows, failed_text));
@@ -5452,7 +5452,7 @@ void test_migrate_fresh_to_v1(void) {
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     snprintf(path, sizeof(path), "%s/mail.sqlite", g_cfg_dir);
     open_v1(path);
-    TEST_ASSERT_EQUAL_INT(9, user_version(path));
+    TEST_ASSERT_EQUAL_INT(11, user_version(path));
     TEST_ASSERT_EQUAL_INT(PAV_STORE_TABLES, user_table_count(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('icon_meta') WHERE name='family'"));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('body_cache') WHERE name='store_version'"));
@@ -5497,11 +5497,11 @@ void test_migrate_is_idempotent(void) {
     g_test_store = store;
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(9, user_version(path));
+    TEST_ASSERT_EQUAL_INT(11, user_version(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM activity WHERE id=7 AND title='kept'"));
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(9, user_version(path));
+    TEST_ASSERT_EQUAL_INT(11, user_version(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM activity WHERE id=7 AND title='kept'"));
     TEST_ASSERT_EQUAL_INT(PAV_STORE_TABLES, user_table_count(path));
     close_test_store();
@@ -5516,15 +5516,15 @@ void test_newer_db_is_error(void) {
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     snprintf(path, sizeof(path), "%s/mail.sqlite", g_cfg_dir);
     TEST_ASSERT_EQUAL_INT(SQLITE_OK, sqlite3_open_v2(path, &raw, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL));
-    TEST_ASSERT_EQUAL_INT(SQLITE_OK, sqlite3_exec(raw, "PRAGMA user_version = 10", NULL, NULL, NULL));
+    TEST_ASSERT_EQUAL_INT(SQLITE_OK, sqlite3_exec(raw, "PRAGMA user_version = 12", NULL, NULL, NULL));
     sqlite3_close(raw);
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_open(&store, "sqlite", path, err, sizeof(err)), err);
     g_test_store = store;
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT(-1, pav_store_migrate(store, err, sizeof(err)));
-    TEST_ASSERT_NOT_NULL(strstr(err, "10"));
-    TEST_ASSERT_NOT_NULL(strstr(err, "9"));
+    TEST_ASSERT_NOT_NULL(strstr(err, "12"));
+    TEST_ASSERT_NOT_NULL(strstr(err, "11"));
     TEST_ASSERT_NOT_NULL(strstr(err, "newer"));
     close_test_store();
 }
@@ -5600,7 +5600,7 @@ void test_migrate_v1_to_v2(void) {
     g_test_store = store;
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(9, user_version(path));
+    TEST_ASSERT_EQUAL_INT(11, user_version(path));
     TEST_ASSERT_TRUE(table_exists(path, "email"));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('email') WHERE name='list_id'"));
     TEST_ASSERT_EQUAL_INT(
@@ -5614,7 +5614,7 @@ void test_migrate_v1_to_v2(void) {
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM kv WHERE key='keep' AND value='yes'"));
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(9, user_version(path));
+    TEST_ASSERT_EQUAL_INT(11, user_version(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM activity WHERE id=4 AND title='kept-v1'"));
     close_test_store();
 }
@@ -11156,6 +11156,143 @@ void test_message_list_folder(void) {
     json_decref(root);
 }
 
+void test_smartfolder_starters_and_inbox(void) {
+    char sql[2048];
+    json_t *root;
+    json_t *data;
+    json_t *nodes;
+    json_t *messages;
+    int wrote;
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    wrote = snprintf(sql, sizeof(sql),
+                     "INSERT INTO account_state (account_id) VALUES ('foods'), ('courses');"
+                     "INSERT INTO remote_account (id, account_id, jmap_account_id) VALUES "
+                     "('foods/a1', 'foods', 'a1'), ('courses/b1', 'courses', 'b1');"
+                     "INSERT INTO mailbox (ra_id, id, name, role) VALUES "
+                     "('foods/a1', 'in', 'Inbox', 'inbox'), ('courses/b1', 'in', 'Inbox', 'inbox'), "
+                     "('foods/a1', 'tpl', 'templates', NULL), ('foods/a1', 'later', 'Later', NULL);"
+                     "INSERT INTO email (rowid, ra_id, id, subject, received_at, seen, draft, size, keywords) VALUES "
+                     "(1, 'foods/a1', 'a', 'Foods inbox', 10, 0, 0, 100, NULL),"
+                     "(2, 'courses/b1', 'b', 'Courses inbox', 20, 0, 0, 50, NULL),"
+                     "(3, 'foods/a1', 'c', 'Template', 30, 1, 0, 25, NULL),"
+                     "(4, 'foods/a1', 'd', 'Later', 40, 0, 0, 10, NULL);"
+                     "INSERT INTO email_mailbox (email_rowid, ra_id, mailbox_id, received_at) VALUES "
+                     "(1, 'foods/a1', 'in', 10), (2, 'courses/b1', 'in', 20), "
+                     "(3, 'foods/a1', 'tpl', 30), (4, 'foods/a1', 'later', 40);");
+    TEST_ASSERT_TRUE(wrote > 0 && (size_t)wrote < sizeof(sql));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_db_call(exec_sql_job, sql), g_sql_err);
+
+    root = call_reply("smartfolder.list", "{}");
+    assert_ok(root);
+    nodes = json_object_get(json_object_get(root, "data"), "nodes");
+    TEST_ASSERT_EQUAL_INT(7, (int)json_array_size(nodes));
+    TEST_ASSERT_EQUAL_STRING("sf:inbox", json_string_value(json_object_get(json_array_get(nodes, 0), "id")));
+    TEST_ASSERT_EQUAL_STRING("Inbox", json_string_value(json_object_get(json_array_get(nodes, 0), "label")));
+    TEST_ASSERT_EQUAL_INT(2, (int)json_integer_value(json_object_get(json_array_get(nodes, 0), "unread")));
+    TEST_ASSERT_EQUAL_INT(2, (int)json_integer_value(json_object_get(json_array_get(nodes, 0), "total")));
+    TEST_ASSERT_EQUAL_STRING("sf:templates", json_string_value(json_object_get(json_array_get(nodes, 6), "id")));
+    TEST_ASSERT_EQUAL_INT(1, (int)json_integer_value(json_object_get(json_array_get(nodes, 6), "total")));
+    json_decref(root);
+
+    root = call_reply("message.list", "{\"view\":{\"kind\":\"smart\",\"id\":\"sf:inbox\"}}");
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    TEST_ASSERT_TRUE(json_is_null(json_object_get(data, "accountId")));
+    TEST_ASSERT_EQUAL_INT(2, (int)json_integer_value(json_object_get(data, "total")));
+    messages = json_object_get(data, "messages");
+    TEST_ASSERT_EQUAL_STRING("b", json_string_value(json_object_get(json_array_get(messages, 0), "id")));
+    TEST_ASSERT_EQUAL_STRING("a", json_string_value(json_object_get(json_array_get(messages, 1), "id")));
+    json_decref(root);
+
+    root = call_reply("message.list", "{\"view\":{\"kind\":\"smart\",\"id\":\"sf:templates\"}}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_INT(1, (int)json_integer_value(json_object_get(json_object_get(root, "data"), "total")));
+    json_decref(root);
+
+    root = call_reply("smartfolder.set",
+                      "{\"id\":\"sf:inbox\",\"members\":[\"mbx:foods/a1:in\"]}");
+    assert_ok(root);
+    json_decref(root);
+    root = call_reply("message.list", "{\"view\":{\"kind\":\"smart\",\"id\":\"sf:inbox\"}}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_INT(1, (int)json_integer_value(json_object_get(json_object_get(root, "data"), "total")));
+    json_decref(root);
+
+    root = call_reply("smartfolder.create", "{\"name\":\"Work\",\"parentId\":\"sf:inbox\"}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_STRING("sf:u1", json_string_value(json_object_get(json_object_get(root, "data"), "id")));
+    json_decref(root);
+    root = call_reply("smartfolder.set", "{\"id\":\"sf:u1\",\"members\":[\"mbx:foods/a1:later\"]}");
+    assert_ok(root);
+    json_decref(root);
+    root = call_reply("message.list", "{\"view\":{\"kind\":\"smart\",\"id\":\"sf:inbox\"}}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_INT(2, (int)json_integer_value(json_object_get(json_object_get(root, "data"), "total")));
+    json_decref(root);
+
+    root = call_reply("smartfolder.rename", "{\"id\":\"sf:u1\",\"name\":\"Desk\"}");
+    assert_ok(root);
+    json_decref(root);
+    root = call_reply("smartfolder.get", "{\"id\":\"sf:u1\"}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_STRING("Desk", json_string_value(json_object_get(json_object_get(root, "data"), "name")));
+    json_decref(root);
+    root = call_reply("smartfolder.delete", "{\"id\":\"sf:u1\"}");
+    assert_ok(root);
+    json_decref(root);
+    root = call_reply("smartfolder.get", "{\"id\":\"sf:u1\"}");
+    assert_call_error(root, "not_found", "smart folder");
+    json_decref(root);
+    root = call_reply("message.list", "{\"view\":{\"kind\":\"smart\",\"id\":\"sf:missing\"}}");
+    assert_call_error(root, "not_found", "smart folder");
+    json_decref(root);
+
+    root = call_reply("smartfolder.create", "{\"name\":\"Unread\",\"query\":\"is:unread\"}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_STRING("sf:u1", json_string_value(json_object_get(json_object_get(root, "data"), "id")));
+    json_decref(root);
+    root = call_reply("smartfolder.get", "{\"id\":\"sf:u1\"}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_STRING("is:unread", json_string_value(json_object_get(json_object_get(root, "data"), "query")));
+    TEST_ASSERT_TRUE(json_is_null(json_object_get(json_object_get(root, "data"), "icon")));
+    json_decref(root);
+    root = call_reply("smartfolder.list", "{}");
+    assert_ok(root);
+    nodes = json_object_get(json_object_get(root, "data"), "nodes");
+    TEST_ASSERT_EQUAL_INT(8, (int)json_array_size(nodes));
+    TEST_ASSERT_EQUAL_STRING("sf:u1", json_string_value(json_object_get(json_array_get(nodes, 7), "id")));
+    TEST_ASSERT_EQUAL_INT(3, (int)json_integer_value(json_object_get(json_array_get(nodes, 7), "total")));
+    TEST_ASSERT_EQUAL_INT(3, (int)json_integer_value(json_object_get(json_array_get(nodes, 7), "unread")));
+    json_decref(root);
+    root = call_reply("message.list", "{\"view\":{\"kind\":\"smart\",\"id\":\"sf:u1\"}}");
+    assert_ok(root);
+    data = json_object_get(root, "data");
+    TEST_ASSERT_EQUAL_INT(3, (int)json_integer_value(json_object_get(data, "total")));
+    messages = json_object_get(data, "messages");
+    TEST_ASSERT_EQUAL_STRING("d", json_string_value(json_object_get(json_array_get(messages, 0), "id")));
+    TEST_ASSERT_EQUAL_STRING("b", json_string_value(json_object_get(json_array_get(messages, 1), "id")));
+    TEST_ASSERT_EQUAL_STRING("a", json_string_value(json_object_get(json_array_get(messages, 2), "id")));
+    json_decref(root);
+    root = call_reply("smartfolder.set",
+                      "{\"id\":\"sf:u1\",\"icon\":\"<i class=\\\"fa-solid fa-star\\\"></i>\"}");
+    assert_ok(root);
+    json_decref(root);
+    root = call_reply("smartfolder.get", "{\"id\":\"sf:u1\"}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_STRING("<i class=\"fa-solid fa-star\"></i>",
+                             json_string_value(json_object_get(json_object_get(root, "data"), "icon")));
+    json_decref(root);
+    root = call_reply("smartfolder.set", "{\"id\":\"sf:inbox\",\"icon\":\"<i class=\\\"fa-solid fa-star\\\"></i>\"}");
+    assert_ok(root);
+    json_decref(root);
+    root = call_reply("smartfolder.get", "{\"id\":\"sf:inbox\"}");
+    assert_ok(root);
+    TEST_ASSERT_TRUE(json_is_null(json_object_get(json_object_get(root, "data"), "icon")));
+    json_decref(root);
+}
+
 void test_sync_mailboxes_cannot_calculate(void) {
     char path[160];
     char got[192];
@@ -15029,7 +15166,7 @@ void test_mark_activity_log_watchdog_round_trip(void) {
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
     snprintf(path, sizeof(path), "%s/default.sqlite", g_cfg_dir);
-    TEST_ASSERT_EQUAL_INT(9, user_version(path));
+    TEST_ASSERT_EQUAL_INT(11, user_version(path));
 
     id = pav_activity_begin("export", NULL, "mark me", 0, 0);
     TEST_ASSERT_TRUE(id > 0);
@@ -15259,6 +15396,7 @@ int main(void) {
     RUN_TEST(test_sync_mailbox_refresh_keeps_links);
     RUN_TEST(test_mailbox_list_tree_shape);
     RUN_TEST(test_message_list_folder);
+    RUN_TEST(test_smartfolder_starters_and_inbox);
     RUN_TEST(test_mime_plain);
     RUN_TEST(test_mime_alternative);
     RUN_TEST(test_mime_newsletter);

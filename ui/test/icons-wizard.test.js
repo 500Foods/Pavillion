@@ -354,7 +354,7 @@ test("UI lists one Disclosure icon, and the older chevron keys follow it", () =>
   const settings = REGISTRY.filter((entry) => !entry.alias && entry.key.startsWith("settings.nav.")).map((entry) => entry.label);
   expect(settings).toEqual([
     "Accounts", "Assets", "Features", "Fonts", "Formats", "Icons", "Libraries",
-    "Limits", "Logs", "Mail", "Tabs", "Themes", "Zooms",
+    "Limits", "Logs", "Mail", "Shortcuts", "Tabs", "Themes", "Zooms",
   ]);
 });
 

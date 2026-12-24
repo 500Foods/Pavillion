@@ -85,6 +85,33 @@ test("the database navigator keeps the shared slots and disables missing actions
   expect(opened.at(-1)).toEqual(["Summary: table totals", "Filters", "Groups"]);
 });
 
+test("a custom middle replaces the usual navigator actions", () => {
+  const defaults = vi.fn();
+  const bar = dbNavigator({
+    noun: "shortcut",
+    hideNever: true,
+    middle: [{
+      action: "defaults",
+      iconKey: "ui.revert",
+      label: "Defaults",
+      text: "Defaults",
+      onClick: defaults,
+    }],
+    onNav() {},
+  });
+  expect([...bar.querySelectorAll(".pav-module-nav button")].map((b) => b.dataset.moduleAction || b.dataset.step)).toEqual([
+    "first", "pagePrev", "prev", "defaults", "next", "pageNext", "last",
+  ]);
+  const button = bar.querySelector('[data-module-action="defaults"]');
+  expect(button.classList.contains("pav-labeled-action")).toBe(true);
+  expect(button.textContent).toContain("Defaults");
+  expect(bar.querySelector('[data-module-action="refresh"]')).toBeNull();
+  expect(bar.querySelector('[data-module-action="export"]')).toBeNull();
+  expect(bar.querySelector('[data-module-action="settings"]')).toBeNull();
+  button.click();
+  expect(defaults).toHaveBeenCalledTimes(1);
+});
+
 test("hideNever drops navigator actions that have no handler", () => {
   const bar = dbNavigator({
     noun: "activity",

@@ -4645,6 +4645,10 @@
   font-size: var(--pav-bar-font-size);
   border-left: calc(1px / var(--pav-bar-zoom)) solid var(--pav-border);
 }
+.pav-root #shortcuts-footer .pav-module-nav button.pav-labeled-action {
+  border-left: 0;
+  border-right: 0;
+}
 
 .pav-root .pav-module-toolbar > button.pav-labeled-action:has(> :is(.icon, svg, i))::after,
 .pav-root .pav-module-footer button.pav-labeled-action:has(> :is(.icon, svg, i))::after {
@@ -4663,11 +4667,27 @@
   line-height: 1;
 }
 /* D-10: a module fills its area; a split body meets both bars. */
-.pav-root :is([data-settings="accounts"], [data-settings="icons"], [data-settings="libraries"], [data-settings="assets"]) > .settings-body {
+.pav-root :is([data-settings="accounts"], [data-settings="icons"], [data-settings="libraries"], [data-settings="assets"], [data-settings="shortcuts"]) > .settings-body {
   display: flex;
   flex-direction: column;
   padding: 0;
   overflow: hidden;
+}
+.pav-root .shortcuts-table {
+  flex: 1;
+  min-height: 0;
+}
+.pav-root .shortcut-cell {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 .pav-root .pav-module-toolbar > button,
 .pav-root .pav-module-footer button {

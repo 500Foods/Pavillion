@@ -109,6 +109,7 @@ add_library(pavillion_core STATIC
      src/sync.c
      src/opqueue.c
      src/message_list.c
+     src/smartfolder.c
      src/mime.c
      src/body.c
      src/text_stats.c

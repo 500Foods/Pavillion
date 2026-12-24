@@ -153,6 +153,39 @@ ALTER TABLE body_cache ADD COLUMN reading_grade INT;
 
 `009_body_stats.sql` is `user_version` 9. Do not edit `002_mail.sql`. A body already stored reads as missing stats until the next store or the next `message.get` fills them. `word_count` is the stored word count. `reading_grade` is the Flesch–Kincaid grade, or NULL when that estimate is not made. The N Lock owns when those values are written.
 
+### Schema v10 (Andrew, 2026-12-23)
+
+```sql
+CREATE TABLE smart_folder (
+  id TEXT PRIMARY KEY,
+  parent_id TEXT REFERENCES smart_folder(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  sort_order INT NOT NULL,
+  badge TEXT NOT NULL DEFAULT 'unread',
+  match_role TEXT,
+  match_name TEXT,
+  starter INT NOT NULL DEFAULT 0
+);
+CREATE TABLE smart_folder_member (
+  folder_id TEXT NOT NULL REFERENCES smart_folder(id) ON DELETE CASCADE,
+  ra_id TEXT NOT NULL,
+  mailbox_id TEXT NOT NULL,
+  included INT NOT NULL,
+  PRIMARY KEY (folder_id, ra_id, mailbox_id)
+);
+```
+
+`010_smart.sql` is `user_version` 10. Do not edit `002_mail.sql`. Do not edit `010_smart.sql`. The migration seeds Inbox, Drafts, Sent, Archive, Junk, Trash, and Templates. A starter with `match_role` stays live for that role. Templates has `match_name` `Templates`. `included` 1 is an extra mailbox. `included` 0 excludes a live match. The N Lock owns membership and counts. Writes go through `pav_db_write`.
+
+### Schema v11 (Andrew, 2026-12-23)
+
+```sql
+ALTER TABLE smart_folder ADD COLUMN icon TEXT;
+ALTER TABLE smart_folder ADD COLUMN query TEXT;
+```
+
+`011_smart_icon.sql` is `user_version` 11. `icon` is an Icon Wizard snippet for a custom smart folder, or NULL. `query` is a Mail search string for a search smart folder, or NULL. A starter leaves both NULL. The N Lock owns when those values are written.
+
 ### Schema v3 (L-3)
 
 ```sql
@@ -332,3 +365,5 @@ L-2 stays Done. The next session does not need to reconstruct this sitting from 
 - 2026-12-21 Not a phase. Schema v7 adds `mailbox.keywords` and `help_mark`. `007_marks.sql` is `user_version` 7. The L Lock was written first. `make test`: 293 Unity, 2 Rust, 597 Vitest, exit 0. Stamp stays `0.74.0`. M-6 was not started. The agent does not commit.
 - 2026-12-23 Not a phase. Schema v9 adds `body_cache.word_count` and `body_cache.reading_grade`. `009_body_stats.sql` is `user_version` 9. The L Lock was written first. `make test`: 301 Unity, 2 Rust, 654 Vitest, exit 0. The window is Andrew's. Stamp stays `0.76.0`. M-6 was not started. The agent does not commit.
 - 2026-12-23 Not a phase. Andrew closed this cleanup round. Lessons learned for schema v9 body stats are in this file. Next session is M-6. Stamp stays `0.76.0`. The agent does not commit.
+- 2026-12-23 Not a phase. Schema v10 adds `smart_folder` and `smart_folder_member`. `010_smart.sql` is `user_version` 10. The L Lock was written first. N-6a is in progress. Stamp stays `0.79.0`. The agent does not commit.
+- 2026-12-23 Not a phase. Schema v11 adds `smart_folder.icon` and `smart_folder.query`. `011_smart_icon.sql` is `user_version` 11. Do not edit `010_smart.sql`. The L Lock was written first. N-6a is in progress. Stamp stays `0.79.0`. The agent does not commit.

@@ -10,6 +10,7 @@ import { themeNameOk } from "./theme-catalog.js";
 import { labelsOf } from "./common/icons/labels.js";
 import { marksMapOf } from "./common/marks.js";
 import { motionMsOf } from "./common/motion.js";
+import { clampKeyOverrides } from "./common/keys.js";
 
 /* bar is the default side of the divider. toggle false is a row with no checkbox.
    chord is the default digit, or "" for none. Settings cannot be stored off. */
@@ -139,6 +140,7 @@ const KNOWN = new Set([
    "features",
    "rail",
    "chords",
+   "keys",
    "trees",
   "themeChoice",
   "fontSource",
@@ -589,6 +591,7 @@ export function clampUi(raw) {
     features: featuresOf(src.features),
     rail,
     chords: chordsOf(src.chords, rail),
+    keys: clampKeyOverrides(src.keys),
     formats: normalizeFormats(src.formats),
   };
   if (src.accountStamp === "relative") {

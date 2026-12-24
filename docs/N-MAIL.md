@@ -1,6 +1,6 @@
 # N — MAIL
 
-**Status:** N-3 complete (step 61, 2026-10-24). D-9 is Done (2026-12-19). N-4 complete (step 63, 2026-12-21). Andrew accepted the window the same day. N-5 complete (step 65, 2026-12-23). Andrew accepted the window the same day. Scoped 2026-10-16 from plan §6, §7, §10, §13.
+**Status:** N-3 complete (step 61, 2026-10-24). D-9 is Done (2026-12-19). N-4 complete (step 63, 2026-12-21). Andrew accepted the window the same day. N-5 complete (step 65, 2026-12-23). Andrew accepted the window the same day. N-6a complete (step 66, 2026-12-23). Andrew accepted the window the same day. N-6b is in progress (step 138, 2026-12-24). Scoped 2026-10-16 from plan §6, §7, §10, §13. Andrew split N-6 into N-6a through N-6d on 2026-12-23.
 **Resume:** The index ([PAVILLION_PLAN.md](../PAVILLION_PLAN.md)) names the one phase that may be worked. If that id is not in this file, do not start here.
 
 Reading and organizing mail: MIME, the sanitizer, the message list, the reading pane, threads, unified views, flags and moves, attachments, notifications, shortcuts, and folder retention. Sync is [M-SYNC.md](M-SYNC.md). Compose is [O-COMPOSE.md](O-COMPOSE.md). Search is [Q-SEARCH.md](Q-SEARCH.md). The mailbox tree is [E-TREE.md](E-TREE.md). The isolation rules are the [F-HARDEN.md](F-HARDEN.md) Lock and are not restated here.
@@ -17,7 +17,10 @@ One phase is one session. Do not start the next one in the same conversation.
 | N-3 | Message list: the remaining columns, selection, live row updates | Medium | Done |
 | N-4 | Reading pane: sanitized HTML in the sandbox, remote content, `cid:`, links, plain text | Medium | Done |
 | N-5 | Flags, move, delete, archive, junk, undo, mailbox management | Medium | Done |
-| N-6 | Threads, unified views, message sub-tabs | Medium | Not started |
+| N-6a | Smart folders | Medium | Done |
+| N-6b | Settings → Shortcuts | Medium | In progress |
+| N-6c | Threads | Medium | Not started |
+| N-6d | Message tabs | Medium | Not started |
 | N-7 | Attachments: save, open, inline display, raw `.eml` | Medium | Not started |
 | N-8 | Notifications and the mail keyboard shortcuts | Medium | Not started |
 | N-9 | Folder retention rules | Medium | Not started |
@@ -83,8 +86,8 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 
 ### Views (was plan §6.1, §6.3)
 
-- Unified Inbox, Unread, Flagged, Drafts, Sent (role-based across accounts) above the per-account mailbox tree. Unread counts in the tree. From N-3, `mailbox.list` counts those from local rows: unread is not seen, not draft, and not `$deleted`; total is every message in that mailbox that is not `$deleted`. The account row sums the recounted mailbox numbers. A parent folder does not add its children. A message in two mailboxes counts in each. The stored `mailbox.unread` and `mailbox.total` stay the server's `unreadEmails` and `totalEmails`, because sync uses them as the progress hint (Andrew, 2026-10-23, N-Q6). Accounts collapsible; order and hiding are tree view state.
-- Threading uses the server `threadId`. The thread view shows the conversation oldest to newest with read items collapsed.
+- Smart folders sit above the per-account mailbox tree (Andrew, 2026-12-23). They replace the five fixed unified views. A smart folder is local. It never moves mail on the server. Starters, in order: Inbox, Drafts, Sent, Archive, Junk, Trash, Templates. Inbox is first. A starter whose match is a role stays live: every mailbox with that role is a member, including a mailbox that arrives later. Templates matches a mailbox whose name is `Templates`, ASCII case-insensitive. A custom folder has no live match. Membership overrides are include and exclude rows. Unchecking a live member stores an exclude. Checking a folder that the live match does not name stores an include. The core recounts unread, total, and size from the store on every list. Unread is not seen, not draft, and not `$deleted`. Total skips `$deleted`. Size is the sum of `email.size` for the distinct messages. A message in two member mailboxes counts once. A parent smart folder includes every descendant group's members. Nested groups are allowed. The badge is `unread` (default), `total`, or `size`. Selecting a smart folder lists the union of those messages, one row per message, newest `received_at` first, then `email.rowid`. Drafts and Sent show To. The radial gear opens that folder's settings: name, badge, and a Tabulator of mailboxes grouped by account, each with a checkbox. The settings window uses the app theme (`--pav-text`, `--pav-surface-workspace`, the page `color-scheme`), the same as the Icon Wizard, so the table stays readable (Andrew, 2026-12-23). New, Rename, and Delete work on starters and custom folders. The Mail nav header holds three buttons after the filter separator: new smart folder (`fa-plus`), new folder (`fa-folder`), and new search smart folder (`fa-magnifying-glass`). New folder asks which account, then creates at that account's top level. New smart folder asks for a name and creates a top-level custom folder. The glass asks for a name and a Mail query. A search smart folder stores that query. Clicking it lists the local search hits, one row per message, newest `received_at` first. It does not run Search server. Counts for a search folder come from that same local search. A parent unions a descendant search folder's hits with the other members. Mail saved searches stay on the mailbox filter strip. A custom smart folder may store an Icon Wizard snippet. Starters keep the role icon. The settings popup opens the Wizard for a custom folder, including a search folder. The tree paints that snippet through `paintIcon`. That snippet is not a Settings → Icons key. The Mail nav stamps Settings → Icons keys on accounts, mailboxes, and starter smart folders, and on a custom or search folder that has no snippet of its own, so a Settings → Icons change redraws those rows (Andrew, 2026-12-23). A custom folder with no snippet uses Folder. A search folder with no snippet uses Search. Drag of a mailbox into a smart folder waits for E-6. Unread counts in the account tree stay as N-Q6: unread is not seen, not draft, and not `$deleted`; total is every message in that mailbox that is not `$deleted`. The account row sums the recounted mailbox numbers. A parent folder does not add its children. A message in two mailboxes counts in each. The stored `mailbox.unread` and `mailbox.total` stay the server's `unreadEmails` and `totalEmails`, because sync uses them as the progress hint (Andrew, 2026-10-23, N-Q6). Accounts collapsible; order and hiding are tree view state.
+- Threading uses the server `threadId`. Lists stay one row per message. Unthreaded is the default. The Mail list filter strip will hold Unthreaded (`fa-bars`) and Threaded (`fa-bars-staggered`) in N-6c. The thread reader, when that phase lands, shows the conversation oldest to newest with every item expanded, including messages that live in other folders. Actions apply to the current message. The list keeps newest-first date order.
 
 ### Actions (was plan §6.4, §6.5)
 
@@ -100,7 +103,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 
 - Desktop notification per new message in an Inbox-role mailbox (and mailboxes the user marks `notify`), grouped when more than 3 arrive in 10 s, per-account mute, skip messages already seen, quiet hours (open question N-Q1). Clicking focuses the window and opens the message. Delivered by the host (Tauri notification plugin) from the `mail.new_mail` event. Text only: sender name and subject, no preview unless `preferences.mail.notifyPreview`.
 
-### Keyboard (was plan §6.13; remappable later through J-3's registry)
+### Keyboard (was plan §6.13; remappable in Settings → Shortcuts, N-6b)
 
 | Key | Action | Key | Action |
 | --- | --- | --- | --- |
@@ -114,7 +117,9 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 | `/` | search | `g i` / `g s` / `g d` | go inbox / sent / drafts |
 | `g c` / `g a` | go calendar / contacts | `Ctrl+Enter` | send (composer) |
 | `Ctrl+S` | save draft (composer) | `?` | shortcut help |
-| `Ctrl+1` through `Ctrl+9` | section chords, set in Features (defaults mail through argent on 1–7) | `F5` | sync now |
+| `Ctrl+1` through `Ctrl+9` | section chords, set in Features or Settings → Shortcuts (defaults mail through argent on 1–7) | `F5` | sync now |
+
+Settings → Shortcuts (Andrew, 2026-12-23, N-6b). The page lists every binding the app registers, including a binding whose chord is None and a mail-list binding while Mail is closed. Columns are Action, Scope, and Shortcut. The shared search field matches those three. Click the Shortcut cell, then press the new keys. Escape cancels. Backspace or Delete clears the row to None. A second key within 1000 ms makes a two-step chord. A capture replaces that action's chord list with the one chord just pressed. Rail rows accept only Ctrl+1 through Ctrl+9, or None, and write `preferences.ui.chords`. Features stays in sync. A digit already used by another rail button is refused on this page. Features still clears that digit on the other button when the digit is chosen there. Every other remap is stored in `preferences.ui.keys`. A missing id uses the shipped chord. An empty array is None. A chord already used by another action that can fire with this one is refused, and the old chord stays. Two scopes can fire together when they are the same, when either is `global`, or when one is `workspace` and the other is `tree`, `list`, or `composer`. `tree` and `list` never fire together. A chord that is a prefix of another co-active chord is refused the same way. The footer is the database navigator (Andrew, 2026-12-24). First record, Previous page, Previous record, a blank, Defaults, a blank, Next record, Next page, Last record. Reload, Add, Clone, Delete, Export, and Settings stay hidden. Defaults is a labeled button with the Revert icon. It has no divider line before it and none after it. It asks first, then restores every shipped chord, including rail digits. `preferences.ui.keys` is cleared. Features stays in sync. The navigator walks the shown rows. N-8 still owns the remaining mail shortcuts and the `?` overlay.
 
 ### Retention (was plan §6.10)
 
@@ -477,25 +482,127 @@ Andrew accepted the window on 2026-12-23. He flagged a message, saw the other cl
 
 **Handoff:** N-5 is complete (2026-12-23, step 65). Andrew accepted the window the same day. He then moved M-7 ahead of N-6 and N-7. The index names M-7 next (step 68, [M-SYNC.md](M-SYNC.md)). M-7 was not started. Its entry gate is N-5 complete. N-6 threads are conversation threads, not C threads. M-7 push is JMAP EventSource on the existing per-server net thread, not a WebSocket and not a new thread per login. `PAVILLION_API_VERSION` stays 3. The phase stamp is `0.78.0`. The uncommitted close-out is not on CI. Andrew commits. The agent does not commit. Do not start M-7 in this sitting.
 
-## N-6: Threads, unified views, message tabs
+## N-6a: Smart folders
+
+**Kind:** Medium
+**Status:** Complete (2026-12-23, step 66). Andrew accepted the window the same day. `make test`: 318 Unity, 2 Rust, 680 Vitest, exit 0. The phase stamp is `0.80.0`. Andrew commits. The agent does not commit. The three CI jobs are the confirmation of that push.
+
+**Goal:** The Mail nav starts with live smart folders. Inbox lists every Inbox across accounts.
+
+**Entry gate:** M-7 complete. Andrew split N-6 on 2026-12-23. This sitting is smart folders only.
+
+**Decided (Andrew, 2026-12-23), before any N-6a code:**
+
+- Smart folders sit at the top. Inbox is first. Starters also include Drafts, Sent, Archive, Junk, Trash, and Templates.
+- Starters stay live. The core recounts. No repair-folder step.
+- Templates matches a folder named Templates, ignoring case.
+- Nested groups, rename, and delete are allowed, including starters.
+- The radial gear opens settings. The picker is a Tabulator grouped by account, with a checkbox on each folder.
+- The settings window uses the app theme.
+- The badge defaults to unread. Total and size can be chosen.
+- Selecting a group lists every message from every folder inside it, including nested groups, one row per message, newest first.
+- The Mail nav header has new smart folder, new folder, and new search smart folder.
+- A search smart folder stores a Mail query and lists the local hits, newest first. Mail saved searches stay on the strip.
+- A custom smart folder can take an Icon Wizard icon from settings. Starters keep the role icon.
+- The Mail nav stamps Settings → Icons keys, so a change redraws accounts, mailboxes, and starter smart folders (Andrew, 2026-12-23). A custom or search smart folder icon is set in that folder's settings. It is not a Settings → Icons key.
+- Threads, Settings → Shortcuts, and message tabs are N-6c, N-6b, and N-6d.
+
+**Work items:**
+
+- [x] Schema v10: `smart_folder` and `smart_folder_member`, with the seven starters.
+- [x] `smartfolder.list`, `smartfolder.get`, `smartfolder.create`, `smartfolder.rename`, `smartfolder.delete`, `smartfolder.set`. Counts come from the store.
+- [x] `message.list` view kind `smart`. One row per message. Newest first.
+- [x] Mail nav shows smart folders above the accounts. Clicking one opens that list.
+- [x] Radial gear, New, Rename, Delete. The settings popup edits name, badge, and membership.
+- [x] The settings window uses the app theme, and the folder list is readable.
+- [x] Schema v11: `smart_folder.icon` and `smart_folder.query`.
+- [x] Mail nav header: new smart folder, new folder, and new search smart folder.
+- [x] A search smart folder lists the local query hits. A custom folder can take an Icon Wizard icon.
+- [x] The Mail nav stamps Settings → Icons keys. A custom or search folder icon stays on that folder's settings.
+
+**Done means:** Inbox at the top of the Mail nav lists every account's Inbox, the counts stay current after mail moves, and a restart keeps the smart folders.
+
+**Exit gate:** `make test` exits 0. Andrew confirms the window: smart folders at the top, Inbox lists the combined Inboxes, the gear changes membership, the settings list is readable, the header can create a smart folder, a folder, and a search folder, a custom folder can take an icon, Settings → Icons redraws the Mail nav defaults, a restart keeps the tree.
+
+**Accomplished:** Smart folders sit at the top of the Mail nav. Starters are Inbox, Drafts, Sent, Archive, Junk, Trash, and Templates. Templates matches a folder named Templates, ignoring case. The core recounts unread, total, and size from the store. A parent includes nested groups, and a message in two member mailboxes counts once. Selecting a smart folder lists the union, one row per message, newest first. The radial gear opens settings: name, badge, and a Tabulator of mailboxes grouped by account, with collapsible account groups. The settings window uses the app theme. New, Rename, and Delete work on starters and custom folders. The Mail nav header creates a smart folder, a folder, and a search smart folder. New folder asks which account, then creates at that account's top level. A search smart folder stores a Mail query and lists the local hits, newest first. Mail saved searches stay on the strip. Schema v10 added the tables. Schema v11 added `icon` and `query`. A custom or search folder can take an Icon Wizard icon from settings. Starters keep the role icon. Mail nav rows stamp Settings → Icons keys, so a change redraws accounts, mailboxes, and starter defaults. A stored snippet is not one of those keys.
+
+Andrew accepted the window on 2026-12-23. `PAVILLION_API_VERSION` stays 3. `make test`: 318 Unity, 2 Rust, 680 Vitest, exit 0.
+
+**Lessons learned:**
+
+- The smart folder settings table used `--pav-text` on inverted dialog paper. Dark theme light text sat on light paper. The window uses the app theme, the same as the Icon Wizard.
+- `010_smart.sql` was already on Andrew's profile. Icon and query columns went in `011_smart_icon.sql`. Do not edit a shipped migration.
+- `dup_text` returns NULL for an empty string. An empty `icon` or `query` column is unset, not out of memory.
+- The Mail nav painted shipped Font Awesome classes and did not stamp `iconKey`, so Settings → Icons did not redraw those rows. A row that names a key paints that key. A stored snippet does not stamp a key, or a later apply would replace the custom icon.
+- A search smart folder runs local search only. It does not run Search server. Saved searches stay on the mailbox strip.
+- `./build/core_test` without `scripts/run-test.sh` leaves `PAV_FIXTURE_URL` unset. Those failures are the fixture, not the store.
+
+**Handoff:** N-6a is complete (2026-12-23, step 66). Andrew accepted the window the same day. The index names N-6b next (step 138, this file). N-6b was not started. Its entry gate is N-6a complete. Settings → Shortcuts lists the registered chords and can change them. The shortcut registry is `ui/src/common/keys.js` from J-3. Bindings are data, ready for remapping. Settings headings do not yet include Shortcuts. Features already assigns Ctrl+1 through Ctrl+9 to rail buttons. N-8 still owns the remaining mail shortcuts and the `?` overlay. The next sitting reads N-6b, the J Lock shortcut registry, the N Lock keyboard table, and those Settings heading rules, then asks the qualifying questions and waits before editing source. Do not start N-6c, N-6d, or N-8 in that sitting. `PAVILLION_API_VERSION` stays 3. The phase stamp is `0.80.0`. The uncommitted close-out is not on CI. Andrew commits. The agent does not commit. Do not start N-6b in this sitting.
+
+## N-6b: Settings → Shortcuts
+
+**Kind:** Medium
+**Status:** In progress (2026-12-24, step 138). Last finished work item: Defaults has no divider line before it and none after it. Stamp stays `0.80.0`. The window is Andrew's.
+
+**Goal:** Settings → Shortcuts lists the registered chords and can change them.
+
+**Entry gate:** N-6a complete.
+
+**Decided (Andrew, 2026-12-23), before any N-6b code:**
+
+- The page lists every chord the registry currently holds. N-8 adds its mail shortcuts when those land.
+- Rail chords appear on this page and can change the digit here. Features stays in sync.
+- A chord already used by another action that can fire with this one is refused. The old chord stays.
+- A row can be cleared to None.
+- The page is a Tabulator with Action, Scope, and Shortcut, plus the shared search field.
+- Click the Shortcut cell, then press the new keys. Escape cancels. A second key within 1 s makes a two-step chord such as `g` then `i`.
+
+**Decided (Andrew, 2026-12-24), before the footer:**
+
+- The page has the usual navigator under the table.
+- Defaults sits in the middle. Reload, Add, Clone, Delete, Export, and Settings stay hidden. First, Previous page, Previous, Next, Next page, and Last stay.
+- Defaults is a labeled button. It asks first, then restores every shipped chord, including rail digits. Features stays in sync.
+- Defaults has no divider line before it and none after it (Andrew, 2026-12-24).
+
+**Work items:**
+
+- [x] Settings heading Shortcuts, alphabetical between Mail and Tabs, with its `settings.nav.shortcuts` icon.
+- [x] The registry applies `preferences.ui.keys`. A missing id keeps the shipped chord. An empty array is None.
+- [x] Tabulator lists Action, Scope, and Shortcut. The shared search field matches those three.
+- [x] Click a Shortcut cell and press the new keys. Escape cancels. Backspace or Delete clears to None. A second key within 1000 ms is a two-step chord.
+- [x] A colliding chord is refused. Rail rows write `preferences.ui.chords` and Features stays in sync. A taken rail digit is refused on this page.
+- [x] Vitest: heading, list, search, remap, None, refuse, rail sync, restart.
+- [x] The footer is the database navigator. Middle actions other than Defaults stay hidden.
+- [x] Defaults asks, then restores every shipped chord, including rail digits. Features stays in sync.
+- [x] Vitest: navigator, Defaults confirm, cancel, restore, Features sync.
+- [x] Defaults has no divider line before it and none after it.
+
+**Done means:** Settings → Shortcuts lists the registered chords, a change takes effect at once, a collision is refused, None unbinds the action, a rail digit stays in step with Features, Defaults restores the shipped chords, and a restart keeps the remaps.
+
+**Exit gate:** `make test` exits 0. Andrew confirms the window: Shortcuts sits between Mail and Tabs, the table lists the registered chords, search narrows the rows, a remap works, a collision is refused, None clears a chord, a rail digit matches Features, the navigator walks the rows, Defaults asks and restores the shipped chords, a restart keeps the change.
+
+## N-6c: Threads
 
 **Kind:** Medium
 **Status:** Not started.
 
-**Goal:** Conversations, cross-account views, and opening a message in its own tab.
+**Goal:** Threaded mode keeps one row per message, newest first, and the reader shows the conversation.
 
-**Entry gate:** M-7 complete. Andrew moved M-7 ahead of this phase on 2026-12-23.
+**Entry gate:** N-6b complete.
+
+## N-6d: Message tabs
+
+**Kind:** Medium
+**Status:** Not started.
+
+**Goal:** A message can live in its own tab, and a restart brings that tab back.
+
+**Entry gate:** N-6c complete.
 
 **Work items:**
 
-- [ ] `thread.get`; threaded list mode (one row per thread, count badge, newest date) and the thread reader (oldest to newest, read items collapsed, `n`/`p`).
-- [ ] Unified views at the top of the Mail nav: Inbox, Unread, Flagged, Drafts, Sent.
-- [ ] Open in a tab (`Ctrl+Enter` on a row, and the open-in-tab button): a `mail:msg` sub-tab titled by subject (J-2), with its own reader. Double-click opens the radial menu (Andrew, 2026-12-22).
+- [ ] Open in a tab (`Ctrl+Enter` on a row, and the open-in-tab button): a `mail:msg` sub-tab titled by subject (J-2), with its own reader. The tab key uses `raId`. Double-click opens the radial menu (Andrew, 2026-12-22).
 - [ ] Session restore resolver for message tabs (J-6).
-
-**Done means:** A thread reads as a conversation, the unified Inbox merges accounts, and a message can live in its own tab.
-
-**Exit gate:** `make test` exits 0. In `make build`, with ~20 accounts synced: unified Inbox lists all accounts; open a thread; open a message in a tab; restart, the tab returns.
 
 ## N-7: Attachments
 
@@ -504,7 +611,7 @@ Andrew accepted the window on 2026-12-23. He flagged a message, saw the other cl
 
 **Goal:** Received attachments can be previewed, saved, and opened safely.
 
-**Entry gate:** N-6 complete.
+**Entry gate:** N-6d complete.
 
 **Decided (Andrew, 2026-12-21), while Q-2 was in progress, before any N-7 code:**
 
@@ -699,3 +806,16 @@ N-4 stays Done. The next session does not need to reconstruct these sittings fro
 - 2026-12-23 N-5 still in progress. Mail radial slot 5 is Unread (`mail.list.unread`, `fa-eye`). An explicit unread holds auto mark-read until a different message is opened. A kick during a flush is remembered so a pending op is not left sitting. `make test`: 312 Unity, 2 Rust, 670 Vitest, exit 0. The window is Andrew's. Stamp stays `0.77.0`. The agent does not commit.
 - 2026-12-23 N-5 complete, step 65. Andrew accepted the window. He moved M-7 ahead of N-6 and N-7. Stamp `0.78.0`. `test_delta_cannot_calculate_resyncs` now waits for a new sync attempt, because Thread state `th-3` was already stored by the previous sync. `make test`: 312 Unity, 2 Rust, 670 Vitest, exit 0. The index names M-7 next. M-7 was not started. The agent does not commit.
 - 2026-12-23 Not a phase. CI on `71e3228` failed. The Fedora Unity failures match the kick-again and delta-wait fixes already in this tree. Windows fixture POSTs failed because the M-6 API jq program exceeded the Windows command line; the filter is `tests/support/jmap-api.jq`. `make test`: 312 Unity, 2 Rust, 670 Vitest, exit 0. M-7 was not started. The agent does not commit.
+- 2026-12-23 N-6a in progress, step 66. Andrew split N-6 into smart folders, Settings → Shortcuts, threads, and message tabs. Templates matches a folder named Templates. The N Lock, the L Lock, and the API headings were written first. Stamp stays `0.79.0`. The agent does not commit.
+- 2026-12-23 N-6a still in progress. Smart folders, live counts, `message.list` kind `smart`, the Mail nav, and the gear picker are in. `make test`: 318 Unity, 2 Rust, 675 Vitest, exit 0. The window is Andrew's. Stamp stays `0.79.0`. The agent does not commit.
+- 2026-12-23 N-6a still in progress. Andrew asked for a readable settings list, header buttons for a new smart folder, a new folder, and a search folder, and an Icon Wizard icon on a custom folder. The N Lock, the L Lock, the D Lock, the Q Lock, and the API headings were written first. Last finished work item: radial gear, New, Rename, Delete, and the settings popup. Stamp stays `0.79.0`. The agent does not commit.
+- 2026-12-23 N-6a still in progress. The settings window uses the app theme. Schema v11 stores `icon` and `query`. The Mail nav header creates a smart folder, a folder, and a search folder. A search folder lists local hits. A custom folder can take an Icon Wizard icon. `make test`: 318 Unity, 2 Rust, 678 Vitest, exit 0. The window is Andrew's. Stamp stays `0.79.0`. The agent does not commit.
+- 2026-12-23 N-6a still in progress. Andrew asked that Mail nav icons follow Settings → Icons, and that a smart folder icon stay on that folder's settings. The N Lock, the D Lock, and the E Lock were written first. Last finished work item: a search smart folder lists the local query hits, and a custom folder can take an Icon Wizard icon. Stamp stays `0.79.0`. The agent does not commit.
+- 2026-12-23 N-6a still in progress. Mail nav rows stamp Settings → Icons keys. A custom or search folder icon stays on that folder's settings. `make test`: 318 Unity, 2 Rust, 680 Vitest, exit 0. The window is Andrew's. Stamp stays `0.79.0`. The agent does not commit.
+- 2026-12-23 N-6a complete, step 66. Andrew accepted the window. Stamp `0.80.0`. `make test`: 318 Unity, 2 Rust, 680 Vitest, exit 0. The index names N-6b next. N-6b was not started. The agent does not commit.
+- 2026-12-23 N-6b in progress, step 138. Andrew chose the registered chords, rail digits editable here with Features in sync, refuse on collision, None allowed, Tabulator with search, and press-to-capture including a two-step chord. The N Lock, the J Lock, the B Lock, and the F Lock were written first. Stamp stays `0.80.0`. The agent does not commit.
+- 2026-12-23 N-6b still in progress. Settings → Shortcuts lists the registered chords. A remap takes effect at once. A collision is refused. None unbinds. A rail digit stays in step with Features. `make test`: 318 Unity, 2 Rust, 684 Vitest, exit 0. The window is Andrew's. Stamp stays `0.80.0`. The agent does not commit.
+- 2026-12-24 N-6b still in progress. Andrew asked for the usual navigator under the table, with labeled Defaults in the middle and the other middle actions hidden. Defaults restores every shipped chord, including rail digits, after a confirm. The N Lock, the D Lock, and UI-FILTER were written first. Stamp stays `0.80.0`. The agent does not commit.
+- 2026-12-24 N-6b still in progress. The Shortcuts footer is the navigator, with labeled Defaults in the middle. Defaults asks, then restores the shipped chords and the rail digits. Features stays in sync. `make test`: 318 Unity, 2 Rust, 686 Vitest, exit 0. The window is Andrew's. Stamp stays `0.80.0`. The agent does not commit.
+- 2026-12-24 N-6b still in progress. Andrew asked that Defaults have neither a divider line before it nor one after it. The N Lock, the D Lock, and UI-FILTER were written first. Stamp stays `0.80.0`. The agent does not commit.
+- 2026-12-24 N-6b still in progress. Defaults has no divider before it and none after it. File-scoped Vitest for theme, Shortcuts, Help, and the navigator passed. Full `make test` did not exit 0: Unity 318 and Rust 2 passed, and Vitest hit the 5 s mount timeout under load. `pavillion-mini` was using a full CPU. The agent did not kill the mini. Last finished work item: Defaults has no divider line before it and none after it. Stamp stays `0.80.0`. The agent does not commit.

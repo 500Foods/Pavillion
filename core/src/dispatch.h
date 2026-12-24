@@ -59,6 +59,12 @@ int pav_cmd_identity_list(json_t *args, json_t **data, PavError *err);
 int pav_cmd_mailbox_list(json_t *args, json_t **data, PavError *err);
 int pav_cmd_message_get(json_t *args, json_t **data, PavError *err);
 int pav_cmd_message_list(json_t *args, json_t **data, PavError *err);
+int pav_cmd_smartfolder_list(json_t *args, json_t **data, PavError *err);
+int pav_cmd_smartfolder_get(json_t *args, json_t **data, PavError *err);
+int pav_cmd_smartfolder_create(json_t *args, json_t **data, PavError *err);
+int pav_cmd_smartfolder_rename(json_t *args, json_t **data, PavError *err);
+int pav_cmd_smartfolder_delete(json_t *args, json_t **data, PavError *err);
+int pav_cmd_smartfolder_set(json_t *args, json_t **data, PavError *err);
 int pav_cmd_message_print(json_t *args, json_t **data, PavError *err);
 int pav_cmd_link_open(json_t *args, json_t **data, PavError *err);
 

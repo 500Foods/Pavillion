@@ -159,7 +159,7 @@ connect-src ipc: http://ipc.localhost https://ka-p.fontawesome.com https://api.i
 
 ### Preferences split
 
-- The core interprets only what it acts on: `timezone`, `week_start`, `time_format`, `theme`, `window`, `cache` (L-2's limits, enforced by the core, so never under `ui`), `sync` (M-1's caps), and anything a later core feature reads. `preferences.ui` is an opaque object the core stores for the page, validated only as an object under 64 KB with no forbidden key (B lock). Zoom, splits, nav width, fonts, icons, kit, tab state, and colors live there.
+- The core interprets only what it acts on: `timezone`, `week_start`, `time_format`, `theme`, `window`, `cache` (L-2's limits, enforced by the core, so never under `ui`), `sync` (M-1's caps), and anything a later core feature reads. `preferences.ui` is an opaque object the core stores for the page, validated only as an object under 64 KB with no forbidden key (B lock). Zoom, splits, nav width, fonts, icons, kit, tab state, colors, and shortcut remaps (`preferences.ui.keys`, N-6b) live there.
 
 ## F-1: API version check
 

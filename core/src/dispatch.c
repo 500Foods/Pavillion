@@ -5,6 +5,7 @@
 #include "logring.h"
 #include "pav_logdb.h"
 #include "pav_search.h"
+#include "smartfolder.h"
 #include "pav_sync.h"
 #include "themes.h"
 #include "window_state.h"
@@ -137,6 +138,12 @@ static const PavCommand k_commands[] = {
     {"prefs.ui.get", cmd_prefs_ui_get, 0},
     {"prefs.ui.set", cmd_prefs_ui_set, 0},
     {"search.run", pav_cmd_search_run, PAV_CMD_WORKER | PAV_CMD_NET},
+    {"smartfolder.create", pav_cmd_smartfolder_create, 0},
+    {"smartfolder.delete", pav_cmd_smartfolder_delete, 0},
+    {"smartfolder.get", pav_cmd_smartfolder_get, 0},
+    {"smartfolder.list", pav_cmd_smartfolder_list, 0},
+    {"smartfolder.rename", pav_cmd_smartfolder_rename, 0},
+    {"smartfolder.set", pav_cmd_smartfolder_set, 0},
     {"sync.now", cmd_sync_now, 0},
     {"system.status", cmd_status, 0},
     {"system.version", cmd_version, 0},
