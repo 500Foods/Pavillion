@@ -132,6 +132,7 @@ static int g_kind_n;
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static int g_alive;
 static int g_flushing;
+static int g_kick_again;
 static int64_t g_flush_op;
 static int g_hold_ms = HOLD_MS_DEFAULT;
 static int64_t g_activity;
@@ -1835,10 +1836,17 @@ static int mark_status(int64_t op_id, const char *status, const char *error, int
 }
 
 static void flush_done(void) {
+    int again;
+
     pthread_mutex_lock(&g_mu);
     g_flushing = 0;
     g_flush_op = 0;
+    again = g_kick_again;
+    g_kick_again = 0;
     pthread_mutex_unlock(&g_mu);
+    if (again) {
+        pav_opqueue_kick();
+    }
 }
 
 static int reapply_job(void *ctx, sqlite3 *db) {
@@ -1887,11 +1895,17 @@ static void start_flush(void) {
 
     memset(&pick, 0, sizeof(pick));
     pthread_mutex_lock(&g_mu);
-    if (!g_alive || g_flushing) {
+    if (!g_alive) {
+        pthread_mutex_unlock(&g_mu);
+        return;
+    }
+    if (g_flushing) {
+        g_kick_again = 1;
         pthread_mutex_unlock(&g_mu);
         return;
     }
     g_flushing = 1;
+    g_kick_again = 0;
     pthread_mutex_unlock(&g_mu);
     if (pav_db_call(pick_job, &pick) != 0 || !pick.found) {
         free(pick.payload);
@@ -2375,6 +2389,7 @@ int pav_opqueue_boot(void) {
     pthread_mutex_lock(&g_mu);
     g_alive = 1;
     g_flushing = 0;
+    g_kick_again = 0;
     pthread_mutex_unlock(&g_mu);
     if (register_mail_kinds() != 0) {
         return -1;

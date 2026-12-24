@@ -1144,7 +1144,7 @@ export const helpPages = [
     section: "network",
     paragraphs: [
       "The core makes HTTPS requests on one net thread per server, each owning a curl multi handle. Caps limit concurrency. preferences.sync.maxInFlightPerServer defaults to 6. preferences.sync.maxInFlightPerAccount defaults to 2. 429 and 503 honor Retry-After, falling back to exponential backoff from 1s to 5 min with plus-or-minus 20% jitter. 401 and other 4xx are not retried. A worker never holds a sqlite3 pointer.",
-      "A mail change applies to the local store first, then waits on op_queue. Every mail op flushes at once. There is no 5 s hold. undo.run drops a pending op, or applies the inverse after flush. A flushed destroy or mailbox delete returns conflict. ifInState uses the last Email or Mailbox state. stateMismatch runs delta sync and reapplies the change when it still matters. A mail mark stays local. The tab-bar Undo button calls undo.run for each mail entry.",
+      "A mail change applies to the local store first, then waits on op_queue. Every mail op flushes at once. There is no 5 s hold. A kick that arrives while a flush is already running is remembered, and that flush starts another when it finishes, so a pending op is not left sitting. undo.run drops a pending op, or applies the inverse after flush. A flushed destroy or mailbox delete returns conflict. ifInState uses the last Email or Mailbox state. stateMismatch runs delta sync and reapplies the change when it still matters. A mail mark stays local. The tab-bar Undo button calls undo.run for each mail entry. Undo writes the keywords saved before that action, even if a later sync already stored a different set.",
       "A dropped change emits queue.conflict. Failed ops show in Activity as kind queue.flush. A restart turns sending back to pending. Queue flush uses the stored session URL, so it can send before the supervisor reconnects.",
     ],
   },
@@ -1186,7 +1186,7 @@ export const helpPages = [
     page: "developer",
     section: "tests",
     paragraphs: [
-      "make test runs Unity (build/core_test) then Vitest (npm --prefix ui test). The fixture server is tests/support/jmapfix.sh. make test starts it, runs Unity with PAV_FIXTURE_URL and PAV_FIXTURE_CA, then stops it. make it-up starts the Stalwart container. scripts/check-ci.sh asks GitHub for this repository.",
+      "make test runs Unity (build/core_test) then Vitest (npm --prefix ui test). The fixture server is tests/support/jmapfix.sh. The JMAP API filter is tests/support/jmap-api.jq, loaded with jq -f, because Windows cannot take that program on the command line. make test starts it, runs Unity with PAV_FIXTURE_URL and PAV_FIXTURE_CA, then stops it. make it-up starts the Stalwart container. scripts/check-ci.sh asks GitHub for this repository.",
     ],
   },
   {

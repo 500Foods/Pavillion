@@ -6953,11 +6953,6 @@ void test_foreign_keys_on(void) {
 }
 
 static void assert_ok(json_t *root) {
-    if (!json_is_true(json_object_get(root, "ok"))) {
-        char *text = json_dumps(root, JSON_COMPACT);
-        fprintf(stderr, "assert_ok failed: %s\n", text != NULL ? text : "(null)");
-        free(text);
-    }
     TEST_ASSERT_TRUE(json_is_true(json_object_get(root, "ok")));
     TEST_ASSERT_NULL(json_object_get(root, "error"));
 }
@@ -9821,6 +9816,7 @@ void test_delta_cannot_calculate_resyncs(void) {
     char text[256];
     json_t *root;
     json_t *lines;
+    int n;
     static const char lost_email[] =
         "{\"cannotEmail\":true,\"emailState\":\"em-9\",\"update\":{\"e1\":{\"subject\":\"Resynced\"}}}";
     static const char keep[] =
@@ -9839,7 +9835,9 @@ void test_delta_cannot_calculate_resyncs(void) {
     TEST_ASSERT_EQUAL_INT(0, pav_blob_write("dres/a1", "b0", "blob-b0", 7));
     TEST_ASSERT_EQUAL_INT(1, pav_blob_exists("dres/a1", "b0"));
     write_text("build/fixture-run/email-delta.json", lost_email);
+    n = pav_sync_attempt_count("dres");
     sync_one("dres");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_attempts("dres", n + 1, got, sizeof(got)), got);
     wait_typed_state(path, "dres", "Email", "em-9");
     TEST_ASSERT_EQUAL_INT(3, scalar_int(path, "SELECT count(*) FROM email WHERE ra_id='dres/a1'"));
     scalar_text(path, "SELECT subject FROM email WHERE ra_id='dres/a1' AND id='e1'", text, sizeof(text));
@@ -9850,12 +9848,16 @@ void test_delta_cannot_calculate_resyncs(void) {
     TEST_ASSERT_TRUE(lines_contain(lines, "cannot calculate Email"));
     json_decref(root);
     write_text("build/fixture-run/email-delta.json", keep);
+    n = pav_sync_attempt_count("dres");
     sync_one("dres");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_attempts("dres", n + 1, got, sizeof(got)), got);
     wait_typed_state(path, "dres", "Thread", "th-3");
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path,
         "SELECT count(*) FROM sync_state WHERE ra_id='dres/a1' AND type='Email' AND state='em-9'"));
     write_text("build/fixture-run/email-delta.json", lost_thread);
+    n = pav_sync_attempt_count("dres");
     sync_one("dres");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_attempts("dres", n + 1, got, sizeof(got)), got);
     wait_typed_state(path, "dres", "Thread", "th-3");
     TEST_ASSERT_EQUAL_INT(3, scalar_int(path, "SELECT count(*) FROM email WHERE ra_id='dres/a1'"));
     scalar_text(path, "SELECT subject FROM email WHERE ra_id='dres/a1' AND id='e1'", text, sizeof(text));
@@ -9921,31 +9923,9 @@ void test_delta_destroy_removes_blobs(void) {
 }
 
 static void wait_queue_idle(const char *path, const char *id, char *got, size_t got_n) {
-    sqlite3 *db = NULL;
-    sqlite3_stmt *stmt = NULL;
-
-    if (wait_count(path, "SELECT count(*) FROM op_queue WHERE status IN ('pending', 'held', 'sending')", 0, id, got,
-                   got_n) != 0) {
-        if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK &&
-            sqlite3_prepare_v2(db,
-                               "SELECT id, ra_id, kind, status, attempts, last_error, not_before FROM op_queue "
-                               "ORDER BY id",
-                               -1, &stmt, NULL) == SQLITE_OK) {
-            while (sqlite3_step(stmt) == SQLITE_ROW) {
-                fprintf(stderr, "op %lld %s %s %s attempts=%d err=%s not_before=%lld\n",
-                        (long long)sqlite3_column_int64(stmt, 0),
-                        sqlite3_column_text(stmt, 1) ? (const char *)sqlite3_column_text(stmt, 1) : "",
-                        sqlite3_column_text(stmt, 2) ? (const char *)sqlite3_column_text(stmt, 2) : "",
-                        sqlite3_column_text(stmt, 3) ? (const char *)sqlite3_column_text(stmt, 3) : "",
-                        sqlite3_column_int(stmt, 4),
-                        sqlite3_column_text(stmt, 5) ? (const char *)sqlite3_column_text(stmt, 5) : "",
-                        (long long)sqlite3_column_int64(stmt, 6));
-            }
-        }
-        sqlite3_finalize(stmt);
-        sqlite3_close(db);
-        TEST_FAIL_MESSAGE(got);
-    }
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM op_queue WHERE status IN ('pending', 'held', 'sending')", 0, id, got, got_n),
+        got);
 }
 
 static void start_queue_account(const char *id, char *path, size_t path_n, char *got, size_t got_n) {

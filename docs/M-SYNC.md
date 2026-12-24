@@ -1,6 +1,6 @@
 # M — SYNC
 
-**Status:** M-1 through M-6 complete (M-6 on 2026-12-23). Q-2 complete (2026-12-21). M-7 and M-8 are not started. The index names N-5.
+**Status:** M-1 through M-6 complete (M-6 on 2026-12-23). Q-2 complete (2026-12-21). N-5 complete (2026-12-23). M-7 and M-8 are not started. The index names M-7.
 **Resume:** The index ([PAVILLION_PLAN.md](../PAVILLION_PLAN.md)) names the one phase that may be worked. If that id is not in this file, do not start here.
 
 The network and the sync engine: HTTP through libcurl, JMAP session discovery, initial and delta sync, the mutation queue, and push. Mail first; contacts, calendars, and files reuse the same engine with their own types ([S-CONTACTS.md](S-CONTACTS.md), [T-CALENDAR.md](T-CALENDAR.md), [U-FILES.md](U-FILES.md)). Tasks ([X-TASKS.md](X-TASKS.md)) sync over CalDAV after T-7, on that DAV client, not as a JMAP tasks capability. Notes ([Y-NOTES.md](Y-NOTES.md)) reuse the files sync of one account. Sending is [O-COMPOSE.md](O-COMPOSE.md).
@@ -540,7 +540,7 @@ Andrew accepted M-6 on 2026-12-23. `PAVILLION_API_VERSION` stays 3. `make test`:
 
 **Goal:** New mail and remote changes arrive within seconds when the server supports push.
 
-**Entry gate:** M-6 complete.
+**Entry gate:** N-5 complete. M-6 is already complete. Andrew moved this phase ahead of N-6 and N-7 on 2026-12-23.
 
 **Work items:**
 
@@ -647,3 +647,5 @@ Andrew accepted M-6 on 2026-12-23. `PAVILLION_API_VERSION` stays 3. `make test`:
 - 2026-12-23 M-6 in progress, step 64. Qualifying answers: commands and the queue only; `message.set_flags` writes `$seen`, and N-5 starts the mark-read timer; mail marks stay local; hold only move, delete, and archive; Unity uses the fixture proxy cut, and the container check is 20 ops, reconnect, and a conflicting change. The Lock is written. Stamp stays `0.76.0`. The agent does not commit.
 - 2026-12-23 M-6 in progress, step 64. Last finished work item: Unity queue tests. Local apply and the `op_queue` row are one write job. Mail kinds flush with `ifInState`. Fixture tests cover optimistic flush, restart, coalesce, mismatch, notFound, proxy cut, undo, and a kind registered after start. Against the container, `andrew@test-a.local` as `m6gate` flagged 10 messages, moved 5 to Later, and deleted 5 to Trash. After reconnect the store and the server still matched. Another client's `$answered` on one flagged message arrived on `sync.now` and the local flag stayed. `account.remove` deleted the keyring entry. The live profile was not opened. The window was not launched. That container run was Unity with `PAV_QUEUE_CONTAINER=1`. `make test`: 310 Unity, 2 Rust, 655 Vitest, exit 0. Stamp stays `0.76.0`. N-5 was not started. The container was left up. The agent does not commit.
 - 2026-12-23 M-6 complete, step 64. Andrew accepted it. Stamp `0.77.0`. `make test`: 310 Unity, 2 Rust, 655 Vitest, exit 0. The container check passed. The index names N-5 next. N-5 was not started. The agent does not commit.
+- 2026-12-23 N-5 complete. Andrew moved M-7 ahead of N-6 and N-7. The index names M-7 next. M-7 was not started. Stamp `0.78.0`. The agent does not commit.
+- 2026-12-23 Not a phase. CI repair. Fedora `test_undo_after_flush` left the inverse move `pending` because a kick during flush was dropped. `start_flush` now remembers that kick. Windows fixture POSTs failed after M-6 because the API jq program no longer fitted on the command line; `jmapfix.sh` loads `tests/support/jmap-api.jq` with `jq -f`. `make test`: 312 Unity, 2 Rust, 670 Vitest, exit 0. M-7 was not started. The agent does not commit.

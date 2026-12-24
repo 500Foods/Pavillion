@@ -1,6 +1,6 @@
 # N — MAIL
 
-**Status:** N-3 complete (step 61, 2026-10-24). D-9 is Done (2026-12-19). N-4 complete (step 63, 2026-12-21). Andrew accepted the window the same day. N-5 in progress (step 65, 2026-12-23). Scoped 2026-10-16 from plan §6, §7, §10, §13.
+**Status:** N-3 complete (step 61, 2026-10-24). D-9 is Done (2026-12-19). N-4 complete (step 63, 2026-12-21). Andrew accepted the window the same day. N-5 complete (step 65, 2026-12-23). Andrew accepted the window the same day. Scoped 2026-10-16 from plan §6, §7, §10, §13.
 **Resume:** The index ([PAVILLION_PLAN.md](../PAVILLION_PLAN.md)) names the one phase that may be worked. If that id is not in this file, do not start here.
 
 Reading and organizing mail: MIME, the sanitizer, the message list, the reading pane, threads, unified views, flags and moves, attachments, notifications, shortcuts, and folder retention. Sync is [M-SYNC.md](M-SYNC.md). Compose is [O-COMPOSE.md](O-COMPOSE.md). Search is [Q-SEARCH.md](Q-SEARCH.md). The mailbox tree is [E-TREE.md](E-TREE.md). The isolation rules are the [F-HARDEN.md](F-HARDEN.md) Lock and are not restated here.
@@ -16,7 +16,7 @@ One phase is one session. Do not start the next one in the same conversation.
 | N-3a | Message list: From and Subject for the selected folder | Medium | Done |
 | N-3 | Message list: the remaining columns, selection, live row updates | Medium | Done |
 | N-4 | Reading pane: sanitized HTML in the sandbox, remote content, `cid:`, links, plain text | Medium | Done |
-| N-5 | Flags, move, delete, archive, junk, undo, mailbox management | Medium | In progress |
+| N-5 | Flags, move, delete, archive, junk, undo, mailbox management | Medium | Done |
 | N-6 | Threads, unified views, message sub-tabs | Medium | Not started |
 | N-7 | Attachments: save, open, inline display, raw `.eml` | Medium | Not started |
 | N-8 | Notifications and the mail keyboard shortcuts | Medium | Not started |
@@ -429,7 +429,7 @@ Repo fixtures, not Andrew's mailbox: `tests/corpus/newsletter.eml` is a table pl
 
 
 **Kind:** Medium
-**Status:** In progress (2026-12-23, step 65). Last finished work item: Shortcuts `e`, `#`, `Del`, `m`, `s`, `*`, `Shift+U`, `Shift+I`. `make test`: 312 Unity, 2 Rust, 668 Vitest, exit 0. The window is Andrew's.
+**Status:** Complete (2026-12-23, step 65). Andrew accepted the window the same day. `make test`: 312 Unity, 2 Rust, 670 Vitest, exit 0. The phase stamp is `0.78.0`. The newest green three-job CI is on `c527a2c`. The uncommitted close-out is not on CI. Andrew commits. The agent does not commit.
 
 **Goal:** Organizing mail works instantly with undo.
 
@@ -460,6 +460,23 @@ Repo fixtures, not Andrew's mailbox: `tests/corpus/newsletter.eml` is a table pl
 
 **Exit gate:** `make test` exits 0. Against real mail in `make build`: archive and undo, move ten, flag, delete; another client shows the same result.
 
+**Accomplished:** The Mail toolbar stayed the filter, path, search, and Help. Organizing actions live on the mail radial, the reader Actions button, and the shortcuts `e`, `#`, `Del`, `m`, `s`, `*`, `Shift+U`, and `Shift+I`. Mail radial right half: 3 Move, 4 Archive, 5 Unread, 6 Delete, 7 Read, 8 Flag. Unread uses `mail.list.unread` (`fa-eye`) and marks the selection unread. Read and Flag toggle. Junk stays a mail action and is not on that radial. Delete in Trash asks, then destroys. Archive asks to create the Archive mailbox when that role is missing. The mailbox-tree radial supplies New folder, Rename, Move, Delete, and Subscribe. Drag reparent stays E-6. The Mail list is multi-select: a plain click selects one row and opens it, the indicator toggles without opening, Ctrl toggles, and Shift ranges. `preferences.mail.markReadMs` defaults to 1000, and 0 never marks read. An explicit unread on the open message holds that timer until a different message is opened. Every mail op flushes at once. There is no 5 s hold. Every N-5 mail action goes on the tab-bar undo stack. Undo calls `undo.run`. After flush, undo applies the inverse, except a flushed destroy or mailbox delete, which returns `conflict`. Redo re-runs the original command. A kick that arrives while a flush is already running is remembered, and that flush starts another when it finishes.
+
+Andrew accepted the window on 2026-12-23. He flagged a message, saw the other client update at once, unflagged there, and refreshed here. He asked that remote changes arrive without a full Update; that wait is M-7. `PAVILLION_API_VERSION` stays 3. `make test`: 312 Unity, 2 Rust, 670 Vitest, exit 0.
+
+**Lessons learned:**
+
+- A kick that arrives while `g_flushing` is set must be remembered. Otherwise a pending op with `not_before` 0 never gets another kick, and `pav_opqueue_deadline` does not wake for that row.
+- `undo.run` after flush writes the keywords saved before that action. A later sync that already stored the other client's reverse does not drop the undo entry, and Undo still sends that snapshot.
+- Auto mark-read is not an undo entry. An explicit unread on the open message must hold the timer, or the 1 s delay marks it read again while that record stays open.
+- `cmake --build build --target core_test` does not rebuild `tests/unity/src/core_test.c`. Use `make build/core_test` or `make test`.
+- The fake keyring holds 32 secrets. A Unity test that fails before `remove_fixture_account` leaks a secret, and a later `account.add` fails with `cannot store secret`.
+- Undo of an op that is `sending` is `conflict`. `test_undo_within_hold` waits until the proxy cut has failed the send and the row is `pending` with `attempts>=1`.
+- Outbound `Email/set` is immediate. Inbound changes still wait for the 2-minute poll or Update until M-7 opens EventSource.
+- `sync.now` returns when the request is accepted. A wait for Thread state `th-3` can match the previous idle sync. Wait for a new `pav_sync_attempt_count` before that state check.
+
+**Handoff:** N-5 is complete (2026-12-23, step 65). Andrew accepted the window the same day. He then moved M-7 ahead of N-6 and N-7. The index names M-7 next (step 68, [M-SYNC.md](M-SYNC.md)). M-7 was not started. Its entry gate is N-5 complete. N-6 threads are conversation threads, not C threads. M-7 push is JMAP EventSource on the existing per-server net thread, not a WebSocket and not a new thread per login. `PAVILLION_API_VERSION` stays 3. The phase stamp is `0.78.0`. The uncommitted close-out is not on CI. Andrew commits. The agent does not commit. Do not start M-7 in this sitting.
+
 ## N-6: Threads, unified views, message tabs
 
 **Kind:** Medium
@@ -467,7 +484,7 @@ Repo fixtures, not Andrew's mailbox: `tests/corpus/newsletter.eml` is a table pl
 
 **Goal:** Conversations, cross-account views, and opening a message in its own tab.
 
-**Entry gate:** N-5 complete.
+**Entry gate:** M-7 complete. Andrew moved M-7 ahead of this phase on 2026-12-23.
 
 **Work items:**
 
@@ -679,3 +696,6 @@ N-4 stays Done. The next session does not need to reconstruct these sittings fro
 - 2026-12-23 Not a phase. The mail tab strip follows Button bars, and each tab stretches the full height of that strip. Message Wrapper zooms the header and its left and right buttons. The N Lock was written first. `make test`: 301 Unity, 2 Rust, 655 Vitest, exit 0. The window is Andrew's. Stamp stays `0.76.0`. M-6 was not started. The agent does not commit.
 - 2026-12-23 N-5 in progress, step 65. Qualifying answers: toolbar stays; radial right half is Move, Archive, Junk, Delete, Read, Flag; palette opens that menu; multi-select from the indicator, Ctrl, and Shift; drop the 5 s hold and put every N-5 mail action on the undo stack; `markReadMs` now; mailbox radial for folder actions; drag stays E-6; eight shortcuts; container for the exit gate. The locks are written. Stamp stays `0.77.0`. The agent does not commit.
 - 2026-12-23 N-5 still in progress. Mail actions, mailbox-tree actions, multi-select, shortcuts, mark-read, and mail undo are in. `make test`: 312 Unity, 2 Rust, 668 Vitest, exit 0. The window was not opened. Stamp stays `0.77.0`. The agent does not commit.
+- 2026-12-23 N-5 still in progress. Mail radial slot 5 is Unread (`mail.list.unread`, `fa-eye`). An explicit unread holds auto mark-read until a different message is opened. A kick during a flush is remembered so a pending op is not left sitting. `make test`: 312 Unity, 2 Rust, 670 Vitest, exit 0. The window is Andrew's. Stamp stays `0.77.0`. The agent does not commit.
+- 2026-12-23 N-5 complete, step 65. Andrew accepted the window. He moved M-7 ahead of N-6 and N-7. Stamp `0.78.0`. `test_delta_cannot_calculate_resyncs` now waits for a new sync attempt, because Thread state `th-3` was already stored by the previous sync. `make test`: 312 Unity, 2 Rust, 670 Vitest, exit 0. The index names M-7 next. M-7 was not started. The agent does not commit.
+- 2026-12-23 Not a phase. CI on `71e3228` failed. The Fedora Unity failures match the kick-again and delta-wait fixes already in this tree. Windows fixture POSTs failed because the M-6 API jq program exceeded the Windows command line; the filter is `tests/support/jmap-api.jq`. `make test`: 312 Unity, 2 Rust, 670 Vitest, exit 0. M-7 was not started. The agent does not commit.
