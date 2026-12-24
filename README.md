@@ -123,18 +123,18 @@ The license is [MIT](LICENSE.md). Third-party notices (including LGPL runtimes i
 
 <!--CLOC-START -->
 ```cloc
-Last updated at 2026-12-24 00:23:37 UTC
+Last updated at 2026-12-24 01:14:14 UTC
 -------------------------------------------------------------------------------
 Language                     files          blank        comment           code
 -------------------------------------------------------------------------------
-C                              275          23463           4751         441558
+C                              275          23463           4751         441553
 C/C++ Header                   291           6380           7003         241467
 JavaScript                     189           3531           1380          60678
-Markdown                        42           3543              2           8407
+Markdown                        42           3548              2           8425
 CSS                              7            873            105           6389
 JSON                            15              0              0           3123
-Bourne Shell                    15            136            255           2204
 Rust                             8            155            137           2081
+Bourne Shell                    15            136            258           1640
 CMake                           23            387            186           1463
 HTML                            26              8              0            492
 YAML                             6             41             66            408
@@ -144,9 +144,9 @@ TOML                             2             11              9             64
 Text                             2              9              0             61
 Linker Script                    1              0              6              9
 -------------------------------------------------------------------------------
-SUM:                           915          38561          13922         768749
+SUM:                           915          38566          13925         768198
 -------------------------------------------------------------------------------
-52 Files were skipped (duplicate, binary, or without source code):
+53 Files were skipped (duplicate, binary, or without source code):
   png: 21
   eml: 9
   conf: 2
@@ -161,6 +161,7 @@ SUM:                           915          38561          13922         768749
   icns: 1
   ico: 1
   in: 1
+  jq: 1
   license: 1
   md: 1
   notice: 1
