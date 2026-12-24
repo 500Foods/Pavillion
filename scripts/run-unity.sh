@@ -85,6 +85,8 @@ run_one() {
   rundir="$root/build/fixture-run/$id"
   log="$result_dir/$name.log"
   mkdir -p "$rundir"
+  # Seed before the test so a 300 ms abort cannot interrupt the first worker seed.
+  curl -sk --max-time 30 --cacert "$ca" -o /dev/null "$base_url/w/$id/jmap/session" >/dev/null 2>&1 || true
 
   set +e
   PAV_FIXTURE_URL="$base_url/w/$id" \

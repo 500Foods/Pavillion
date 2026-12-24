@@ -13,6 +13,8 @@
 # response. Leaving those bytes unread makes close() send RST. Windows
 # then discards the response that was already sent, and curl reports
 # CURLE_PARTIAL_FILE with 0 bytes. Linux usually still delivers it.
+# The body lands in a mktemp file under build/. A missing file after that
+# read is an empty body, not a second wait on stdin.
 # A large body has the same race the other way: if the handler exits
 # before socat has read the pipe, Windows drops the unread tail. The
 # 3 MiB route writes a checked file, sends it in small blocks, and waits
@@ -469,11 +471,15 @@ serve_download() {
 
 # Set by slurp_body. read_body copies this file; it does not read stdin again.
 body_file=""
+body_slurped=0
 
 # Take the request body off the socket before any reply. See the note at the
 # top: an unread body becomes a RST, and Windows curl then sees a partial file.
+# mktemp, not $$: two handlers must never share a body file. If read_body
+# misses the file it used to wait on stdin for bytes slurp_body already took.
 slurp_body() {
-  body_file="$build/fixture-body.$$"
+  body_file=$(mktemp "$build/fixture-body.XXXXXX") || body_file="$build/fixture-body.$$.$RANDOM"
+  body_slurped=1
   if [ "${content_length:-0}" -gt 0 ] 2>/dev/null; then
     head -c "$content_length" > "$body_file"
   else
@@ -485,6 +491,12 @@ read_body() {
   local out=$1
   if [ -n "${body_file:-}" ] && [ -f "$body_file" ]; then
     cat "$body_file" > "$out"
+    return
+  fi
+  # After slurp_body the socket body is gone. Reading stdin again waits until
+  # the client timeout, and sync stays in syncing with no error.
+  if [ "${body_slurped:-0}" -eq 1 ]; then
+    : > "$out"
     return
   fi
   if [ "${content_length:-0}" -gt 0 ] 2>/dev/null; then
@@ -904,32 +916,50 @@ worker_seeded() {
   [ -f "$run/mailstate.json" ] && [ -f "$run/session-test-a.local.json" ] && [ -f "$run/session-test-b.local.json" ]
 }
 
+seed_lock_stale() {
+  local d="$run/seed.lockd" pid
+  [ -d "$d" ] || return 1
+  pid=$(cat "$d/pid" 2>/dev/null || true)
+  if [ -n "${pid:-}" ] && ! kill -0 "$pid" 2>/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
 seed_worker_run() {
-  local d base="$build/fixture-run"
+  local d base="$build/fixture-run" i
   if worker_seeded; then
     return 0
   fi
   mkdir -p "$run"
-  if mkdir "$run/seed.lockd" 2>/dev/null; then
-    mkdir -p "$run/blobs"
-    for d in $DOMAINS; do
-      session_json "$d" > "$run/session-$d.json" || { rmdir "$run/seed.lockd"; return 1; }
-    done
-    if [ -f "$base/https-port" ]; then
-      cp "$base/https-port" "$run/https-port"
-    fi
-    if [ -f "$base/mail-http" ]; then
-      cp "$base/mail-http" "$run/mail-http"
-    fi
-    # mailstate.json is last so a waiter that sees it also sees the Session files.
-    seed_mailstate > "$run/mailstate.json" || { rmdir "$run/seed.lockd"; return 1; }
-    rmdir "$run/seed.lockd"
-    return 0
-  fi
-  for _ in $(seq 1 100); do
+  # A 300 ms account.test abort can kill the first handler while it still holds
+  # the lock. mailstate.lockd already clears a dead holder; this lock must too.
+  for i in $(seq 1 400); do
     worker_seeded && return 0
+    if mkdir "$run/seed.lockd" 2>/dev/null; then
+      echo $$ > "$run/seed.lockd/pid"
+      mkdir -p "$run/blobs"
+      for d in $DOMAINS; do
+        session_json "$d" > "$run/session-$d.json" || { rm -rf "$run/seed.lockd"; return 1; }
+      done
+      if [ -f "$base/https-port" ]; then
+        cp "$base/https-port" "$run/https-port"
+      fi
+      if [ -f "$base/mail-http" ]; then
+        cp "$base/mail-http" "$run/mail-http"
+      fi
+      # mailstate.json is last so a waiter that sees it also sees the Session files.
+      seed_mailstate > "$run/mailstate.json" || { rm -rf "$run/seed.lockd"; return 1; }
+      rm -rf "$run/seed.lockd"
+      return 0
+    fi
+    if seed_lock_stale; then
+      rm -rf "$run/seed.lockd"
+      continue
+    fi
     sleep 0.05
   done
+  worker_seeded && return 0
   return 1
 }
 
@@ -996,7 +1026,7 @@ handle() {
   # After 100 Continue, so a client that waits for it still sends the body.
   # The body file lives beside the fixture state, not in a worker directory:
   # the worker prefix is not known until the path is bound, and an unread
-  # body becomes a RST.
+  # body becomes a RST. mktemp, not $$, so two handlers cannot share a file.
   slurp_body
   trap 'rm -f "$body_file"' EXIT
 
