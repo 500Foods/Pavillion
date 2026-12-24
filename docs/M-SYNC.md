@@ -1,6 +1,6 @@
 # M — SYNC
 
-**Status:** M-1 through M-6 complete (M-6 on 2026-12-23). Q-2 complete (2026-12-21). N-5 complete (2026-12-23). M-7 is in progress. M-8 is not started. The index names M-7.
+**Status:** M-1 through M-7 complete (M-7 on 2026-12-23). Q-2 complete (2026-12-21). N-5 complete (2026-12-23). M-8 is not started. The index names N-6.
 **Resume:** The index ([PAVILLION_PLAN.md](../PAVILLION_PLAN.md)) names the one phase that may be worked. If that id is not in this file, do not start here.
 
 The network and the sync engine: HTTP through libcurl, JMAP session discovery, initial and delta sync, the mutation queue, and push. Mail first; contacts, calendars, and files reuse the same engine with their own types ([S-CONTACTS.md](S-CONTACTS.md), [T-CALENDAR.md](T-CALENDAR.md), [U-FILES.md](U-FILES.md)). Tasks ([X-TASKS.md](X-TASKS.md)) sync over CalDAV after T-7, on that DAV client, not as a JMAP tasks capability. Notes ([Y-NOTES.md](Y-NOTES.md)) reuse the files sync of one account. Sending is [O-COMPOSE.md](O-COMPOSE.md).
@@ -17,7 +17,7 @@ One phase is one session. Do not start the next one in the same conversation.
 | M-4 | Email initial sync: headers, first page, background backfill, threads | Medium | Complete |
 | M-5 | Delta sync: `/changes`, `cannotCalculateChanges`, deletes | Medium | Complete |
 | M-6 | Mutation queue: optimistic apply, `ifInState`, conflicts, coalescing, undo | Hard | Complete |
-| M-7 | Push: EventSource, debounce, backoff, polling fallback, network and resume | Medium | In progress |
+| M-7 | Push: EventSource, debounce, backoff, polling fallback, network and resume | Medium | Complete |
 | M-8 | IMAP/SMTP backend behind the same table (mail only) | Hard | Not started |
 
 Protocol order (K Lock): JMAP first. M-8 (IMAP/SMTP) comes right after daily-driver JMAP mail (index milestone 3), and CalDAV/CardDAV are S-5 and T-7.
@@ -536,7 +536,7 @@ Andrew accepted M-6 on 2026-12-23. `PAVILLION_API_VERSION` stays 3. `make test`:
 ## M-7: Push
 
 **Kind:** Medium
-**Status:** In progress (2026-12-23, step 68). Last finished work item: Unity on the fixture's EventSource stream with drops.
+**Status:** Complete (2026-12-23, step 68). Andrew accepted it the same day. `make test`: 317 Unity, 2 Rust, 670 Vitest, exit 0. The container check passed the same day. The phase stamp is `0.79.0`. Andrew commits. The agent does not commit. The three CI jobs are the confirmation of that push.
 
 **Goal:** New mail and remote changes arrive within seconds when the server supports push.
 
@@ -559,6 +559,27 @@ Andrew accepted M-6 on 2026-12-23. `PAVILLION_API_VERSION` stays 3. `make test`:
 **Done means:** A message delivered to the container appears in under 5 seconds (plan P3 acceptance).
 
 **Exit gate:** `make test` exits 0. Against the container, send a message with `swaks` or the container's SMTP; the store holds it and `mail.messages_changed` fires within 5 s.
+
+**Accomplished:** One EventSource opens per login on that server's existing net thread, after the first successful Session. The URL is the Session `eventSourceUrl`, with `{types}`, `{closeafter}`, and `{ping}` replaced, or with `types=*&closeafter=no&ping=60` appended. The stream has no request timeout and no low-speed abort. Live means HTTP 200, because Stalwart holds the stream with no body until a ping or a StateChange. A `StateChange` runs the matching `/changes` after 500 ms. A change that arrives while that login is still syncing waits until idle. While the stream is live, the 2-minute poll does not run. Reconnect uses backoff 1 s → 5 min with ±20 % jitter. Three failures fall back to `preferences.sync.pollSeconds` and retry push every 15 minutes. A silent stream reconnects after 120 s. A 401 on the stream goes to `error:auth`. Network change and resume from sleep, through optional Linux D-Bus listeners, run delta and open a fresh stream. Update does not drop a live stream. Shutdown keeps each EventSource handle until the net thread finishes it.
+
+Unity: `test_push_state_change_triggers_changes`, `test_push_debounce`, `test_push_reconnect_backoff`, `test_push_fallback_to_poll`. `test_push_container` returns immediately unless `PAV_PUSH_CONTAINER=1`. That run used `andrew@test-a.local` as `m7gate` in a temporary workdir. A message delivered over SMTP 1465 was stored and `mail.messages_changed` fired in under 5 s. `account.remove` deleted the keyring entry. The live profile was not opened.
+
+Andrew accepted M-7 on 2026-12-23 after moving mail in another client and seeing Pavillion update at once. `PAVILLION_API_VERSION` stays 3. `make test`: 317 Unity, 2 Rust, 670 Vitest, exit 0.
+
+**Lessons learned:**
+
+- Stalwart answers EventSource with HTTP 200 and then holds the stream with no body until a ping or a StateChange. Live is those headers, not the first body byte.
+- The fixture login has mail accounts `a1` and `a2`. One StateChange logs two `Email/changes` waves. Count the wave, not a single increment.
+- The fake keyring holds 32 secrets. A push test removes its account, or a later `account.add` fails with `cannot store secret`.
+- The container SMTP listener on 1465 rejects `MAIL FROM` `gate@pavillion.test`. Use the local account `andrew@test-a.local`.
+- `run_gate_script` must run the script path it is given. A hard-coded M-6 path fails the M-7 container check after the stream is already live.
+- `start_connect` must not close a live EventSource on Update. A 401, disable, secret change, or account change still closes it.
+- Shutdown must keep each EventSource handle until the net thread finishes it. Freeing that handle while close still writes `cancelled` is a use-after-free. AddressSanitizer caught it in `push_close_sup`.
+- A cancelled EventSource is aborted on the net thread the same way a cancelled request is. Waiting for the next ping leaves stop hanging on a held stream.
+- `cmake --build build --target core_test` does not rebuild `tests/unity/src/core_test.c`. Use `make build/core_test` or `make test`.
+- `mail.messages_changed` waits until the account leaves `syncing`. A push test that sees the new row and then ends the event watch can miss that event. Wait until the account is idle, then end the watch. A failed assert that skips `remove_fixture_account` leaves a fake-keyring slot, and a later `account.add` fails.
+
+**Handoff:** M-7 is complete (2026-12-23, step 68). Andrew accepted it the same day. The index names N-6 next (step 66, [N-MAIL.md](N-MAIL.md)). N-6 was not started. Its entry gate is M-7 complete. N-6 threads are conversation threads, not C threads. `message.list` already returns `unified` rows, and `threaded` still returns the same flat rows as `mailbox`. `thread.get` is planned. The open-in-tab button is present and does nothing. Ctrl+Enter still opens the home reading pane. Double-click opens the radial menu. The next sitting reads N-6, the N Lock threading and views rules, the J Lock tab rules, and those API headings, then asks the qualifying questions and waits before editing source. `PAVILLION_API_VERSION` stays 3. The phase stamp is `0.79.0`. The container was left up. Andrew commits. The agent does not commit. Do not start N-6 in this sitting.
 
 ## M-8: IMAP/SMTP backend
 
@@ -658,3 +679,5 @@ Andrew accepted M-6 on 2026-12-23. `PAVILLION_API_VERSION` stays 3. `make test`:
 - 2026-12-23 Not a phase. CI repair. Fedora `test_undo_after_flush` left the inverse move `pending` because a kick during flush was dropped. `start_flush` now remembers that kick. Windows fixture POSTs failed after M-6 because the API jq program no longer fitted on the command line; `jmapfix.sh` loads `tests/support/jmap-api.jq` with `jq -f`. `make test`: 312 Unity, 2 Rust, 670 Vitest, exit 0. M-7 was not started. The agent does not commit.
 - 2026-12-23 M-7 in progress, step 68. Qualifying answers: exit gate is the store and `mail.messages_changed`, and `mail.new_mail` stays N-8; silent stream reconnects after 120 s; poll stays off while the stream is live; proof is `make test` and the container check, no window. The Lock is written. Stamp stays `0.78.0`. The agent does not commit.
 - 2026-12-23 M-7 still in progress, step 68. Last finished work item: Unity EventSource tests. One EventSource per login on the existing net thread. A StateChange runs the matching delta after 500 ms. Three failed streams fall back to the poll and retry push every 15 minutes. A silent stream reconnects after 120 s. Network change and resume reopen the stream and run delta. Stalwart holds the stream with no body until a ping, so live means HTTP 200. Shutdown keeps each EventSource handle until the net thread finishes it. Against the container, `andrew@test-a.local` as `m7gate` in a temporary workdir stored a delivered message and posted `mail.messages_changed` in under 5 s. `account.remove` deleted the keyring entry. The live profile was not opened. The window was not launched. `make test`: 317 Unity, 2 Rust, 670 Vitest, exit 0. Stamp stays `0.78.0`. N-6 was not started. The container was left up. The agent does not commit.
+- 2026-12-23 M-7 complete, step 68. Andrew accepted it after moving mail in another client and seeing Pavillion update at once. Stamp `0.79.0`. `make test`: 317 Unity, 2 Rust, 670 Vitest, exit 0. The container check passed. The index names N-6 next. N-6 was not started. The agent does not commit.
+- 2026-12-23 Not a phase. After the stamp moved, `make test` missed `mail.messages_changed` in `test_push_state_change_triggers_changes` because the watch ended when the new row appeared, before the account left `syncing`. The test now waits until idle. A later `account.add` then failed because that assert skipped `remove_fixture_account`. `make test`: 317 Unity, 2 Rust, 670 Vitest, exit 0. Stamp stays `0.79.0`. N-6 was not started. The agent does not commit.

@@ -11228,6 +11228,9 @@ void test_push_state_change_triggers_changes(void) {
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path, "SELECT count(*) FROM email WHERE ra_id='pchg/a1' AND id='e9'", 1,
                                                  "pchg", got, sizeof(got)),
                                   got);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM account_state WHERE account_id='pchg' AND state='idle'", 1, "pchg", got, sizeof(got)),
+        got);
     hits = msg_watch_end();
     TEST_ASSERT_TRUE(hits >= 1);
     TEST_ASSERT_NOT_NULL(strstr(g_msg_all, "\"e9\""));
@@ -11424,6 +11427,10 @@ void test_push_container(void) {
     TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(sql));
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count_tries(path, sql, 1, "m7gate", got, sizeof(got), 100), got);
     elapsed = pav_now_ms() - start;
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM account_state WHERE account_id='m7gate' AND state='idle'", 1, "m7gate", got,
+        sizeof(got)),
+        got);
     hits = msg_watch_end();
     TEST_ASSERT_TRUE(hits >= 1);
     TEST_ASSERT_TRUE_MESSAGE(elapsed < 5000, "container delivery took 5 s or more");
