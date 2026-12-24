@@ -1442,6 +1442,57 @@ void account_state_text(const char *path, const char *id, char *out, size_t n) {
 #define SYNC_WAIT_STEPS 600
 
 
+static void dump_fixture_file(const char *label, const char *path) {
+    FILE *f;
+    char line[512];
+
+    f = fopen(path, "rb");
+    if (f == NULL) {
+        printf("fixture %s: (missing) %s\n", label, path);
+        return;
+    }
+    printf("fixture %s: %s\n", label, path);
+    while (fgets(line, sizeof(line), f) != NULL) {
+        fputs(line, stdout);
+        if (line[0] != '\0' && line[strlen(line) - 1] != '\n') {
+            putchar('\n');
+        }
+    }
+    fclose(f);
+}
+
+static void dump_fixture_wait(void) {
+    char path[512];
+    const char *run = fixture_run_dir();
+    const char *slash;
+    const char *id;
+    FILE *f;
+    char line[512];
+
+    fixture_run_file(path, sizeof(path), "events.count");
+    dump_fixture_file("events.count", path);
+    fixture_run_file(path, sizeof(path), "access.log");
+    dump_fixture_file("access.log", path);
+
+    slash = strrchr(run, '/');
+    if (slash == NULL) {
+        slash = strrchr(run, '\\');
+    }
+    id = slash != NULL ? slash + 1 : run;
+    f = fopen("build/fixture-access.log", "rb");
+    if (f == NULL) {
+        printf("fixture access: (missing) build/fixture-access.log\n");
+        return;
+    }
+    printf("fixture access for %s:\n", id);
+    while (fgets(line, sizeof(line), f) != NULL) {
+        if (strstr(line, id) != NULL) {
+            fputs(line, stdout);
+        }
+    }
+    fclose(f);
+}
+
 void explain_wait(const char *path, const char *id, int count, char *why, size_t why_n) {
     char state[160];
 
@@ -1450,6 +1501,7 @@ void explain_wait(const char *path, const char *id, int count, char *why, size_t
     }
     account_state_text(path, id, state, sizeof(state));
     snprintf(why, why_n, "count=%d %s", count, state);
+    dump_fixture_wait();
 }
 
 

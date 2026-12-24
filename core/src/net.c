@@ -448,6 +448,11 @@ static int setup_request(PavNetServer *s, NetReqItem *item) {
     curl_easy_setopt(eh, CURLOPT_LOW_SPEED_TIME, PAV_NET_LOW_SPEED_TIME);
     curl_easy_setopt(eh, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_2TLS);
     curl_easy_setopt(eh, CURLOPT_TCP_KEEPALIVE, 1L);
+    /* A live EventSource is HTTP/1.1 keep-alive. Open a new connection for
+       the API call instead of offering that stream to the request. */
+    if (s->push_count > 0) {
+        curl_easy_setopt(eh, CURLOPT_FRESH_CONNECT, 1L);
+    }
     curl_easy_setopt(eh, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(eh, CURLOPT_SSL_VERIFYHOST, 2L);
     curl_easy_setopt(eh, CURLOPT_XFERINFOFUNCTION, xfer_info_callback);
@@ -993,6 +998,8 @@ static int setup_push(PavNetServer *s, NetPushItem *item) {
     curl_easy_setopt(eh, CURLOPT_LOW_SPEED_TIME, 0L);
     curl_easy_setopt(eh, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_2TLS);
     curl_easy_setopt(eh, CURLOPT_TCP_KEEPALIVE, 1L);
+    curl_easy_setopt(eh, CURLOPT_FRESH_CONNECT, 1L);
+    curl_easy_setopt(eh, CURLOPT_FORBID_REUSE, 1L);
     curl_easy_setopt(eh, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(eh, CURLOPT_SSL_VERIFYHOST, 2L);
     curl_easy_setopt(eh, CURLOPT_XFERINFOFUNCTION, push_xfer_info);
@@ -1194,7 +1201,6 @@ static void *server_thread_main(void *arg) {
         now_ms = pav_now_ms();
         drop_cancelled_locked(s);
         drop_silent_push_locked(s, now_ms);
-        start_waiting_push(s);
 
         if (s->in_flight == 0 && s->q_count == 0 && s->push_count == 0) {
             if (s->stop) {
@@ -1343,6 +1349,11 @@ static void *server_thread_main(void *arg) {
                 s->in_flight++;
             }
         }
+
+        /* API calls first: the EventSource holds one of the two host
+           connections. Starting the stream first can leave a following POST
+           waiting on Windows HTTP/1.1. */
+        start_waiting_push(s);
 
         did_work = (s->in_flight > 0 || s->push_count > 0);
         pthread_cond_broadcast(&s->cv);
@@ -1729,6 +1740,10 @@ int pav_net_request(PavReq *req) {
     s->q_count++;
 
     pthread_cond_signal(&s->cv);
+    /* After Session the sync thread opens EventSource, then queues the API
+       POST. The net thread may already be in curl_multi_poll for that stream.
+       Signalling cv does not leave poll; wakeup does. */
+    server_wakeup_locked(s);
     pthread_mutex_unlock(&s->mu);
     pthread_mutex_unlock(&g_reg_mu);
 

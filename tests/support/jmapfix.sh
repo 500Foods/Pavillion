@@ -273,6 +273,7 @@ serve() {
   bash "$self_dir/testca.sh" "$ca_dir" || exit 1
 
   rm -rf "$run"
+  rm -f "$build/fixture-access.log"
   mkdir -p "$run/blobs"
   seed_mailstate > "$run/mailstate.json" || { echo "jmapfix: mail state failed" >&2; exit 1; }
   for d in $DOMAINS; do
@@ -1027,8 +1028,15 @@ handle() {
   # The body file lives beside the fixture state, not in a worker directory:
   # the worker prefix is not known until the path is bound, and an unread
   # body becomes a RST. mktemp, not $$, so two handlers cannot share a file.
+  # Log before the body read: a hung slurp never reaches bind_worker_run.
+  printf 'pre %s %s cl=%s\n' "$method" "$target" "${content_length:-0}" >> "$build/fixture-access.log"
   slurp_body
   trap 'rm -f "$body_file"' EXIT
+  body_bytes=0
+  if [ -n "${body_file:-}" ] && [ -f "$body_file" ]; then
+    body_bytes=$(wc -c < "$body_file" | tr -d ' \r')
+  fi
+  printf 'slurped %s %s bytes=%s\n' "$method" "$target" "${body_bytes:-0}" >> "$build/fixture-access.log"
 
   path=${target%%\?*}
   path=${path%%#*}
@@ -1036,6 +1044,7 @@ handle() {
     *\?*) query=${target#*\?}; query=${query%%#*} ;;
   esac
   bind_worker_run
+  printf '%s %s cl=%s bytes=%s\n' "$method" "$path" "${content_length:-0}" "${body_bytes:-0}" >> "$run/access.log"
 
   case "$method" in
     GET) do_get ;;
