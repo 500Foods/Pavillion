@@ -93,6 +93,10 @@
 
 #include <unistd.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 
 #include "pav_compat.h"
 
@@ -700,9 +704,19 @@ void write_text(const char *path, const char *text) {
 
 void write_email_delta(const char *text) {
     char path[512];
+    char tmp[516];
+    int n;
 
     fixture_run_file(path, sizeof(path), "email-delta.json");
-    write_text(path, text);
+    n = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(tmp));
+    write_text(tmp, text);
+#ifdef _WIN32
+    /* rename() will not replace an existing file on Windows. */
+    TEST_ASSERT_TRUE(MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH));
+#else
+    TEST_ASSERT_EQUAL_INT(0, rename(tmp, path));
+#endif
 }
 
 
@@ -2241,6 +2255,21 @@ int trace_count(const char *needle) {
     }
     free(buf);
     return count;
+}
+
+
+int wait_trace_more(const char *needle, int before) {
+    int i;
+    int last = before;
+
+    for (i = 0; i < SYNC_WAIT_STEPS; i++) {
+        last = trace_count(needle);
+        if (last > before) {
+            return 0;
+        }
+        usleep(50000);
+    }
+    return -1;
 }
 
 

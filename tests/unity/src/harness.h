@@ -310,6 +310,7 @@ void mbx_watch_begin(const char *account_id);
 int mbx_watch_end(void);
 json_t *node_by_id(json_t *nodes, const char *id);
 int trace_count(const char *needle);
+int wait_trace_more(const char *needle, int before);
 int fixture_post(const char *url, const char *ca, const char *body);
 int fixture_jmap_ok(const char *url, const char *ca, const char *body, const char *needle);
 void scalar_text(const char *path, const char *sql, char *out, size_t n);
