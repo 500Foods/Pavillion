@@ -18,7 +18,7 @@ mkdir -p "$out" "$obj"
 
 uname_s=$(uname -s)
 cc=${CC:-cc}
-cflags="-std=c11 -Wall -Wextra -Wpedantic -pthread -DUNITY_INCLUDE_DOUBLE"
+cflags="-std=c11 -Wall -Wextra -Wpedantic -Werror -pthread -DUNITY_INCLUDE_DOUBLE"
 cflags="$cflags -Icore/include -Icore/src -I$unity_dir -I$src_dir"
 cflags="$cflags -DLEXBOR_STATIC -Ithird_party/lexbor/source"
 if [ "$uname_s" = Linux ]; then

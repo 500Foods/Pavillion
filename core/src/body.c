@@ -2056,22 +2056,6 @@ static void css_extra_fill(char store[][64], const char **out, size_t cap) {
     out[n] = NULL;
 }
 
-static json_t *links_json(char **links, size_t nlinks) {
-    json_t *arr = json_array();
-    size_t i;
-
-    if (arr == NULL) {
-        return NULL;
-    }
-    for (i = 0; i < nlinks; i++) {
-        if (json_array_append_new(arr, json_string(links[i] != NULL ? links[i] : "")) != 0) {
-            json_decref(arr);
-            return NULL;
-        }
-    }
-    return arr;
-}
-
 static int html_url_for(int64_t rowid, char **out) {
     char buf[64];
     int wrote;
@@ -2465,7 +2449,7 @@ static const char k_nav_script_fmt[] =
     "<script nonce=\"%s\">(function(){"
     "var view={zoom:1,shell:1,scrollbars:1,track:\"#140a0a\",thumb:\"#6a3030\",arrow:\"#c8a0a0\",radius:\"4px\",up:\"\",down:\"\",left:\"\",right:\"\",fg:\"#ffffff\",bg:\"#000000\"};"
     "function num(v,d){v=Number(v);return isFinite(v)&&v>0?v:d;}"
-    "function safeColor(s,d){return typeof s===\"string\"&&s.length>0&&s.length<64&&/^[#a-zA-Z0-9(),.%\\s-]+$/.test(s)?s:d;}"
+    "function safeColor(s,d){return typeof s===\"string\"&&s.length>0&&s.length<64&&/^[#a-zA-Z0-9(),.%%\\s-]+$/.test(s)?s:d;}"
     "function safeIcon(s){return typeof s===\"string\"&&s.length>0&&s.length<8000&&s.charAt(0)===\"<\"&&s.toLowerCase().indexOf(\"script\")<0?s:\"\";}"
     "function thick(){var z=num(view.zoom,1),t=Math.round(14*num(view.scrollbars,1)/z);return t<1?1:t;}"
     "function hideNative(){"
@@ -2477,7 +2461,7 @@ static const char k_nav_script_fmt[] =
     "var bg=getComputedStyle(body).backgroundColor;"
     "if(!bg||bg===\"transparent\"||bg===\"rgba(0, 0, 0, 0)\")bg=getComputedStyle(html).backgroundColor;"
     "if(bg&&bg!==\"transparent\"&&bg!==\"rgba(0, 0, 0, 0)\")html.style.background=bg;"
-    "html.style.minHeight=\"100%\";body.style.minHeight=\"100%\";}"
+    "html.style.minHeight=\"100%%\";body.style.minHeight=\"100%%\";}"
     "function centerPage(){"
     "var html=document.documentElement,body=document.body;if(!html||!body||!body.getBoundingClientRect)return;"
     "body.style.marginLeft=\"0\";body.style.marginRight=\"0\";"

@@ -122,7 +122,7 @@ add_library(pavillion_core STATIC
      platform/posix/posix.c)
 target_include_directories(pavillion_core PUBLIC include)
 target_include_directories(pavillion_core PRIVATE platform src ${CMAKE_CURRENT_BINARY_DIR})
-target_compile_options(pavillion_core PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(pavillion_core PRIVATE -Wall -Wextra -Wpedantic -Werror)
 target_compile_definitions(pavillion_core PRIVATE
     PAV_SHOWN_VERSION="${PAV_SHOWN_VERSION}"
     PAV_RELEASE_DATE="${PAV_RELEASE_DATE}")

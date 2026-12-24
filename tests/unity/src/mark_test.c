@@ -117,7 +117,7 @@ void test_mark_activity_log_watchdog_round_trip(void) {
     pav_watchdog_test_limits(100, 1500);
     {
         int slot = pav_watchdog_register("markprobe");
-        struct timespec ts = {1, 600L * 1000000L};
+        struct timespec ts = {3, 0};
 
         TEST_ASSERT_TRUE(slot >= 0);
         nanosleep(&ts, NULL);

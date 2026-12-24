@@ -259,8 +259,9 @@ static void *watch_main(void *arg) {
         struct timespec ts;
 
         tick();
-        ts.tv_sec = 0;
-        ts.tv_nsec = WD_TICK_MS * 1000000L;
+        /* nanosleep rejects tv_nsec >= 1000000000. 1000 ms is one second. */
+        ts.tv_sec = WD_TICK_MS / 1000;
+        ts.tv_nsec = (long)(WD_TICK_MS % 1000) * 1000000L;
         nanosleep(&ts, NULL);
     }
     return NULL;
