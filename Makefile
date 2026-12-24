@@ -68,7 +68,7 @@ $(LIB): core/CMakeLists.txt core/include/pavillion.h core/include/pav_config.h \
 		core/include/pav_db.h \
 		core/src/activity.c core/include/pav_activity.h \
 		core/platform/platform_internal.h core/platform/posix/posix.c \
-		core/platform/linux/linux.c core/platform/linux/secrets.c \
+		core/platform/linux/linux.c core/platform/linux/secrets.c core/platform/linux/wake.c \
 		core/platform/stronghold/Cargo.toml core/platform/stronghold/src/lib.rs \
 		core/src/secret.c core/include/pav_secret.h \
 		core/src/auth_basic.c core/include/pav_auth.h \
@@ -78,7 +78,7 @@ $(LIB): core/CMakeLists.txt core/include/pavillion.h core/include/pav_config.h \
 	core/src/fts.c core/include/pav_fts.h \
 	core/src/query.c core/include/pav_query.h \
 	core/src/search.c core/src/search_server.c core/include/pav_search.h \
-	core/src/sync.c core/src/sync_email.c core/src/sync_delta.c core/include/pav_sync.h \
+	core/src/sync.c core/src/sync_email.c core/src/sync_delta.c core/src/sync_push.c core/include/pav_sync.h \
 	core/src/opqueue.c core/include/pav_opqueue.h \
 	core/src/message_list.c \
 	core/src/mime.c core/include/pav_mime.h \
@@ -116,6 +116,7 @@ $(TEST_BIN): $(LIB) $(TEST_SRC) $(PLATFORM_TEST_SRC) $(UNITY_DIR)/unity.c $(UNIT
 		-ljansson -lsqlite3 $(PLATFORM_TEST_LIBS) $(LDFLAGS) \
 		$(shell pkg-config --libs libsecret-1 2>/dev/null) \
 		$(shell pkg-config --libs libcurl 2>/dev/null) \
+		$(shell pkg-config --libs dbus-1 2>/dev/null) \
 		$(shell pkg-config --libs gmime-3.0) \
 		$(if $(filter Windows_NT,$(OS)),-liconv,) \
 		$(if $(filter Darwin,$(shell uname -s)),-liconv,) \

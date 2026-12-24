@@ -54,6 +54,7 @@
 #define SYNC_KIND_TYPES 1
 #define SYNC_KIND_EMAIL 2
 #define SYNC_KIND_BODY_RESUME 3
+#define SYNC_KIND_PUSH 4
 #define PAV_SYNC_EMAIL_SLOTS 16
 #define PAV_SYNC_EMAIL_REQ_MAX 10000
 #define PAV_SYNC_EMAIL_PARSE_MAX 4000
@@ -152,6 +153,17 @@ typedef struct PavSup {
     /* Set for an account registered at boot. Cleared when a Session starts,
        or when sync.now has been asked. The poll does not start it. */
     int launch_wait;
+    char event_url[2048];
+    void *push;
+    int push_open;
+    int push_live;
+    int push_fails;
+    int push_fallback;
+    int push_pending;
+    int push_reopen;
+    int64_t push_due_ms;
+    int64_t push_debounce_ms;
+    uint64_t push_gen;
     /* Ids held until this account leaves syncing. One event reloads the list. */
     int ui_messages;
     int ui_mailboxes;
@@ -292,6 +304,8 @@ static int64_t g_next_poll;
 #define SYNC_JOB_REMOVED 4
 #define SYNC_JOB_SECRET 5
 #define SYNC_JOB_WAKE 6
+#define SYNC_JOB_PUSH 7
+#define SYNC_JOB_HOOK 8
 #define SYNC_UI_BYTE_CAP 48000
 
 typedef struct SyncJob {
@@ -315,6 +329,18 @@ static void note_removed_held(const char *account_id);
 static void note_secret_held(const char *account_id);
 static int sync_now_held(const char *account_id);
 static void wake_starts(void);
+static void push_close_sup(PavSup *s);
+static void push_open_session(PavSup *s, const char *session_json);
+static void push_on_idle(PavSup *s);
+static void push_on_wake(void);
+static int64_t push_next_deadline(void);
+static void push_boot(void);
+static void push_shutdown(void);
+static void push_wait_closed(void);
+static void push_apply(void *result);
+static void push_network_or_resume(void);
+static void push_run_due(void);
+static void push_result_free(void *result);
 
 static char *sync_dup(const char *src) {
     size_t n;
@@ -406,6 +432,12 @@ static void sync_job_run(SyncJob *job) {
         break;
     case SYNC_JOB_WAKE:
         wake_starts();
+        break;
+    case SYNC_JOB_PUSH:
+        push_run_due();
+        break;
+    case SYNC_JOB_HOOK:
+        push_network_or_resume();
         break;
     default:
         break;
@@ -1626,6 +1658,10 @@ void pav_sync_result_free(void *result) {
         pav_opqueue_result_free(result);
         return;
     }
+    if (r->kind == SYNC_KIND_PUSH) {
+        push_result_free(result);
+        return;
+    }
     free(r->session_json);
     free_remotes(r->remotes, r->remote_count);
     free(r);
@@ -1791,6 +1827,7 @@ static void apply_result(PavSup *s, SyncResult *r) {
         return;
     }
     if (r->auth_rc == PAV_SECRET_MISSING || r->auth_rc == PAV_SECRET_FAILED || r->status == 401) {
+        push_close_sup(s);
         publish_state(s, "error:auth", "authentication failed", 0, PAV_ACT_FAILED);
         return;
     }
@@ -1918,6 +1955,10 @@ void pav_sync_on_result(void *result) {
     kind = *(int *)result;
     if (kind == PAV_OP_RESULT_KIND) {
         pav_opqueue_on_result(result);
+        return;
+    }
+    if (kind == SYNC_KIND_PUSH) {
+        push_apply(result);
         return;
     }
     if (kind == PAV_BODY_CORE_KIND || kind == PAV_BODY_KICK_KIND) {
@@ -2158,6 +2199,7 @@ static void finish_sync_ok(PavSup *s) {
         pav_activity_progress(s->activity_id, 0, -1, NULL, "Mailboxes");
     }
     finish_idle(s);
+    push_on_idle(s);
 }
 
 void pav_sync_bodies_finished(const char *account_id) {
@@ -2173,6 +2215,7 @@ void pav_sync_bodies_finished(const char *account_id) {
         return;
     }
     finish_idle(s);
+    push_on_idle(s);
 }
 
 static void emit_mailboxes(const char *id) {
@@ -2992,6 +3035,7 @@ static void apply_session_ok(PavSup *s, SyncResult *r) {
         return;
     }
     merge_sup_remotes(s, r);
+    push_open_session(s, r->session_json);
     if (s->remotes == NULL) {
         finish_sync_ok(s);
         return;
@@ -3009,6 +3053,7 @@ static int fail_type_transport(PavSup *s, int auth_rc, int status, const char *d
         return 1;
     }
     if (auth_rc == PAV_SECRET_MISSING || auth_rc == PAV_SECRET_FAILED || status == 401) {
+        push_close_sup(s);
         publish_state(s, "error:auth", "authentication failed", 0, PAV_ACT_FAILED);
         return 1;
     }
@@ -3436,10 +3481,12 @@ static void note_account_held(json_t *account) {
         wake = drop_inflight(s);
         pthread_mutex_unlock(&g_sync_mu);
         wake_cancelled(wake);
+        push_close_sup(s);
         publish_state(s, "disabled", "", 0, PAV_ACT_CANCELLED);
         return;
     }
     if (changed && !defer) {
+        push_close_sup(s);
         start_connect(s, 0);
     }
 }
@@ -3476,6 +3523,7 @@ static void note_removed_held(const char *account_id) {
     s->activity_id = 0;
     pthread_mutex_unlock(&g_sync_mu);
     wake_cancelled(wake);
+    push_close_sup(s);
     if (act > 0) {
         pav_activity_end(act, PAV_ACT_CANCELLED, NULL);
     }
@@ -3491,6 +3539,7 @@ static void note_secret_held(const char *account_id) {
     s = find_sup(account_id);
     pthread_mutex_unlock(&g_sync_mu);
     if (s != NULL && s->enabled) {
+        push_close_sup(s);
         start_connect(s, 0);
     }
 }
@@ -3669,6 +3718,7 @@ int pav_sync_boot(json_t *profile_doc, const char *profile_id) {
     if (ensure_net() != 0) {
         pav_log("sync", PAV_ERROR, 0, "cannot start net");
     }
+    push_boot();
     accounts = json_object_get(profile_doc, "accounts");
     if (!json_is_array(accounts)) {
         return 0;
@@ -3693,6 +3743,10 @@ void pav_sync_shutdown(void) {
     g_sync_stop = 1;
     g_hold_launch = 0;
     pthread_mutex_unlock(&g_sync_mu);
+    push_shutdown();
+    /* Keep the sync thread up until every EventSource has finished.
+       on_done is applied there, and that is what drops PushOwn. */
+    push_wait_closed();
     /* The sync thread may be inside a page write. Join it before the
        supervisors go away, and do not take g_sync_op first. */
     sync_thread_join();
@@ -3707,6 +3761,7 @@ void pav_sync_shutdown(void) {
 
         next = s->next;
         wake_cancelled(drop_inflight(s));
+        push_close_sup(s);
         act = s->activity_id;
         s->activity_id = 0;
         if (act > 0) {
@@ -3721,6 +3776,7 @@ void pav_sync_shutdown(void) {
 
 int pav_sync_deadline(struct timespec *out) {
     int64_t ms;
+    int64_t push_ms;
     int on;
 
     pthread_mutex_lock(&g_sync_mu);
@@ -3729,6 +3785,10 @@ int pav_sync_deadline(struct timespec *out) {
     pthread_mutex_unlock(&g_sync_mu);
     if (!on || out == NULL) {
         return 0;
+    }
+    push_ms = push_next_deadline();
+    if (push_ms > 0 && push_ms < ms) {
+        ms = push_ms;
     }
     out->tv_sec = (time_t)(ms / 1000);
     out->tv_nsec = (long)((ms % 1000) * 1000000L);
@@ -3748,7 +3808,7 @@ static void wake_starts(void) {
         pthread_mutex_lock(&g_sync_mu);
         retry = s->enabled && s->auto_retry && s->inflight == NULL && !g_sync_stop;
         delta = !retry && s->enabled && s->inflight == NULL && !g_sync_stop && strcmp(s->state, "idle") == 0 &&
-                s->api_url[0] != '\0' && s->remotes != NULL;
+                s->api_url[0] != '\0' && s->remotes != NULL && (s->push_fallback || !s->push_live);
         pthread_mutex_unlock(&g_sync_mu);
         if (retry) {
             start_connect(s, 0);
@@ -3767,6 +3827,7 @@ void pav_sync_on_wake(void) {
         due = 1;
     }
     pthread_mutex_unlock(&g_sync_mu);
+    push_on_wake();
     if (!due) {
         return;
     }
@@ -4378,3 +4439,5 @@ int pav_cmd_mailbox_list(json_t *args, json_t **data, PavError *err) {
     *data = root;
     return 0;
 }
+
+#include "sync_push.c"

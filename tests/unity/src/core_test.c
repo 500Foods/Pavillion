@@ -273,6 +273,9 @@ void tearDown(void) {
     pav_secret_delete("pavillion", "default/bhop");
     pav_secret_delete("pavillion", "default/qsrv");
     clear_email_overlay();
+    remove("build/fixture-run/push-fail");
+    remove("build/fixture-run/push-drop");
+    remove("build/fixture-run/push-state");
     if (g_email_hold) {
         g_email_hold = 0;
         (void)fixture_email_hold(0);
@@ -9150,6 +9153,60 @@ static int fixture_proxy_cut(int cut) {
     return system(cmd) == 0 ? 0 : -1;
 }
 
+static int fixture_proxy_q(const char *query) {
+    const char *url = getenv("PAV_FIXTURE_URL");
+    const char *ca = getenv("PAV_FIXTURE_CA");
+    char cmd[1600];
+    const char *sink;
+    int n;
+
+    if (url == NULL || ca == NULL || query == NULL) {
+        return -1;
+    }
+#ifdef _WIN32
+    sink = "NUL";
+#else
+    sink = "/dev/null";
+#endif
+    n = snprintf(cmd, sizeof(cmd),
+                 "curl -fsS -X POST --data \"{}\" --max-time 10 --cacert \"%s\" -o %s "
+                 "\"%s/jmap/proxy?%s\" < %s",
+                 ca, sink, url, query, sink);
+    if (n < 0 || n >= (int)sizeof(cmd)) {
+        return -1;
+    }
+    return system(cmd) == 0 ? 0 : -1;
+}
+
+static int events_count(void) {
+    FILE *f = fopen("build/fixture-run/events.count", "rb");
+    int n = 0;
+    int c;
+
+    if (f == NULL) {
+        return 0;
+    }
+    while ((c = fgetc(f)) != EOF) {
+        if (c == '\n') {
+            n++;
+        }
+    }
+    fclose(f);
+    return n;
+}
+
+static void wait_push_live(const char *id) {
+    int i;
+
+    for (i = 0; i < 80; i++) {
+        if (pav_sync_push_live(id)) {
+            return;
+        }
+        usleep(100000);
+    }
+    TEST_FAIL_MESSAGE("EventSource did not become live");
+}
+
 static void msg_event_cb(const char *name, const char *json, void *user) {
     (void)user;
     pthread_mutex_lock(&g_ev_test_mu);
@@ -10260,12 +10317,14 @@ void test_op_kind_registered_later_flushes(void) {
 }
 
 static void run_gate_script(const char *script_path, const char *out_path, const char *err_path) {
-    int n = system("bash /tmp/pav-m6-gate.sh > /tmp/pav-m6-gate.out 2>/tmp/pav-m6-gate.err");
+    char cmd[512];
+    int n;
     char err[512];
     FILE *ef;
 
-    (void)script_path;
-    (void)out_path;
+    n = snprintf(cmd, sizeof(cmd), "bash \"%s\" > \"%s\" 2> \"%s\"", script_path, out_path, err_path);
+    TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(cmd));
+    n = system(cmd);
     if (n == 0) {
         return;
     }
@@ -11139,6 +11198,244 @@ void test_sync_mailboxes_cannot_calculate(void) {
 
 /* Reads the recorded Stalwart Mailbox/get and asks the fixture for those
    arguments. The fixture returns the file. It does not go through Mailbox/set. */
+/* A StateChange on the held stream stores the overlay and posts messages_changed. */
+void test_push_state_change_triggers_changes(void) {
+    char path[160];
+    char got[192];
+    int hits;
+    static const char overlay[] =
+        "{\"emailState\":\"em-2\",\"threadState\":\"th-2\","
+        "\"create\":[{\"id\":\"e9\",\"threadId\":\"t9\",\"mailboxIds\":{\"in\":true},"
+        "\"keywords\":{\"$seen\":true},\"size\":1009,\"receivedAt\":\"2023-11-14T22:13:29Z\","
+        "\"sentAt\":\"2023-11-14T22:12:59Z\",\"messageId\":[\"<e9@test-a.local>\"],"
+        "\"subject\":\"Hello 9\",\"from\":[{\"name\":\"Ann\",\"email\":\"ann@example.com\"}],"
+        "\"to\":[{\"name\":\"Andrew\",\"email\":\"andrew@test-a.local\"}],\"cc\":[],\"bcc\":[],"
+        "\"replyTo\":[{\"name\":\"Ann\",\"email\":\"ann@example.com\"}],\"preview\":\"preview 9\","
+        "\"hasAttachment\":false,\"blobId\":\"b9\"}],"
+        "\"threadUpdate\":[{\"id\":\"t9\",\"emailIds\":[\"e9\"]}]}";
+
+    start_email_account("pchg", "?emails=4", path, sizeof(path));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path, "SELECT count(*) FROM email WHERE ra_id='pchg/a1'", 4, "pchg", got,
+                                                 sizeof(got)),
+                                  got);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM account_state WHERE account_id='pchg' AND state='idle'", 1, "pchg", got, sizeof(got)),
+        got);
+    wait_push_live("pchg");
+    msg_watch_begin("pchg");
+    write_text("build/fixture-run/email-delta.json", overlay);
+    TEST_ASSERT_EQUAL_INT(0, fixture_proxy_q("pushState=1"));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path, "SELECT count(*) FROM email WHERE ra_id='pchg/a1' AND id='e9'", 1,
+                                                 "pchg", got, sizeof(got)),
+                                  got);
+    hits = msg_watch_end();
+    TEST_ASSERT_TRUE(hits >= 1);
+    TEST_ASSERT_NOT_NULL(strstr(g_msg_all, "\"e9\""));
+    clear_email_overlay();
+    remove_fixture_account("pchg");
+}
+
+/* Two StateChange events inside 500 ms run Email/changes once. */
+void test_push_debounce(void) {
+    char path[160];
+    char got[192];
+    int before;
+    int after;
+    static const char overlay[] =
+        "{\"emailState\":\"em-2\",\"threadState\":\"th-2\","
+        "\"create\":[{\"id\":\"e9\",\"threadId\":\"t9\",\"mailboxIds\":{\"in\":true},"
+        "\"keywords\":{\"$seen\":true},\"size\":1009,\"receivedAt\":\"2023-11-14T22:13:29Z\","
+        "\"sentAt\":\"2023-11-14T22:12:59Z\",\"messageId\":[\"<e9@test-a.local>\"],"
+        "\"subject\":\"Hello 9\",\"from\":[{\"name\":\"Ann\",\"email\":\"ann@example.com\"}],"
+        "\"to\":[{\"name\":\"Andrew\",\"email\":\"andrew@test-a.local\"}],\"cc\":[],\"bcc\":[],"
+        "\"replyTo\":[{\"name\":\"Ann\",\"email\":\"ann@example.com\"}],\"preview\":\"preview 9\","
+        "\"hasAttachment\":false,\"blobId\":\"b9\"}],"
+        "\"threadUpdate\":[{\"id\":\"t9\",\"emailIds\":[\"e9\"]}]}";
+
+    start_email_account("pdeb", "?emails=4", path, sizeof(path));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM account_state WHERE account_id='pdeb' AND state='idle'", 1, "pdeb", got, sizeof(got)),
+        got);
+    wait_push_live("pdeb");
+    before = trace_count("Email/changes");
+    write_text("build/fixture-run/email-delta.json", overlay);
+    TEST_ASSERT_EQUAL_INT(0, fixture_proxy_q("pushState=1"));
+    for (after = 0; after < 40 && pav_exists("build/fixture-run/push-state"); after++) {
+        usleep(25000);
+    }
+    TEST_ASSERT_FALSE(pav_exists("build/fixture-run/push-state"));
+    TEST_ASSERT_EQUAL_INT(0, fixture_proxy_q("pushState=1"));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path, "SELECT count(*) FROM email WHERE ra_id='pdeb/a1' AND id='e9'", 1,
+                                                 "pdeb", got, sizeof(got)),
+                                  got);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM account_state WHERE account_id='pdeb' AND state='idle'", 1, "pdeb", got, sizeof(got)),
+        got);
+    after = trace_count("Email/changes");
+    TEST_ASSERT_TRUE(after > before);
+    usleep(700000);
+    TEST_ASSERT_EQUAL_INT(after, trace_count("Email/changes"));
+    clear_email_overlay();
+    remove_fixture_account("pdeb");
+}
+
+/* A dropped stream reconnects after the first backoff. */
+void test_push_reconnect_backoff(void) {
+    char path[160];
+    char got[192];
+    int before;
+    int i;
+    int64_t start;
+    int64_t elapsed;
+
+    start_email_account("pbak", "?emails=4", path, sizeof(path));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM account_state WHERE account_id='pbak' AND state='idle'", 1, "pbak", got, sizeof(got)),
+        got);
+    wait_push_live("pbak");
+    before = events_count();
+    TEST_ASSERT_TRUE(before >= 1);
+    start = pav_now_ms();
+    TEST_ASSERT_EQUAL_INT(0, fixture_proxy_q("pushDrop=1"));
+    for (i = 0; i < 50; i++) {
+        if (events_count() > before && pav_sync_push_live("pbak")) {
+            break;
+        }
+        usleep(100000);
+    }
+    elapsed = pav_now_ms() - start;
+    TEST_ASSERT_TRUE_MESSAGE(events_count() > before, "EventSource did not reconnect");
+    TEST_ASSERT_TRUE(pav_sync_push_live("pbak"));
+    TEST_ASSERT_TRUE_MESSAGE(elapsed >= 700, "reconnect skipped the 1 s backoff");
+    TEST_ASSERT_TRUE_MESSAGE(elapsed < 4000, "reconnect waited past the first backoff");
+    remove_fixture_account("pbak");
+}
+
+/* Three refused streams fall back to the poll, which still stores a change. */
+void test_push_fallback_to_poll(void) {
+    char path[160];
+    char got[192];
+    int i;
+    static const char overlay[] =
+        "{\"emailState\":\"em-2\",\"threadState\":\"th-2\","
+        "\"create\":[{\"id\":\"e9\",\"threadId\":\"t9\",\"mailboxIds\":{\"in\":true},"
+        "\"keywords\":{\"$seen\":true},\"size\":1009,\"receivedAt\":\"2023-11-14T22:13:29Z\","
+        "\"sentAt\":\"2023-11-14T22:12:59Z\",\"messageId\":[\"<e9@test-a.local>\"],"
+        "\"subject\":\"Hello 9\",\"from\":[{\"name\":\"Ann\",\"email\":\"ann@example.com\"}],"
+        "\"to\":[{\"name\":\"Andrew\",\"email\":\"andrew@test-a.local\"}],\"cc\":[],\"bcc\":[],"
+        "\"replyTo\":[{\"name\":\"Ann\",\"email\":\"ann@example.com\"}],\"preview\":\"preview 9\","
+        "\"hasAttachment\":false,\"blobId\":\"b9\"}],"
+        "\"threadUpdate\":[{\"id\":\"t9\",\"emailIds\":[\"e9\"]}]}";
+
+    TEST_ASSERT_EQUAL_INT(0, fixture_proxy_q("pushFail=1"));
+    start_email_account("pfall", "?emails=4", path, sizeof(path));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM account_state WHERE account_id='pfall' AND state='idle'", 1, "pfall", got, sizeof(got)),
+        got);
+    for (i = 0; i < 120; i++) {
+        if (pav_sync_push_fallback("pfall")) {
+            break;
+        }
+        usleep(100000);
+    }
+    TEST_ASSERT_TRUE_MESSAGE(pav_sync_push_fallback("pfall"), "push did not fall back after three failures");
+    TEST_ASSERT_FALSE(pav_sync_push_live("pfall"));
+    write_text("build/fixture-run/email-delta.json", overlay);
+    pav_sync_set_poll_ms(1000);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path, "SELECT count(*) FROM email WHERE ra_id='pfall/a1' AND id='e9'", 1,
+                                                 "pfall", got, sizeof(got)),
+                                  got);
+    clear_email_overlay();
+    TEST_ASSERT_EQUAL_INT(0, fixture_proxy_q("pushFail=0"));
+    remove_fixture_account("pfall");
+}
+
+/* SMTP delivery against the container. make test leaves PAV_PUSH_CONTAINER unset. */
+void test_push_container(void) {
+    const char *gate = getenv("PAV_PUSH_CONTAINER");
+    char ca[512];
+    char cwd[384];
+    char path[160];
+    char got[192];
+    char body[1024];
+    char sql[512];
+    char ra[128];
+    char subj[80];
+    char *script =
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        "ca=${PAV_GATE_CA}\n"
+        "tmp=$(mktemp)\n"
+        "cleanup() { rm -f \"$tmp\"; }\n"
+        "trap cleanup EXIT\n"
+        "subj=${PAV_GATE_SUBJ}\n"
+        "printf 'From: Andrew <andrew@test-a.local>\\r\\nTo: andrew@test-a.local\\r\\n"
+        "Subject: Pavillion %s\\r\\nMessage-ID: <%s@pavillion.test>\\r\\n"
+        "Date: Wed, 23 Dec 2026 18:00:00 +0000\\r\\nMIME-Version: 1.0\\r\\n"
+        "Content-Type: text/plain; charset=utf-8\\r\\n\\r\\npush delivery\\n' \"$subj\" \"$subj\" > \"$tmp\"\n"
+        "curl -sS --fail --max-time 20 --cacert \"$ca\" --url smtps://localhost:1465 "
+        "--mail-from andrew@test-a.local --mail-rcpt andrew@test-a.local "
+        "--user 'andrew@test-a.local:pavtest-pw' -T \"$tmp\"\n";
+    json_t *root;
+    int hits;
+    int n;
+    int64_t start;
+    int64_t elapsed;
+
+    if (gate == NULL || strcmp(gate, "1") != 0) {
+        return;
+    }
+    TEST_ASSERT_NOT_NULL(getcwd(cwd, sizeof(cwd)));
+    n = snprintf(ca, sizeof(ca), "%s/build/stalwart-tls/test-ca.crt", cwd);
+    TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(ca));
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    pav_sync_set_poll_ms(3600000);
+    n = snprintf(body, sizeof(body),
+                 "{\"kind\":\"jmap\",\"sessionUrl\":\"https://localhost:1443/.well-known/jmap\","
+                 "\"username\":\"andrew@test-a.local\",\"secret\":\"pavtest-pw\","
+                 "\"id\":\"m7gate\",\"name\":\"Gate\",\"caFile\":\"%s\",\"fetchBodies\":\"none\"}",
+                 ca);
+    TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(body));
+    root = call_reply("account.add", body);
+    assert_ok(root);
+    json_decref(root);
+    db_path_for_cfg(path, sizeof(path));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM account_state WHERE account_id='m7gate' AND state='idle'", 1, "m7gate", got,
+        sizeof(got)),
+        got);
+    wait_push_live("m7gate");
+    scalar_text(path, "SELECT id FROM remote_account WHERE account_id='m7gate' AND is_personal=1", ra, sizeof(ra));
+    TEST_ASSERT_TRUE(ra[0] != '\0');
+    n = snprintf(sql, sizeof(sql), "SELECT count(*) FROM email WHERE ra_id='%s'", ra);
+    TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(sql));
+    TEST_ASSERT_TRUE(scalar_int(path, sql) >= 1);
+    msg_watch_begin("m7gate");
+    n = snprintf(subj, sizeof(subj), "m7-gate-%lld", (long long)pav_now_ms());
+    TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(subj));
+    write_text("/tmp/pav-m7-gate.sh", script);
+    TEST_ASSERT_EQUAL_INT(0, setenv("PAV_GATE_CA", ca, 1));
+    TEST_ASSERT_EQUAL_INT(0, setenv("PAV_GATE_SUBJ", subj, 1));
+    start = pav_now_ms();
+    run_gate_script("/tmp/pav-m7-gate.sh", "/tmp/pav-m7-gate.out", "/tmp/pav-m7-gate.err");
+    n = snprintf(sql, sizeof(sql),
+                 "SELECT count(*) FROM email WHERE ra_id='%s' AND subject='Pavillion %s'", ra, subj);
+    TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(sql));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count_tries(path, sql, 1, "m7gate", got, sizeof(got), 100), got);
+    elapsed = pav_now_ms() - start;
+    hits = msg_watch_end();
+    TEST_ASSERT_TRUE(hits >= 1);
+    TEST_ASSERT_TRUE_MESSAGE(elapsed < 5000, "container delivery took 5 s or more");
+    root = call_reply("account.remove", "{\"id\":\"m7gate\"}");
+    assert_ok(root);
+    json_decref(root);
+    unsetenv("PAV_GATE_SUBJ");
+    remove("/tmp/pav-m7-gate.sh");
+    remove("/tmp/pav-m7-gate.out");
+    remove("/tmp/pav-m7-gate.err");
+}
+
 void test_recorded_mailbox_get_replay(void) {
     const char *url = getenv("PAV_FIXTURE_URL");
     const char *ca = getenv("PAV_FIXTURE_CA");
@@ -15006,6 +15303,11 @@ int main(void) {
     RUN_TEST(test_op_kind_registered_later_flushes);
     RUN_TEST(test_queue_container);
     RUN_TEST(test_delta_container);
+    RUN_TEST(test_push_state_change_triggers_changes);
+    RUN_TEST(test_push_debounce);
+    RUN_TEST(test_push_reconnect_backoff);
+    RUN_TEST(test_push_fallback_to_poll);
+    RUN_TEST(test_push_container);
     RUN_TEST(test_recorded_mailbox_get_replay);
     RUN_TEST(test_recorded_session_keeps_mail_account);
     RUN_TEST(test_writes_are_serial_fifo);

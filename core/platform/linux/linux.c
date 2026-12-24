@@ -38,26 +38,20 @@ static int secret_unavailable_delete(const char *service, const char *user) {
 }
 #endif
 
-static void (*g_net)(void *);
-static void *g_net_user;
-static void (*g_resume)(void *);
-static void *g_resume_user;
-
+#ifdef PAV_HAVE_DBUS
+void pav_linux_on_network(void (*cb)(void *), void *user);
+void pav_linux_on_resume(void (*cb)(void *), void *user);
+#else
 static void linux_on_network(void (*cb)(void *), void *user) {
-    g_net = cb;
-    g_net_user = user;
-    if (g_net == NULL) {
-        g_net_user = NULL;
-    }
+    (void)cb;
+    (void)user;
 }
 
 static void linux_on_resume(void (*cb)(void *), void *user) {
-    g_resume = cb;
-    g_resume_user = user;
-    if (g_resume == NULL) {
-        g_resume_user = NULL;
-    }
+    (void)cb;
+    (void)user;
 }
+#endif
 
 static int xdg_dir(const char *env_name, const char *home_suffix, char *out, size_t len) {
     const char *env = getenv(env_name);
@@ -134,8 +128,13 @@ static const PavPlatform *linux_platform(void) {
         platform.secret_delete = secret_unavailable_delete;
 #endif
         platform.now_ms = pav_posix_now_ms;
+#ifdef PAV_HAVE_DBUS
+        platform.on_network_change = pav_linux_on_network;
+        platform.on_resume = pav_linux_on_resume;
+#else
         platform.on_network_change = linux_on_network;
         platform.on_resume = linux_on_resume;
+#endif
         platform.srv_lookup = pav_os_srv_lookup;
         platform.volume_free = pav_posix_volume_free;
         platform.usage_kb = pav_posix_usage_kb;

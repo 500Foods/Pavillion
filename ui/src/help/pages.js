@@ -130,7 +130,7 @@ export const helpPages = [
     paragraphs: [
       "Each account has its own set of folders and a color to help you tell accounts apart. Click an account name to show or hide its folders. An arrow next to a folder means there are more folders inside.",
       "The number beside a folder counts unread messages in that folder alone. For a total across all its folders, look beside the account name.",
-      "A circle fills as Pavillion checks for mail. If you see an error instead, open Activity → Logs for details. Folders you create in another mail program appear the next time Pavillion checks that account.",
+      "A circle fills as Pavillion checks for mail. If you see an error instead, open Activity → Logs for details. Folders and messages that change in another mail program appear within a few seconds when the server can notify Pavillion. If it cannot, Pavillion checks every 2 minutes.",
     ],
   },
   {
@@ -762,7 +762,7 @@ export const helpPages = [
     page: "activity",
     section: "update",
     paragraphs: [
-      "Choose Update to check for new mail now. The blue circle behind the button shows progress. Click again to stop, or let it finish to see how long the check took at the right of the tab bar.",
+      "Choose Update to check for new mail now. Pavillion also checks on its own when the server reports a change. The blue circle behind the button shows progress. Click again to stop, or let it finish to see how long the check took at the right of the tab bar.",
     ],
   },
   {
@@ -950,7 +950,7 @@ export const helpPages = [
     page: "developer",
     section: "sync-mailboxes",
     paragraphs: [
-      "This build stores the Session, the remote mail accounts, identities, and mailboxes. mailbox.list returns the tree: one account root, then each mailbox. Its unread and total are counted from local rows. Mailbox sync asks Mailbox/query for a page of ids, then Mailbox/get for those ids, and repeats until the server's total is stored. A mailbox created on the server is stored on the next poll, which is 2 minutes.",
+      "This build stores the Session, the remote mail accounts, identities, and mailboxes. mailbox.list returns the tree: one account root, then each mailbox. Its unread and total are counted from local rows. Mailbox sync asks Mailbox/query for a page of ids, then Mailbox/get for those ids, and repeats until the server's total is stored. After the first Session, Pavillion opens one EventSource for that login. A StateChange runs the matching delta after 500 ms. While that stream is live, the 2-minute poll does not run. Three failed streams fall back to the poll and retry push every 15 minutes. A silent stream reconnects after 120 s.",
     ],
   },
   {

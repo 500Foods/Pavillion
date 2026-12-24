@@ -231,6 +231,18 @@ static void fake_on_resume(void (*cb)(void *), void *user) {
     }
 }
 
+void pav_platform_fake_fire_network(void) {
+    if (g_net != NULL) {
+        g_net(g_net_user);
+    }
+}
+
+void pav_platform_fake_fire_resume(void) {
+    if (g_resume != NULL) {
+        g_resume(g_resume_user);
+    }
+}
+
 void pav_platform_fake_set_now_ms(int64_t ms) {
     g_now_ms = ms;
     g_now_set = 1;

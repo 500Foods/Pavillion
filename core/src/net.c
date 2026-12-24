@@ -56,6 +56,27 @@ typedef struct NetReqItem {
     struct NetReqItem *next;
 } NetReqItem;
 
+#define PAV_PUSH_DATA_MAX 65536
+#define PAV_PUSH_LINE_MAX 4096
+#define PAV_PUSH_SILENCE_MS 120000
+
+typedef struct NetPushItem {
+    PavPush *push;
+    CURL *eh;
+    struct curl_slist *chunks;
+    HeaderCtx hctx;
+    char line[PAV_PUSH_LINE_MAX];
+    size_t line_len;
+    char event[64];
+    char *data;
+    size_t data_len;
+    int64_t last_byte_ms;
+    int started;
+    int announced;
+    int64_t start_ms;
+    struct NetPushItem *next;
+} NetPushItem;
+
 static size_t header_callback(char *buffer, size_t size, size_t nitems,
                               void *userdata) {
     size_t len = size * nitems;
@@ -127,6 +148,8 @@ typedef struct PavNetServer {
     int account_count;
     NetAccountEntry accounts[PAV_NET_ACCOUNT_CAP_MAX];
     int active_accounts;
+    NetPushItem *push_head;
+    int push_count;
 } PavNetServer;
 
 static PavNetServer *g_servers[PAV_NET_SERVER_MAX];
@@ -144,6 +167,7 @@ static pthread_mutex_t g_overall_mu = PTHREAD_MUTEX_INITIALIZER;
 static int g_flight_server = PAV_NET_PER_SERVER_CAP;
 static int g_flight_account = PAV_NET_PER_ACCOUNT_CAP;
 static pthread_mutex_t g_flight_mu = PTHREAD_MUTEX_INITIALIZER;
+static int64_t g_push_silence_ms = PAV_PUSH_SILENCE_MS;
 
 static void copy_flight_caps(int *per_server, int *per_account) {
     pthread_mutex_lock(&g_flight_mu);
@@ -677,6 +701,9 @@ static void finish_unstarted(NetReqItem *item) {
     free(item);
 }
 
+static void unlink_push_locked(PavNetServer *s, NetPushItem *item);
+static void finish_push(PavNetServer *s, NetPushItem *item, CURLcode res);
+
 /* Caller holds s->mu on entry and on return. The mutex is dropped around
    curl and on_done. Removing the handle before CURLMSG_DONE means that
    message is not delivered. */
@@ -720,28 +747,416 @@ static void drop_cancelled_locked(PavNetServer *s) {
         cur = next;
     }
 
-    if (queued == NULL && active == NULL) {
+    {
+        NetPushItem *pit = s->push_head;
+        NetPushItem *pcancel = NULL;
+
+        while (pit != NULL) {
+            NetPushItem *pnext = pit->next;
+
+            if (pit->started && pit->push != NULL && pit->push->cancelled) {
+                unlink_push_locked(s, pit);
+                pit->next = pcancel;
+                pcancel = pit;
+            }
+            pit = pnext;
+        }
+
+        if (queued == NULL && active == NULL && pcancel == NULL) {
+            return;
+        }
+
+        pthread_mutex_unlock(&s->mu);
+        while (queued != NULL) {
+            NetReqItem *item = queued;
+
+            queued = item->next;
+            item->next = NULL;
+            finish_unstarted(item);
+        }
+        while (active != NULL) {
+            NetReqItem *item = active;
+
+            active = item->next;
+            item->next = NULL;
+            /* Cancelled work is not retried. */
+            (void)settle_transfer(s, item, CURLE_ABORTED_BY_CALLBACK);
+            free(item);
+        }
+        while (pcancel != NULL) {
+            NetPushItem *item = pcancel;
+
+            pcancel = item->next;
+            item->next = NULL;
+            finish_push(s, item, CURLE_ABORTED_BY_CALLBACK);
+            free(item);
+        }
+        pthread_mutex_lock(&s->mu);
+    }
+}
+
+static int push_xfer_info(void *clientp, curl_off_t dltotal, curl_off_t dlnow,
+                         curl_off_t ultotal, curl_off_t ulnow) {
+    PavPush *push = clientp;
+
+    (void)dltotal;
+    (void)dlnow;
+    (void)ultotal;
+    (void)ulnow;
+    if (push != NULL && push->cancelled) {
+        return 1;
+    }
+    return 0;
+}
+
+static void push_dispatch(NetPushItem *item) {
+    PavPush *push = item->push;
+    const char *ev = item->event[0] != '\0' ? item->event : "message";
+
+    if (push != NULL && push->on_event != NULL && item->data != NULL) {
+        push->on_event(push, ev, item->data, push->user);
+    }
+    item->event[0] = '\0';
+    item->data_len = 0;
+    if (item->data != NULL) {
+        item->data[0] = '\0';
+    }
+}
+
+static void push_line(NetPushItem *item, char *line) {
+    size_t n;
+
+    if (line[0] == '\0') {
+        push_dispatch(item);
         return;
     }
-
-    pthread_mutex_unlock(&s->mu);
-    while (queued != NULL) {
-        NetReqItem *item = queued;
-
-        queued = item->next;
-        item->next = NULL;
-        finish_unstarted(item);
+    if (line[0] == ':') {
+        return;
     }
-    while (active != NULL) {
-        NetReqItem *item = active;
+    if (strncmp(line, "event:", 6) == 0) {
+        const char *v = line + 6;
 
-        active = item->next;
-        item->next = NULL;
-        /* Cancelled work is not retried. */
-        (void)settle_transfer(s, item, CURLE_ABORTED_BY_CALLBACK);
-        free(item);
+        while (*v == ' ') {
+            v++;
+        }
+        snprintf(item->event, sizeof(item->event), "%s", v);
+        return;
     }
-    pthread_mutex_lock(&s->mu);
+    if (strncmp(line, "data:", 5) != 0) {
+        return;
+    }
+    {
+        const char *v = line + 5;
+
+        while (*v == ' ') {
+            v++;
+        }
+        n = strlen(v);
+        if (item->data_len + n + 2 > PAV_PUSH_DATA_MAX) {
+            return;
+        }
+        if (item->data == NULL) {
+            item->data = malloc(PAV_PUSH_DATA_MAX);
+            if (item->data == NULL) {
+                return;
+            }
+            item->data[0] = '\0';
+        }
+        if (item->data_len > 0) {
+            item->data[item->data_len++] = '\n';
+        }
+        memcpy(item->data + item->data_len, v, n);
+        item->data_len += n;
+        item->data[item->data_len] = '\0';
+    }
+}
+
+static void push_announce_open(NetPushItem *item) {
+    long http = 0;
+
+    if (item == NULL || item->push == NULL || item->announced || item->eh == NULL) {
+        return;
+    }
+    curl_easy_getinfo(item->eh, CURLINFO_RESPONSE_CODE, &http);
+    item->push->status_code = (int)http;
+    if (http == 200 && item->push->on_event != NULL) {
+        item->announced = 1;
+        item->push->on_event(item->push, "open", "{}", item->push->user);
+    }
+}
+
+static size_t push_header(char *buffer, size_t size, size_t nitems, void *userdata) {
+    NetPushItem *item = userdata;
+    size_t n;
+
+    if (item == NULL) {
+        return 0;
+    }
+    item->last_byte_ms = pav_now_ms();
+    n = header_callback(buffer, size, nitems, &item->hctx);
+    /* Stalwart answers 200 and then holds the stream with no body until a
+       ping or a StateChange. The stream is live once those headers arrive. */
+    push_announce_open(item);
+    return n;
+}
+
+static size_t push_write(void *ptr, size_t size, size_t nmemb, void *userp) {
+    NetPushItem *item = userp;
+    const char *in = ptr;
+    size_t total = size * nmemb;
+    size_t i;
+    long http = 0;
+
+    if (item == NULL || item->push == NULL) {
+        return 0;
+    }
+    item->last_byte_ms = pav_now_ms();
+    push_announce_open(item);
+    http = item->push->status_code;
+    if (http != 0 && http != 200) {
+        return total;
+    }
+    for (i = 0; i < total; i++) {
+        char c = in[i];
+
+        if (c == '\n') {
+            if (item->line_len > 0 && item->line[item->line_len - 1] == '\r') {
+                item->line_len--;
+            }
+            item->line[item->line_len] = '\0';
+            push_line(item, item->line);
+            item->line_len = 0;
+            continue;
+        }
+        if (item->line_len + 1 < sizeof(item->line)) {
+            item->line[item->line_len++] = c;
+        }
+    }
+    return total;
+}
+
+static void push_release(NetPushItem *item) {
+    if (item->eh != NULL) {
+        curl_easy_cleanup(item->eh);
+        item->eh = NULL;
+    }
+    if (item->chunks != NULL) {
+        struct curl_slist *s;
+
+        for (s = item->chunks; s != NULL; s = s->next) {
+            if (s->data != NULL) {
+                pav_secret_wipe(s->data, strlen(s->data));
+            }
+        }
+        curl_slist_free_all(item->chunks);
+        item->chunks = NULL;
+    }
+    free(item->data);
+    item->data = NULL;
+    if (item->hctx.headers != NULL) {
+        json_decref(item->hctx.headers);
+        item->hctx.headers = NULL;
+    }
+}
+
+static int setup_push(PavNetServer *s, NetPushItem *item) {
+    PavPush *push = item->push;
+    PavReq auth;
+    CURL *eh;
+    struct curl_slist *chunks = NULL;
+
+    memset(&auth, 0, sizeof(auth));
+    auth.keyring_user = push->keyring_user;
+    auth.username = push->username;
+    auth.auth_method = push->auth_method;
+    if (apply_auth_header(&auth) != 0) {
+        push->auth_rc = auth.auth_rc;
+        if (auth.headers != NULL) {
+            json_decref(auth.headers);
+        }
+        return -2;
+    }
+    push->auth_rc = 0;
+    eh = curl_easy_init();
+    if (eh == NULL) {
+        if (auth.headers != NULL) {
+            json_decref(auth.headers);
+        }
+        return -1;
+    }
+    curl_easy_setopt(eh, CURLOPT_URL, push->url);
+    curl_easy_setopt(eh, CURLOPT_USERAGENT, PAV_HTTP_USER_AGENT);
+    curl_easy_setopt(eh, CURLOPT_HTTPGET, 1L);
+    curl_easy_setopt(eh, CURLOPT_CONNECTTIMEOUT_MS, (long)PAV_NET_CONNECT_TIMEOUT_MS);
+    curl_easy_setopt(eh, CURLOPT_TIMEOUT_MS, 0L);
+    curl_easy_setopt(eh, CURLOPT_LOW_SPEED_LIMIT, 0L);
+    curl_easy_setopt(eh, CURLOPT_LOW_SPEED_TIME, 0L);
+    curl_easy_setopt(eh, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_2TLS);
+    curl_easy_setopt(eh, CURLOPT_TCP_KEEPALIVE, 1L);
+    curl_easy_setopt(eh, CURLOPT_SSL_VERIFYPEER, 1L);
+    curl_easy_setopt(eh, CURLOPT_SSL_VERIFYHOST, 2L);
+    curl_easy_setopt(eh, CURLOPT_XFERINFOFUNCTION, push_xfer_info);
+    curl_easy_setopt(eh, CURLOPT_XFERINFODATA, push);
+    curl_easy_setopt(eh, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(eh, CURLOPT_WRITEFUNCTION, push_write);
+    curl_easy_setopt(eh, CURLOPT_WRITEDATA, item);
+    curl_easy_setopt(eh, CURLOPT_HEADERFUNCTION, push_header);
+    item->hctx.headers = json_object();
+    curl_easy_setopt(eh, CURLOPT_HEADERDATA, item);
+    if (push->ca_file != NULL && push->ca_file[0] != '\0') {
+        curl_easy_setopt(eh, CURLOPT_CAINFO, push->ca_file);
+    }
+#ifdef _WIN32
+    else {
+        curl_easy_setopt(eh, CURLOPT_CAINFO, NULL);
+        curl_easy_setopt(eh, CURLOPT_CAPATH, NULL);
+        curl_easy_setopt(eh, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
+    }
+#endif
+    chunks = curl_slist_append(chunks, "Accept: text/event-stream");
+    if (auth.headers != NULL && json_is_object(auth.headers)) {
+        const char *key;
+        json_t *val;
+
+        json_object_foreach(auth.headers, key, val) {
+            if (json_is_string(val)) {
+                char line[512];
+                int n = snprintf(line, sizeof(line), "%s: %s", key, json_string_value(val));
+
+                if (n > 0 && n < (int)sizeof(line)) {
+                    chunks = curl_slist_append(chunks, line);
+                }
+                pav_secret_wipe(line, sizeof(line));
+            }
+        }
+        json_decref(auth.headers);
+    }
+    curl_easy_setopt(eh, CURLOPT_HTTPHEADER, chunks);
+    item->eh = eh;
+    item->chunks = chunks;
+    item->start_ms = pav_now_ms();
+    item->last_byte_ms = item->start_ms;
+    if (curl_multi_add_handle(s->multi, eh) != CURLM_OK) {
+        push_release(item);
+        return -1;
+    }
+    item->started = 1;
+    return 0;
+}
+
+static void finish_push(PavNetServer *s, NetPushItem *item, CURLcode res) {
+    PavPush *push = item->push;
+    int http = 0;
+    int64_t duration_ms;
+
+    if (item->eh != NULL && s->multi != NULL) {
+        curl_multi_remove_handle(s->multi, item->eh);
+    }
+    if (res == CURLE_OK && item->eh != NULL) {
+        long code = 0;
+
+        curl_easy_getinfo(item->eh, CURLINFO_RESPONSE_CODE, &code);
+        http = (int)code;
+    }
+    if (push != NULL) {
+        push->status_code = push->cancelled ? 0 : http;
+    }
+    duration_ms = pav_now_ms() - item->start_ms;
+    if (duration_ms < 0) {
+        duration_ms = 0;
+    }
+    if (push != NULL) {
+        log_transfer("GET", push->url, push->status_code, 0, duration_ms);
+    }
+    push_release(item);
+    if (push != NULL && push->on_done != NULL) {
+        push->on_done(push, push->status_code, push->auth_rc, push->user);
+    }
+}
+
+static void unlink_push_locked(PavNetServer *s, NetPushItem *item);
+
+/* Caller holds s->mu. Returns with s->mu held. */
+static void start_waiting_push(PavNetServer *s) {
+    NetPushItem *it = s->push_head;
+
+    while (it != NULL) {
+        NetPushItem *next = it->next;
+        int rc;
+
+        if (it->started || it->push == NULL) {
+            it = next;
+            continue;
+        }
+        if (it->push->cancelled) {
+            PavPush *push = it->push;
+
+            unlink_push_locked(s, it);
+            pthread_mutex_unlock(&s->mu);
+            push_release(it);
+            if (push->on_done != NULL) {
+                push->status_code = 0;
+                push->on_done(push, 0, push->auth_rc, push->user);
+            }
+            free(it);
+            pthread_mutex_lock(&s->mu);
+            it = s->push_head;
+            continue;
+        }
+        pthread_mutex_unlock(&s->mu);
+        rc = setup_push(s, it);
+        pthread_mutex_lock(&s->mu);
+        if (rc != 0) {
+            PavPush *push = it->push;
+
+            unlink_push_locked(s, it);
+            pthread_mutex_unlock(&s->mu);
+            push_release(it);
+            if (push != NULL && push->on_done != NULL) {
+                push->status_code = 0;
+                push->on_done(push, 0, push->auth_rc, push->user);
+            }
+            free(it);
+            pthread_mutex_lock(&s->mu);
+            it = s->push_head;
+            continue;
+        }
+        it = next;
+    }
+}
+
+static void drop_silent_push_locked(PavNetServer *s, int64_t now_ms) {
+    NetPushItem *it;
+    int64_t silence = g_push_silence_ms;
+
+    for (it = s->push_head; it != NULL; it = it->next) {
+        if (it->started && it->push != NULL && !it->push->cancelled &&
+            it->last_byte_ms > 0 && now_ms - it->last_byte_ms >= silence) {
+            it->push->cancelled = 1;
+        }
+    }
+}
+
+static void unlink_push_locked(PavNetServer *s, NetPushItem *item) {
+    NetPushItem *cur = s->push_head;
+    NetPushItem *prev = NULL;
+
+    while (cur != NULL) {
+        if (cur == item) {
+            if (prev != NULL) {
+                prev->next = cur->next;
+            } else {
+                s->push_head = cur->next;
+            }
+            if (s->push_count > 0) {
+                s->push_count--;
+            }
+            item->next = NULL;
+            return;
+        }
+        prev = cur;
+        cur = cur->next;
+    }
 }
 
 static void *server_thread_main(void *arg) {
@@ -778,8 +1193,10 @@ static void *server_thread_main(void *arg) {
         pthread_mutex_lock(&s->mu);
         now_ms = pav_now_ms();
         drop_cancelled_locked(s);
+        drop_silent_push_locked(s, now_ms);
+        start_waiting_push(s);
 
-        if (s->in_flight == 0 && s->q_count == 0) {
+        if (s->in_flight == 0 && s->q_count == 0 && s->push_count == 0) {
             if (s->stop) {
                 pthread_mutex_unlock(&s->mu);
                 break;
@@ -791,11 +1208,14 @@ static void *server_thread_main(void *arg) {
 
         if (s->stop) {
             NetReqItem *pending = s->q_head;
+            NetPushItem *push_left = s->push_head;
 
             s->q_head = NULL;
             s->q_tail = NULL;
             s->q_count = 0;
             s->in_flight = 0;
+            s->push_head = NULL;
+            s->push_count = 0;
             pthread_mutex_unlock(&s->mu);
             while (pending != NULL) {
                 NetReqItem *next = pending->next;
@@ -803,6 +1223,22 @@ static void *server_thread_main(void *arg) {
                 pending->next = NULL;
                 finish_unstarted(pending);
                 pending = next;
+            }
+            while (push_left != NULL) {
+                NetPushItem *next = push_left->next;
+                PavPush *push = push_left->push;
+
+                push_left->next = NULL;
+                if (push_left->eh != NULL && s->multi != NULL) {
+                    curl_multi_remove_handle(s->multi, push_left->eh);
+                }
+                push_release(push_left);
+                if (push != NULL && push->on_done != NULL) {
+                    push->status_code = 0;
+                    push->on_done(push, 0, push->auth_rc, push->user);
+                }
+                free(push_left);
+                push_left = next;
             }
             break;
         }
@@ -908,7 +1344,7 @@ static void *server_thread_main(void *arg) {
             }
         }
 
-        did_work = (s->in_flight > 0);
+        did_work = (s->in_flight > 0 || s->push_count > 0);
         pthread_cond_broadcast(&s->cv);
         pthread_mutex_unlock(&s->mu);
 
@@ -943,10 +1379,26 @@ static void *server_thread_main(void *arg) {
                             free(item_to_finish);
                         }
                     } else {
-                        pthread_mutex_unlock(&s->mu);
-                        if (eh != NULL && s->multi != NULL) {
-                            curl_multi_remove_handle(s->multi, eh);
-                            curl_easy_cleanup(eh);
+                        NetPushItem *push_done = NULL;
+                        NetPushItem *pit;
+
+                        for (pit = s->push_head; pit != NULL; pit = pit->next) {
+                            if (pit->eh == eh) {
+                                push_done = pit;
+                                break;
+                            }
+                        }
+                        if (push_done != NULL) {
+                            unlink_push_locked(s, push_done);
+                            pthread_mutex_unlock(&s->mu);
+                            finish_push(s, push_done, res);
+                            free(push_done);
+                        } else {
+                            pthread_mutex_unlock(&s->mu);
+                            if (eh != NULL && s->multi != NULL) {
+                                curl_multi_remove_handle(s->multi, eh);
+                                curl_easy_cleanup(eh);
+                            }
                         }
                     }
                 }
@@ -970,13 +1422,13 @@ static void *server_thread_main(void *arg) {
             }
         } else {
             pthread_mutex_lock(&s->mu);
-            if (s->q_count == 0 && s->in_flight == 0) {
+            if (s->q_count == 0 && s->in_flight == 0 && s->push_count == 0) {
                 if (s->stop) {
                     pthread_mutex_unlock(&s->mu);
                     break;
                 }
                 pthread_cond_wait(&s->cv, &s->mu);
-            } else if (s->in_flight == 0 && s->q_count > 0) {
+            } else if (s->in_flight == 0 && s->push_count == 0 && s->q_count > 0) {
                 pthread_cond_broadcast(&s->cv);
             }
             pthread_cond_broadcast(&s->cv);
@@ -987,10 +1439,13 @@ static void *server_thread_main(void *arg) {
     pthread_mutex_lock(&s->mu);
     {
         NetReqItem *left = s->active_head;
+        NetPushItem *push_left = s->push_head;
         CURLM *multi = s->multi;
 
         s->active_head = NULL;
         s->in_flight = 0;
+        s->push_head = NULL;
+        s->push_count = 0;
         /* Retire the pointer under the same lock wakeup holds, then
            destroy it. A wakeup after this sees NULL. */
         s->multi = NULL;
@@ -1011,6 +1466,22 @@ static void *server_thread_main(void *arg) {
             }
             free(left);
             left = next;
+        }
+        while (push_left != NULL) {
+            NetPushItem *next = push_left->next;
+            PavPush *push = push_left->push;
+
+            push_left->next = NULL;
+            if (push_left->eh != NULL && multi != NULL) {
+                curl_multi_remove_handle(multi, push_left->eh);
+            }
+            push_release(push_left);
+            if (push != NULL && push->on_done != NULL) {
+                push->status_code = 0;
+                push->on_done(push, 0, push->auth_rc, push->user);
+            }
+            free(push_left);
+            push_left = next;
         }
         if (multi != NULL) {
             curl_multi_cleanup(multi);
@@ -1150,6 +1621,15 @@ void pav_net_cancel_all(void) {
         for (it = s->active_head; it != NULL; it = it->next) {
             if (it->req != NULL) {
                 it->req->cancelled = 1;
+            }
+        }
+        {
+            NetPushItem *pit;
+
+            for (pit = s->push_head; pit != NULL; pit = pit->next) {
+                if (pit->push != NULL) {
+                    pit->push->cancelled = 1;
+                }
             }
         }
         pthread_cond_broadcast(&s->cv);
@@ -1336,7 +1816,7 @@ int pav_net_release_account(PavNetServer *s, const char *account_id) {
             break;
         }
     }
-    if (found && s->in_flight == 0 && s->q_count == 0 && s->active_accounts == 0) {
+    if (found && s->in_flight == 0 && s->q_count == 0 && s->push_count == 0 && s->active_accounts == 0) {
         s->stop = 1;
         pthread_cond_broadcast(&s->cv);
     }
@@ -1346,4 +1826,61 @@ int pav_net_release_account(PavNetServer *s, const char *account_id) {
 
 void pav_net_free(void *p) {
     free(p);
+}
+
+void pav_net_set_push_silence_ms(int64_t ms) {
+    if (ms < 1000) {
+        ms = 1000;
+    }
+    g_push_silence_ms = ms;
+}
+
+int pav_net_push_open(PavPush *push) {
+    PavNetServer *s;
+    NetPushItem *item;
+
+    if (push == NULL || push->url == NULL || strncmp(push->url, "https://", 8) != 0) {
+        return -1;
+    }
+    s = pav_net_server_for(push->url);
+    if (s == NULL) {
+        return -1;
+    }
+    item = calloc(1, sizeof(*item));
+    if (item == NULL) {
+        return -1;
+    }
+    item->push = push;
+    pthread_mutex_lock(&g_reg_mu);
+    pthread_mutex_lock(&s->mu);
+    if (g_net_abandon) {
+        push->cancelled = 1;
+    }
+    item->next = s->push_head;
+    s->push_head = item;
+    s->push_count++;
+    pthread_cond_signal(&s->cv);
+    server_wakeup_locked(s);
+    pthread_mutex_unlock(&s->mu);
+    pthread_mutex_unlock(&g_reg_mu);
+    return 0;
+}
+
+void pav_net_push_close(PavPush *push) {
+    int i;
+
+    if (push == NULL) {
+        return;
+    }
+    push->cancelled = 1;
+    pthread_mutex_lock(&g_reg_mu);
+    for (i = 0; i < g_server_count; i++) {
+        PavNetServer *s = g_servers[i];
+
+        pthread_mutex_lock(&s->mu);
+        pthread_cond_broadcast(&s->cv);
+        server_wakeup_locked(s);
+        pthread_mutex_unlock(&s->mu);
+    }
+    pthread_mutex_unlock(&g_reg_mu);
 }

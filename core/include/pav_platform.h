@@ -64,6 +64,9 @@ void pav_platform_install_host(void);
 const PavPlatform *pav_platform_fake(void);
 void pav_platform_fake_set_now_ms(int64_t ms);
 void pav_platform_fake_reset(void);
+/* Call the stored network-change or resume callback, if one is set. */
+void pav_platform_fake_fire_network(void);
+void pav_platform_fake_fire_resume(void);
 /* The next write_private builds the temp file, deletes it, and fails. */
 void pav_platform_fake_abort_next_write(void);
 /* Non-zero: secret_get/set/delete return PAV_SECRET_LOCKED and do not touch the store. */

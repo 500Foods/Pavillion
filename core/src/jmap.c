@@ -439,3 +439,60 @@ int pav_jmap_parse_response(const char *body, size_t len, PavJmapResp *out,
     json_decref(root);
     return 0;
 }
+
+static int append_fit(char *out, size_t out_len, size_t *used, const char *src, size_t n) {
+    if (*used + n >= out_len) {
+        return -1;
+    }
+    memcpy(out + *used, src, n);
+    *used += n;
+    out[*used] = '\0';
+    return 0;
+}
+
+int pav_jmap_event_source_url(const char *tmpl, char *out, size_t out_len) {
+    size_t used = 0;
+    int replaced = 0;
+    const char *p;
+
+    if (tmpl == NULL || out == NULL || out_len == 0 || strncmp(tmpl, "https://", 8) != 0) {
+        return -1;
+    }
+    out[0] = '\0';
+    p = tmpl;
+    while (*p != '\0') {
+        const char *rep = NULL;
+        size_t skip = 0;
+
+        if (strncmp(p, "{types}", 7) == 0) {
+            rep = "*";
+            skip = 7;
+        } else if (strncmp(p, "{closeafter}", 12) == 0) {
+            rep = "no";
+            skip = 12;
+        } else if (strncmp(p, "{ping}", 6) == 0) {
+            rep = "60";
+            skip = 6;
+        }
+        if (rep != NULL) {
+            if (append_fit(out, out_len, &used, rep, strlen(rep)) != 0) {
+                return -1;
+            }
+            p += skip;
+            replaced = 1;
+            continue;
+        }
+        if (append_fit(out, out_len, &used, p, 1) != 0) {
+            return -1;
+        }
+        p++;
+    }
+    if (!replaced) {
+        const char *q = strchr(out, '?') != NULL ? "&types=*&closeafter=no&ping=60"
+                                                 : "?types=*&closeafter=no&ping=60";
+        if (append_fit(out, out_len, &used, q, strlen(q)) != 0) {
+            return -1;
+        }
+    }
+    return 0;
+}

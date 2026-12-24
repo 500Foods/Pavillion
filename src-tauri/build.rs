@@ -201,6 +201,21 @@ fn main() {
     }
     if cfg!(target_os = "linux") {
         if let Ok(libs) = std::process::Command::new("pkg-config")
+            .args(["--libs", "dbus-1"])
+            .output()
+        {
+            if libs.status.success() {
+                let text = String::from_utf8_lossy(&libs.stdout);
+                for flag in text.split_whitespace() {
+                    if let Some(lib) = flag.strip_prefix("-l") {
+                        println!("cargo:rustc-link-lib={lib}");
+                    } else if let Some(path) = flag.strip_prefix("-L") {
+                        println!("cargo:rustc-link-search=native={path}");
+                    }
+                }
+            }
+        }
+        if let Ok(libs) = std::process::Command::new("pkg-config")
             .args(["--libs", "libsecret-1"])
             .output()
         {
@@ -307,6 +322,8 @@ fn main() {
     println!("cargo:rerun-if-changed=../core/platform/posix/posix.c");
     println!("cargo:rerun-if-changed=../core/platform/linux/linux.c");
     println!("cargo:rerun-if-changed=../core/platform/linux/secrets.c");
+    println!("cargo:rerun-if-changed=../core/platform/linux/wake.c");
+    println!("cargo:rerun-if-changed=../core/src/sync_push.c");
     println!("cargo:rerun-if-changed=../core/platform/fake/fake.c");
     println!("cargo:rerun-if-changed=../core/platform/fake/host.c");
 

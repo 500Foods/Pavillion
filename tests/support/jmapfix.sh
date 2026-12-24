@@ -53,6 +53,9 @@
 #                           file on Email, Thread, and Mailbox calls. A missing
 #                           file is an empty object, and a mailbox-only object
 #                           does not change Email/changes.
+#   ?pushFail=1|0        -> on POST /jmap/proxy, refuse or restore EventSource
+#   ?pushDrop=1          -> on POST /jmap/proxy, close the held EventSource
+#   ?pushState=1         -> on POST /jmap/proxy, send one StateChange on the stream
 #
 # A method call whose arguments carry "__error": "cannotCalculateChanges" or
 # "stateMismatch" answers that error for that call only.
@@ -76,7 +79,7 @@
 #                                 The jq program is tests/support/jmap-api.jq,
 #                                 read with jq -f. Windows cannot take that
 #                                 program on the command line.
-#   GET  /jmap/events          -> `event: StateChange` lines with drops
+#   GET  /jmap/events          -> held EventSource; StateChange on demand; drops
 #   POST /jmap/upload          -> store the body, return a blobId
 #   GET  /img/pixel.png        -> a 1x1 PNG
 #   GET  /img/moved.png        -> 301 to https://127.0.0.1:<https>/img/pixel.png
@@ -346,20 +349,32 @@ qget() {
 is_cut() { [ -f "$run/proxy-cut" ]; }
 
 serve_events() {
-  local i
+  local n=0
+  if [ -f "$run/push-fail" ]; then
+    echo x >> "$run/events.count"
+    send_error 503 "EventSource refused" "push is unavailable"
+    exit 0
+  fi
   status_line 200
   printf 'Content-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n'
   echo x >> "$run/events.count"
-  for i in 0 1 2 3 4; do
+  printf ': open\n\n' || exit 0
+  while true; do
     is_cut && exit 0
-    if [ $((i % 3)) -eq 0 ]; then
-      printf ': drop\n\n' || exit 0
-    else
-      printf 'event: StateChange\ndata: {"type": "StateChange", "accountId": "a1"}\n\n' || exit 0
+    if [ -f "$run/push-drop" ]; then
+      rm -f "$run/push-drop"
+      exit 0
     fi
-    sleep 0.5
+    if [ -f "$run/push-state" ]; then
+      rm -f "$run/push-state"
+      printf 'event: StateChange\ndata: {"@type":"StateChange","changed":{"a1":{"Email":"em-2","Thread":"th-2","Mailbox":"mbx-2"},"a2":{"Email":"em-2"}}}\n\n' || exit 0
+    fi
+    n=$((n + 1))
+    if [ $((n % 20)) -eq 0 ]; then
+      printf ': ping\n\n' || exit 0
+    fi
+    sleep 0.1
   done
-  exit 0
 }
 
 synth_fixture_blob() {
@@ -802,7 +817,7 @@ EOF
         '.apiUrl = "https://\($host)/jmap/api"
          | .downloadUrl = "https://\($host)/jmap/download"
          | .uploadUrl = "https://\($host)/jmap/upload"
-         | .eventSourceUrl = "https://\($host)/jmap/events"
+         | .eventSourceUrl = "https://\($host)/jmap/events?types={types}&closeafter={closeafter}&ping={ping}"
          | .capabilities["urn:ietf:params:jmap:core"] = {
              maxSizeUpload: 50000000, maxConcurrentUpload: 4,
              maxSizeRequest: 10000000, maxConcurrentRequests: 4,
@@ -838,6 +853,16 @@ do_post() {
           ;;
         0) rm -f "$run/email-delta.json" ;;
       esac
+      case "$(qget pushFail || true)" in
+        1) : > "$run/push-fail" ;;
+        0) rm -f "$run/push-fail" ;;
+      esac
+      if [ "$(qget pushDrop || true)" = "1" ]; then
+        : > "$run/push-drop"
+      fi
+      if [ "$(qget pushState || true)" = "1" ]; then
+        : > "$run/push-state"
+      fi
       if [ "$(qget emailReset || true)" = "1" ] && [ -f "$run/mailstate.json" ] && lock_mailstate; then
         jq -c '
           def reset: .emailState = "em-1" | .emailSeq = 1 | .emails = {}

@@ -67,6 +67,11 @@ int pav_jmap_retarget_url(const char *url, const char *api_url, char *out, size_
    eventSourceUrl take api_url's origin. Caller frees *out. 0, or -1. */
 int pav_jmap_retarget_session(const char *session_json, const char *api_url, char **out);
 
+/* Expand eventSourceUrl: replace {types}, {closeafter}, and {ping}, or
+   append types=*&closeafter=no&ping=60 when those placeholders are absent.
+   0 writes out. -1 leaves out alone. */
+int pav_jmap_event_source_url(const char *tmpl, char *out, size_t out_len);
+
 int pav_jmap_parse_response(const char *body, size_t len, PavJmapResp *out,
                             char *err, size_t err_len);
 

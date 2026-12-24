@@ -2,6 +2,7 @@
 #define PAV_NET_H
 
 #include <stddef.h>
+#include <stdint.h>
 #include "pav_auth.h"
 
 /* Opaque handle to a server's net thread. Created by pav_net_server_for. */
@@ -60,5 +61,31 @@ int pav_net_set_overall_cap(int cap);
    has no in-flight or queued requests, the server thread may exit. Returns 0,
    or -1. */
 int pav_net_release_account(PavNetServer *s, const char *account_id);
+
+/* Long-lived EventSource. The net thread owns the transfer. on_event and
+   on_done run on that thread. The caller keeps PavPush until on_done. */
+typedef struct PavPush {
+    const char *url;
+    const char *account_id;
+    const char *keyring_user;
+    const char *username;
+    const char *auth_method;
+    const char *ca_file;
+    void (*on_event)(struct PavPush *p, const char *event, const char *data, void *user);
+    void (*on_done)(struct PavPush *p, int status, int auth_rc, void *user);
+    void *user;
+    int cancelled;
+    int status_code;
+    int auth_rc;
+} PavPush;
+
+/* Queue a stream on the endpoint of url. 0, or -1. */
+int pav_net_push_open(PavPush *push);
+
+/* Mark the stream cancelled and wake its server thread. */
+void pav_net_push_close(PavPush *push);
+
+/* Silence that counts as a drop. Default 120000. Below 1000 is raised. */
+void pav_net_set_push_silence_ms(int64_t ms);
 
 #endif

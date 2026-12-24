@@ -49,6 +49,10 @@ void pav_sync_result_free(void *result);
 /* Test seams. poll_ms below 1000 is raised to 1000. */
 void pav_sync_set_poll_ms(int64_t ms);
 int pav_sync_attempt_count(const char *account_id);
+/* Push retry while polling. Below 1000 is raised to 1000. */
+void pav_sync_set_push_retry_ms(int64_t ms);
+int pav_sync_push_live(const char *account_id);
+int pav_sync_push_fallback(const char *account_id);
 
 /* N-1. A user body fetch holds the next email page. hold 1 increments.
    hold 0 decrements and, at zero, posts a resume for the sync thread.
