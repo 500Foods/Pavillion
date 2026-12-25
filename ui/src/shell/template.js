@@ -173,7 +173,7 @@ export const shellMarkup = `<div class="shell">
             <button type="button" class="split-resize" data-split="mail" aria-label="Resize mail panes"></button>
             <div class="mail-detail-stack">
               <div class="pane pane-detail"></div>
-              <div class="button-bar pav-module-footer pav-detail-footer" id="mail-detail-footer"></div>
+              <div class="button-bar pav-module-footer pav-detail-footer mail-detail-footer" id="mail-detail-footer"></div>
             </div>
           </div>
         </div>

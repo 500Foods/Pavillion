@@ -163,6 +163,51 @@ function formatLoadTime(ms) {
   return `Message loaded in ${Math.round(sec)}s`;
 }
 
+/* Shorten a hover URL in the middle so the start and the end stay. A missing
+   width leaves the full address, which is what the reader tests read. */
+export function fitFooterUrl(url, width, measure) {
+  const text = typeof url === "string" ? url : "";
+  if (!(width > 0) || typeof measure !== "function" || measure(text) <= width) {
+    return text;
+  }
+  const mark = "...";
+  if (measure(mark) >= width || text.length < 2) {
+    return mark;
+  }
+  let lo = 1;
+  let hi = text.length - 1;
+  let best = mark;
+  while (lo <= hi) {
+    const keep = Math.floor((lo + hi) / 2);
+    const left = Math.ceil(keep / 2);
+    const right = Math.floor(keep / 2);
+    const next = `${text.slice(0, left)}${mark}${text.slice(text.length - right)}`;
+    if (measure(next) <= width) {
+      best = next;
+      lo = keep + 1;
+    } else {
+      hi = keep - 1;
+    }
+  }
+  return best;
+}
+
+function measureFooterText(node, text) {
+  const doc = node && node.ownerDocument;
+  const view = doc && doc.defaultView;
+  if (!view || typeof view.getComputedStyle !== "function") {
+    return text.length;
+  }
+  const canvas = measureFooterText.canvas || (measureFooterText.canvas = doc.createElement("canvas"));
+  const ctx = canvas.getContext && canvas.getContext("2d");
+  if (!ctx) {
+    return text.length;
+  }
+  const style = view.getComputedStyle(node);
+  ctx.font = style.font || `${style.fontSize} ${style.fontFamily}`;
+  return ctx.measureText(text).width;
+}
+
 function readingWpmOf(value) {
   return Number.isInteger(value) && value >= 50 && value <= 1000 ? value : 250;
 }
@@ -175,8 +220,10 @@ function messageStats(record, wpm) {
   if (Number.isSafeInteger(record.size) && record.size > 0) {
     parts.push(formatAttachSize(record.size));
   }
-  if (words > 0) {
-    parts.push(groupDigits(words));
+  if (words === 1) {
+    parts.push("1 word");
+  } else if (words > 1) {
+    parts.push(`${groupDigits(words)} words`);
   }
   if (files === 1) {
     parts.push("1 file");
@@ -295,24 +342,48 @@ export function createMailReader(pane, options = {}) {
     if (!footer) {
       return;
     }
-    footer.classList.remove("pav-navigator", "pav-module-footer");
+    footer.classList.remove("pav-navigator");
+    footer.classList.add("pav-module-footer", "pav-detail-footer", "mail-detail-footer");
     status.className = "mail-footer-info";
     status.setAttribute("role", "status");
     stats.className = "mail-footer-stats";
     stats.title = "Size, word count, attachments, estimated English reading grade, and reading time.";
     footer.replaceChildren(status, stats);
   }
+  let footerWatch = null;
   if (footer) {
     paintMessageFooter();
+    if (typeof ResizeObserver === "function") {
+      footerWatch = new ResizeObserver(() => {
+        if (hoverUrl !== "") {
+          paintFooterLeft();
+        }
+      });
+      footerWatch.observe(footer);
+    }
   }
 
   const top = doc.createElement("div");
   top.className = "mail-reader-top";
   const tools = doc.createElement("div");
   tools.className = "mail-reader-tools";
+  const headerTools = options.headerTools !== false;
+  const revealMore = options.revealMore === true;
+  if (!headerTools) {
+    tools.hidden = true;
+  }
   const revealBtn = toolButton(doc, "mail-reader-reveal", "Cc, Bcc, and Reply-To", "mail.reveal");
   revealBtn.setAttribute("aria-expanded", "false");
   const ownTab = toolButton(doc, "mail-reader-own-tab", "Open in a tab", "mail.ownTab");
+  if (options.ownTab === false) {
+    ownTab.hidden = true;
+  } else {
+    ownTab.addEventListener("click", () => {
+      if (typeof options.onOwnTab === "function") {
+        options.onOwnTab();
+      }
+    });
+  }
   const palette = toolButton(doc, "mail-reader-palette", "Actions", "mail.palette");
   palette.addEventListener("click", () => {
     if (typeof options.onActions === "function") {
@@ -431,11 +502,17 @@ export function createMailReader(pane, options = {}) {
   sourceHost.className = "mail-reader-source";
   sourceHost.setAttribute("role", "tabpanel");
   body.append(frameHost, text, headerHost, sourceHost);
-  root.append(top, tabs, remoteRow, noHtml, noPlain, files, noFiles);
+  const threadBefore = doc.createElement("div");
+  threadBefore.className = "mail-thread";
+  threadBefore.hidden = true;
+  const threadAfter = doc.createElement("div");
+  threadAfter.className = "mail-thread";
+  threadAfter.hidden = true;
+  root.append(threadBefore, top, tabs, remoteRow, noHtml, noPlain, files, noFiles);
   if (!footer) {
     root.append(status);
   }
-  root.append(body);
+  root.append(body, threadAfter);
 
   let notice = "";
   let coverLoading = false;
@@ -462,7 +539,23 @@ export function createMailReader(pane, options = {}) {
       status.className = message === SELECT_MESSAGE ? "mail-reader-empty" : "mail-reader-status";
       status.hidden = !message;
     }
-    status.textContent = footer ? leftFooter() : (message || (coverLoading ? "Loading message" : ""));
+    if (!footer) {
+      status.textContent = message || (coverLoading ? "Loading message" : "");
+      return;
+    }
+    paintFooterLeft();
+  }
+
+  function paintFooterLeft() {
+    const text = leftFooter();
+    const hover = hoverUrl !== "" && text === hoverUrl;
+    status.title = hover ? hoverUrl : "";
+    if (!hover) {
+      status.textContent = text;
+      return;
+    }
+    const width = status.clientWidth;
+    status.textContent = fitFooterUrl(hoverUrl, width, (sample) => measureFooterText(status, sample));
   }
 
   function onLoading(active) {
@@ -505,6 +598,7 @@ export function createMailReader(pane, options = {}) {
   let fetching = false;
   let view = "message";
   let messageId = "";
+  let threaded = false;
   let loadingRemote = false;
   let trusted = false;
   let storedTheme = null;
@@ -1054,6 +1148,7 @@ export function createMailReader(pane, options = {}) {
     selectTab("message");
     top.hidden = true;
     tabs.hidden = true;
+    remoteRow.classList.remove("is-switching");
     remoteRow.hidden = true;
     banner.hidden = true;
     dropTable();
@@ -1074,9 +1169,10 @@ export function createMailReader(pane, options = {}) {
     sourceHost.hidden = true;
     frameHost.hidden = true;
     body.hidden = true;
+    clearThread();
     openedUrl = "";
     more.hidden = true;
-    revealBtn.setAttribute("aria-expanded", "false");
+    revealBtn.setAttribute("aria-expanded", revealMore ? "true" : "false");
     loadBtn.disabled = false;
     selectTab("message");
     paneWidget.clear();
@@ -1199,6 +1295,7 @@ export function createMailReader(pane, options = {}) {
     files.hidden = true;
     noFiles.hidden = true;
     const showRemote = (view === "message" || view === "translate") && current.hasRemote === true && current.remoteLoaded !== true;
+    remoteRow.classList.remove("is-switching");
     remoteRow.hidden = !showRemote;
     banner.hidden = !showRemote;
     onTab();
@@ -1248,8 +1345,13 @@ export function createMailReader(pane, options = {}) {
     addField("Cc", addressText(record.cc));
     addField("Bcc", addressText(record.bcc));
     addField("Reply-To", addressText(record.replyTo));
-    more.hidden = true;
-    revealBtn.setAttribute("aria-expanded", "false");
+    if (revealMore) {
+      more.hidden = more.childElementCount === 0;
+      revealBtn.setAttribute("aria-expanded", "true");
+    } else {
+      more.hidden = true;
+      revealBtn.setAttribute("aria-expanded", "false");
+    }
     dropTable();
     hoverUrl = "";
     loadingRemote = false;
@@ -1500,15 +1602,124 @@ export function createMailReader(pane, options = {}) {
       paintAttachScale();
     },
     open: openMessage,
+    current() {
+      return {
+        messageId,
+        subject: subject.textContent === "(No subject)" ? "" : subject.textContent,
+      };
+    },
+    setThreaded(on) {
+      threaded = on === true;
+      if (!threaded) {
+        clearThread();
+        return;
+      }
+      if (messageId !== "") {
+        void loadThread(generation);
+      }
+    },
     stop() {
       generation += 1;
       if (typeof stopEvents === "function") {
         stopEvents();
       }
       stopEvents = null;
+      if (footerWatch) {
+        footerWatch.disconnect();
+        footerWatch = null;
+      }
       setEmpty();
     },
   };
+
+  function wireOf(row) {
+    const id = row && typeof row.id === "string" ? row.id : "";
+    const raId = row && typeof row.raId === "string" ? row.raId : "";
+    if (id === "") {
+      return "";
+    }
+    return raId !== "" ? `msg:${raId}:${id}` : id;
+  }
+
+  function clearThread() {
+    threadBefore.replaceChildren();
+    threadAfter.replaceChildren();
+    threadBefore.hidden = true;
+    threadAfter.hidden = true;
+  }
+
+  function compactHeader(row) {
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.className = "mail-thread-item";
+    const from = doc.createElement("span");
+    from.className = "mail-thread-from";
+    from.textContent = typeof row.from === "string" ? row.from : "";
+    const subject = doc.createElement("span");
+    subject.className = "mail-thread-subject";
+    subject.textContent = typeof row.subject === "string" && row.subject !== "" ? row.subject : "(No subject)";
+    const date = doc.createElement("span");
+    date.className = "mail-thread-date";
+    date.textContent = formatInstant(row.receivedAt, "datetime");
+    button.append(from, subject, date);
+    button.addEventListener("click", () => {
+      const wire = wireOf(row);
+      const stored = typeof row.id === "string" ? row.id : "";
+      if (wire === "" || typeof options.onThreadPick !== "function") {
+        return;
+      }
+      options.onThreadPick(wire, stored, row);
+    });
+    return button;
+  }
+
+  function paintThread(messages) {
+    clearThread();
+    if (!threaded || !Array.isArray(messages) || messages.length < 2) {
+      return;
+    }
+    let seen = false;
+    for (const row of messages) {
+      if (!row || typeof row !== "object") {
+        continue;
+      }
+      const wire = wireOf(row);
+      if (wire === messageId) {
+        seen = true;
+        continue;
+      }
+      (seen ? threadAfter : threadBefore).append(compactHeader(row));
+    }
+    threadBefore.hidden = threadBefore.childElementCount === 0;
+    threadAfter.hidden = threadAfter.childElementCount === 0;
+  }
+
+  function loadThread(mine) {
+    const on = threaded || (typeof options.threaded === "function" && options.threaded() === true);
+    threaded = on;
+    if (!on || messageId === "" || !api.message || typeof api.message.thread !== "function") {
+      clearThread();
+      return Promise.resolve();
+    }
+    const args = { id: messageId };
+    const mailboxId = typeof options.mailboxId === "function" ? options.mailboxId() : "";
+    if (typeof mailboxId === "string" && mailboxId !== "") {
+      args.mailboxId = mailboxId;
+    }
+    return Promise.resolve()
+      .then(() => api.message.thread(args))
+      .then((data) => {
+        if (mine !== generation) {
+          return;
+        }
+        paintThread(data && Array.isArray(data.messages) ? data.messages : []);
+      })
+      .catch(() => {
+        if (mine === generation) {
+          clearThread();
+        }
+      });
+  }
 
   function openMessage(id) {
       mount();
@@ -1534,7 +1745,9 @@ export function createMailReader(pane, options = {}) {
         return Promise.resolve();
       }
       /* Keep the tab and fade the old frame, but retire the old message's
-         actions and statistics while the new selection waits on get. */
+         actions and statistics while the new selection waits on get.
+         The cover starts with the remote-image line fade. That line keeps
+         its space until the new message is painted. */
       current = null;
       loadStarted = Date.now();
       loadLabel = "";
@@ -1543,7 +1756,7 @@ export function createMailReader(pane, options = {}) {
       if (stats) {
         stats.textContent = "";
       }
-      remoteRow.hidden = true;
+      loadBtn.disabled = true;
       noHtml.hidden = true;
       noPlain.hidden = true;
       noFiles.hidden = true;
@@ -1554,6 +1767,9 @@ export function createMailReader(pane, options = {}) {
       files.hidden = true;
       frameHost.hidden = false;
       paneWidget.prepare();
+      if (!remoteRow.hidden) {
+        remoteRow.classList.add("is-switching");
+      }
       fetching = true;
       return Promise.resolve()
         .then(() => api.message.get({ id: next, allowRemote: false }))
@@ -1563,6 +1779,7 @@ export function createMailReader(pane, options = {}) {
           }
           fetching = false;
           paint(data);
+          return loadThread(mine);
         })
         .catch((error) => {
           if (mine === generation) {

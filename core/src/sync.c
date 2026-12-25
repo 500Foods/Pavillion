@@ -2188,7 +2188,6 @@ static void finish_idle(PavSup *s) {
 
 static void finish_sync_ok(PavSup *s) {
     if (pav_body_begin_wave(s->account_id, s->api_url, s->activity_id) == 0) {
-        flush_ui(s);
         return;
     }
     if (s->email_delta && s->activity_id > 0) {

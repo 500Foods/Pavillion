@@ -128,6 +128,10 @@ int pav_log_trim(int mb, PavLogStats *out);
    sink) and the ring. */
 void pav_log_flush(void);
 
+/* Turns log.lines delivery on or off. Default is on. The ring and log.db
+   still keep every line. */
+void pav_log_set_live(int on);
+
 /* The log thread writes queued lines. A second start while it runs returns -1.
    Shutdown drains the queue and joins. A second shutdown does nothing.
    pavillion_start starts it when it is not already running. */

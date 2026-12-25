@@ -1,9 +1,11 @@
 /* Mail list (N-3). One message.list reply for the selected folder.
    Columns are text, or an element built from a class name. The time column
    calls formats.js. j and k move the selection. Enter opens that row.
+   Ctrl+Enter opens that row in its own tab.
    A mail.messages_changed for that account loads the reply again and
-   keeps the selected id when that row is still there. Rows past the cap
-   are not fetched. */
+   keeps the selected id when that row is still there. While any account
+   is syncing, that reload waits until every account in the update is idle,
+   then 200 ms. Rows past the cap are not fetched. */
 
 import { clampWidth, growWeights } from "../common/column-widths.js";
 import { cleanPlace } from "../common/table-place.js";
@@ -17,6 +19,8 @@ import { openColumnChooser } from "../common/column-chooser.js";
 import { dbNavigator, mountBar, navTarget, paintFooterNav } from "../common/module-bar.js";
 import { saveListExport } from "../common/list-export.js";
 import { formatInstant } from "../formats.js";
+import { groupThreaded, threadedOn, viewKeyOf } from "./thread.js";
+import { createSyncHold } from "./sync-hold.js";
 
 const SWATCH = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 /* Fixed columns remember a user width. From, Subject, and the preview share
@@ -104,6 +108,7 @@ export function createMailList(api, pane, options = {}) {
   let markPressed = [];
   let rowMenu = null;
   let shown = [];
+  let rawRows = [];
   let lastShown = [];
   let scrollMailbox = "";
   let addressField = "from";
@@ -112,6 +117,7 @@ export function createMailList(api, pane, options = {}) {
   let stopEvents = null;
   let footerEl = null;
   const stops = [];
+  const hold = createSyncHold(api);
 
   function readWidths(fields) {
     const raw = typeof options.tableWidths === "function" ? options.tableWidths("mail") : {};
@@ -354,8 +360,23 @@ export function createMailList(api, pane, options = {}) {
     }
   }
 
+  function currentViewKey() {
+    return viewKeyOf(mailboxId, searchQuery !== "");
+  }
+
+  function threadedNow() {
+    const map = typeof options.threadedMap === "function" ? options.threadedMap() : {};
+    return threadedOn(map, currentViewKey());
+  }
+
+  function ordered(rows) {
+    const list = Array.isArray(rows) ? rows : [];
+    return threadedNow() ? groupThreaded(list) : list;
+  }
+
   function show(rows) {
-    shown = Array.isArray(rows) ? rows : [];
+    rawRows = Array.isArray(rows) ? rows : [];
+    shown = ordered(rawRows);
     const rowCount = shown.length;
     let noted = false;
     const noteBuilt = () => {
@@ -369,7 +390,7 @@ export function createMailList(api, pane, options = {}) {
     const switching = scrollMailbox !== mailboxId;
     const place = readPlace();
     const placeMatches = Boolean(place && place.mailbox === mailboxId);
-    if (switching && placeMatches && place.selected !== "" && rows.some((row) => row && row.id === place.selected)) {
+    if (switching && placeMatches && place.selected !== "" && shown.some((row) => row && row.id === place.selected)) {
       selected = place.selected;
     }
     const scroll = placeMatches ? { top: place.top, left: place.left } : null;
@@ -382,7 +403,7 @@ export function createMailList(api, pane, options = {}) {
       table = createTable(host, {
         id: "mail",
         columns: columns(),
-        data: rows,
+        data: shown,
         rowId: "id",
         select: "many",
         filter: true,
@@ -399,6 +420,9 @@ export function createMailList(api, pane, options = {}) {
           }
           if (data && data.serverOnly === true) {
             marks.push("pav-row-server");
+          }
+          if (data && Number.isInteger(data.threadIndent) && data.threadIndent > 0) {
+            marks.push("pav-row-thread-indent");
           }
           return marks.join(" ");
         },
@@ -452,11 +476,11 @@ export function createMailList(api, pane, options = {}) {
       applyMarkFilter();
       bindListMenu();
       scrollMailbox = mailboxId;
-      return Promise.resolve(selectShown(rows, switching, scroll));
+      return Promise.resolve(selectShown(shown, switching, scroll));
     }
     const stamp = mailboxId;
     scrollMailbox = mailboxId;
-    const loading = table.setData(rows);
+    const loading = table.setData(shown);
     return Promise.resolve(loading).then(() => {
       noteBuilt();
       if (!table || mailboxId !== stamp) {
@@ -466,7 +490,7 @@ export function createMailList(api, pane, options = {}) {
         table.setScroll(placeMatches && scroll ? scroll : { top: 0, left: 0 });
       }
       applyMarkFilter();
-      return selectShown(rows, switching, scroll);
+      return selectShown(shown, switching, scroll);
     });
   }
 
@@ -746,6 +770,19 @@ export function createMailList(api, pane, options = {}) {
     moveTo(index + delta);
   }
 
+  function selectedRow() {
+    return shown.find((item) => item && item.id === selected) || null;
+  }
+
+  /* Ctrl+Enter opens the selected row in its own tab. The home pane stays. */
+  function openTab() {
+    const row = selectedRow();
+    if (!row || typeof options.onOpenTab !== "function") {
+      return;
+    }
+    options.onOpenTab(row);
+  }
+
   /* Enter loads the home pane, including when that row is already selected. */
   function choose() {
     const rows = ids();
@@ -779,6 +816,7 @@ export function createMailList(api, pane, options = {}) {
     selected = "";
     picked = [];
     shown = [];
+    rawRows = [];
     lastShown = [];
     publish("");
     if (table) {
@@ -816,6 +854,9 @@ export function createMailList(api, pane, options = {}) {
       if (!switchingMailbox) {
         publish("");
       }
+      if (typeof options.onView === "function") {
+        options.onView();
+      }
       return Promise.resolve();
     }
     return Promise.resolve()
@@ -825,6 +866,11 @@ export function createMailList(api, pane, options = {}) {
           : { kind: "mailbox", id: mailboxId },
       }))
       .then((data) => paintReply(data, mine))
+      .then(() => {
+        if (mine === generation && typeof options.onView === "function") {
+          options.onView();
+        }
+      })
       .catch(() => {
         failPaint(mine);
       });
@@ -846,10 +892,17 @@ export function createMailList(api, pane, options = {}) {
         table.setData([]);
       }
       publish("");
+      if (typeof options.onView === "function") {
+        options.onView();
+      }
       return Promise.resolve();
     }
     if (data) {
-      return Promise.resolve(paintReply(data, mine));
+      return Promise.resolve(paintReply(data, mine)).then(() => {
+        if (mine === generation && typeof options.onView === "function") {
+          options.onView();
+        }
+      });
     }
     const labels = typeof options.iconLabels === "function" ? options.iconLabels() : options.iconLabels;
     const view = { kind: "search", query: queryWithMarkLabels(searchQuery, labels) };
@@ -861,6 +914,11 @@ export function createMailList(api, pane, options = {}) {
     return Promise.resolve()
       .then(() => api.message.list({ view }))
       .then((reply) => paintReply(reply, mine))
+      .then(() => {
+        if (mine === generation && typeof options.onView === "function") {
+          options.onView();
+        }
+      })
       .catch(() => {
         failPaint(mine);
       });
@@ -869,22 +927,28 @@ export function createMailList(api, pane, options = {}) {
   if (typeof api.on === "function") {
     stopEvents = api.on("mail.messages_changed", (payload) => {
       if (searchQuery !== "") {
-        if (typeof options.onSearchChange === "function") {
-          options.onSearchChange();
-        }
+        hold.request(() => {
+          if (typeof options.onSearchChange === "function") {
+            options.onSearchChange();
+          }
+        });
         return;
       }
       if (mailboxId === "") {
         return;
       }
       if (mailboxId.startsWith("sf:")) {
-        void open(mailboxId);
+        hold.request(() => {
+          void open(mailboxId);
+        });
         return;
       }
       if (accountId === "" || !payload || payload.accountId !== accountId) {
         return;
       }
-      void open(mailboxId);
+      hold.request(() => {
+        void open(mailboxId);
+      });
     });
   }
 
@@ -963,6 +1027,7 @@ export function createMailList(api, pane, options = {}) {
     stops.push(keys.register({ id: "list.home", scope: "list", chords: [["Home"]], run: () => moveTo(0) }));
     stops.push(keys.register({ id: "list.end", scope: "list", chords: [["End"]], run: () => moveTo(1e6) }));
     stops.push(keys.register({ id: "list.open", scope: "list", chords: [["Enter"]], run: () => choose() }));
+    stops.push(keys.register({ id: "list.openTab", scope: "list", chords: [["Ctrl+Enter"]], run: () => openTab() }));
     const act = (name) => () => {
       if (options.actions && typeof options.actions[name] === "function") {
         void options.actions[name]();
@@ -992,12 +1057,16 @@ export function createMailList(api, pane, options = {}) {
       return;
     }
     const row = shown.find((item) => item && item.id === id);
-    if (!row || row.seen === true) {
+    armMarkReadRow(row, id, true);
+  }
+
+  function armMarkReadRow(row, id, requireSelected) {
+    if (markReadMs <= 0 || !row || row.seen === true) {
       return;
     }
     markReadTimer = setTimeout(() => {
       markReadTimer = 0;
-      if (selected !== id) {
+      if (requireSelected && selected !== id) {
         return;
       }
       if (options.actions && typeof options.actions.markRead === "function") {
@@ -1029,6 +1098,7 @@ export function createMailList(api, pane, options = {}) {
       return mailboxId;
     },
     selectedRows,
+    selectedRow,
     holdUnread() {
       heldUnread = selected;
       clearMarkRead();
@@ -1052,6 +1122,45 @@ export function createMailList(api, pane, options = {}) {
         selectShown(shown, false, null);
       }
     },
+    threaded() {
+      return threadedNow();
+    },
+    viewKey() {
+      return currentViewKey();
+    },
+    setThreaded(on) {
+      const key = currentViewKey();
+      if (key === "" || typeof options.saveThreaded !== "function") {
+        return Promise.resolve();
+      }
+      return Promise.resolve(options.saveThreaded(key, on === true)).then(() => {
+        shown = ordered(rawRows);
+        if (table && typeof table.setData === "function") {
+          return table.setData(shown).then(() => selectShown(shown, false, null));
+        }
+        return undefined;
+      });
+    },
+    hasId(id) {
+      return typeof id === "string" && id !== "" && shown.some((row) => row && row.id === id);
+    },
+    selectId(id) {
+      if (typeof id !== "string" || id === "") {
+        return;
+      }
+      selected = id;
+      picked = [id];
+      paintPicked();
+      savePlace({ selected });
+      publish(id);
+    },
+    armRow(row) {
+      clearMarkRead();
+      if (!row || typeof row.id !== "string" || row.id === "") {
+        return;
+      }
+      armMarkReadRow(row, row.id, false);
+    },
     setZoom(widthScale, fontScale) {
       listScale = { width: widthScale, font: fontScale };
       if (table && typeof table.setScale === "function") {
@@ -1068,6 +1177,7 @@ export function createMailList(api, pane, options = {}) {
       selected = "";
       picked = [];
       lastShown = [];
+      hold.stop();
       if (typeof stopEvents === "function") {
         stopEvents();
         stopEvents = null;

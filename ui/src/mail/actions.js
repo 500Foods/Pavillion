@@ -78,6 +78,7 @@ export function createMailActions(options = {}) {
   const listOf = typeof options.list === "function" ? options.list : () => options.list;
   const treeOf = typeof options.tree === "function" ? options.tree : () => options.tree;
   let boxes = [];
+  let actionScope = null;
 
   function fail(err, fallback) {
     const text = err instanceof Error && err.message ? err.message : fallback;
@@ -113,6 +114,9 @@ export function createMailActions(options = {}) {
   }
 
   function selectedRows() {
+    if (actionScope && Array.isArray(actionScope.rows)) {
+      return actionScope.rows;
+    }
     const list = listOf();
     if (list && typeof list.selectedRows === "function") {
       return list.selectedRows();
@@ -122,10 +126,11 @@ export function createMailActions(options = {}) {
 
   function folderRole() {
     const list = listOf();
-    if (!list || typeof list.mailboxId !== "function") {
+    const scoped = actionScope && typeof actionScope.mailboxId === "string" ? actionScope.mailboxId : "";
+    if (scoped === "" && (!list || typeof list.mailboxId !== "function")) {
       return "";
     }
-    const id = list.mailboxId();
+    const id = scoped !== "" ? scoped : list.mailboxId();
     const tree = treeOf();
     if (tree && typeof tree.getNode === "function") {
       const node = tree.getNode(id);
@@ -786,6 +791,9 @@ export function createMailActions(options = {}) {
 
   return {
     mailMenu,
+    setScope(scope) {
+      actionScope = scope && typeof scope === "object" ? scope : null;
+    },
     treeMenu,
     newSmartFolder() {
       return newSmartFolder("");

@@ -34,6 +34,7 @@
 #include <errno.h>
 #include <pthread.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -934,6 +935,7 @@ int pavillion_start(const char *workdir, char *err, size_t err_len) {
     }
     g_host_debug = env_is_one("PAVILLION_DEBUG");
     g_host_selftest = env_is_one("PAVILLION_SELFTEST");
+    pav_log_set_live(1);
     g_core_stop = 0;
     g_core_published = 0;
     g_prefs_ready = 0;
@@ -2631,6 +2633,7 @@ static int g_log_cap_mb = 10;
 static char g_log_switch_path[4096];
 static int g_log_dest;
 static int g_log_suppress_stderr;
+static atomic_int g_log_live = 1;
 
 static int g_log_alive;
 static int g_log_shutdown;
@@ -3010,6 +3013,10 @@ static BatchNode *take_batch_unlocked(void) {
     return head;
 }
 
+void pav_log_set_live(int on) {
+    atomic_store(&g_log_live, on ? 1 : 0);
+}
+
 static void post_lines(json_t *lines) {
     json_t *root;
     char *text;
@@ -3020,6 +3027,10 @@ static void post_lines(json_t *lines) {
     json_t *right;
 
     if (lines == NULL || json_array_size(lines) == 0) {
+        json_decref(lines);
+        return;
+    }
+    if (!atomic_load(&g_log_live)) {
         json_decref(lines);
         return;
     }

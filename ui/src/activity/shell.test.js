@@ -159,6 +159,7 @@ test("the activity page uses action and account menus instead of the log filters
   const el = document.createElement("div");
   document.body.append(el);
   await mount(el, createApi(transport), { hostServices: { setRootFontSize() {} } });
+  expect(transport.seen.some((item) => item.cmd === "log.live" && item.args.on === false)).toBe(true);
   const root = el.querySelector(".pav-root");
   const severity = root.querySelector('[aria-label="Severity"]');
   const search = root.querySelector("#activity-search");
@@ -199,6 +200,9 @@ test("the activity page uses action and account menus instead of the log filters
   expect(severity.closest(".log-menu").hidden).toBe(false);
   expect(search.placeholder).toBe("Search Logs");
   expect(action.closest(".log-menu").hidden).toBe(true);
+
+  root.querySelector('[data-section="activity"]').click();
+  await vi.waitFor(() => expect(transport.seen.some((item) => item.cmd === "log.live" && item.args.on === true)).toBe(true));
 });
 
 test("reduced motion shows the sync count and debug Help can run the demo", async () => {

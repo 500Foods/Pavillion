@@ -461,3 +461,30 @@ test("a deferred nav lists mailboxes on start and keeps earlier sync state", asy
 
   nav.stop();
 });
+
+test("tree refresh waits until every account is idle, then 200 ms", async () => {
+  const el = document.createElement("div");
+  const raw = transport();
+  const api = createApi(raw);
+  const nav = createMailNav(api, el);
+  await settled();
+  const before = raw.calls.filter((call) => call.cmd === "mailbox.list").length;
+
+  raw.emit("sync.state", { accountId: "foods", state: "syncing" });
+  raw.emit("sync.state", { accountId: "courses", state: "syncing" });
+  raw.emit("mail.mailboxes_changed", { accountId: "foods" });
+  raw.emit("mail.messages_changed", { accountId: "courses", created: ["x"], updated: [], destroyed: [] });
+  await settled();
+  expect(raw.calls.filter((call) => call.cmd === "mailbox.list")).toHaveLength(before);
+
+  raw.emit("sync.state", { accountId: "foods", state: "idle" });
+  await settled();
+  expect(raw.calls.filter((call) => call.cmd === "mailbox.list")).toHaveLength(before);
+
+  raw.emit("sync.state", { accountId: "courses", state: "idle" });
+  await settled();
+  expect(raw.calls.filter((call) => call.cmd === "mailbox.list")).toHaveLength(before);
+
+  await vi.waitFor(() => expect(raw.calls.filter((call) => call.cmd === "mailbox.list").length).toBeGreaterThan(before));
+  nav.stop();
+});

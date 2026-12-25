@@ -74,6 +74,13 @@ describe("createApi over the mock transport", () => {
     });
   });
 
+  test("log.live sends on", async () => {
+    const transport = mockTransport();
+    const api = createApi(transport);
+    await expect(api.log.live({ on: false })).resolves.toEqual({});
+    expect(transport.seen.at(-1)).toEqual({ cmd: "log.live", args: { on: false } });
+  });
+
   test("prefs.set accepts logLevel", async () => {
     const { api } = apiWith(mockTransport());
     const saved = await api.prefs.set({ logLevel: "debug" });
@@ -102,6 +109,14 @@ describe("createApi over the mock transport", () => {
     expect(transport.seen.at(-1)).toEqual({
       cmd: "message.get",
       args: { id: "msg:foods/a1:e1", allowRemote: false },
+    });
+    await expect(api.message.thread({ id: "msg:foods/a1:e1", mailboxId: "mbx:foods/a1:in" })).resolves.toEqual({
+      threadId: "",
+      messages: [],
+    });
+    expect(transport.seen.at(-1)).toEqual({
+      cmd: "thread.get",
+      args: { id: "msg:foods/a1:e1", mailboxId: "mbx:foods/a1:in" },
     });
     await expect(api.message.print({ id: "msg:foods/a1:e1", tab: "plain" })).resolves.toEqual({
       url: "pav-html://print/1",

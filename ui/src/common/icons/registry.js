@@ -140,6 +140,8 @@ export const REGISTRY = [
   row("filter.all", "Filters", "All", `${SOLID} fa-asterisk`, { smallChrome: true, sizeHint: 16 }),
   row("filter.expand", "Filters", "Expand all", `${SOLID} fa-angles-down`, { smallChrome: true, sizeHint: 16 }),
   row("filter.collapse", "Filters", "Collapse all", `${SOLID} fa-angles-up`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.filter.unthreaded", "Mail list", "Unthreaded", `${SOLID} fa-bars`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.filter.threaded", "Mail list", "Threaded", `${SOLID} fa-bars-staggered`, { smallChrome: true, sizeHint: 16 }),
   row("filter.heart", "Filters", "Heart", `${SOLID} fa-heart`, { smallChrome: true, sizeHint: 16 }),
   row("filter.star", "Filters", "Star", `${SOLID} fa-star`, { smallChrome: true, sizeHint: 16 }),
   row("filter.bookmark", "Filters", "Bookmark", `${SOLID} fa-bookmark`, { smallChrome: true, sizeHint: 16 }),

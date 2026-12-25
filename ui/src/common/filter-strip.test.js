@@ -7,6 +7,31 @@ import { setAppliedLabels } from "./icons/labels.js";
 import { hasMarks, marksMapOf, marksOf, toggleMark } from "./marks.js";
 import { bindRowMenu, closeRadialMenu, openRadialMenu } from "./radial-menu.js";
 
+test("mode chips sit after Expand all and stay pressed through All", () => {
+  const panel = document.createElement("div");
+  document.body.append(panel);
+  const seen = [];
+  const strip = createFilterStrip(panel, {
+    modes: [
+      { id: "unthreaded", label: "Unthreaded", icon: "mail.filter.unthreaded" },
+      { id: "threaded", label: "Threaded", icon: "mail.filter.threaded" },
+    ],
+    mode: "unthreaded",
+    onMode(next) {
+      seen.push(next);
+    },
+  });
+  const ids = [...panel.querySelectorAll(".pav-filter-chip")].map((button) => button.dataset.filter);
+  expect(ids.slice(0, 5)).toEqual(["all", "collapse", "expand", "unthreaded", "threaded"]);
+  panel.querySelector('[data-filter="threaded"]').click();
+  expect(seen).toEqual(["threaded"]);
+  expect(strip.mode()).toBe("threaded");
+  panel.querySelector('[data-filter="all"]').click();
+  expect(strip.mode()).toBe("threaded");
+  strip.stop();
+  panel.remove();
+});
+
 test("the strip lists All, Collapse all, then Expand all", () => {
   const panel = document.createElement("div");
   document.body.append(panel);

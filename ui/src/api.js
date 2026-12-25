@@ -182,6 +182,16 @@ export function createApi(transport) {
         }
         return call("message.get", args);
       },
+      thread(body) {
+        const args = {};
+        if (body && typeof body.id === "string") {
+          args.id = body.id;
+        }
+        if (body && typeof body.mailboxId === "string" && body.mailboxId !== "") {
+          args.mailboxId = body.mailboxId;
+        }
+        return call("thread.get", args);
+      },
       print(body) {
         const args = {};
         if (body && typeof body.id === "string") {
@@ -249,6 +259,9 @@ export function createApi(transport) {
       },
       export(body) {
         return call("log.export", body ?? {});
+      },
+      live(body) {
+        return call("log.live", body ?? {});
       },
       query(query) {
         return call("log.query", query ?? {});

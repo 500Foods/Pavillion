@@ -211,8 +211,20 @@ function markRow(row, rowClass, groupBy) {
   if (typeof rowClass === "function") {
     const cls = rowClass(row.getData());
     if (cls) {
-      el.classList.add(cls);
+      for (const name of String(cls).split(/\s+/)) {
+        if (name !== "") {
+          el.classList.add(name);
+        }
+      }
     }
+  }
+  const indent = Number(data.threadIndent);
+  if (Number.isInteger(indent) && indent > 0) {
+    el.dataset.threadIndent = String(indent);
+    el.style.setProperty("--pav-thread-indent", String(indent));
+  } else {
+    delete el.dataset.threadIndent;
+    el.style.removeProperty("--pav-thread-indent");
   }
   paintRowMarks(el, marksOf(row.getData()), el.ownerDocument);
 }

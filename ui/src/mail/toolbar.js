@@ -88,9 +88,19 @@ export function createMailToolbar(bar, panel, options = {}) {
     panel.setAttribute("aria-hidden", "true");
     strip = createFilterStrip(panel, {
       tooltips: tips,
+      modes: [
+        { id: "unthreaded", label: "Unthreaded", icon: "mail.filter.unthreaded" },
+        { id: "threaded", label: "Threaded", icon: "mail.filter.threaded" },
+      ],
+      mode: "unthreaded",
       onChange(pressed) {
         if (typeof options.onFilter === "function") {
           options.onFilter(pressed);
+        }
+      },
+      onMode(next) {
+        if (typeof options.onMode === "function") {
+          options.onMode(next === "threaded");
         }
       },
       onExpand() {},
@@ -133,6 +143,11 @@ export function createMailToolbar(bar, panel, options = {}) {
         bit.textContent = typeof part === "string" ? part : "";
         path.append(bit);
       });
+    },
+    setMode(threaded) {
+      if (strip && typeof strip.setMode === "function") {
+        strip.setMode(threaded ? "threaded" : "unthreaded");
+      }
     },
     stop() {
       chevron.removeEventListener("click", onToggle);

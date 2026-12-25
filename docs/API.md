@@ -608,6 +608,18 @@ Result: `{lines}`. `lines` is how many lines were written.
 
 Errors: `bad_args`, `too_large`, `internal`.
 
+### log.live
+
+State: real (H-4, 2026-12-24)
+
+Turns `log.lines` delivery on or off. The ring and `log.db` still keep every line.
+
+Args: `{on}`. `on` is a boolean.
+
+Result: `{}`.
+
+Errors: `bad_args`, `not_ready`.
+
 ### log.query
 
 State: real (H-4)
@@ -802,7 +814,7 @@ One stored page, newest `receivedAt` first. The page loads this one reply. It do
 
 Args: `{view}`. `view.kind` is `mailbox`, `search`, `unified`, `threaded`, or `smart`.
 
-`mailbox` and `threaded` take `{id}`. `id` is the mailbox tree node id (`mbx:<ra_id>:<mailboxId>`). `threaded` returns the same rows as `mailbox`. Grouping is N-6c. A missing id is `bad_args`. An id that is not a stored mailbox is `not_found`.
+`mailbox` and `threaded` take `{id}`. `id` is the mailbox tree node id (`mbx:<ra_id>:<mailboxId>`). `threaded` returns the same rows as `mailbox`. The page groups those rows when Threaded is on (N-6c). A missing id is `bad_args`. An id that is not a stored mailbox is `not_found`.
 
 `smart` takes `{id}`. `id` is the smart folder id (`sf:…`). The reply is the distinct messages in that folder and every nested smart folder, one row per message, newest membership `received_at` first, then `email.rowid`. A search smart folder lists the local hits of its query, newest `received_at` first. A missing id is `bad_args`. An unknown id is `not_found`. `accountId` is null. Adding `smart` does not bump `PAVILLION_API_VERSION`.
 
@@ -835,13 +847,14 @@ Result:
       "forwarded": false,
       "hasAttachment": false,
       "accountId": "andrew-500foods-com",
-      "marks": []
+      "marks": [],
+      "threadId": "t1"
     }
   ]
 }
 ```
 
-`messages` is at most `preferences.cache.listRows` (default 10,000, from 1 to 10,000). `total` counts every matching row, including rows past that cap and past the 2 MB cut. A row whose `keywords` object contains `$deleted` is omitted, and `total` counts the rows that remain. Null or invalid keywords stay. The keyword stays stored. Order for a mailbox, a role, a smart folder, or a flat thread is `received_at` descending, then `email.rowid` descending. `receivedAt` for those is the mailbox membership time. A smart folder uses the newest membership time among its member mailboxes. Unread, flagged, and search use the message's `received_at`. Search order is bm25, then that time, then `email.rowid`. `from` and `to` are the first address's name, or its email when the name is empty, or `""`. `subject` and `preview` are `""` when stored null. The result `accountId` is the profile account for `mailbox` and `threaded`, and null for `unified`, `smart`, and for a search that is not pinned to one account. Each row's `accountId` is the profile account that owns that message. Each row includes `raId`, the remote account id. Each row also includes `marks`, the six names `heart`, `star`, `bookmark`, `tag`, `clock`, and `briefcase` that are on in that message's keywords (Andrew, 2026-12-21). The row `id` stays the stored email id, and the page asks `message.get` for `msg:<raId>:<id>`. Strings are data. The reply stays under 2 MB: a further row that would pass that is left out, and the first row is kept even when it alone passes 2 MB. `total` does not change.
+`messages` is at most `preferences.cache.listRows` (default 10,000, from 1 to 10,000). `total` counts every matching row, including rows past that cap and past the 2 MB cut. A row whose `keywords` object contains `$deleted` is omitted, and `total` counts the rows that remain. Null or invalid keywords stay. The keyword stays stored. Order for a mailbox, a role, a smart folder, or a flat thread is `received_at` descending, then `email.rowid` descending. `receivedAt` for those is the mailbox membership time. A smart folder uses the newest membership time among its member mailboxes. Unread, flagged, and search use the message's `received_at`. Search order is bm25, then that time, then `email.rowid`. `from` and `to` are the first address's name, or its email when the name is empty, or `""`. `subject` and `preview` are `""` when stored null. The result `accountId` is the profile account for `mailbox` and `threaded`, and null for `unified`, `smart`, and for a search that is not pinned to one account. Each row's `accountId` is the profile account that owns that message. Each row includes `raId`, the remote account id. Each row also includes `marks`, the six names `heart`, `star`, `bookmark`, `tag`, `clock`, and `briefcase` that are on in that message's keywords (Andrew, 2026-12-21). Each row includes `threadId`, the stored server thread id, or `""` when that id is missing (N-6c). Adding `threadId` does not bump `PAVILLION_API_VERSION`. The row `id` stays the stored email id, and the page asks `message.get` for `msg:<raId>:<id>`. Strings are data. The reply stays under 2 MB: a further row that would pass that is left out, and the first row is kept even when it alone passes 2 MB. `total` does not change.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `internal`, `too_large`.
 
@@ -1179,9 +1192,15 @@ Errors: `bad_args`, `not_ready`, `internal`.
 
 ### thread.get
 
-State: planned (N-6c)
+State: real (N-6c)
 
 Returns one thread, oldest message first.
+
+Args: `{id, mailboxId?}`. `id` is `msg:<raId>:<emailId>`. Optional `mailboxId` is the current mailbox tree node id, or a smart folder id (`sf:…`). A missing id, a non-string id, or an unknown extra key is `bad_args`. An id that is not a stored message is `not_found`.
+
+Result: `{threadId, messages}`. `messages` uses the `message.list` row shape, oldest `receivedAt` first, then `email.rowid`. A row whose keywords contain `$deleted` is omitted. A member that lives only in Trash or Junk is omitted unless `mailboxId` names a Trash or Junk mailbox, or `sf:trash` or `sf:junk`. When a member named by the stored thread is missing locally, the command asks the server for `Thread/get` and `Email/get`, stores the headers, downloads and stores those bodies, then returns the conversation. If the server cannot be reached, the reply is the stored members. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `network`, `internal`.
 
 ### undo.run
 
@@ -1416,21 +1435,21 @@ State: real (F-4)
 Kind: event
 State: real (H-4)
 
-`{lines:[{seq, ts, level, subsystem, text}, ...]}`. At most one batch per 100 ms. There is no `log.line` event.
+`{lines:[{seq, ts, level, subsystem, text}, ...]}`. At most one batch per 100 ms. There is no `log.line` event. Posted only while live delivery is on (`log.live`). The default is on.
 
 ### mail.mailboxes_changed
 
 Kind: event
 State: real (M-3)
 
-`{accountId}`. Posted once when headers are stored, before body downloads, if a page wrote or destroyed mailbox rows. The account may still be `syncing` while bodies download. A sync that only advances state does not emit it. `sync.state` still posts during the sync.
+`{accountId}`. Posted once when that account leaves `syncing`, after the body wave, if a page wrote or destroyed mailbox rows. A sync that only advances state does not emit it. `sync.state` still posts during the sync. The page holds the tree refresh until every account in that update is idle, then 200 ms.
 
 ### mail.messages_changed
 
 Kind: event
 State: real (M-4)
 
-`{accountId, created, updated, destroyed}`. `created`, `updated`, and `destroyed` are arrays of server email ids. Posted once when headers are stored, before body downloads, if a page stored or destroyed rows. The account may still be `syncing` while bodies download. The arrays are the ids from those pages. A quiet poll does not emit it. A flag change made in the app still emits it at once. `destroyed` is empty on the initial sync.
+`{accountId, created, updated, destroyed}`. `created`, `updated`, and `destroyed` are arrays of server email ids. Posted once when that account leaves `syncing`, after the body wave, if a page stored or destroyed rows. The arrays are the ids from those pages. A quiet poll does not emit it. A flag change made in the app still emits it at once. `destroyed` is empty on the initial sync. The page holds the list refresh until every account in that update is idle, then 200 ms.
 
 ### mail.new_mail
 

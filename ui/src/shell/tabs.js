@@ -3,6 +3,7 @@ import { clampMaxTabs } from "./session.js";
 
 export const KIND_ICONS = {
   message: iconClass("tab.message"),
+  msg: iconClass("tab.message"),
   contact: iconClass("tab.contact"),
   event: iconClass("tab.event"),
   file: iconClass("tab.file"),
@@ -478,7 +479,7 @@ export function createTabs(tablist, options = {}) {
         nextId = ordered[1].id;
       }
       if (view && typeof view.onClose === "function") {
-        view.onClose();
+        view.onClose(ctx);
       }
       const panel = panels.get(id);
       if (panel) {
@@ -984,7 +985,7 @@ export function createTabs(tablist, options = {}) {
     for (const entry of entries.values()) {
       const view = views.get(entry.kind);
       if (view && typeof view.onClose === "function") {
-        view.onClose();
+        view.onClose(viewCtx(entry));
       }
     }
     for (const panel of panels.values()) {

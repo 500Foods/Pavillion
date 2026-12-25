@@ -1083,6 +1083,17 @@ static void finish_push(PavNetServer *s, NetPushItem *item, CURLcode res) {
 
 static void unlink_push_locked(PavNetServer *s, NetPushItem *item);
 
+/* Two connections stay for API calls. Each EventSource takes one more,
+   because a stream that falls back to HTTP/1.1 occupies a whole connection. */
+static long host_connection_cap(const PavNetServer *s) {
+    long cap = 2L;
+
+    if (s->push_count > 0) {
+        cap += (long)s->push_count;
+    }
+    return cap;
+}
+
 /* Caller holds s->mu. Returns with s->mu held. */
 static void start_waiting_push(PavNetServer *s) {
     NetPushItem *it = s->push_head;
@@ -1252,6 +1263,7 @@ static void *server_thread_main(void *arg) {
         int server_cap = PAV_NET_PER_SERVER_CAP;
 
         copy_flight_caps(&server_cap, NULL);
+        curl_multi_setopt(s->multi, CURLMOPT_MAX_HOST_CONNECTIONS, host_connection_cap(s));
         curl_multi_setopt(s->multi, CURLMOPT_MAX_CONCURRENT_STREAMS, (long)server_cap);
 
         while (s->q_count > 0 && s->in_flight < server_cap) {
@@ -1350,9 +1362,9 @@ static void *server_thread_main(void *arg) {
             }
         }
 
-        /* API calls first: the EventSource holds one of the two host
-           connections. Starting the stream first can leave a following POST
-           waiting on Windows HTTP/1.1. */
+        /* API calls first: each EventSource holds its own host connection.
+           Starting the stream first can leave a following POST waiting on
+           Windows HTTP/1.1. */
         start_waiting_push(s);
 
         did_work = (s->in_flight > 0 || s->push_count > 0);

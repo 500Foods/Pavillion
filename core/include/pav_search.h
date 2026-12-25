@@ -56,7 +56,7 @@ int pav_search_trim_flags(sqlite3 *db, const PavQuery *query, const PavSearchIn 
 
 /* One message.list / search.run row. The statement's columns, in order:
    id, subject, from_json, to_json, preview, received_at, seen, flagged,
-   answered, forwarded, has_attachment, account_id.
+   answered, forwarded, has_attachment, account_id, ra_id, keywords, thread_id.
    Returns 1 appended, 0 when this row would pass max_bytes (not appended;
    the first row is still appended), -1 on error. */
 int pav_list_append_row(json_t *messages, size_t *used, size_t max_bytes, sqlite3_stmt *stmt);

@@ -771,7 +771,8 @@ int pav_search_exec(sqlite3 *db, const PavQuery *query, const PavSearchIn *in, j
                      "SELECT e.id, IFNULL(e.subject, ''), IFNULL(e.from_json, ''), IFNULL(e.to_json, ''), "
                      "IFNULL(e.preview, ''), IFNULL(e.received_at, 0), IFNULL(e.seen, 0), IFNULL(e.flagged, 0), "
                      "IFNULL(e.answered, 0), IFNULL(e.forwarded, 0), IFNULL(e.has_attachment, 0), "
-                     "IFNULL(r.account_id, ''), IFNULL(e.ra_id, ''), IFNULL(e.keywords, ''), e.rowid %s%s%s %s%s",
+                     "IFNULL(r.account_id, ''), IFNULL(e.ra_id, ''), IFNULL(e.keywords, ''), "
+                     "IFNULL(e.thread_id, ''), e.rowid %s%s%s %s%s",
                      from, where, filter, order, in->case_sensitive ? "" : "LIMIT ?");
     if (wrote < 0 || (size_t)wrote >= sizeof(sql) || sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK ||
         bind_all(stmt, binds, bind_n) != 0) {
@@ -800,7 +801,7 @@ int pav_search_exec(sqlite3 *db, const PavQuery *query, const PavSearchIn *in, j
     used = 48 + (account_id != NULL ? json_string_bytes(account_id) : 4) + 24;
     if (in->case_sensitive) {
         while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
-            int64_t rowid = sqlite3_column_int64(stmt, 14);
+            int64_t rowid = sqlite3_column_int64(stmt, 15);
             int added;
 
             if (!case_row_ok(db, query, rowid)) {

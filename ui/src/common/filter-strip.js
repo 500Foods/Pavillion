@@ -37,6 +37,10 @@ export function createFilterStrip(panel, options = {}) {
   const tips = options.tooltips || null;
   const tipSide = options.tipSide === "right" ? "right" : "left";
   const pressed = new Set();
+  const modes = Array.isArray(options.modes) ? options.modes.filter((item) => item && typeof item.id === "string") : [];
+  let mode = typeof options.mode === "string" && modes.some((item) => item.id === options.mode)
+    ? options.mode
+    : (modes[0] && modes[0].id) || "";
   let savedRows = clampSavedSearches(typeof options.savedSearches === "function"
     ? options.savedSearches()
     : options.savedSearches);
@@ -75,6 +79,9 @@ export function createFilterStrip(panel, options = {}) {
 
   for (const spec of TOP) {
     chip(spec, "");
+  }
+  for (const spec of modes) {
+    chip({ id: spec.id, label: spec.label, icon: spec.icon }, "");
   }
   const line = doc.createElement("div");
   line.className = "pav-filter-line";
@@ -126,6 +133,8 @@ export function createFilterStrip(panel, options = {}) {
         button.setAttribute("aria-pressed", pressed.size === 0 ? "true" : "false");
       } else if (MARKS.includes(id)) {
         button.setAttribute("aria-pressed", pressed.has(id) ? "true" : "false");
+      } else if (modes.some((item) => item.id === id)) {
+        button.setAttribute("aria-pressed", id === mode ? "true" : "false");
       } else {
         button.setAttribute("aria-pressed", "false");
       }
@@ -181,6 +190,16 @@ export function createFilterStrip(panel, options = {}) {
       }
       return;
     }
+    if (modes.some((item) => item.id === id)) {
+      if (mode !== id) {
+        mode = id;
+        paintPressed();
+        if (typeof options.onMode === "function") {
+          options.onMode(mode);
+        }
+      }
+      return;
+    }
     if (!MARKS.includes(id)) {
       return;
     }
@@ -208,6 +227,15 @@ export function createFilterStrip(panel, options = {}) {
     setSaved(next) {
       savedRows = clampSavedSearches(next);
       paintSaved();
+    },
+    setMode(next) {
+      if (typeof next === "string" && modes.some((item) => item.id === next)) {
+        mode = next;
+        paintPressed();
+      }
+    },
+    mode() {
+      return mode;
     },
     stop() {
       strip.removeEventListener("click", onClick);

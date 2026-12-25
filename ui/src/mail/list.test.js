@@ -515,6 +515,46 @@ test("a click, j, and Enter tell the reader which message is selected", async ()
   root.remove();
 });
 
+test("Ctrl+Enter opens the selected row in a tab and leaves the home pane", async () => {
+  const root = document.createElement("div");
+  const pane = document.createElement("div");
+  root.append(pane);
+  document.body.append(root);
+  const keys = createKeys(root);
+  const picked = [];
+  const tabbed = [];
+  const wired = {
+    accountId: "foods",
+    total: 1,
+    messages: [{ id: "e1", raId: "foods/a1", from: "Ann", subject: "One" }],
+  };
+  const list = createMailList(fakeApi([wired]), pane, {
+    keys,
+    onSelect(id) {
+      picked.push(id);
+    },
+    onOpenTab(row) {
+      tabbed.push(row);
+    },
+  });
+  const before = made.length;
+  await list.open("mbx:foods/a1:in");
+  await vi.waitFor(() => expect(made.length).toBe(before + 1));
+  const table = made[before];
+  table.handlers.tableBuilt();
+  const host = pane.querySelector(".mail-list-table");
+  host.tabIndex = 0;
+  host.focus();
+  const opened = picked.length;
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+  expect(tabbed).toHaveLength(1);
+  expect(tabbed[0].id).toBe("e1");
+  expect(picked.length).toBe(opened);
+  list.stop();
+  keys.destroy();
+  root.remove();
+});
+
 test("a row with raId opens as msg:<raId>:<id>", async () => {
   const root = document.createElement("div");
   const pane = document.createElement("div");
@@ -750,6 +790,49 @@ test("a smart folder opens as a smart view", async () => {
   pane.remove();
 });
 
+test("Threaded groups the list, newest thread first, and indents later rows", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const saved = [];
+  const reply = {
+    accountId: "foods",
+    total: 5,
+    messages: [
+      { id: "b2", threadId: "tb", receivedAt: 40, from: "B", subject: "Later B" },
+      { id: "a1", threadId: "ta", receivedAt: 10, from: "A", subject: "Early A" },
+      { id: "solo", threadId: "", receivedAt: 30, from: "C", subject: "Solo" },
+      { id: "a2", threadId: "ta", receivedAt: 20, from: "A", subject: "Later A" },
+      { id: "a3", threadId: "ta", receivedAt: 25, from: "A", subject: "Latest A" },
+    ],
+  };
+  const map = {};
+  const list = createMailList(fakeApi([reply]), pane, {
+    threadedMap() {
+      return map;
+    },
+    saveThreaded(key, on) {
+      saved.push([key, on]);
+      if (on) {
+        map[key] = true;
+      } else {
+        delete map[key];
+      }
+    },
+  });
+  await list.open("mbx:foods/a1:in");
+  await vi.waitFor(() => expect(made.length).toBeGreaterThan(0));
+  const table = made.at(-1);
+  table.handlers.tableBuilt();
+  expect(table.options.data.map((row) => row.id)).toEqual(["b2", "a1", "solo", "a2", "a3"]);
+  await list.setThreaded(true);
+  expect(saved).toEqual([["mbx:foods/a1:in", true]]);
+  expect(table.options.data.map((row) => row.id)).toEqual(["b2", "solo", "a1", "a2", "a3"]);
+  expect(table.options.data.map((row) => row.threadIndent)).toEqual([0, 0, 0, 1, 2]);
+  expect(typeof table.options.rowFormatter).toBe("function");
+  list.stop();
+  pane.remove();
+});
+
 test("a smart folder reloads when any account's mail changes", async () => {
   const pane = document.createElement("div");
   document.body.append(pane);
@@ -767,6 +850,37 @@ test("a smart folder reloads when any account's mail changes", async () => {
   api.emit("mail.messages_changed", { accountId: "courses", created: [], updated: ["x"], destroyed: [] });
   await vi.waitFor(() => expect(api.calls.length).toBe(2));
   expect(api.calls[1]).toEqual({ view: { kind: "smart", id: "sf:inbox" } });
+  list.stop();
+  pane.remove();
+});
+
+test("list refresh waits until every account is idle, then 200 ms", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const api = fakeApi([first, second]);
+  const list = createMailList(api, pane);
+  const before = made.length;
+  await list.open("mbx:foods/a1:in");
+  await vi.waitFor(() => expect(made.length).toBe(before + 1));
+  made[before].handlers.tableBuilt();
+  expect(api.calls).toHaveLength(1);
+
+  api.emit("sync.state", { accountId: "foods", state: "syncing" });
+  api.emit("sync.state", { accountId: "courses", state: "syncing" });
+  api.emit("mail.messages_changed", { accountId: "foods", created: ["c"], updated: [], destroyed: [] });
+  await Promise.resolve();
+  expect(api.calls).toHaveLength(1);
+
+  api.emit("sync.state", { accountId: "foods", state: "idle" });
+  await Promise.resolve();
+  expect(api.calls).toHaveLength(1);
+
+  api.emit("sync.state", { accountId: "courses", state: "idle" });
+  await Promise.resolve();
+  expect(api.calls).toHaveLength(1);
+
+  await vi.waitFor(() => expect(api.calls).toHaveLength(2));
+  expect(api.calls[1]).toEqual({ view: { kind: "mailbox", id: "mbx:foods/a1:in" } });
   list.stop();
   pane.remove();
 });

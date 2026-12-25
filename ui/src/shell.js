@@ -30,6 +30,15 @@ import { createBackTracker } from "./help/back.js";
 import { createLogView } from "./log/view.js";
 import { createMailList } from "./mail/list.js";
 import { createMailReader } from "./mail/reader.js";
+import {
+  contextFromRow,
+  contextFromWire,
+  createMsgTabs,
+  missingMessageTabs,
+  rowFromContext,
+  tabKeyOf,
+  tabTitle,
+} from "./mail/msg-tab.js";
 import { createMailNav } from "./mail/nav.js";
 import { createMailSearch } from "./mail/search.js";
 import { createMailToolbar, mailboxPath } from "./mail/toolbar.js";
@@ -239,7 +248,7 @@ function refreshScrollbars() {
 }
 
 function mailZoomKey() {
-  const slider = mountRoot && mountRoot.querySelector("#panel-mail .mail-reader-zoom");
+  const slider = mountRoot && mountRoot.querySelector(".panel:not([hidden]) .mail-reader-zoom");
   const key = slider && slider.dataset.zoom;
   return MAIL_ZOOM_KEYS.has(key) ? key : "mailDetail";
 }
@@ -253,6 +262,16 @@ function paintMailPath(mailboxId) {
     return;
   }
   mailToolbar.setPath(mailboxPath(mailTree, mailboxId));
+}
+
+function paintThreadedMode() {
+  const on = mailList && typeof mailList.threaded === "function" ? mailList.threaded() : false;
+  if (mailToolbar && typeof mailToolbar.setMode === "function") {
+    mailToolbar.setMode(on);
+  }
+  if (mailReader && typeof mailReader.setThreaded === "function") {
+    mailReader.setThreaded(on);
+  }
 }
 
 function paintActiveMailPath() {
@@ -270,6 +289,26 @@ function paintActiveMailPath() {
 function mailPanelShowing() {
   const panel = mountRoot && mountRoot.querySelector("#panel-mail");
   return !!(panel && panel.hidden !== true);
+}
+
+function mailMsgShowing() {
+  const panel = mountRoot && mountRoot.querySelector(".mail-msg:not([hidden])");
+  return !!panel;
+}
+
+function mailReaderShowing() {
+  return mailPanelShowing() || mailMsgShowing();
+}
+
+function eachMailReader(fn) {
+  if (mailReader && typeof fn === "function") {
+    fn(mailReader);
+  }
+  if (msgTabs && typeof msgTabs.readers === "function") {
+    for (const reader of msgTabs.readers()) {
+      fn(reader);
+    }
+  }
 }
 
 function activityPanelShowing() {
@@ -292,7 +331,7 @@ function paintMailDetailZoom(reason) {
     shell: ui.zoom.shell,
     scrollbars: ui.zoom.scrollbars,
   });
-  if (!mailPanelShowing()) {
+  if (!mailReaderShowing()) {
     return;
   }
   if (reason === "shell") {
@@ -300,38 +339,42 @@ function paintMailDetailZoom(reason) {
   } else if (typeof reason === "string" && reason !== "") {
     noteWatchdogOp(`zoom ${reason}`);
   }
-  for (const pane of mountRoot.querySelectorAll("#panel-mail .pane-detail, #panel-mail .mail-reader-body")) {
+  for (const pane of mountRoot.querySelectorAll("#panel-mail .pane-detail, #panel-mail .mail-reader-body, .mail-msg .pane-detail, .mail-msg .mail-reader-body")) {
     pane.style.removeProperty("zoom");
   }
   const plain = ui.zoom.shell * ui.zoom.mailPlain;
-  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-text, #panel-mail .mail-reader-noplain")) {
+  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-text, #panel-mail .mail-reader-noplain, .mail-msg .mail-reader-text, .mail-msg .mail-reader-noplain")) {
     paintCssZoom(element, plain);
   }
   const files = ui.zoom.shell * ui.zoom.mailAttachments;
-  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-files")) {
+  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-files, .mail-msg .mail-reader-files")) {
     element.style.removeProperty("zoom");
   }
-  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-nofiles")) {
+  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-nofiles, .mail-msg .mail-reader-nofiles")) {
     paintCssZoom(element, files);
   }
-  if (mailReader && typeof mailReader.setAttachZoom === "function") {
-    mailReader.setAttachZoom(files, ui.zoom.mailAttachments);
-  }
+  eachMailReader((reader) => {
+    if (typeof reader.setAttachZoom === "function") {
+      reader.setAttachZoom(files, ui.zoom.mailAttachments);
+    }
+  });
   const header = ui.zoom.shell * ui.zoom.mailHeader;
-  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-header")) {
+  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-header, .mail-msg .mail-reader-header")) {
     paintCssZoom(element, header);
   }
   const source = ui.zoom.shell * ui.zoom.mailSource;
-  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-source")) {
+  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-source, .mail-msg .mail-reader-source")) {
     paintCssZoom(element, source);
   }
   const wrapper = ui.zoom.shell * ui.zoom.mailWrapper;
-  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-top")) {
+  for (const element of mountRoot.querySelectorAll("#panel-mail .mail-reader-top, .mail-msg .mail-reader-top")) {
     paintCssZoom(element, wrapper);
   }
-  if (mailReader && typeof mailReader.noteZoom === "function") {
-    mailReader.noteZoom();
-  }
+  eachMailReader((reader) => {
+    if (typeof reader.noteZoom === "function") {
+      reader.noteZoom();
+    }
+  });
 }
 
 function paintFilterStrips(scale) {
@@ -570,10 +613,10 @@ function zoomKeyAt(target) {
   if (target.closest("#panel-mail .pane-list")) {
     return "mailList";
   }
-  if (target.closest("#panel-mail .mail-reader-top")) {
+  if (target.closest("#panel-mail .mail-reader-top, .mail-msg .mail-reader-top")) {
     return "mailWrapper";
   }
-  if (target.closest("#panel-mail .pane-detail")) {
+  if (target.closest("#panel-mail .pane-detail, .mail-msg .pane-detail")) {
     return mailZoomKey();
   }
   if (target.closest("[data-activity-pane='log']")) {
@@ -941,9 +984,11 @@ function applyIcons() {
   refreshScrollbarIcons(mountRoot);
   refreshIconLabels(mountRoot, ui.iconLabels, widgets && widgets.tooltips && widgets.tooltips.bind);
   refreshFilterLabels(mountRoot, ui.iconLabels, widgets && widgets.tooltips && widgets.tooltips.bind);
-  if (mailReader && typeof mailReader.noteZoom === "function") {
-    mailReader.noteZoom();
-  }
+  eachMailReader((reader) => {
+    if (typeof reader.noteZoom === "function") {
+      reader.noteZoom();
+    }
+  });
 }
 
 function applyThemeKit() {
@@ -1189,9 +1234,11 @@ function paintThemeBody() {
     hostThemeSent = hostTheme;
     host.onTheme(hostTheme);
   }
-  if (mailReader && typeof mailReader.noteTheme === "function") {
-    mailReader.noteTheme();
-  }
+  eachMailReader((reader) => {
+    if (typeof reader.noteTheme === "function") {
+      reader.noteTheme();
+    }
+  });
 }
 
 async function refreshThemes(mine) {
@@ -2006,6 +2053,7 @@ let mailSearch = null;
 let mailTreeStrip = null;
 let mailToolbar = null;
 let mailReader = null;
+let msgTabs = null;
 let syncing = 0;
 let syncTurn = null;
 let syncIds = [];
@@ -2315,6 +2363,38 @@ function paintSessionRestore() {
   }
 }
 
+function openMailMessageTab(ctx) {
+  if (!tabCtl || !ctx || typeof ctx.messageId !== "string" || ctx.messageId === "") {
+    return null;
+  }
+  const key = tabKeyOf(ctx.raId, ctx.emailId);
+  if (key === "") {
+    return null;
+  }
+  return tabCtl.openTab({
+    section: "mail",
+    kind: "msg",
+    key,
+    title: tabTitle(ctx.subject),
+    icon: KIND_ICONS.msg,
+    context: ctx,
+  });
+}
+
+function openHomeMessageTab() {
+  const current = mailReader && typeof mailReader.current === "function" ? mailReader.current() : null;
+  if (!current || typeof current.messageId !== "string" || current.messageId === "") {
+    return;
+  }
+  const mailboxId = mailList && typeof mailList.mailboxId === "function" ? mailList.mailboxId() : "";
+  const row = mailList && typeof mailList.selectedRow === "function" ? mailList.selectedRow() : null;
+  const fromRow = row ? contextFromRow(row, mailboxId) : null;
+  const ctx = fromRow && fromRow.messageId === current.messageId
+    ? fromRow
+    : contextFromWire(current.messageId, current.subject, mailboxId);
+  openMailMessageTab(ctx);
+}
+
 function applyHomeContext(entry) {
   if (!mountRoot || !entry || entry.kind !== "home") {
     return;
@@ -2417,7 +2497,16 @@ async function openInitialTabs() {
     if (!tabCtl || !mountRoot) {
       return;
     }
-    const plan = planRestore(saved, marked ? (tab) => tabCtl.resolves(tab) : undefined);
+    let goneMsg = new Set();
+    if (marked && saved && Array.isArray(saved.tabs) && saved.tabs.some((tab) => tab && tab.kind === "msg") && api && api.message && typeof api.message.get === "function") {
+      goneMsg = await missingMessageTabs(saved.tabs, (args) => api.message.get(args));
+    }
+    const plan = planRestore(saved, marked ? (tab) => {
+      if (tab && tab.kind === "msg" && goneMsg.has(tab.id)) {
+        return false;
+      }
+      return tabCtl.resolves(tab);
+    } : undefined);
     const use = marked ? plan : {
       mode: "quick",
       tabs: [],
@@ -3619,6 +3708,10 @@ export function stopShell() {
     mailReader.stop();
     mailReader = null;
   }
+  if (msgTabs) {
+    msgTabs.stopAll();
+    msgTabs = null;
+  }
   if (mailSearch) {
     mailSearch.stop();
     mailSearch = null;
@@ -3736,6 +3829,9 @@ export async function startShell(surface, nextApi, nextHost, result) {
   mountRoot.addEventListener("pav-zoom-wheel", onMailZoomWheel);
   scrollbars = installScrollbars(mountRoot);
   api = nextApi;
+  if (api.log && typeof api.log.live === "function") {
+    void api.log.live({ on: false }).catch(() => {});
+  }
   host = nextHost || {};
   host.onQuit = () => {
     quitNoted = true;
@@ -3802,7 +3898,19 @@ export async function startShell(surface, nextApi, nextHost, result) {
       applyHomeContext(active);
       helpBack.note(active);
     }
-    if (mailPanelShowing()) {
+    if (mailActions && typeof mailActions.setScope === "function") {
+      const active = tabCtl.list().find((item) => item.active);
+      if (active && active.kind === "msg") {
+        const row = rowFromContext(active.context);
+        mailActions.setScope({
+          rows: row ? [row] : [],
+          mailboxId: active.context && typeof active.context.mailboxId === "string" ? active.context.mailboxId : "",
+        });
+      } else {
+        mailActions.setScope(null);
+      }
+    }
+    if (mailReaderShowing()) {
       paintMailDetailZoom();
     }
     syncActivityLive();
@@ -4629,9 +4737,33 @@ export async function startShell(surface, nextApi, nextHost, result) {
         paintZoomSliders();
         paintMailDetailZoom();
       },
+      onOwnTab() {
+        openHomeMessageTab();
+      },
       onActions(button) {
         if (mailList && typeof mailList.openActions === "function") {
           mailList.openActions(button);
+        }
+      },
+      threaded() {
+        return mailList && typeof mailList.threaded === "function" ? mailList.threaded() : false;
+      },
+      mailboxId() {
+        return mailList && typeof mailList.mailboxId === "function" ? mailList.mailboxId() : "";
+      },
+      onThreadPick(wire, stored, row) {
+        if (mailList && typeof mailList.hasId === "function" && mailList.hasId(stored)) {
+          mailList.selectId(stored);
+          return;
+        }
+        if (mailList && typeof mailList.holdUnread === "function") {
+          mailList.holdUnread();
+        }
+        if (mailReader) {
+          void mailReader.open(wire);
+        }
+        if (mailList && typeof mailList.armRow === "function") {
+          mailList.armRow(row);
         }
       },
       ...tableStore(),
@@ -4662,6 +4794,14 @@ export async function startShell(surface, nextApi, nextHost, result) {
       onAll() {
         if (mailSearch && typeof mailSearch.clear === "function") {
           void mailSearch.clear();
+        }
+      },
+      onMode(threaded) {
+        if (mailList && typeof mailList.setThreaded === "function") {
+          void mailList.setThreaded(threaded === true);
+        }
+        if (mailReader && typeof mailReader.setThreaded === "function") {
+          mailReader.setThreaded(threaded === true);
         }
       },
     });
@@ -4763,11 +4903,34 @@ export async function startShell(surface, nextApi, nextHost, result) {
       onSearchChange() {
         return mailSearch?.reload();
       },
+      threadedMap() {
+        return ui.mail && ui.mail.threaded ? ui.mail.threaded : {};
+      },
+      saveThreaded(key, on) {
+        if (!ui.mail) {
+          ui.mail = { threaded: {} };
+        }
+        if (!ui.mail.threaded || typeof ui.mail.threaded !== "object") {
+          ui.mail.threaded = {};
+        }
+        if (on === true) {
+          ui.mail.threaded[key] = true;
+        } else {
+          delete ui.mail.threaded[key];
+        }
+        scheduleUiSave();
+      },
+      onView() {
+        paintThreadedMode();
+      },
       onSelect(id) {
         if (mailReader) {
           return mailReader.open(id);
         }
         return undefined;
+      },
+      onOpenTab(row) {
+        openMailMessageTab(contextFromRow(row, mailList && typeof mailList.mailboxId === "function" ? mailList.mailboxId() : ""));
       },
       ...tableStore(),
       iconLabels() {
@@ -4825,6 +4988,68 @@ export async function startShell(surface, nextApi, nextHost, result) {
         },
       });
     }
+  }
+  if (!msgTabs) {
+    msgTabs = createMsgTabs({
+      api,
+      hostServices: host,
+      menu: widgets && widgets.menus,
+      confirm(spec) {
+        if (!widgets || !widgets.dialogs) {
+          return Promise.resolve(false);
+        }
+        return widgets.dialogs.confirm(spec);
+      },
+      onTab() {
+        paintZoomSliders();
+        paintMailDetailZoom();
+      },
+      mailMenu() {
+        return mailActions ? mailActions.mailMenu() : undefined;
+      },
+      setScope(scope) {
+        if (mailActions && typeof mailActions.setScope === "function") {
+          mailActions.setScope(scope);
+        }
+      },
+      markRead(row) {
+        return mailActions && typeof mailActions.markRead === "function" ? mailActions.markRead(row) : undefined;
+      },
+      async onMark(row, name, on) {
+        if (!row || !api.mark || typeof api.mark.set !== "function") {
+          return;
+        }
+        try {
+          const reply = await api.mark.set({
+            kind: "message",
+            id: row.id,
+            raId: typeof row.raId === "string" ? row.raId : "",
+            mark: name,
+            on,
+          });
+          if (reply && Array.isArray(reply.marks)) {
+            row.marks = reply.marks;
+          }
+        } catch (err) {
+          showBanner(err instanceof Error && err.message ? err.message : "Could not set that mark");
+        }
+      },
+      afterCreate(pane) {
+        applyZoomKey("navButtons");
+        applyZoomKey("mailDetail");
+        bindOneZoom(pane.querySelector(".mail-reader-zoom"));
+        paintZoomSliders();
+        applyIcons();
+        for (const icon of pane.querySelectorAll(".mail-reader .icon")) {
+          icon.draggable = false;
+          icon.setAttribute("draggable", "false");
+        }
+      },
+      onShow() {
+        paintMailDetailZoom();
+      },
+    });
+    tabCtl.register("msg", msgTabs.view);
   }
   waitLog("initial tabs", "start");
   await openInitialTabs();

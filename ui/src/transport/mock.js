@@ -480,6 +480,19 @@ export function mockTransport() {
         readingGrade: null,
       };
     }
+    if (cmd === "thread.get") {
+      const extra = Object.keys(input).filter((key) => key !== "id" && key !== "mailboxId");
+      if (extra.length > 0) {
+        throw fail("bad_args", `unknown argument ${extra[0]}`);
+      }
+      if (typeof input.id !== "string" || !input.id.startsWith("msg:")) {
+        throw fail("bad_args", "id is required");
+      }
+      if (input.mailboxId !== undefined && typeof input.mailboxId !== "string") {
+        throw fail("bad_args", "mailboxId must be a string");
+      }
+      return { threadId: "", messages: [] };
+    }
     if (cmd === "message.print") {
       const extra = Object.keys(input).filter((key) => key !== "id" && key !== "tab");
       if (extra.length > 0) {
@@ -979,6 +992,12 @@ export function mockTransport() {
         throw fail("bad_args", "log.export requires path and filter");
       }
       return { lines: 0 };
+    }
+    if (cmd === "log.live") {
+      if (typeof input.on !== "boolean") {
+        throw fail("bad_args", "log.live requires on");
+      }
+      return {};
     }
     throw fail("bad_args", `unknown command ${cmd}`);
   }

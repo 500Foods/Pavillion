@@ -56,6 +56,7 @@ static int cmd_export_read_text(json_t *args, json_t **data, PavError *err);
 static int cmd_export_write_bytes(json_t *args, json_t **data, PavError *err);
 static int cmd_export_write_text(json_t *args, json_t **data, PavError *err);
 static int cmd_log_export(json_t *args, json_t **data, PavError *err);
+static int cmd_log_live(json_t *args, json_t **data, PavError *err);
 static int cmd_log_tail(json_t *args, json_t **data, PavError *err);
 static int fill_tail_marks(void *ctx, sqlite3 *db, int64_t session);
 static int cmd_log_query(json_t *args, json_t **data, PavError *err);
@@ -113,6 +114,7 @@ static const PavCommand k_commands[] = {
     {"link.open", pav_cmd_link_open, PAV_CMD_WORKER},
     {"log.client", cmd_log_client, 0},
     {"log.export", cmd_log_export, 0},
+    {"log.live", cmd_log_live, 0},
     {"log.query", cmd_log_query, 0},
     {"log.stats", cmd_log_stats, 0},
     {"log.tail", cmd_log_tail, 0},
@@ -150,6 +152,7 @@ static const PavCommand k_commands[] = {
     {"themes.ensure", pav_themes_ensure, 0},
     {"themes.folder.set", pav_themes_folder_set, 0},
     {"themes.list", pav_themes_list, 0},
+    {"thread.get", pav_cmd_thread_get, PAV_CMD_WORKER | PAV_CMD_NET},
     {"undo.drop", pav_cmd_undo_drop, PAV_CMD_WORKER},
     {"undo.get", pav_cmd_undo_get, PAV_CMD_WORKER},
     {"undo.put", pav_cmd_undo_put, PAV_CMD_WORKER},
@@ -1258,6 +1261,35 @@ static int cmd_log_export(json_t *args, json_t **data, PavError *err) {
     }
     free(bytes);
     *data = json_pack("{s:i}", "lines", lines);
+    if (*data == NULL) {
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    return 0;
+}
+
+static int cmd_log_live(json_t *args, json_t **data, PavError *err) {
+    const char *key;
+    json_t *value;
+    int on = -1;
+    char buf[512];
+
+    json_object_foreach(args, key, value) {
+        if (strcmp(key, "on") == 0) {
+            if (!json_is_boolean(value)) {
+                return bad(err, "on must be a boolean");
+            }
+            on = json_is_true(value) ? 1 : 0;
+        } else {
+            snprintf(buf, sizeof(buf), "unknown argument %s", key);
+            return bad(err, buf);
+        }
+    }
+    if (on < 0) {
+        return bad(err, "log.live requires on");
+    }
+    pav_log_set_live(on);
+    *data = json_object();
     if (*data == NULL) {
         pav_error_set(err, "internal", "out of memory", 0);
         return -1;

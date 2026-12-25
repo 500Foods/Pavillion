@@ -4,7 +4,7 @@
 import { expect, test, vi } from "vitest";
 import { formatInstant } from "../formats.js";
 import { setAppliedIcons } from "../common/icons/registry.js";
-import { createMailReader, formatAttachSize, paneIdFromHtmlUrl } from "./reader.js";
+import { createMailReader, fitFooterUrl, formatAttachSize, paneIdFromHtmlUrl } from "./reader.js";
 
 function fakeApi(messages) {
   const calls = [];
@@ -15,6 +15,10 @@ function fakeApi(messages) {
     calls,
     opened,
     message: {
+      thread(body) {
+        calls.push({ thread: body });
+        return Promise.resolve({ threadId: "", messages: [] });
+      },
       get(body) {
         calls.push(body);
         const id = body && body.id;
@@ -109,6 +113,46 @@ test("paneIdFromHtmlUrl reads the host and rejects a bad URL", () => {
   expect(paneIdFromHtmlUrl("pav-html://mail")).toBe("");
 });
 
+test("Threaded shows compact headers and a click makes that message current", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const picks = [];
+  const api = fakeApi({
+    "msg:foods/a1:e1": htmlMessage,
+    "msg:foods/a1:e2": { ...htmlMessage, id: "msg:foods/a1:e2", subject: "Reply" },
+  });
+  api.message.thread = (body) => {
+    api.calls.push({ thread: body });
+    return Promise.resolve({
+      threadId: "t1",
+      messages: [
+        { id: "e1", raId: "foods/a1", from: "Ann", subject: "<b>Hi</b>", receivedAt: 10 },
+        { id: "e2", raId: "foods/a1", from: "Bea", subject: "Reply", receivedAt: 20 },
+      ],
+    });
+  };
+  const reader = createMailReader(pane, {
+    api,
+    confirm: () => Promise.resolve(false),
+    threaded: () => true,
+    mailboxId: () => "mbx:foods/a1:in",
+    onThreadPick(wire, stored) {
+      picks.push([wire, stored]);
+    },
+  });
+  reader.setThreaded(true);
+  await reader.open("msg:foods/a1:e1");
+  await vi.waitFor(() => expect(pane.querySelectorAll(".mail-thread-item")).toHaveLength(1));
+  const compact = pane.querySelector(".mail-thread-item");
+  expect(compact.querySelector(".mail-thread-subject").textContent).toBe("Reply");
+  expect(compact.querySelector(".mail-thread-subject").innerHTML).not.toContain("<b>");
+  expect(pane.querySelector(".mail-reader-subject").textContent).toBe("<img src=x onerror=alert(1)>");
+  compact.click();
+  expect(picks).toEqual([["msg:foods/a1:e2", "e2"]]);
+  reader.stop();
+  pane.remove();
+});
+
 test("a selected message is text plus the sandboxed html url", async () => {
   const pane = document.createElement("div");
   document.body.append(pane);
@@ -158,6 +202,7 @@ test("a selected message is text plus the sandboxed html url", async () => {
     "mail.tab.source",
   );
   expect(pane.querySelector(".mail-reader-own-tab").getAttribute("aria-label")).toBe("Open in a tab");
+  expect(pane.querySelector(".mail-reader-own-tab").hidden).toBe(false);
   expect(pane.querySelector(".mail-reader-palette").getAttribute("aria-label")).toBe("Actions");
   pane.querySelector(".mail-reader-palette").click();
   expect(openedActions).toEqual(["Actions"]);
@@ -257,6 +302,76 @@ test("a selected message is text plus the sandboxed html url", async () => {
 
   await reader.open("");
   expect(pane.querySelector(".mail-reader-empty").textContent).toBe("Select a message.");
+  reader.stop();
+  pane.remove();
+});
+
+test("Open in a tab calls onOwnTab, and a message tab hides the left header toolbar", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const opened = [];
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  const reader = createMailReader(pane, {
+    api,
+    confirm: () => Promise.resolve(false),
+    onOwnTab() {
+      opened.push(reader.current());
+    },
+  });
+  await reader.open("msg:foods/a1:e1");
+  pane.querySelector(".mail-reader-own-tab").click();
+  expect(opened).toEqual([{ messageId: "msg:foods/a1:e1", subject: htmlMessage.subject }]);
+  reader.stop();
+  pane.remove();
+
+  const tabPane = document.createElement("div");
+  document.body.append(tabPane);
+  const tabReader = createMailReader(tabPane, {
+    api,
+    ownTab: false,
+    headerTools: false,
+    revealMore: true,
+    confirm: () => Promise.resolve(false),
+  });
+  expect(tabPane.querySelector(".mail-reader-tools").hidden).toBe(true);
+  expect(tabPane.querySelector(".mail-reader-side").hidden).toBe(false);
+  await tabReader.open("msg:foods/a1:e1");
+  expect(tabPane.querySelector(".mail-reader-more").hidden).toBe(false);
+  expect(tabPane.querySelector(".mail-reader-more").textContent).toContain("Cc");
+  expect(tabPane.querySelector(".mail-reader-more").textContent).toContain("bea@example.test");
+  tabReader.stop();
+  tabPane.remove();
+});
+
+test("choosing another message covers the letter before the remote-image line moves", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const api = fakeApi({
+    "msg:foods/a1:e1": htmlMessage,
+    "msg:foods/a1:e2": { ...htmlMessage, id: "msg:foods/a1:e2", subject: "Next", hasRemote: false, htmlUrl: "pav-html://mail/4" },
+  });
+  const reader = createMailReader(pane, { api, confirm: () => Promise.resolve(false) });
+  await reader.open("msg:foods/a1:e1");
+  expect(pane.querySelector(".mail-reader-remote-row").hidden).toBe(false);
+  api.hold("msg:foods/a1:e2");
+  const pending = reader.open("msg:foods/a1:e2");
+  expect(pane.querySelector(".mail-reader-load")).not.toBeNull();
+  expect(pane.querySelector(".mail-reader-remote-row").hidden).toBe(false);
+  expect(pane.querySelector(".mail-reader-remote-row").classList.contains("is-switching")).toBe(true);
+  expect(pane.querySelector(".mail-reader-load-remote").disabled).toBe(true);
+  api.release("msg:foods/a1:e2");
+  await pending;
+  expect(pane.querySelector(".mail-reader-remote-row").hidden).toBe(true);
+  expect(pane.querySelector(".mail-reader-remote-row").classList.contains("is-switching")).toBe(false);
+  expect(pane.querySelector(".mail-reader-load-remote").disabled).toBe(false);
+  api.hold("msg:foods/a1:e1");
+  const again = reader.open("msg:foods/a1:e1");
+  expect(pane.querySelector(".mail-reader-load")).not.toBeNull();
+  expect(pane.querySelector(".mail-reader-remote-row").hidden).toBe(true);
+  api.release("msg:foods/a1:e1");
+  await again;
+  expect(pane.querySelector(".mail-reader-remote-row").hidden).toBe(false);
+  expect(pane.querySelector(".mail-reader-remote-row").classList.contains("is-switching")).toBe(false);
   reader.stop();
   pane.remove();
 });
@@ -608,10 +723,21 @@ test("the reader footer shows loading and message statistics", async () => {
   api.release("msg:foods/a1:e1");
   await pending;
   expect(footer.querySelector(".mail-footer-info").textContent).toMatch(/^Message loaded in \d+(\.\d)?s$/);
-  expect(footer.querySelector(".mail-footer-stats").textContent).toBe("4 kb · 14 · 2 files · Grade 6 · 1m");
+  expect(footer.querySelector(".mail-footer-stats").textContent).toBe("4 kb · 14 words · 2 files · Grade 6 · 1m");
   reader.stop();
   pane.remove();
   footer.remove();
+});
+
+test("fitFooterUrl shortens a long address in the middle", () => {
+  const measure = (text) => text.length;
+  expect(fitFooterUrl("https://example.test/a", 40, measure)).toBe("https://example.test/a");
+  const fitted = fitFooterUrl("https://example.com/somereallylongtext/somemoretext/index.html", 32, measure);
+  expect(fitted.length).toBeLessThanOrEqual(32);
+  expect(fitted.startsWith("https://")).toBe(true);
+  expect(fitted.endsWith("index.html")).toBe(true);
+  expect(fitted).toContain("...");
+  expect(fitFooterUrl("https://example.test/a", 0, measure)).toBe("https://example.test/a");
 });
 
 test("hovering a letter link shows the address on the footer", async () => {

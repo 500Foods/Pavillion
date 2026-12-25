@@ -31,6 +31,9 @@ test("the mail toolbar opens the shared filter strip and paints the path", () =>
   expect(bar.querySelector("#mail-filter-toggle")).not.toBeNull();
   expect(bar.querySelector("#mail-filter-toggle").dataset.pavTipSide).toBe("left");
   expect(panel.querySelector('[data-filter="collapse"]').nextElementSibling.dataset.filter).toBe("expand");
+  expect(panel.querySelector('[data-filter="expand"]').nextElementSibling.dataset.filter).toBe("unthreaded");
+  expect(panel.querySelector('[data-filter="unthreaded"]').getAttribute("aria-pressed")).toBe("true");
+  expect(panel.querySelector('[data-filter="threaded"]').getAttribute("aria-pressed")).toBe("false");
   expect(bar.querySelector("#mail-reply")).toBeNull();
   expect(bar.querySelector("#mail-forward")).toBeNull();
   expect(bar.querySelector("#mail-mark")).toBeNull();
@@ -62,6 +65,26 @@ test("a pressed mark calls the list filter", () => {
   const toolbar = createMailToolbar(bar, panel, { onFilter: filter });
   panel.querySelector('[data-mark="star"]').click();
   expect(filter).toHaveBeenCalledWith(["star"]);
+  toolbar.stop();
+});
+
+test("Threaded on the mail strip calls onMode and All leaves it", () => {
+  const bar = document.createElement("div");
+  const panel = document.createElement("div");
+  const modes = [];
+  const toolbar = createMailToolbar(bar, panel, {
+    onMode(threaded) {
+      modes.push(threaded);
+    },
+  });
+  panel.querySelector('[data-filter="threaded"]').click();
+  expect(modes).toEqual([true]);
+  expect(panel.querySelector('[data-filter="threaded"]').getAttribute("aria-pressed")).toBe("true");
+  expect(panel.querySelector('[data-filter="unthreaded"]').getAttribute("aria-pressed")).toBe("false");
+  panel.querySelector('[data-filter="all"]').click();
+  expect(panel.querySelector('[data-filter="threaded"]').getAttribute("aria-pressed")).toBe("true");
+  toolbar.setMode(false);
+  expect(panel.querySelector('[data-filter="unthreaded"]').getAttribute("aria-pressed")).toBe("true");
   toolbar.stop();
 });
 

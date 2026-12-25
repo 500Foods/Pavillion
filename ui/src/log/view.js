@@ -704,6 +704,12 @@ export function createLogView(parent, api, options = {}) {
     return open();
   }
 
+  function setLive(on) {
+    if (api.log && typeof api.log.live === "function") {
+      void api.log.live({ on }).catch(() => {});
+    }
+  }
+
   function open() {
     const ticket = generation + 1;
     openedKey = openKey();
@@ -711,6 +717,7 @@ export function createLogView(parent, api, options = {}) {
     isOpen = true;
     exhausted = false;
     olderPending = null;
+    setLive(true);
     if (unsubscribe) {
       unsubscribe();
       unsubscribe = null;
@@ -756,6 +763,7 @@ export function createLogView(parent, api, options = {}) {
         unsubscribe = null;
         generation += 1;
         isOpen = false;
+        setLive(false);
       }
       throw err;
     });
@@ -771,6 +779,7 @@ export function createLogView(parent, api, options = {}) {
       unsubscribe();
       unsubscribe = null;
     }
+    setLive(false);
   }
 
   tableReady = list.build({

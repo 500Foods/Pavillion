@@ -292,6 +292,23 @@ function paneSplit(src, fallback, fixedBounds = false) {
   return out;
 }
 
+function threadedOf(raw) {
+  const src = isObject(raw) ? raw : {};
+  const out = {};
+  for (const key of Object.keys(src)) {
+    if (src[key] === true && key !== "") {
+      out[key] = true;
+    }
+  }
+  return out;
+}
+
+function mailOf(src) {
+  const out = paneSplit(src, DEFAULT_UI.mail);
+  out.threaded = threadedOf(isObject(src) ? src.threaded : {});
+  return out;
+}
+
 function fontStack(value, fallback) {
   if (typeof value !== "string" || value.trim() === "") {
     return fallback;
@@ -553,7 +570,7 @@ export function clampUi(raw) {
   const out = {
     nav: navOf(src.nav, DEFAULT_UI.nav),
     trees: treesOf(src.trees),
-    mail: paneSplit(src.mail, DEFAULT_UI.mail),
+    mail: mailOf(src.mail),
     contacts: paneSplit(src.contacts, DEFAULT_UI.contacts),
     files: paneSplit(src.files, DEFAULT_UI.files),
     help: paneSplit(src.help, DEFAULT_UI.help),

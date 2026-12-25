@@ -4,6 +4,7 @@
 
 import { iconClass } from "../common/icons/registry.js";
 import { createTreeController } from "../tree/tree.js";
+import { createSyncHold } from "./sync-hold.js";
 
 const ACCOUNT_ICON = iconClass("mail.role.account");
 const FOLDER_ICON = iconClass("mail.role.folder");
@@ -100,6 +101,8 @@ export function createMailNav(api, container, options = {}) {
   let phase = "idle";
   let flightScope = "";
   let pending = null;
+  let heldMailboxes = null;
+  const hold = createSyncHold(api);
   let readySettled = false;
   let resolveReady = () => {};
   const ready = new Promise((resolve) => {
@@ -370,8 +373,16 @@ export function createMailNav(api, container, options = {}) {
       return;
     }
     const accountId = payload && typeof payload.accountId === "string" ? payload.accountId : "";
+    const scope = scopeOf(accountId);
     mark(`mailboxes changed ${accountId || "all"}`);
-    reload(accountId);
+    heldMailboxes = heldMailboxes === null ? scope : cover(heldMailboxes, scope);
+    hold.request(() => {
+      const next = heldMailboxes;
+      heldMailboxes = null;
+      if (next !== null) {
+        reload(next);
+      }
+    });
   }
 
   function fractionTurn(progress) {
@@ -520,6 +531,8 @@ export function createMailNav(api, container, options = {}) {
       stopped = true;
       generation += 1;
       settleReady();
+      hold.stop();
+      heldMailboxes = null;
       while (stops.length > 0) {
         const stop = stops.pop();
         stop();

@@ -38,6 +38,7 @@ const FIXED = [
   { id: "list.home", scope: "list", label: "First message", chords: [["Home"]] },
   { id: "list.end", scope: "list", label: "Last message", chords: [["End"]] },
   { id: "list.open", scope: "list", label: "Open message", chords: [["Enter"]] },
+  { id: "list.openTab", scope: "list", label: "Open message in a tab", chords: [["Ctrl+Enter"]] },
   { id: "list.archive", scope: "list", label: "Archive", chords: [["e"]] },
   { id: "list.delete", scope: "list", label: "Delete", chords: [["#"], ["Delete"]] },
   { id: "list.move", scope: "list", label: "Move", chords: [["m"]] },
