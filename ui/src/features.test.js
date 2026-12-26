@@ -52,6 +52,7 @@ test("suite cells start hidden, and hiding Mail removes that cell and its home",
   expect([...root.querySelectorAll("[data-heading]")].map((node) => node.textContent)).toEqual([
     "Accounts",
     "Assets",
+    "Composer",
     "Features",
     "Fonts",
     "Formats",
@@ -68,6 +69,7 @@ test("suite cells start hidden, and hiding Mail removes that cell and its home",
   expect([...root.querySelectorAll("[data-heading] [data-icon-key]")].map((node) => node.getAttribute("data-icon-key"))).toEqual([
     "settings.nav.accounts",
     "settings.nav.assets",
+    "settings.nav.composer",
     "settings.nav.features",
     "settings.nav.fonts",
     "settings.nav.formats",
@@ -456,6 +458,7 @@ test("a settings page shows its icon, and Help opens that topic", async () => {
   const pages = [
     ["accounts", "Accounts", "settings.accounts", "settings"],
     ["assets", "Assets", "settings.assets", "settings"],
+    ["composer", "Composer", "settings.composer", "settings"],
     ["features", "Features", "settings.features", "settings"],
     ["fonts", "Fonts", "settings.fonts", "settings"],
     ["formats", "Formats", "settings.formats", "settings"],

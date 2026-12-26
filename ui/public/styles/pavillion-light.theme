@@ -74,6 +74,9 @@
   /* Dimmer behind a dialog. */
   --pav-surface-scrim: rgb(28 18 18 / 35%);
 
+  /* White ground behind an SVG picture, the same as the letter. */
+  --pav-svg-paper: #ffffff;
+
   /* Roof red. Also the small mark in a theme preview. */
   --pav-swatch-1: #800000;
 

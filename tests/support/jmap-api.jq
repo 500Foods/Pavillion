@@ -75,39 +75,78 @@ def py: py0 | asc;
       else (($acct.emails // {})[$obj.id] // null) as $p
         | if $p == null then $obj
           elif $p.destroyed == true then null
+          elif ($p.id | type) == "string" then $p
           else apply_email_patch($obj; ($p | del(.destroyed))) end
       end;
     def eindex($id):
       if ($id | type) != "string" or ($id | test("^e[0-9]+$") | not) then null
       else ($id[1:] | tonumber) end;
+    def created_of($acct):
+      [($acct.emails // {}) | to_entries[]
+        | select((.value | type) == "object")
+        | select(.value.destroyed != true)
+        | select((.value.id | type) == "string")
+        | .value];
+    def email_live($acct; $id; $n):
+      (eindex($id)) as $i
+      | if $i != null and $n > 0 and $i >= 0 and $i < $n
+           and (((($acct.emails // {})[$id] // {}).destroyed) != true) then true
+        elif (((($acct.emails // {})[$id] // {}) | type) == "object")
+           and ((($acct.emails // {})[$id].destroyed) != true)
+           and ((($acct.emails // {})[$id].id) == $id) then true
+        else false end;
     def apply_email_set($acct; $a; $n):
-      ($a.update // {}) as $upd
+      ($a.create // {}) as $crt
+      | ($a.update // {}) as $upd
       | ($a.destroy // []) as $des
-      | reduce ($upd | keys_unsorted[]) as $id
-          ({acct:$acct, updated:[], notUpdated:{}};
-           (eindex($id)) as $i
-           | if $i == null or $n <= 0 or $i < 0 or $i >= $n
-                or (((.acct.emails // {})[$id].destroyed) == true) then
+      | reduce ($crt | keys_unsorted[]) as $cid
+          ({acct:$acct, created:{}, createdIds:[], updated:[], destroyed:[], notCreated:{}, notUpdated:{}};
+           ($crt[$cid]) as $src
+           | if ($src | type) != "object" then
+               .notCreated[$cid] = {type:"invalidProperties", description:"create must be an object"}
+             else
+               .acct.emailCreateSeq = ((.acct.emailCreateSeq // 0) + 1)
+               | ("c" + (.acct.emailCreateSeq | tostring)) as $nid
+               | (($src.bodyValues // {}).body.value // $src.preview // "") as $text
+               | .acct.emails[$nid] = ($src + {
+                   id:$nid,
+                   threadId:("t" + $nid),
+                   blobId:("b" + $nid),
+                   receivedAt:((now | floor) | todate),
+                   sentAt:((now | floor) | todate),
+                   preview:$text,
+                   size:($text | length),
+                   hasAttachment:false
+                 })
+               | .created[$cid] = {id:$nid, threadId:("t" + $nid), blobId:("b" + $nid), size:($text | length)}
+               | .createdIds += [$nid]
+             end)
+      | . as $made
+      | reduce ($upd | keys_unsorted[]) as $id ($made;
+           if (email_live(.acct; $id; $n) | not) then
                .notUpdated[$id] = {type:"notFound", description:"missing"}
              else
-               .acct.emails[$id] = apply_email_patch((.acct.emails[$id] // {}); $upd[$id])
+               (eindex($id)) as $i
+               | if $i != null then
+                   .acct.emails[$id] = apply_email_patch((.acct.emails[$id] // {}); $upd[$id])
+                 else
+                   .acct.emails[$id] = apply_email_patch(.acct.emails[$id]; $upd[$id])
+                 end
                | .updated += [$id]
              end)
       | . as $mid
       | reduce $des[] as $id ($mid;
-          (eindex($id)) as $i
-          | if $i == null or $n <= 0 or $i < 0 or $i >= $n
-               or (((.acct.emails // {})[$id].destroyed) == true) then
+          if (email_live(.acct; $id; $n) | not) then
               .notDestroyed = ((.notDestroyed // {}) + {($id): {type:"notFound", description:"missing"}})
             else
               .acct.emails[$id] = {destroyed:true}
               | .destroyed = ((.destroyed // []) + [$id])
             end)
-      | if ((.updated | length) > 0) or ((.destroyed // []) | length) > 0 then
+      | if ((.createdIds | length) > 0) or ((.updated | length) > 0) or ((.destroyed // []) | length) > 0 then
           .acct.emailSeq = ((.acct.emailSeq // 1) + 1)
           | .acct.emailState = ("em-" + (.acct.emailSeq | tostring))
           | .acct.emailRevs = ((.acct.emailRevs // []) +
-              [{state:.acct.emailState, created:[], updated:.updated, destroyed:(.destroyed // [])}])
+              [{state:.acct.emailState, created:(.createdIds // []), updated:.updated, destroyed:(.destroyed // [])}])
         else . end;
     def canned($m; $a):
       if $m == "Email/get" then
@@ -278,12 +317,13 @@ def py: py0 | asc;
       elif ($f.before | type) == "string" then (($e.receivedAt // "") < $f.before)
       elif ($f.after | type) == "string" then (($e.receivedAt // "") >= $f.after)
       else true end;
-    def live_emails($n):
+    def live_emails($acct; $n):
       ([range(0; $n) | eobj(.)
          | select(.id as $id | (as_arr(D.destroy) | index($id)) | not)
          | merge_email(.; as_obj(D.update)[.id])]
        + [as_arr(D.create)[] | select((.id | type) == "string")
-            | select(.id as $id | (as_arr(D.destroy) | index($id)) | not)]);
+            | select(.id as $id | (as_arr(D.destroy) | index($id)) | not)]
+       + created_of($acct));
     def email_change_rows:
       ([as_arr(D.destroy)[] | select(type == "string") | {kind:"destroy", id:.}]
        + [as_obj(D.update) | keys_unsorted[] | {kind:"update", id:.}]
@@ -412,8 +452,9 @@ def py: py0 | asc;
                   | ($state | .[$domain][$aid] = $done.acct) as $next
                   | [note($next; "Email/set"),
                      [$m, {accountId:$aid, oldState:$cur, newState:(if d_mail($aid) then (D.emailState // $done.acct.emailState) else $done.acct.emailState end),
-                           created:{}, updated:(reduce $done.updated[] as $id ({}; .[$id] = null)),
+                           created:($done.created // {}), updated:(reduce $done.updated[] as $id ({}; .[$id] = null)),
                            destroyed:($done.destroyed // []),
+                           notCreated:($done.notCreated // {}),
                            notUpdated:($done.notUpdated // {}),
                            notDestroyed:($done.notDestroyed // {})}]]
                 end
@@ -438,7 +479,7 @@ def py: py0 | asc;
               | ((($a.sort // []) | if type == "array" and length > 0 then .[0] else {} end)) as $sort
               | ($sort.property == "receivedAt" and $sort.isAscending == false) as $desc
               | ($a.filter) as $filter
-              | (live_emails($n)
+              | (live_emails($acct; $n)
                  | map(select(match_cond(.; $filter)))
                  | sort_by(.receivedAt) | if $desc then reverse else . end) as $ordered
               | ($ordered | length) as $total
@@ -447,7 +488,7 @@ def py: py0 | asc;
                  [$m, {accountId:$aid, queryState:(D.emailState // "em-1"), canCalculateChanges:false,
                        position:$pos, ids:$ids, total:$total}]]
             elif d_mail($aid) and $m == "Email/get" then
-              (live_emails($n)) as $all
+              (live_emails($acct; $n)) as $all
               | (if ($a.ids | type) == "array" then $a.ids else [] end) as $ids
               | (reduce $ids[] as $id ({list:[], notFound:[]};
                   (first($all[] | select(.id == $id)) // null) as $hit
@@ -455,7 +496,7 @@ def py: py0 | asc;
               | [note($state; "Email/get"),
                  [$m, {accountId:$aid, state:(D.emailState // "em-1"), list:$p.list, notFound:$p.notFound}]]
             elif d_mail($aid) then
-              (live_emails($n)) as $all
+              (live_emails($acct; $n)) as $all
               | (if ($a.ids | type) == "array" then $a.ids else [] end) as $ids
               | (reduce $ids[] as $id ({list:[], notFound:[]};
                   if ($id | type) != "string" or ((as_arr(D.threadDestroy) | index($id)) != null) then
@@ -490,7 +531,8 @@ def py: py0 | asc;
               | (if $ask > $mbxcap then $mbxcap else $ask end) as $lim
               | ((($a.sort // []) | if type == "array" and length > 0 then .[0] else {} end)) as $sort
               | ($sort.property == "receivedAt" and $sort.isAscending == false) as $desc
-              | ([range(0; $n) | eobj(.) | stored_email($acct; .) | select(. != null) | select(match_cond(.; $a.filter))]
+              | (([range(0; $n) | eobj(.) | stored_email($acct; .) | select(. != null)] + created_of($acct))
+                 | map(select(match_cond(.; $a.filter)))
                  | sort_by(.receivedAt) | if $desc then reverse else . end) as $ordered
               | ($ordered | length) as $total
               | ($ordered[$pos:$pos+$lim] | map(.id)) as $ids
@@ -501,11 +543,15 @@ def py: py0 | asc;
               (if ($a.ids | type) == "array" then $a.ids else [] end) as $ids
               | (reduce $ids[] as $id ({list:[], notFound:[]};
                   (eindex($id)) as $i
-                  | if $i == null or $n <= 0 or $i < 0 or $i >= $n then .notFound += [$id]
-                    else (stored_email($acct; eobj($i))) as $obj
+                  | if $i != null and $n > 0 and $i >= 0 and $i < $n then
+                      (stored_email($acct; eobj($i))) as $obj
                       | if $obj == null then .notFound += [$id]
                         else .list += [with_body($a; $obj)] end
-                    end)) as $p
+                    elif (((($acct.emails // {})[$id] // {}) | type) == "object")
+                         and ((($acct.emails // {})[$id].destroyed) != true)
+                         and ((($acct.emails // {})[$id].id) == $id) then
+                      .list += [with_body($a; $acct.emails[$id])]
+                    else .notFound += [$id] end)) as $p
               | [note($state; "Email/get"),
                  [$m, {accountId:$aid, state:email_state_of($acct), list:$p.list, notFound:$p.notFound}]]
             else

@@ -6,6 +6,8 @@
 
 #include "pav_opqueue.h"
 
+#include "pav_draft.h"
+
 #include "account.h"
 #include "dispatch.h"
 #include "pav_activity.h"
@@ -1617,6 +1619,11 @@ static int undo_job(void *ctx, sqlite3 *db) {
                 json_decref(undo);
                 return -1;
             }
+        } else if (strcmp(kind, "draft.destroy") == 0) {
+            if (pav_draft_undo_destroy(db, ra_id, undo) != 0) {
+                json_decref(undo);
+                return -1;
+            }
         }
         json_decref(undo);
         if (pav_db_prepare(db, "op.undo_drop", "UPDATE op_queue SET status = 'dropped' WHERE id = ?", &stmt) != 0 ||
@@ -2382,7 +2389,7 @@ static int register_mail_kinds(void) {
         pav_op_register("mailbox.set", apply_mailbox, build_mailbox, result_mailbox_set) != 0) {
         return -1;
     }
-    return 0;
+    return pav_draft_boot();
 }
 
 int pav_opqueue_boot(void) {

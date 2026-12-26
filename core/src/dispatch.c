@@ -14,6 +14,7 @@
 #include "pav_undo.h"
 #include "pav_mark.h"
 #include "pav_opqueue.h"
+#include "pav_draft.h"
 
 #include "pav_platform.h"
 #include "pav_watchdog.h"
@@ -98,15 +99,23 @@ static const PavCommand k_commands[] = {
     {"asset.list", pav_cmd_asset_list, 0},
     {"asset.put", pav_cmd_asset_put, PAV_CMD_WORKER},
     {"asset.read", pav_cmd_asset_read, PAV_CMD_WORKER},
+    {"attachment.open", pav_cmd_attachment_open, PAV_CMD_WORKER | PAV_CMD_NET},
+    {"attachment.save", pav_cmd_attachment_save, PAV_CMD_WORKER | PAV_CMD_NET},
+    {"attachment.save_all", pav_cmd_attachment_save_all, PAV_CMD_WORKER | PAV_CMD_NET},
     {"cache.usage", pav_cache_usage, PAV_CMD_WORKER | PAV_CMD_NET},
 #ifndef NDEBUG
     {"debug.activity_demo", pav_activity_cmd_demo, PAV_CMD_WORKER},
     {"debug.secret_smoke", pav_cmd_secret_smoke, 0},
     {"debug.seed_messages", pav_cmd_seed_messages, 0},
 #endif
+    {"draft.discard", pav_cmd_draft_discard, 0},
+    {"draft.get", pav_cmd_draft_get, 0},
+    {"draft.new", pav_cmd_draft_new, 0},
+    {"draft.save", pav_cmd_draft_save, 0},
     {"export.read_text", cmd_export_read_text, 0},
     {"export.write_bytes", cmd_export_write_bytes, 0},
     {"export.write_text", cmd_export_write_text, 0},
+    {"html.sanitize", pav_cmd_html_sanitize, 0},
     {"iconlib.refresh", pav_cmd_iconlib_refresh, PAV_CMD_WORKER | PAV_CMD_NET},
     {"iconlib.search", pav_cmd_iconlib_search, 0},
     {"identity.list", pav_cmd_identity_list, 0},
@@ -134,6 +143,7 @@ static const PavCommand k_commands[] = {
     {"message.list", pav_cmd_message_list, 0},
     {"message.move", pav_cmd_message_move, 0},
     {"message.print", pav_cmd_message_print, PAV_CMD_WORKER},
+    {"message.raw", pav_cmd_message_raw, PAV_CMD_WORKER | PAV_CMD_NET},
     {"message.set_flags", pav_cmd_message_set_flags, 0},
     {"prefs.get", cmd_prefs_get, 0},
     {"prefs.set", cmd_prefs_set, 0},

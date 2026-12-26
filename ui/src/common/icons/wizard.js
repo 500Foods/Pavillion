@@ -2,7 +2,7 @@
 import { colorZoomOf, mountColoris, pickerZoomAfter, releasePicker } from "../coloris.js";
 import { zoomStatus } from "../status.js";
 import { paintIcon, removedText, sanitizeIconHtml } from "../iconsan.js";
-import { SYSTEM_ICONS, iconNode } from "./registry.js";
+import { SYSTEM_ICONS, iconNode, registryEntry } from "./registry.js";
 import { cleanLabel } from "./labels.js";
 import {
   FA_FLAG_GROUPS,
@@ -462,6 +462,22 @@ export function openIconWizard(parent, options = {}) {
       const preset = button(doc, system.label, "pav-icon-preset");
       preset.dataset.system = system.id;
       presetScroll.append(preset);
+    }
+    const rowPresets = registryEntry(options.key);
+    for (const snippet of rowPresets && Array.isArray(rowPresets.presets) ? rowPresets.presets : []) {
+      if (typeof snippet !== "string" || snippet === "") {
+        continue;
+      }
+      const chip = button(doc, "Preset", "pav-icon-preset");
+      chip.dataset.snippet = snippet;
+      const painted = paintIcon(snippet, doc);
+      chip.replaceChildren();
+      if (painted.ok && painted.fragment.firstElementChild) {
+        chip.append(painted.fragment.firstElementChild);
+      } else {
+        chip.textContent = "Preset";
+      }
+      presetScroll.append(chip);
     }
     for (const recent of options.recent || []) {
       if (typeof recent !== "string" || recent === "") {

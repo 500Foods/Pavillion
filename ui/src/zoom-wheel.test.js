@@ -126,6 +126,30 @@ test("ctrl wheel steps the pane under the pointer and the switch flips direction
     wheel(mailDetail, { deltaY: 4, deltaMode: 2 });
     expect(scale("mailDetail").value).toBe("0.9");
 
+    document.querySelector("#mail-nav-compose").click();
+    await settle();
+    await settle();
+    const composeHeader = document.querySelector(".compose-header");
+    const composeBody = document.querySelector(".compose-body");
+    expect(composeHeader).not.toBeNull();
+    expect(composeBody).not.toBeNull();
+    wheel(composeHeader);
+    expect(scale("composeHeader")).toEqual({ value: "1.05", text: "105%" });
+    expect(scale("composeBody").value).toBe("1");
+    expect(composeHeader.style.zoom).toBe("1.05");
+    wheel(composeBody);
+    expect(scale("composeBody")).toEqual({ value: "1.05", text: "105%" });
+    expect(scale("composeHeader").value).toBe("1.05");
+    expect(composeBody.style.zoom).toBe("1.05");
+    const composeFooter = document.querySelector(".compose-actions");
+    expect(composeFooter.classList.contains("button-bar")).toBe(true);
+    wheel(composeFooter);
+    expect(scale("navButtons").value).toBe("1.15");
+    expect(scale("composeHeader").value).toBe("1.05");
+    expect(scale("composeBody").value).toBe("1.05");
+    wheel(composeFooter, { deltaY: 120 });
+    expect(scale("navButtons").value).toBe("1.1");
+
     const contacts = document.querySelector("#panel-contacts .pane-list");
     expect(wheel(contacts).defaultPrevented).toBe(true);
     expect(scale("mailList").value).toBe("1.05");

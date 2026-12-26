@@ -2,6 +2,9 @@
 
 #include "pav_mime.h"
 
+#include "pav_blob.h"
+#include "pav_platform.h"
+
 #include <gmime/gmime.h>
 
 #include <iconv.h>
@@ -9,11 +12,95 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static pthread_once_t g_mime_once = PTHREAD_ONCE_INIT;
+static pthread_mutex_t g_extract_mu = PTHREAD_MUTEX_INITIALIZER;
+static unsigned g_extract_seq;
+
+static char *dup_text(const char *text);
 
 static void mime_init(void) {
     g_mime_init();
+}
+
+static int extract_dir(char *out, size_t len) {
+    const PavPlatform *platform = pav_platform();
+    char root[4096];
+
+    if (pav_blob_root(root, sizeof(root)) == 0) {
+        if (pav_path_join(out, len, root, "extract") != 0) {
+            return -1;
+        }
+    } else if (platform != NULL && platform->dir != NULL && platform->dir(PAV_DIR_CACHE, root, sizeof(root)) == 0) {
+        if (pav_path_join(out, len, root, "mime-extract") != 0) {
+            return -1;
+        }
+    } else {
+        return -1;
+    }
+    if (platform == NULL || platform->mkdir_private == NULL) {
+        return -1;
+    }
+    return platform->mkdir_private(out);
+}
+
+static int part_to_file(GMimePart *part, char **path_out, size_t *n_out) {
+    GMimeDataWrapper *content;
+    GMimeStream *stream;
+    FILE *fp;
+    char dir[4096];
+    char name[32];
+    char path[4096];
+    unsigned seq;
+    int wrote;
+
+    *path_out = NULL;
+    *n_out = 0;
+    content = g_mime_part_get_content(part);
+    if (extract_dir(dir, sizeof(dir)) != 0) {
+        return -1;
+    }
+    pthread_mutex_lock(&g_extract_mu);
+    seq = ++g_extract_seq;
+    pthread_mutex_unlock(&g_extract_mu);
+    wrote = snprintf(name, sizeof(name), "%u.part", seq);
+    if (wrote < 0 || (size_t)wrote >= sizeof(name) || pav_path_join(path, sizeof(path), dir, name) != 0) {
+        return -1;
+    }
+    fp = fopen(path, "wb");
+    if (fp == NULL) {
+        return -1;
+    }
+    if (content != NULL) {
+        stream = g_mime_stream_file_new(fp);
+        if (stream == NULL) {
+            fclose(fp);
+            remove(path);
+            return -1;
+        }
+        g_mime_stream_file_set_owner(GMIME_STREAM_FILE(stream), TRUE);
+        if (g_mime_data_wrapper_write_to_stream(content, stream) < 0 || g_mime_stream_flush(stream) < 0) {
+            g_object_unref(stream);
+            remove(path);
+            return -1;
+        }
+        *n_out = (size_t)g_mime_stream_tell(stream);
+        g_object_unref(stream);
+    } else if (fclose(fp) != 0) {
+        remove(path);
+        return -1;
+    }
+    if (pav_file_private(path) != 0) {
+        remove(path);
+        return -1;
+    }
+    *path_out = dup_text(path);
+    if (*path_out == NULL) {
+        remove(path);
+        return -1;
+    }
+    return 0;
 }
 
 static char *dup_n(const char *text, size_t n) {
@@ -72,7 +159,10 @@ static void mime_free_parts(PavMimeDoc *doc) {
         free(doc->parts[i].mime);
         free(doc->parts[i].cid);
         free(doc->parts[i].disposition);
-        free(doc->parts[i].bytes);
+        if (doc->parts[i].path != NULL) {
+            remove(doc->parts[i].path);
+            free(doc->parts[i].path);
+        }
     }
     free(doc->parts);
     doc->parts = NULL;
@@ -458,15 +548,18 @@ static int walk_object(PavMimeDoc *doc, GMimeObject *object, const char *id) {
     rc = add_part(doc, id != NULL ? id : "1", part_name(object), mime, part_size(GMIME_PART(object)),
                   g_mime_object_get_content_id(object), disp);
     if (rc == 0 && doc->part_n > 0) {
-        unsigned char *raw = NULL;
+        char *path = NULL;
         size_t raw_n = 0;
 
-        if (part_bytes(GMIME_PART(object), &raw, &raw_n) != 0) {
+        if (part_to_file(GMIME_PART(object), &path, &raw_n) != 0) {
             g_free(owned_mime);
             return -1;
         }
-        doc->parts[doc->part_n - 1].bytes = raw;
+        doc->parts[doc->part_n - 1].path = path;
         doc->parts[doc->part_n - 1].bytes_n = raw_n;
+        if (doc->parts[doc->part_n - 1].size <= 0) {
+            doc->parts[doc->part_n - 1].size = (int64_t)raw_n;
+        }
     }
     g_free(owned_mime);
     return rc;

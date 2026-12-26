@@ -1,0 +1,152 @@
+html,
+body,
+#compose-root {
+  height: 100%;
+  margin: 0;
+}
+
+html {
+  color-scheme: dark;
+  background: #111;
+  color: #e8e8e8;
+  font-family: "Vanadium Sans", system-ui, sans-serif;
+  --pav-scroll-track: #140a0a;
+  --pav-scroll-thumb: #4e2e2e;
+  --pav-scroll-arrow: #e8e8e8;
+  --pav-scroll-radius: 4px;
+  --pav-text: #e8e8e8;
+}
+
+#compose-root,
+.compose-plain,
+.sun-editor {
+  height: 100%;
+}
+
+.compose-plain {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  resize: none;
+  border: 0;
+  padding: 0.6rem 0.75rem;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+}
+
+.sun-editor {
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  background: transparent;
+}
+
+.sun-editor .se-wrapper {
+  flex: 1;
+  min-height: 0;
+}
+
+.sun-editor .se-wrapper .se-wrapper-inner {
+  height: 100%;
+}
+
+.pav-scroll-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.pav-scroll {
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  z-index: 6;
+  overflow-anchor: none;
+  background: var(--pav-scroll-track);
+  color: var(--pav-scroll-arrow);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pav-scroll[hidden] {
+  display: none;
+}
+
+.pav-scroll-y,
+.pav-scroll-x {
+  position: absolute;
+  margin: 0;
+  float: none;
+}
+
+.pav-scroll-y {
+  flex-direction: column;
+}
+
+.pav-scroll-x {
+  flex-direction: row;
+}
+
+.pav-scroll-overlay {
+  position: absolute;
+  float: none;
+  margin: 0;
+  z-index: 7;
+}
+
+.pav-scroll-arrow {
+  box-sizing: border-box;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--pav-scroll-arrow);
+  cursor: pointer;
+}
+
+.pav-scroll-y .pav-scroll-arrow {
+  width: 100%;
+  height: var(--pav-scroll-thick, 14px);
+}
+
+.pav-scroll-x .pav-scroll-arrow {
+  width: var(--pav-scroll-thick, 14px);
+  height: 100%;
+}
+
+.pav-scroll-arrow :is(.icon, svg, i) {
+  position: static;
+  width: 70%;
+  height: 70%;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+.pav-scroll-track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pav-scroll-thumb {
+  position: absolute;
+  box-sizing: border-box;
+  background: var(--pav-scroll-thumb);
+  border-radius: var(--pav-scroll-radius);
+}
+
+.se-toolbar button[data-command="image"],
+.se-toolbar button[data-command="video"] {
+  opacity: 0.4;
+  pointer-events: none;
+}

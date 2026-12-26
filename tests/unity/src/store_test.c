@@ -179,7 +179,7 @@ void test_migrate_fresh_to_v1(void) {
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     snprintf(path, sizeof(path), "%s/mail.sqlite", g_cfg_dir);
     open_v1(path);
-    TEST_ASSERT_EQUAL_INT(11, user_version(path));
+    TEST_ASSERT_EQUAL_INT(12, user_version(path));
     TEST_ASSERT_EQUAL_INT(PAV_STORE_TABLES, user_table_count(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('icon_meta') WHERE name='family'"));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('body_cache') WHERE name='store_version'"));
@@ -225,11 +225,11 @@ void test_migrate_is_idempotent(void) {
     g_test_store = store;
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(11, user_version(path));
+    TEST_ASSERT_EQUAL_INT(12, user_version(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM activity WHERE id=7 AND title='kept'"));
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(11, user_version(path));
+    TEST_ASSERT_EQUAL_INT(12, user_version(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM activity WHERE id=7 AND title='kept'"));
     TEST_ASSERT_EQUAL_INT(PAV_STORE_TABLES, user_table_count(path));
     close_test_store();
@@ -245,15 +245,15 @@ void test_newer_db_is_error(void) {
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     snprintf(path, sizeof(path), "%s/mail.sqlite", g_cfg_dir);
     TEST_ASSERT_EQUAL_INT(SQLITE_OK, sqlite3_open_v2(path, &raw, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL));
-    TEST_ASSERT_EQUAL_INT(SQLITE_OK, sqlite3_exec(raw, "PRAGMA user_version = 12", NULL, NULL, NULL));
+    TEST_ASSERT_EQUAL_INT(SQLITE_OK, sqlite3_exec(raw, "PRAGMA user_version = 13", NULL, NULL, NULL));
     sqlite3_close(raw);
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_open(&store, "sqlite", path, err, sizeof(err)), err);
     g_test_store = store;
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT(-1, pav_store_migrate(store, err, sizeof(err)));
+    TEST_ASSERT_NOT_NULL(strstr(err, "13"));
     TEST_ASSERT_NOT_NULL(strstr(err, "12"));
-    TEST_ASSERT_NOT_NULL(strstr(err, "11"));
     TEST_ASSERT_NOT_NULL(strstr(err, "newer"));
     close_test_store();
 }
@@ -293,7 +293,7 @@ void test_migrate_v1_to_v2(void) {
     g_test_store = store;
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(11, user_version(path));
+    TEST_ASSERT_EQUAL_INT(12, user_version(path));
     TEST_ASSERT_TRUE(table_exists(path, "email"));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('email') WHERE name='list_id'"));
     TEST_ASSERT_EQUAL_INT(
@@ -307,7 +307,7 @@ void test_migrate_v1_to_v2(void) {
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM kv WHERE key='keep' AND value='yes'"));
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(11, user_version(path));
+    TEST_ASSERT_EQUAL_INT(12, user_version(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM activity WHERE id=4 AND title='kept-v1'"));
     close_test_store();
 }

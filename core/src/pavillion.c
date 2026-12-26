@@ -1708,6 +1708,24 @@ int pav_core_prefs_get_data(json_t **data, PavError *err) {
             pav_error_set(err, "internal", "out of memory", 0);
             return -1;
         }
+        {
+            json_t *prefs = json_object_get((json_t *)profile->doc, "preferences");
+            json_t *stored = json_is_object(prefs) ? json_object_get(prefs, "mail") : NULL;
+            json_t *format = json_is_object(stored) ? json_object_get(stored, "composeFormat") : NULL;
+            const char *name = json_string_value(format);
+            const char *out = "html";
+
+            if (json_is_string(format) && name != NULL && strcmp(name, "plain") == 0) {
+                out = "plain";
+            }
+            if (json_object_set_new(mail, "composeFormat", json_string(out)) != 0) {
+                json_decref(cache);
+                json_decref(mail);
+                json_decref(obj);
+                pav_error_set(err, "internal", "out of memory", 0);
+                return -1;
+            }
+        }
         if (json_set_or_oom(obj, "cache", cache, err) != 0) {
             json_decref(mail);
             return -1;
@@ -1750,6 +1768,20 @@ int pav_core_prefs_get_data(json_t **data, PavError *err) {
             json_set_or_oom(obj, "logLevel",
                             json_string(g_load->log_level[0] != '\0' ? g_load->log_level : "info"), err) != 0) {
             return -1;
+        }
+        {
+            json_t *prefs = json_object_get((json_t *)profile->doc, "preferences");
+            json_t *stored = json_is_object(prefs) ? json_object_get(prefs, "default_identity") : NULL;
+            json_t *out = json_null();
+
+            if (json_is_object(stored)) {
+                out = json_deep_copy(stored);
+            }
+            if (out == NULL || json_object_set_new(obj, "defaultIdentity", out) != 0) {
+                json_decref(out);
+                pav_error_set(err, "internal", "out of memory", 0);
+                return -1;
+            }
         }
     }
     *data = obj;
@@ -1893,6 +1925,26 @@ static int write_message_theme(PavProfile *profile, const char *theme, char *err
         return -1;
     }
     if (json_object_set_new(mail, "messageTheme", json_string(theme)) != 0) {
+        snprintf(err, err_len, "%s", "out of memory");
+        return -1;
+    }
+    return 0;
+}
+
+static int write_compose_format(PavProfile *profile, const char *format, char *err, size_t err_len) {
+    json_t *prefs = cfg_obj(profile->doc, "preferences", 0);
+    json_t *mail;
+
+    if (prefs == NULL) {
+        snprintf(err, err_len, "%s", "missing profile fields");
+        return -1;
+    }
+    mail = cfg_obj(prefs, "mail", 1);
+    if (mail == NULL) {
+        snprintf(err, err_len, "%s", "preferences.mail is not an object");
+        return -1;
+    }
+    if (json_object_set_new(mail, "composeFormat", json_string(format)) != 0) {
         snprintf(err, err_len, "%s", "out of memory");
         return -1;
     }
@@ -2095,6 +2147,8 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
     json_t *css_extra_in = NULL;
     int message_theme_set = 0;
     const char *message_theme = NULL;
+    int compose_format_set = 0;
+    const char *compose_format = NULL;
     int remote_image_mb = 0;
     int remote_image_count = 0;
     int remote_images_mb = 0;
@@ -2110,6 +2164,8 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
     int reading_wpm_set = 0;
     int mark_read_ms_set = 0;
     int sync_set = 0;
+    int ident_set = 0;
+    json_t *ident_in = NULL;
     int flight_server = PAV_NET_PER_SERVER_CAP;
     int flight_account = PAV_NET_PER_ACCOUNT_CAP;
 
@@ -2260,6 +2316,16 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
                     }
                     message_theme = name;
                     message_theme_set = 1;
+                } else if (strcmp(mail_key, "composeFormat") == 0) {
+                    const char *name = json_string_value(mail_value);
+
+                    if (!json_is_string(mail_value) || name == NULL ||
+                        (strcmp(name, "html") != 0 && strcmp(name, "plain") != 0)) {
+                        pav_error_set(err, "bad_args", "composeFormat must be html or plain", 0);
+                        return -1;
+                    }
+                    compose_format = name;
+                    compose_format_set = 1;
                 } else if (strcmp(mail_key, "remoteImageMb") == 0) {
                     if (take_mail_int(mail_value, &remote_image_mb, "remoteImageMb", PAV_REMOTE_IMAGE_MB_MIN,
                                       PAV_REMOTE_IMAGE_MB_MAX, err) != 0) {
@@ -2310,6 +2376,19 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
             }
             if (!saw) {
                 pav_error_set(err, "bad_args", "mail is empty", 0);
+                return -1;
+            }
+        } else if (strcmp(key, "defaultIdentity") == 0) {
+            if (json_is_null(value)) {
+                ident_in = NULL;
+                ident_set = 1;
+            } else if (json_is_object(value) && json_is_string(json_object_get(value, "accountId")) &&
+                       json_is_string(json_object_get(value, "raId")) &&
+                       json_is_string(json_object_get(value, "id"))) {
+                ident_in = value;
+                ident_set = 1;
+            } else {
+                pav_error_set(err, "bad_args", "defaultIdentity must be an identity or null", 0);
                 return -1;
             }
         } else if (strcmp(key, "sync") == 0) {
@@ -2363,9 +2442,9 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
     }
     profile_touched = window_touched || timezone != NULL || week_start != NULL || time_format != NULL ||
                       theme != NULL || density != NULL || bodies_set || blobs_set || list_set || inline_set ||
-                      css_extra_set || message_theme_set || remote_image_mb_set || remote_image_count_set ||
+                      css_extra_set || message_theme_set || compose_format_set || remote_image_mb_set || remote_image_count_set ||
                       remote_images_mb_set || remote_image_sec_set || remote_images_sec_set || reading_wpm_set ||
-                      mark_read_ms_set || sync_set;
+                      mark_read_ms_set || sync_set || ident_set;
     if (profile_touched && window_touched &&
         pav_profile_write_shell(profile, &shell, PAV_PREFS_WINDOW, errbuf, sizeof(errbuf)) != 0) {
         return fail_profile(err, errbuf);
@@ -2391,6 +2470,7 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
         (inline_set && write_cache_mb(profile, "inlineMb", inline_mb, errbuf, sizeof(errbuf)) != 0) ||
         (css_extra_set && write_css_extra(profile, css_extra_in, errbuf, sizeof(errbuf)) != 0) ||
         (message_theme_set && write_message_theme(profile, message_theme, errbuf, sizeof(errbuf)) != 0) ||
+        (compose_format_set && write_compose_format(profile, compose_format, errbuf, sizeof(errbuf)) != 0) ||
         (remote_image_mb_set && write_mail_int(profile, "remoteImageMb", remote_image_mb, errbuf, sizeof(errbuf)) != 0) ||
         (remote_image_count_set &&
          write_mail_int(profile, "remoteImageCount", remote_image_count, errbuf, sizeof(errbuf)) != 0) ||
@@ -2406,6 +2486,20 @@ int pav_core_prefs_set(json_t *args, json_t **data, PavError *err) {
          (write_sync_int(profile, "maxInFlightPerServer", flight_server, errbuf, sizeof(errbuf)) != 0 ||
           write_sync_int(profile, "maxInFlightPerAccount", flight_account, errbuf, sizeof(errbuf)) != 0))) {
         return fail_profile(err, errbuf);
+    }
+    if (ident_set) {
+        json_t *prefs = cfg_obj(profile->doc, "preferences", 0);
+
+        if (prefs == NULL) {
+            pav_error_set(err, "internal", "missing profile fields", 0);
+            return -1;
+        }
+        if (ident_in == NULL) {
+            json_object_del(prefs, "default_identity");
+        } else if (json_object_set(prefs, "default_identity", ident_in) != 0) {
+            pav_error_set(err, "internal", "out of memory", 0);
+            return -1;
+        }
     }
     if (sync_set) {
         pav_net_set_flight_caps(flight_server, flight_account);

@@ -37,6 +37,9 @@ int pav_blob_remove(const char *ra, const char *blob_id);
    hash is 64 lowercase hex. Returns 0, or -1. */
 int pav_blob_shared_path(const char *hash, char *out, size_t len);
 int pav_blob_shared_write(const char *hash, const void *buf, size_t n);
+/* Move a temp leaf into the shared store. If the hash is already stored,
+   the temp file is removed. 0, or -1. */
+int pav_blob_shared_take(const char *hash, const char *src_path);
 int pav_blob_shared_exists(const char *hash);
 
 /* In-memory limits used by pav_cache_evict. The profile is the stored copy. */

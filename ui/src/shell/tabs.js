@@ -461,10 +461,16 @@ export function createTabs(tablist, options = {}) {
     const stay = opts && opts.stay === true;
     const view = views.get(entry.kind);
     const ctx = viewCtx(entry);
-    if (view && typeof view.unsaved === "function" && view.unsaved(ctx) === true) {
-      const ok = typeof options.confirm === "function" ? await options.confirm(snapshot(entry)) : false;
-      if (ok !== true || !entries.has(id)) {
-        return false;
+    if (view && typeof view.unsaved === "function") {
+      let dirty = view.unsaved(ctx);
+      if (dirty && typeof dirty.then === "function") {
+        dirty = await dirty;
+      }
+      if (dirty === true) {
+        const ok = typeof options.confirm === "function" ? await options.confirm(snapshot(entry)) : false;
+        if (ok !== true || !entries.has(id)) {
+          return false;
+        }
       }
     }
     closing = true;
@@ -646,6 +652,26 @@ export function createTabs(tablist, options = {}) {
         },
       },
     ];
+  }
+
+  function setTitle(id, title) {
+    const entry = entries.get(id);
+    if (!entry || typeof title !== "string" || title === "") {
+      return;
+    }
+    entry.title = title;
+    const tab = nodes.get(id);
+    if (tab) {
+      const label = tab.querySelector(".tab-title");
+      if (label) {
+        label.textContent = title;
+      }
+      const close = tab.querySelector(".tab-close");
+      if (close) {
+        close.setAttribute("aria-label", `Close ${title}`);
+        close.dataset.pavTip = `Close ${title}`;
+      }
+    }
   }
 
   function setPinned(id, pinned) {
@@ -1020,6 +1046,7 @@ export function createTabs(tablist, options = {}) {
     subscribe,
     register,
     refreshIcons,
+    setTitle,
     setPinned,
     duplicate,
     setMuted,

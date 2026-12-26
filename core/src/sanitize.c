@@ -23,6 +23,7 @@ typedef struct Job {
 typedef struct San {
     int allow_remote;
     int trusted;
+    int compose;
     int64_t email_rowid;
     const char *pane_id;
     const char *const *extra;
@@ -361,14 +362,14 @@ static int add_link(San *s, const char *url, size_t n) {
 }
 
 /* A whole-value #ident stays in the letter. It is not a pav-link. */
-static int apply_fragment(lxb_dom_attr_t *attr, const char *url, size_t n) {
+static int apply_fragment(lxb_dom_attr_t *attr, const char *url, size_t n, int compose) {
     char frag[160];
     int wrote;
 
     if (url == NULL || n < 2 || url[0] != '#' || !ident_ok(url + 1, n - 1)) {
         return 1;
     }
-    wrote = snprintf(frag, sizeof(frag), "#m-%s", url + 1);
+    wrote = snprintf(frag, sizeof(frag), compose ? "#%s" : "#m-%s", url + 1);
     if (wrote < 0 || (size_t)wrote >= sizeof(frag)) {
         return -1;
     }
@@ -385,7 +386,7 @@ static int apply_href(lxb_dom_attr_t *attr, San *s) {
     if (attr_dup(attr, &url, &n) != 0) {
         return -1;
     }
-    rc = apply_fragment(attr, url, n);
+    rc = apply_fragment(attr, url, n, s->compose);
     if (rc <= 0) {
         free(url);
         return rc;
@@ -414,6 +415,11 @@ static int apply_href(lxb_dom_attr_t *attr, San *s) {
         free(url);
         drop_attr(attr);
         return 0;
+    }
+    if (s->compose) {
+        rc = set_val(attr, url, n);
+        free(url);
+        return rc;
     }
     rc = add_link(s, url, n);
     free(url);
@@ -593,10 +599,20 @@ static int input_is_checkbox(lxb_dom_element_t *el) {
     return 0;
 }
 
-static int rewrite_id(const char *s, size_t n, char **out, size_t *out_n) {
+static int rewrite_id(const char *s, size_t n, char **out, size_t *out_n, int compose) {
     *out = NULL;
     *out_n = 0;
     if (!ident_ok(s, n)) {
+        return 0;
+    }
+    if (compose) {
+        *out = malloc(n + 1);
+        if (*out == NULL) {
+            return -1;
+        }
+        memcpy(*out, s, n);
+        (*out)[n] = '\0';
+        *out_n = n;
         return 0;
     }
     *out = malloc(n + 3);
@@ -611,7 +627,7 @@ static int rewrite_id(const char *s, size_t n, char **out, size_t *out_n) {
     return 0;
 }
 
-static int rewrite_class(const char *s, size_t n, char **out, size_t *out_n) {
+static int rewrite_class(const char *s, size_t n, char **out, size_t *out_n, int compose) {
     size_t i = 0;
     size_t w = 0;
     int any = 0;
@@ -644,8 +660,10 @@ static int rewrite_class(const char *s, size_t n, char **out, size_t *out_n) {
         if (any) {
             buf[w++] = ' ';
         }
-        buf[w++] = 'm';
-        buf[w++] = '-';
+        if (!compose) {
+            buf[w++] = 'm';
+            buf[w++] = '-';
+        }
         memcpy(buf + w, s + start, tlen);
         w += tlen;
         any = 1;
@@ -1270,6 +1288,22 @@ static int filter_attrs(lxb_dom_element_t *el, const char *tag, San *s) {
             drop = 0;
         } else if (strcmp(name, "data-pav-tip") == 0) {
             drop = 0;
+        } else if (s->compose && (strcmp(name, "data-se-value") == 0 || strcmp(name, "data-se-type") == 0)) {
+            char *val = NULL;
+            size_t vn = 0;
+
+            if (attr_dup(attr, &val, &vn) != 0) {
+                return -1;
+            }
+            if (vn > 2048) {
+                free(val);
+                drop_attr(attr);
+            } else {
+                free(val);
+                drop = 0;
+            }
+            attr = next;
+            continue;
         } else if (strcmp(name, "class") == 0) {
             char *url = NULL;
             size_t un = 0;
@@ -1279,7 +1313,7 @@ static int filter_attrs(lxb_dom_element_t *el, const char *tag, San *s) {
             if (attr_dup(attr, &url, &un) != 0) {
                 return -1;
             }
-            if (rewrite_class(url != NULL ? url : "", un, &rewritten, &rn) != 0) {
+            if (rewrite_class(url != NULL ? url : "", un, &rewritten, &rn, s->compose) != 0) {
                 free(url);
                 return -1;
             }
@@ -1303,7 +1337,7 @@ static int filter_attrs(lxb_dom_element_t *el, const char *tag, San *s) {
             if (attr_dup(attr, &url, &un) != 0) {
                 return -1;
             }
-            if (rewrite_id(url != NULL ? url : "", un, &rewritten, &rn) != 0) {
+            if (rewrite_id(url != NULL ? url : "", un, &rewritten, &rn, s->compose) != 0) {
                 free(url);
                 return -1;
             }
@@ -1841,6 +1875,7 @@ int pav_sanitize_with_text(const char *html, size_t html_len, const PavSanitizeO
     memset(&san, 0, sizeof(san));
     san.allow_remote = opts->allow_remote;
     san.trusted = opts->trusted ? 1 : 0;
+    san.compose = opts->compose ? 1 : 0;
     san.email_rowid = opts->email_rowid;
     san.pane_id = opts->pane_id;
     san.extra = opts->extra_properties;

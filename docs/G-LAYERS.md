@@ -129,9 +129,9 @@ int pav_protocol(const char *req_json, PavBytes *out);
 ```
 
 - Scheme-handler contract. Rust only forwards the request and copies the status, headers, and body into the Tauri response, so it never parses the URL. Ownership checks, MIME type, `Range`, and `Cache-Control: no-store` are all decided in C, and an unknown scheme or URL returns 404.
-  - `pav-cid://<emailRowid>/<cid>`: the inline part, only if that cid belongs to that email (N-4).
+  - `pav-cid://<emailRowid>/<cid>`: the inline part, only if that cid belongs to that email (N-4). The handler also accepts `pav-cid://localhost/…` and `http` or `https` `pav-cid.localhost`, the same forms `pav-asset` already accepts.
   - `pav-html://<paneId>/<emailRowid>`: the sanitized HTML for that message. The handler stamps `paneId` into the links as it serves. The cached file contains no pane id (N-4, Andrew, 2026-12-03).
-  - `pav-blob://<raId>/<blobId>`: a stored blob, such as a contact photo or an attachment preview (N-7, S-2).
+  - `pav-blob://<raId>/<blobId>`: a stored blob, such as a contact photo or an attachment preview (N-7, S-2). From N-7, `blobId` is the 64-digit SHA-256 leaf hash. The handler serves the profile-wide file only when that remote account has a stored attachment or Content-ID leaf naming that hash. Any other URL is 404. The handler also accepts `pav-blob://localhost/…` and `http` or `https` `pav-blob.localhost` (Andrew, 2026-12-25). The page asks with `pav-blob://localhost/<raId>/<hash>`, so a slash in the remote account stays in the path.
   - `pav-link://<paneId>/<n>`: paneId is 1 to 64 characters from `A-Za-z0-9_-`, and n is a decimal integer from 0 through 2^53−1. The handler emits `link.clicked` as `{"paneId","n"}` and returns 204 with an empty body. Any other URL is 404 and emits nothing (F-4).
 
 - Command names are `noun.verb` in lowercase dots (`mailbox.list`, `message.get`). Event names are `noun.change` (`mail.messages_changed`). Wire field names are camelCase. C structs stay snake_case. The §2.3 names in the old plan map one to one: `mailbox_list` becomes `mailbox.list`, `mail://messages-changed` becomes `mail.messages_changed`.
@@ -145,6 +145,7 @@ int pav_protocol(const char *req_json, PavBytes *out);
 - Rust and Tauri do only what needs Tauri, because Pavillion will later be built into Hydrogen, which is C. Any logic written in Rust would have to be rewritten for Hydrogen. Rust owns:
   - the window and the webview
   - a print webview, a PDF of that print, and opening that PDF in the system document viewer (N-4, Andrew, 2026-12-21). The print webview is not shown.
+  - a hidden remote-image webview that loads one challenged `https` picture URL and returns the image bytes (Andrew, 2026-12-25). The view is not shown.
   - native dialogs and the opener
   - the deep-link, single-instance, and notification plugins (just the plugin calls)
   - one generic command, `core(cmd, args)`, which forwards to `pavillion_call` on `spawn_blocking`
@@ -200,7 +201,7 @@ G-2 writes `docs/API.md` from this list. The planned header line is `API version
 - System: `system.status`, `system.version`, `prefs.get`, `prefs.set`, `prefs.ui.get`, `prefs.ui.set`, `log.tail`, `log.client` (was `ui_log`), `activity.list`, `activity.cancel`, `sync.now {accountId?}`, `link.open {url}` (after the UI confirm).
 - Accounts: `account.list`, `account.add {name, kind, sessionUrl, username, auth, secret}`, `account.update {id, patch}`, `account.remove {id, purgeLocal}`, `account.test {sessionUrl, username, auth, secret} -> {ok, capabilities[], error?}`, `account.set_secret {id, secret}`, `identity.list {accountId?}`.
 - Mail: `mailbox.list`, `mailbox.create`, `mailbox.rename`, `mailbox.delete`, `mailbox.move`, `mailbox.subscribe`, `message.list {view:{kind:"mailbox",id}|{kind:"unified",role}|{kind:"search",query}, offset, limit, threaded}`, `thread.get`, `message.get {id, allowRemote}`, `message.set_flags {ids, seen?, flagged?, answered?, keywords?:{add,remove}}`, `message.move`, `message.archive`, `message.delete {ids, permanent}`, `message.raw`, `attachment.save`, `attachment.open`, `search.run {query, scope, server, limit}`, `retention.get`, `retention.set`, `undo.run {opId}`.
-- Compose: `draft.new {mode, sourceId?, identityId?}`, `draft.save`, `draft.attach {draftId, path, inline}`, `draft.send {draftId, sendAt?}`, `draft.discard`, `signature.list`, `signature.set`, `outbox.list`, `outbox.retry`.
+- Compose: `draft.new {mode, sourceId?, identityId?}`, `draft.get`, `draft.save`, `draft.attach {draftId, path, inline}`, `draft.send {draftId, sendAt?}`, `draft.discard`, `signature.list`, `signature.set`, `outbox.list`, `outbox.retry`.
 - Contacts: `addressbook.list`, `contact.list`, `contact.get`, `contact.save`, `contact.delete`, `contact.allow_remote {id, allow}`, `contact.autocomplete {prefix, limit}`, `contact.import`, `contact.export {format:"vcard"|"jscontact"}`.
 - Calendar: `calendar.list`, `calendar.set`, `event.range {calendarIds, start, end, tz}`, `event.get`, `event.save {event, scope:"this"|"following"|"all", occurrenceStart?}`, `event.delete`, `event.import`, `event.export`, `reminder.snooze`.
 - Files: `files.list`, `files.get`, `files.download`, `files.upload`, `files.mkdir`, `files.move`, `files.delete`.
@@ -393,3 +394,4 @@ G-2 writes `docs/API.md` from this list. The planned header line is `API version
 - 2026-12-21 N-4 still in progress. L3 owns a hidden print webview, a PDF of that print, and opening that PDF in the system document viewer. The window is not accepted. The agent does not commit.
 - 2026-12-21 N-4 complete. Andrew accepted the window. L3 still owns the hidden print webview, the PDF, and opening that PDF in the system document viewer. The agent does not commit.
 - 2026-12-22 Not a phase. `system.version` returns the API version, the shown version, the release date, the operating system, and the architecture. `pav_platform_arch()` lives under `core/platform/`. The core compiles the shown version and the release date in. Adding the command left `PAVILLION_API_VERSION` at 3. The G Lock was written first. `make test`: 294 Unity, 2 Rust, 624 Vitest, exit 0. Stamp stays `0.74.0`. M-6 was not started. The agent does not commit.
+- 2026-12-25 Not a phase. L3 owns a hidden remote-image webview for a challenged Load URL. The G Lock was written first. Stamp stays `0.85.0`. O-2 was not started. The agent does not commit.

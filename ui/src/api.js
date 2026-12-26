@@ -202,6 +202,16 @@ export function createApi(transport) {
         }
         return call("message.print", args);
       },
+      raw(body) {
+        const args = {};
+        if (body && typeof body.id === "string") {
+          args.id = body.id;
+        }
+        if (body && typeof body.destPath === "string" && body.destPath !== "") {
+          args.destPath = body.destPath;
+        }
+        return call("message.raw", args);
+      },
       setFlags(body) {
         return call("message.set_flags", body ?? {});
       },
@@ -213,6 +223,69 @@ export function createApi(transport) {
       },
       delete(body) {
         return call("message.delete", body ?? {});
+      },
+    },
+    identity: {
+      list(body) {
+        const args = {};
+        if (body && typeof body.accountId === "string" && body.accountId !== "") {
+          args.accountId = body.accountId;
+        }
+        return call("identity.list", args);
+      },
+    },
+    draft: {
+      new(body) {
+        return call("draft.new", body ?? {});
+      },
+      get(body) {
+        return call("draft.get", body ?? {});
+      },
+      save(body) {
+        return call("draft.save", body ?? {});
+      },
+      discard(body) {
+        return call("draft.discard", body ?? {});
+      },
+    },
+    html: {
+      sanitize(body) {
+        return call("html.sanitize", body ?? {});
+      },
+    },
+    attachment: {
+      open(body) {
+        const args = {};
+        if (body && typeof body.messageId === "string") {
+          args.messageId = body.messageId;
+        }
+        if (body && typeof body.partId === "string") {
+          args.partId = body.partId;
+        }
+        return call("attachment.open", args);
+      },
+      save(body) {
+        const args = {};
+        if (body && typeof body.messageId === "string") {
+          args.messageId = body.messageId;
+        }
+        if (body && typeof body.partId === "string") {
+          args.partId = body.partId;
+        }
+        if (body && typeof body.destPath === "string") {
+          args.destPath = body.destPath;
+        }
+        return call("attachment.save", args);
+      },
+      saveAll(body) {
+        const args = {};
+        if (body && typeof body.messageId === "string") {
+          args.messageId = body.messageId;
+        }
+        if (body && typeof body.destDir === "string") {
+          args.destDir = body.destDir;
+        }
+        return call("attachment.save_all", args);
       },
     },
     link: {

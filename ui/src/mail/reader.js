@@ -265,7 +265,8 @@ function attachIconKey(mime) {
   return "tab.file";
 }
 
-const ATTACH_FIELDS = ["preview", "name", "mime", "sizeText"];
+const ATTACH_FIELDS = ["preview", "sizeText", "name", "mime"];
+const ATTACH_ORDER_OLD = ["preview", "name", "mime", "sizeText"];
 
 function rowidFromUrl(url) {
   if (typeof url !== "string") {
@@ -282,7 +283,48 @@ function cidUrl(rowid, cid) {
   return `pav-cid://${rowid}/${encodeURIComponent(cid)}`;
 }
 
-function attachRows(parts, rowid) {
+function raFromMessageId(id) {
+  if (typeof id !== "string" || !id.startsWith("msg:")) {
+    return "";
+  }
+  const rest = id.slice(4);
+  const cut = rest.indexOf(":");
+  return cut > 0 ? rest.slice(0, cut) : "";
+}
+
+function blobUrl(raId, hash) {
+  if (typeof raId !== "string" || raId === "" || typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) {
+    return "";
+  }
+  return `pav-blob://localhost/${encodeURIComponent(raId)}/${hash}`;
+}
+
+function isImageMime(mime) {
+  return typeof mime === "string" && mime.toLowerCase().startsWith("image/");
+}
+
+function isSvgMime(mime) {
+  return typeof mime === "string" && mime.toLowerCase() === "image/svg+xml";
+}
+
+function markSvg(img, mime) {
+  if (img && isSvgMime(mime)) {
+    img.classList.add("mail-reader-svg");
+  }
+}
+
+function isExecutableAttach(mime, name) {
+  const type = typeof mime === "string" ? mime.toLowerCase() : "";
+  const file = typeof name === "string" ? name.toLowerCase() : "";
+  if (type === "application/x-executable" || type === "application/x-msdownload"
+    || type === "application/javascript" || type === "text/javascript"
+    || type === "application/java-archive") {
+    return true;
+  }
+  return /\.(exe|bat|cmd|com|scr|js|jar|msi|sh|desktop|appimage)$/.test(file);
+}
+
+function attachRows(parts, rowid, raId) {
   const rows = [];
   if (!Array.isArray(parts)) {
     return rows;
@@ -294,13 +336,18 @@ function attachRows(parts, rowid) {
     const name = typeof part.name === "string" && part.name !== "" ? part.name : "Attachment";
     const mime = typeof part.mime === "string" ? part.mime : "";
     const cid = typeof part.cid === "string" ? part.cid : "";
+    const hash = typeof part.blobId === "string" ? part.blobId : "";
+    const preview = isImageMime(mime) ? (blobUrl(raId, hash) || cidUrl(rowid, cid)) : cidUrl(rowid, cid);
+    const disposition = typeof part.disposition === "string" ? part.disposition : "";
     rows.push({
       id: typeof part.partId === "string" && part.partId !== "" ? part.partId : String(rows.length),
       name,
       mime,
       size: Number.isInteger(part.size) ? part.size : 0,
       sizeText: formatAttachSize(Number.isInteger(part.size) ? part.size : 0),
-      preview: cidUrl(rowid, cid),
+      preview,
+      disposition,
+      group: disposition.toLowerCase() === "attachment" ? "Attachments" : "Embedded Content",
     });
   }
   return rows;
@@ -338,6 +385,7 @@ export function createMailReader(pane, options = {}) {
   const stats = footer ? doc.createElement("span") : null;
   let attachNav = null;
   let attachSelected = "";
+  let attachOpenGroups = new Set(["Attachments"]);
   function paintMessageFooter() {
     if (!footer) {
       return;
@@ -501,13 +549,85 @@ export function createMailReader(pane, options = {}) {
   const sourceHost = doc.createElement("div");
   sourceHost.className = "mail-reader-source";
   sourceHost.setAttribute("role", "tabpanel");
-  body.append(frameHost, text, headerHost, sourceHost);
+  const sourceBar = doc.createElement("div");
+  sourceBar.className = "mail-reader-source-bar";
+  sourceBar.hidden = true;
+  const saveEml = doc.createElement("button");
+  saveEml.type = "button";
+  saveEml.className = "mail-reader-save-eml";
+  saveEml.textContent = "Save .eml";
+  sourceBar.append(saveEml);
+  const imageStrip = doc.createElement("div");
+  imageStrip.className = "mail-reader-images";
+  imageStrip.hidden = true;
+  const previewDialog = doc.createElement("div");
+  previewDialog.className = "mail-reader-preview-dialog";
+  previewDialog.hidden = true;
+  previewDialog.setAttribute("role", "dialog");
+  previewDialog.setAttribute("aria-modal", "true");
+  const previewImg = doc.createElement("img");
+  previewImg.alt = "";
+  previewImg.draggable = false;
+  previewImg.setAttribute("draggable", "false");
+  const previewName = doc.createElement("p");
+  previewName.className = "mail-reader-preview-name";
+  const previewClose = toolButton(doc, "mail-reader-preview-close", "Close", "ui.cancel");
+  previewDialog.append(previewClose, previewImg, previewName);
+  previewDialog.addEventListener("click", (event) => {
+    if (event.target === previewDialog) {
+      closePreview();
+    }
+  });
+  body.append(frameHost, imageStrip, text, headerHost, sourceBar, sourceHost);
   const threadBefore = doc.createElement("div");
   threadBefore.className = "mail-thread";
   threadBefore.hidden = true;
   const threadAfter = doc.createElement("div");
   threadAfter.className = "mail-thread";
   threadAfter.hidden = true;
+  let attachClickAt = 0;
+  let attachClickId = "";
+  function attachRowFromEvent(event) {
+    const target = event.target instanceof Element ? event.target : null;
+    const rowEl = target ? (target.closest(".tabulator-row") || target.closest("tr[data-attach-id]")) : null;
+    if (!rowEl || rowEl.classList.contains("tabulator-group") || !current || !Array.isArray(current.files)) {
+      return null;
+    }
+    const id = rowEl.dataset.rowId || rowEl.dataset.attachId || "";
+    return current.files.find((item) => item.id === id) || null;
+  }
+  function openAttachFromPointer(row) {
+    if (!row) {
+      return;
+    }
+    selectAttach(row.id);
+    void openAttachRow(row);
+  }
+  files.addEventListener("click", (event) => {
+    const row = attachRowFromEvent(event);
+    if (!row) {
+      return;
+    }
+    const now = Date.now();
+    if (row.id === attachClickId && now - attachClickAt < 400) {
+      attachClickAt = 0;
+      attachClickId = "";
+      openAttachFromPointer(row);
+      return;
+    }
+    attachClickAt = now;
+    attachClickId = row.id;
+  }, true);
+  files.addEventListener("dblclick", (event) => {
+    const row = attachRowFromEvent(event);
+    if (!row) {
+      return;
+    }
+    event.preventDefault();
+    attachClickAt = 0;
+    attachClickId = "";
+    openAttachFromPointer(row);
+  }, true);
   root.append(threadBefore, top, tabs, remoteRow, noHtml, noPlain, files, noFiles);
   if (!footer) {
     root.append(status);
@@ -645,6 +765,172 @@ export function createMailReader(pane, options = {}) {
     if (attachNav) {
       paintFooterNav(attachNav, attachIds(), attachSelected);
     }
+    if (footer) {
+      const has = attachSelected !== "" && attachIds().includes(attachSelected);
+      const canSaveAll = Boolean(current && Array.isArray(current.files) && current.files.some((row) => row.group === "Attachments"));
+      for (const button of footer.querySelectorAll("[data-attach-action]")) {
+        button.disabled = button.dataset.attachAction === "saveAll" ? !canSaveAll : !has;
+      }
+    }
+  }
+
+  function selectedAttach() {
+    if (!current || !Array.isArray(current.files)) {
+      return null;
+    }
+    return current.files.find((row) => row.id === attachSelected) || null;
+  }
+
+  function closePreview() {
+    previewDialog.hidden = true;
+    previewImg.removeAttribute("src");
+    previewName.textContent = "";
+  }
+
+  function mountPreview() {
+    const host = doc.querySelector(".pav-root") || doc.body;
+    if (previewDialog.parentNode !== host) {
+      host.append(previewDialog);
+    }
+  }
+
+  function openPreview(row) {
+    if (!row || !row.preview) {
+      return;
+    }
+    mountPreview();
+    previewImg.src = row.preview;
+    previewImg.classList.toggle("mail-reader-svg", isSvgMime(row.mime));
+    previewName.textContent = row.name;
+    previewDialog.hidden = false;
+    previewClose.focus();
+  }
+
+  async function saveAllAttach() {
+    const dialog = hostServices.dialog;
+    if (messageId === "" || !api.attachment || typeof api.attachment.saveAll !== "function") {
+      return;
+    }
+    if (!dialog || typeof dialog.open !== "function") {
+      setStatus("Save is not available.");
+      return;
+    }
+    try {
+      const destDir = await dialog.open({ directory: true, title: "Save all attachments" });
+      if (typeof destDir !== "string" || destDir === "") {
+        return;
+      }
+      await api.attachment.saveAll({ messageId, destDir });
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err ?? ""));
+    }
+  }
+
+  async function saveSelectedAttach() {
+    const row = selectedAttach();
+    const dialog = hostServices.dialog;
+    if (!row || messageId === "" || !api.attachment || typeof api.attachment.save !== "function") {
+      return;
+    }
+    if (!dialog || typeof dialog.save !== "function") {
+      setStatus("Save is not available.");
+      return;
+    }
+    try {
+      const path = await dialog.save({ title: "Save attachment", defaultPath: row.name });
+      if (typeof path !== "string" || path === "") {
+        return;
+      }
+      await api.attachment.save({ messageId, partId: typeof row.id === "string" ? row.id : String(row.id ?? ""), destPath: path });
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err ?? ""));
+    }
+  }
+
+  let attachOpenAt = 0;
+  let attachOpenId = "";
+
+  async function openAttachRow(row) {
+    if (!row || messageId === "") {
+      return;
+    }
+    const now = Date.now();
+    const id = typeof row.id === "string" ? row.id : String(row.id ?? "");
+    if (id !== "" && id === attachOpenId && now - attachOpenAt < 50) {
+      return;
+    }
+    attachOpenAt = now;
+    attachOpenId = id;
+    if (isImageMime(row.mime) && row.preview) {
+      openPreview(row);
+      return;
+    }
+    if (isExecutableAttach(row.mime, row.name)) {
+      const ok = await confirm({
+        text: `${row.name} can run programs on this computer. Open it?`,
+        okLabel: "Open",
+      });
+      if (!ok) {
+        return;
+      }
+    }
+    if (!api.attachment || typeof api.attachment.open !== "function") {
+      return;
+    }
+    try {
+      await api.attachment.open({ messageId, partId: typeof row.id === "string" ? row.id : String(row.id ?? "") });
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err ?? ""));
+    }
+  }
+
+  function openSelectedAttach() {
+    return openAttachRow(selectedAttach());
+  }
+
+  async function saveRawMessage() {
+    const dialog = hostServices.dialog;
+    if (messageId === "" || !api.message || typeof api.message.raw !== "function") {
+      return;
+    }
+    if (!dialog || typeof dialog.save !== "function") {
+      setStatus("Save is not available.");
+      return;
+    }
+    try {
+      await api.message.raw({ id: messageId });
+      const path = await dialog.save({ title: "Save .eml", defaultPath: "message.eml" });
+      if (typeof path !== "string" || path === "") {
+        return;
+      }
+      await api.message.raw({ id: messageId, destPath: path });
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err ?? ""));
+    }
+  }
+
+  function paintImageStrip() {
+    imageStrip.replaceChildren();
+    const rows = current && Array.isArray(current.files) ? current.files.filter((row) =>
+      isImageMime(row.mime) && String(row.disposition || "").toLowerCase() === "attachment" && row.preview) : [];
+    if (rows.length === 0) {
+      imageStrip.hidden = true;
+      return;
+    }
+    imageStrip.hidden = false;
+    for (const row of rows) {
+      const figure = doc.createElement("figure");
+      figure.className = "mail-reader-image";
+      const img = doc.createElement("img");
+      img.src = row.preview;
+      img.alt = "";
+      markSvg(img, row.mime);
+      const caption = doc.createElement("figcaption");
+      caption.textContent = row.name;
+      figure.append(img, caption);
+      figure.addEventListener("click", () => openPreview(row));
+      imageStrip.append(figure);
+    }
   }
 
   function selectAttach(id) {
@@ -689,7 +975,8 @@ export function createMailReader(pane, options = {}) {
     }
     if (view === "attachments" && current) {
       footer.replaceChildren();
-      footer.classList.remove("pav-detail-footer");
+      footer.classList.remove("pav-detail-footer", "mail-detail-footer");
+      footer.classList.add("pav-navigator");
       attachNav = mountBar(footer, dbNavigator({
         label: "Attachment navigation",
         noun: "attachment",
@@ -703,9 +990,21 @@ export function createMailReader(pane, options = {}) {
         onNav: navigateAttach,
         menu: options.menu || { open() {} },
         onExport: (format) => void exportAttach(format),
+        middle: [
+          { action: "refresh", iconKey: "module.refresh", label: "Reload" },
+          { action: "save", iconKey: "module.save", label: "Save", onClick: () => void saveSelectedAttach() },
+          { action: "open", iconKey: "module.open", label: "Open", onClick: () => void openSelectedAttach() },
+          { action: "saveAll", iconKey: "module.saveAll", label: "Save all", onClick: () => void saveAllAttach() },
+          { action: "export", iconKey: "module.export", label: "Export" },
+          { action: "settings", iconKey: "module.settings", label: "Settings" },
+        ],
       }, doc));
-      if (!attachSelected && attachIds().length > 0) {
-        attachSelected = attachIds()[0];
+      for (const button of footer.querySelectorAll("[data-module-action='save'], [data-module-action='open'], [data-module-action='saveAll']")) {
+        button.dataset.attachAction = button.dataset.moduleAction;
+      }
+      if (!attachSelected && current.files.length > 0) {
+        const first = current.files.find((row) => row.group === "Attachments") || current.files[0];
+        attachSelected = first.id;
       }
       paintAttachNav();
       return;
@@ -797,6 +1096,9 @@ export function createMailReader(pane, options = {}) {
       const img = doc.createElement("img");
       img.src = row.preview;
       img.alt = "";
+      img.draggable = false;
+      img.setAttribute("draggable", "false");
+      markSvg(img, row.mime);
       wrap.append(img);
     } else {
       const icon = iconNode(attachIconKey(row.mime), { documentRef: doc, icons: appliedIcons() });
@@ -822,9 +1124,24 @@ export function createMailReader(pane, options = {}) {
     return raw && typeof raw === "object" ? raw : {};
   }
 
+  function sameOrder(left, right) {
+    return Array.isArray(left) && left.length === right.length && left.every((field, index) => field === right[index]);
+  }
+
   function attachOrder(cols) {
     const raw = typeof options.tableOrder === "function" ? options.tableOrder("attachments") : [];
-    if (!Array.isArray(raw) || raw.length === 0) {
+    if (!Array.isArray(raw) || raw.length === 0 || sameOrder(raw, ATTACH_ORDER_OLD)) {
+      if (sameOrder(raw, ATTACH_ORDER_OLD)) {
+        if (typeof options.saveTableOrder === "function") {
+          options.saveTableOrder("attachments", ATTACH_FIELDS.slice());
+        }
+        if (typeof options.saveTableWidths === "function") {
+          const kept = { ...attachWidths() };
+          delete kept.name;
+          delete kept.mime;
+          options.saveTableWidths("attachments", kept);
+        }
+      }
       return cols;
     }
     const rank = new Map();
@@ -842,9 +1159,9 @@ export function createMailReader(pane, options = {}) {
       placement: "below-right",
       columns: [
         { field: "preview", title: "Preview" },
+        { field: "sizeText", title: "Size" },
         { field: "name", title: "Filename" },
         { field: "mime", title: "Type" },
-        { field: "sizeText", title: "Size" },
       ],
       hidden: attachHidden(),
       onChange(hidden, field) {
@@ -883,67 +1200,153 @@ export function createMailReader(pane, options = {}) {
     if (typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent)) {
       const table = doc.createElement("table");
       const head = doc.createElement("tr");
-      for (const title of ["Preview", "Filename", "Type", "Size"]) {
+      for (const title of ["Preview", "Size", "Filename", "Type"]) {
         const th = doc.createElement("th");
         th.textContent = title;
         head.append(th);
       }
       table.append(head);
-      for (const row of rows) {
-        const tr = doc.createElement("tr");
-        tr.dataset.attachId = row.id;
-        tr.addEventListener("click", () => selectAttach(row.id));
-        const preview = doc.createElement("td");
-        preview.textContent = row.preview !== "" ? "preview" : "icon";
-        const name = doc.createElement("td");
-        name.textContent = row.name;
-        const mime = doc.createElement("td");
-        mime.textContent = row.mime;
-        const size = doc.createElement("td");
-        size.textContent = row.sizeText;
-        tr.append(preview, name, mime, size);
-        table.append(tr);
+      for (const group of ["Attachments", "Embedded Content"]) {
+        const members = rows.filter((row) => row.group === group);
+        if (members.length === 0) {
+          continue;
+        }
+        const header = doc.createElement("tr");
+        header.dataset.attachGroup = group;
+        const cell = doc.createElement("td");
+        cell.colSpan = 4;
+        const wrap = doc.createElement("span");
+        wrap.className = "pav-group";
+        const label = doc.createElement("span");
+        label.className = "pav-group-label";
+        label.textContent = group;
+        const num = doc.createElement("span");
+        num.className = "pav-group-count";
+        num.textContent = groupDigits(members.length);
+        wrap.append(label, num);
+        cell.append(wrap);
+        header.append(cell);
+        header.addEventListener("click", () => {
+          if (attachOpenGroups.has(group)) {
+            attachOpenGroups.delete(group);
+          } else {
+            attachOpenGroups.add(group);
+          }
+          showAttachTable(rows);
+        });
+        table.append(header);
+        if (!attachOpenGroups.has(group)) {
+          continue;
+        }
+        for (const row of members) {
+          const tr = doc.createElement("tr");
+          tr.dataset.attachId = row.id;
+          tr.addEventListener("click", () => selectAttach(row.id));
+          tr.addEventListener("dblclick", () => {
+            selectAttach(row.id);
+            void openAttachRow(row);
+          });
+          const preview = doc.createElement("td");
+          preview.textContent = row.preview !== "" ? "preview" : "icon";
+          const size = doc.createElement("td");
+          size.textContent = row.sizeText;
+          const name = doc.createElement("td");
+          name.textContent = row.name;
+          const mime = doc.createElement("td");
+          mime.textContent = row.mime;
+          tr.append(preview, size, name, mime);
+          table.append(tr);
+        }
       }
       files.append(table);
-      if (!attachSelected && rows[0]) {
-        selectAttach(rows[0].id);
+      if (!attachSelected) {
+        const first = rows.find((row) => row.group === "Attachments") || rows[0];
+        if (first) {
+          selectAttach(first.id);
+        } else {
+          paintAttachNav();
+        }
       } else {
         paintAttachNav();
       }
       return;
     }
-    const saved = attachWidths();
-    const hidden = new Set(attachHidden());
-    const shown = (field) => !hidden.has(field);
-    attachTable = createTable(files, {
-      id: "attachments",
-      columns: attachOrder([
+    const columns = attachOrder([
         {
           title: "Preview",
           field: "preview",
           headerSort: false,
           formatter: previewCell,
-          width: saved.preview || 72,
-          visible: shown("preview"),
-          ...(saved.preview ? { lockWidth: true } : {}),
+          width: 72,
+          visible: true,
         },
-        { title: "Filename", field: "name", widthGrow: 2, visible: shown("name") },
-        { title: "Type", field: "mime", widthGrow: 1, visible: shown("mime") },
         {
           title: "Size",
           field: "sizeText",
-          headerSort: false,
-          width: saved.sizeText || 88,
-          visible: shown("sizeText"),
-          ...(saved.sizeText ? { lockWidth: true } : {}),
+          width: 88,
+          visible: true,
+          sorter: (_a, _b, aRow, bRow) => (aRow.getData().size || 0) - (bRow.getData().size || 0),
         },
-      ]),
+        { title: "Filename", field: "name", visible: true },
+        { title: "Type", field: "mime", widthGrow: 1, visible: true },
+      ]);
+    const saved = attachWidths();
+    const hidden = new Set(attachHidden());
+    const shown = (field) => !hidden.has(field);
+    attachTable = createTable(files, {
+      id: "attachments",
+      columns: columns.map((column) => {
+        const next = { ...column, visible: shown(column.field) };
+        if (column.field === "preview") {
+          next.width = saved.preview || 72;
+          if (saved.preview) {
+            next.lockWidth = true;
+          }
+        }
+        if (column.field === "sizeText") {
+          next.width = saved.sizeText || 88;
+          if (saved.sizeText) {
+            next.lockWidth = true;
+          }
+        }
+        return next;
+      }),
       data: rows,
       rowId: "id",
+      groupBy: "group",
+      groupHeader: (value, count) => {
+        const wrap = doc.createElement("span");
+        wrap.className = "pav-group";
+        const toggle = doc.createElement("span");
+        toggle.className = "pav-group-toggle";
+        toggle.setAttribute("aria-hidden", "true");
+        const chevron = iconNode("ui.disclosure", { documentRef: doc, icons: appliedIcons() });
+        if (chevron) {
+          chevron.setAttribute("aria-hidden", "true");
+          toggle.append(chevron);
+        }
+        const label = doc.createElement("span");
+        label.className = "pav-group-label pav-group-title";
+        label.textContent = value;
+        const num = doc.createElement("span");
+        num.className = "pav-group-count";
+        num.textContent = groupDigits(count);
+        wrap.append(toggle, label, num);
+        return wrap;
+      },
+      groupOrder: () => ["Attachments", "Embedded Content"],
+      closedGroups: ["Embedded Content"],
       select: true,
       indicator: true,
       onIndicatorHeader: chooseAttachColumns,
-      onRowClick: (row) => selectAttach(row.id),
+      onRowClick: (row) => selectAttach(typeof row.id === "string" ? row.id : String(row.id ?? "")),
+      onRowDblClick: (row) => {
+        const id = typeof row.id === "string" ? row.id : String(row.id ?? "");
+        selectAttach(id);
+        void openAttachRow(current && Array.isArray(current.files)
+          ? current.files.find((item) => item.id === id) || row
+          : row);
+      },
       onRender: () => paintAttachNav(),
       onColumnResized(field, width) {
         if (typeof options.saveTableWidths !== "function") {
@@ -962,8 +1365,11 @@ export function createMailReader(pane, options = {}) {
       },
     });
     paintAttachScale();
-    if (!attachSelected && rows[0]) {
-      selectAttach(rows[0].id);
+    if (!attachSelected) {
+      const first = rows.find((row) => row.group === "Attachments") || rows[0];
+      if (first) {
+        selectAttach(first.id);
+      }
     } else if (attachSelected) {
       attachTable.select(attachSelected);
       paintAttachNav();
@@ -1151,6 +1557,7 @@ export function createMailReader(pane, options = {}) {
     remoteRow.classList.remove("is-switching");
     remoteRow.hidden = true;
     banner.hidden = true;
+    attachOpenGroups = new Set(["Attachments"]);
     dropTable();
     files.hidden = true;
     noHtml.hidden = true;
@@ -1167,6 +1574,9 @@ export function createMailReader(pane, options = {}) {
     headerHost.hidden = true;
     sourceHost.textContent = "";
     sourceHost.hidden = true;
+    sourceBar.hidden = true;
+    imageStrip.hidden = true;
+    closePreview();
     frameHost.hidden = true;
     body.hidden = true;
     clearThread();
@@ -1289,7 +1699,13 @@ export function createMailReader(pane, options = {}) {
     text.hidden = !plain;
     headerHost.hidden = !header;
     sourceHost.hidden = !source;
-    body.hidden = !(letter || plain || header || source);
+    sourceBar.hidden = !source;
+    if (view === "message") {
+      paintImageStrip();
+    } else {
+      imageStrip.hidden = true;
+    }
+    body.hidden = !(letter || plain || header || source || (view === "message" && !imageStrip.hidden));
     noHtml.hidden = !((view === "message" || view === "translate") && current.htmlUrl === "");
     noPlain.hidden = true;
     files.hidden = true;
@@ -1352,6 +1768,7 @@ export function createMailReader(pane, options = {}) {
       more.hidden = true;
       revealBtn.setAttribute("aria-expanded", "false");
     }
+    attachOpenGroups = new Set(["Attachments"]);
     dropTable();
     hoverUrl = "";
     loadingRemote = false;
@@ -1375,7 +1792,7 @@ export function createMailReader(pane, options = {}) {
       textOmitted: record.textOmitted === true,
       headerUrl,
       sourceUrl,
-      files: attachRows(record.attachments, rowid),
+      files: attachRows(record.attachments, rowid, raFromMessageId(typeof record.id === "string" ? record.id : messageId)),
       hasRemote: record.hasRemote === true,
       remoteLoaded: record.remoteLoaded === true,
     };
@@ -1467,6 +1884,14 @@ export function createMailReader(pane, options = {}) {
         }
         current.hasRemote = data.hasRemote === true;
         current.remoteLoaded = data.remoteLoaded === true;
+        if (Array.isArray(data.attachments)) {
+          const rowid = rowidFromUrl(current.htmlUrl) || rowidFromUrl(current.headerUrl) || rowidFromUrl(current.sourceUrl);
+          current.files = attachRows(data.attachments, rowid, raFromMessageId(messageId));
+          dropTable();
+        }
+        if (stats) {
+          stats.textContent = messageStats(current, readingWpm);
+        }
         openedUrl = "";
         applyView();
       })
@@ -1516,6 +1941,14 @@ export function createMailReader(pane, options = {}) {
         }
         if (Array.isArray(data.linkText)) {
           current.linkText = data.linkText.map((item) => (typeof item === "string" ? item : ""));
+        }
+        if (Array.isArray(data.attachments)) {
+          const rowid = rowidFromUrl(current.htmlUrl) || rowidFromUrl(current.headerUrl) || rowidFromUrl(current.sourceUrl);
+          current.files = attachRows(data.attachments, rowid, raFromMessageId(messageId));
+          dropTable();
+        }
+        if (stats) {
+          stats.textContent = messageStats(current, readingWpm);
         }
         openedUrl = "";
         applyView();
@@ -1573,6 +2006,16 @@ export function createMailReader(pane, options = {}) {
   }
 
   mount();
+  saveEml.addEventListener("click", () => void saveRawMessage());
+  previewClose.addEventListener("click", closePreview);
+  function onPreviewKey(event) {
+    if (event.key === "Escape" && !previewDialog.hidden) {
+      event.preventDefault();
+      closePreview();
+    }
+  }
+  doc.addEventListener("keydown", onPreviewKey);
+
   setEmpty();
   loadMessageTheme();
 
@@ -1628,6 +2071,9 @@ export function createMailReader(pane, options = {}) {
         footerWatch.disconnect();
         footerWatch = null;
       }
+      doc.removeEventListener("keydown", onPreviewKey);
+      closePreview();
+      previewDialog.remove();
       setEmpty();
     },
   };
@@ -1764,6 +2210,9 @@ export function createMailReader(pane, options = {}) {
       text.hidden = true;
       headerHost.hidden = true;
       sourceHost.hidden = true;
+      sourceBar.hidden = true;
+      imageStrip.hidden = true;
+      closePreview();
       files.hidden = true;
       frameHost.hidden = false;
       paneWidget.prepare();

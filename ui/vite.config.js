@@ -15,7 +15,10 @@ export default defineConfig(() => ({
        Tabulator stays its own chunk (~243 kB / ~58 kB gzip). */
     chunkSizeWarningLimit: 2000,
     rollupOptions: {
-      input: resolve(root, "index.html"),
+      input: {
+        main: resolve(root, "index.html"),
+        compose: resolve(root, "compose.html"),
+      },
     },
   },
   server: {

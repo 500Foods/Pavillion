@@ -1,6 +1,9 @@
 #ifndef PAV_BODY_H
 #define PAV_BODY_H
 
+#include "dispatch.h"
+#include "pavillion.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -30,6 +33,10 @@ int pav_body_take_core(void *result);
 
 /* Parse raw MIME and store it the same way. */
 int pav_body_store_bytes(int64_t email_rowid, const char *ra, const void *bytes, size_t len);
+
+/* Extract data:image pictures and top-level inline SVG drawings from the
+   stored HTML into the attachment table. Idempotent. 0, or -1. */
+int pav_html_embed_ensure(int64_t email_rowid);
 
 /* Rows the body wave still needs for one profile account. mode is none,
    recent, or all. recent keeps never-fetched received_at within 30 days of
@@ -72,6 +79,23 @@ void pav_print_clear(void);
 int pav_cid_read(int64_t email_rowid, const char *cid, unsigned char **out, size_t *out_n, char *mime,
                  size_t mime_n);
 
+/* Fetch the body when it is not stored. activity_kind is body.fetch or
+   attachment.download. 0, or -1 with err filled. */
+int pav_body_ensure(const char *wire_id, const char *activity_kind, PavError *err);
+
+/* Download the server blob to dest when dest is missing. 0, or -1. */
+int pav_body_download_raw(const char *wire_id, const char *dest, PavError *err);
+
+/* 1 when that remote account names this leaf hash. */
+int pav_blob_owned(const char *ra, const char *hash);
+
+/* Serve one shared leaf when that remote account names the hash.
+   0 found, 1 missing, -1 on failure. *out is malloc'd. */
+int pav_blob_read(const char *ra, const char *hash, unsigned char **out, size_t *out_n, char *mime, size_t mime_n);
+
+/* 1 when Open should warn. mime or the filename extension. */
+int pav_attach_executable(const char *mime, const char *name);
+
 /* One in-memory HTML document with remote images embedded for this viewing.
    Not the shared blob store and not the cached sanitized file. */
 
@@ -109,5 +133,17 @@ int pav_remote_view_store(int64_t email_rowid, const char *html, int gen);
    the pixel. *out is malloc'd. *embedded counts images that were embedded.
    0, or -1. No network. */
 int pav_remote_substitute(const char *html, const PavRemoteImage *images, size_t nimages, char **out, int *embedded);
+
+/* Saved remote picture for one email URL. 0 found, 1 missing, -1 on failure.
+   *out is malloc'd. */
+int pav_remote_cache_get(int64_t email_rowid, const char *url, unsigned char **out, size_t *out_n, char *mime,
+                         size_t mime_n);
+int pav_remote_cache_put(int64_t email_rowid, const char *url, const void *bytes, size_t n, const char *mime);
+
+/* Host browser fetch. 0 and bytes when the picture arrived. 1 when there is
+   no host fetch or the picture did not arrive. -1 on failure. *out is
+   malloc'd. The callback type is pav_browser_fetch_fn in pavillion.h. */
+void pav_browser_fetch_set(pav_browser_fetch_fn fn);
+int pav_browser_fetch(const char *url, int timeout_ms, unsigned char **out, size_t *out_n, char *mime, size_t mime_n);
 
 #endif

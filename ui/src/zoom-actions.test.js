@@ -157,6 +157,7 @@ test("Tables, Details, Settings, Color picker, and Icon Wizard each scale their 
     expect(mailNav.querySelector("#mail-nav-new-smart")).not.toBeNull();
     expect(mailNav.querySelector("#mail-nav-new-folder")).not.toBeNull();
     expect(mailNav.querySelector("#mail-nav-new-search")).not.toBeNull();
+    expect(mailNav.querySelector("#mail-nav-compose")).not.toBeNull();
     expect(mailNav.querySelector("#mail-saved")).toBeNull();
     expect(mailNav.querySelector(".mail-nav-split").previousElementSibling.classList.contains("mail-nav-head")).toBe(true);
     expect([...document.querySelectorAll("#mail-tree-filter-panel .pav-filter-chip")].slice(0, 3).map((button) => button.dataset.filter)).toEqual(["all", "collapse", "expand"]);

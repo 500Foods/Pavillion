@@ -1272,6 +1272,33 @@ void test_sanitize_url_space(void) {
     pav_sanitize_result_free(out, links, n);
 }
 
+void test_sanitize_compose(void) {
+    PavSanitizeOpts opts = base_opts(0, NULL);
+    char *out = NULL;
+    char **links = NULL;
+    size_t n = 0;
+    int remote = 0;
+    int ver = 0;
+    const char *html =
+        "<p class=\"keep\" id=\"here\"><a href=\"https://example.test/a\">A</a>"
+        "<span class=\"se-math\" data-se-value=\"x^2\" data-se-type=\"katex\">x</span>"
+        "<script>alert(1)</script></p>";
+
+    opts.compose = 1;
+    opts.pane_id = "compose";
+    TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
+    TEST_ASSERT_NOT_NULL(strstr(out, "class=\"keep\""));
+    TEST_ASSERT_NULL(strstr(out, "m-keep"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "id=\"here\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "href=\"https://example.test/a\""));
+    TEST_ASSERT_NULL(strstr(out, "pav-link://"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "data-se-value=\"x^2\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "data-se-type=\"katex\""));
+    TEST_ASSERT_NULL(strstr(out, "<script"));
+    TEST_ASSERT_EQUAL_UINT(0, (unsigned)n);
+    pav_sanitize_result_free(out, links, n);
+}
+
 void test_sanitize_selectors(void) {
     PavSanitizeOpts opts = base_opts(0, NULL);
     char *out = NULL;
@@ -1473,6 +1500,7 @@ int main(void) {
     RUN_TEST(test_sanitize_trusted_checkbox);
     RUN_TEST(test_sanitize_url_space);
     RUN_TEST(test_sanitize_selectors);
+    RUN_TEST(test_sanitize_compose);
     RUN_TEST(test_remote_substitute_embeds_images);
     RUN_TEST(test_remote_substitute_limits);
     return UNITY_END();

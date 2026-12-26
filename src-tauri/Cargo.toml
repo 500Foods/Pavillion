@@ -1,7 +1,7 @@
 [package]
 name = "pavillion"
 # Phase stamp 0.<Done rows>.0: the stamp is the number of Done rows in the Implementation sequence; marking a row Done moves it. The last component stays 0. PAVILLION_BUILD is the build count.
-version = "0.83.0"
+version = "0.85.0"
 description = "Pavillion"
 edition = "2024"
 
@@ -22,7 +22,8 @@ compression = ["tauri/compression"]
 [target.'cfg(target_os = "linux")'.dependencies]
 # Native start splash (src/splash.rs). Already linked by Tauri on Linux.
 gtk = "0.19"
-# Same crate wry already links. Used to mark pav-html CORS-enabled.
+# Same crate wry already links. Used to mark pav-html CORS-enabled
+# and to read a challenged remote picture from the hidden fetch view.
 webkit2gtk = { version = "3", features = ["v2_38"] }
 
 [target.'cfg(windows)'.dependencies]

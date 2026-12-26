@@ -251,6 +251,14 @@ int pav_list_append_row(json_t *messages, size_t *used, size_t max_bytes, sqlite
         free(to);
         return -1;
     }
+    if (json_object_set_new(row, "draft",
+                            (keywords != NULL && strstr(keywords, "$draft") != NULL) ? json_true() : json_false()) !=
+        0) {
+        json_decref(row);
+        free(from);
+        free(to);
+        return -1;
+    }
     if (json_array_append_new(messages, row) != 0) {
         json_decref(row);
         free(from);

@@ -1,7 +1,7 @@
 /* The shared table (N Lock, Shared table component; TABULATOR.md): the only
    module that imports Tabulator, loaded on first use as its own chunk, core
    plus the modules a table asks for (never TabulatorFull). Screens call
-   createTable(el, {id, columns, data, rowId, onRowClick, rowClass, groupBy,
+   createTable(el, {id, columns, data, rowId, onRowClick, onRowDblClick, rowClass, groupBy,
    groupHeader, groupOrder, footerElement, select, onRender, download, filter,
    indicator, onIndicatorHeader, fitTitles, onColumnResized, onWidths, movable,
    onColumnMoved, scroll, onScroll}).
@@ -372,7 +372,7 @@ export function createTable(el, options) {
   let table = null;
   let built = false;
   let destroyed = false;
-  const closedGroups = new Set();
+  const closedGroups = new Set(Array.isArray(options.closedGroups) ? options.closedGroups.map((key) => String(key)) : []);
   let groupMotion = null;
   let syncingGroups = false;
   let data = options.data || [];
@@ -1509,6 +1509,9 @@ export function createTable(el, options) {
     });
     if (typeof options.onRowClick === "function") {
       table.on("rowClick", (event, row) => options.onRowClick(row.getData(), event));
+    }
+    if (typeof options.onRowDblClick === "function") {
+      table.on("rowDblClick", (event, row) => options.onRowDblClick(row.getData(), event));
     }
   });
 

@@ -13,6 +13,8 @@ int pav_icon_libraries_check(const json_t *ui, char *err, size_t err_len);
 
 /* SHA-256 hex, 64 chars plus NUL. */
 int pav_icon_sha256(const void *data, size_t n, char out[65]);
+/* Hash a file in chunks. 0, or -1. */
+int pav_icon_sha256_file(const char *path, char out[65]);
 
 /* Standard base64. The caller frees the buffer. NULL when the text is empty or not valid. */
 unsigned char *pav_b64_decode(const char *text, size_t *out_n);

@@ -53,6 +53,9 @@ export const shellMarkup = `<div class="shell">
               <button type="button" id="mail-nav-new-search" aria-label="New search smart folder" data-pav-tip="New search smart folder">
                 <i class="icon fa-solid fa-magnifying-glass" data-icon-key="mail.nav.newSearch" data-icon-definition="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
               </button>
+              <button type="button" id="mail-nav-compose" aria-label="Compose" data-pav-tip="Compose">
+                <i class="icon fa-solid fa-pen-to-square" data-icon-key="mail.nav.compose" data-icon-definition="fa-solid fa-pen-to-square" aria-hidden="true"></i>
+              </button>
               <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="mail" data-help-section="tree" aria-label="Help for Mailboxes">
                 <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
@@ -93,6 +96,7 @@ export const shellMarkup = `<div class="shell">
             <div class="heading-list" role="list">
               <button type="button" data-heading="accounts"><i class="icon fa-solid fa-users fa-fw" data-icon-key="settings.nav.accounts" aria-hidden="true"></i>Accounts</button>
               <button type="button" data-heading="assets"><i class="icon fa-solid fa-image fa-fw" data-icon-key="settings.nav.assets" aria-hidden="true"></i>Assets</button>
+              <button type="button" data-heading="composer"><i class="icon fa-solid fa-pen-to-square fa-fw" data-icon-key="settings.nav.composer" aria-hidden="true"></i>Composer</button>
               <button type="button" data-heading="features" aria-current="true"><i class="icon fa-solid fa-sliders fa-fw" data-icon-key="settings.nav.features" aria-hidden="true"></i>Features</button>
               <button type="button" data-heading="fonts"><i class="icon fa-solid fa-font fa-fw" data-icon-key="settings.nav.fonts" aria-hidden="true"></i>Fonts</button>
               <button type="button" data-heading="formats"><i class="icon fa-solid fa-calendar-day fa-fw" data-icon-key="settings.nav.formats" aria-hidden="true"></i>Formats</button>
@@ -282,6 +286,14 @@ export const shellMarkup = `<div class="shell">
                 <input type="range" min="0.05" max="5" step="0.05" value="1" />
                 <span class="zoom-value">100%</span>
               </label>
+              <label class="zoom" data-zoom="composeHeader"><span class="zoom-label">Composer header</span>
+                <input type="range" min="0.05" max="5" step="0.05" value="1" />
+                <span class="zoom-value">100%</span>
+              </label>
+              <label class="zoom" data-zoom="composeBody"><span class="zoom-label">Composer body</span>
+                <input type="range" min="0.05" max="5" step="0.05" value="1" />
+                <span class="zoom-value">100%</span>
+              </label>
               <label class="zoom" data-zoom="log"><span class="zoom-label">Log</span>
                 <input type="range" min="0.05" max="5" step="0.05" value="1" />
                 <span class="zoom-value">100%</span>
@@ -459,6 +471,28 @@ export const shellMarkup = `<div class="shell">
               <p class="muted">Database is message text, contacts, and calendars. Document is attachments and files. They stay on this machine up to these sizes. Beside each one is what is on disk now, and the free space on the volume that holds this storage. Each account lists how many of those entries are on the server, and their size. The Total row adds each column on its own. Database and Document are not added together. Database counts messages, contacts, and events. Document counts attachments and files. A size is shown after Check sizes has split mail into message text and attachments. A contact, calendar, or file size that was not reported is left out. A progress bar and Cancel show while that runs, and the line beside the button is when it last finished. Message list is how many messages a folder shows, newest first. It starts at 10000 and is a whole number from 1 to 10000. It is not a disk size. Inline text starts at 2 MB and is a whole number from 1 to 1048576. A plain-text message within that size is included whole. A larger one stays in its file, and a cut-off copy is not shown. HTML stays in its file. Remote image starts at 10 MB and is a whole number from 1 to 20. Remote images starts at 500 and is a whole number from 1 to 1000. Remote images total starts at 50 MB and is a whole number from 1 to 100. Image timeout starts at 8 s and is a whole number from 1 to 16. Image set starts at 20 s and is a whole number from 1 to 40. Those five are how Load fetches pictures in a letter. A picture past the saved count, size, or total stays blank. Requests per server starts at 6 and requests per account starts at 2. Each is a whole number from 1 to 32, and the account number is not saved above the server number. When one account is the only one using a server, it may use the full server number. Recent icons is how many Icon Wizard picks are kept, from 1 to 48, starting at 12. Motion is how long the radial menu, the filter bars, and tree and table sections take to open or close, from 0 to 2500 ms, starting at 600. 0 is instant. Apply saves these limits. The next finished sync drops the oldest opened message text and documents that are over a limit. Drafts, flagged messages, and mail waiting to send stay. Contacts and calendars stay. The log size cap is on Logs.</p>
             </div>
             <div class="button-bar pav-module-footer" id="limits-footer" role="toolbar" aria-label="Limits actions"></div>
+          </div>
+          <div data-settings="composer" hidden>
+            <div class="button-bar settings-bar" role="toolbar" aria-label="Composer">
+              <span class="settings-bar-title"><i class="icon fa-solid fa-pen-to-square fa-fw" data-icon-key="settings.nav.composer" aria-hidden="true"></i>Composer</span>
+              <span class="log-bar-spacer"></span>
+              <button type="button" class="help-jump" data-help-page="settings" data-help-section="composer" aria-label="Help for Composer">
+                <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
+              </button>
+            </div>
+            <div class="settings-body">
+              <label class="composer-identity">Default From
+                <select id="composer-identity" aria-label="Default From"></select>
+              </label>
+              <p class="muted">A new draft uses this address. The first identity is used when none is chosen.</p>
+              <label class="composer-identity">Default format
+                <select id="composer-format" aria-label="Default format">
+                  <option value="html">HTML</option>
+                  <option value="plain">Plain text</option>
+                </select>
+              </label>
+              <p class="muted">A new draft uses this format. An open draft keeps the format it already has.</p>
+            </div>
           </div>
           <div data-settings="mail" hidden>
             <div class="button-bar pav-module-toolbar" id="mail-toolbar" role="toolbar" aria-label="Mail">

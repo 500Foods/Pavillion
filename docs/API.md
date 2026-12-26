@@ -274,15 +274,41 @@ Lists address books for the signed-in accounts.
 
 ### attachment.open
 
-State: planned (N-7)
+State: real (N-7)
 
-Copies one part into the runtime open directory and asks the host to open it.
+Copies one stored part into the runtime open directory and asks the host to open it.
+
+Args: `{messageId, partId}`. `messageId` is `msg:<ra_id>:<emailId>`. `partId` is the stored part id. Any other key, a missing or empty id, an id that does not start with `msg:`, or a missing `partId` is `bad_args`. A well-formed id that is not a stored row, or a part that is not on that message, is `not_found`.
+
+When the body is not stored, this command fetches it first. A download runs as activity `attachment.download`. The copy uses a sanitized filename under `$XDG_RUNTIME_DIR/pavillion/open/`. The host opens that copy. The page asks first when the type is executable. This command does not ask.
+
+Result: `{}`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `auth`, `network`, `server`, `internal`.
 
 ### attachment.save
 
-State: planned (N-7)
+State: real (N-7)
 
-`{messageId, partId, destPath?}`. Writes the part to disk. The host supplies the path when `destPath` is omitted.
+Writes one stored part to disk.
+
+Args: `{messageId, partId, destPath}`. `messageId` and `partId` match `attachment.open`. `destPath` is an absolute path. The page opens the host save dialog and then calls with that path. An omitted or empty `destPath` is `bad_args`. When the body is not stored, this command fetches it first. A download runs as activity `attachment.download`. Save does not warn on executable types.
+
+Result: `{}`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `auth`, `network`, `server`, `internal`.
+
+### attachment.save_all
+
+State: real (N-7)
+
+Writes every stored part whose disposition is attachment into one folder.
+
+Args: `{messageId, destDir}`. `messageId` matches `attachment.open`. `destDir` is an absolute directory that already exists. The page opens the host folder dialog and then calls with that path. An omitted or empty `destDir`, or a path that is not a directory, is `bad_args`. Embedded Content is not written. A filename already in that folder gets a numeric suffix before the extension. When the body is not stored, this command fetches it first. A download runs as activity `attachment.download`. Save All does not warn on executable types.
+
+Result: `{}`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `auth`, `network`, `server`, `internal`.
 
 ### calendar.list
 
@@ -388,21 +414,43 @@ State: planned (O-4)
 
 ### draft.discard
 
-State: planned (O-1)
+State: real (O-1)
 
-Discards a local draft and queues deletion of the server copy.
+`{id}`. `id` is the local draft id. Discards the local draft and queues deletion of the server copy. Result: `{opId}`. `opId` is the `draft.destroy` queue row, for tab-bar Undo. A missing id, an unknown key, or an id that is not a local draft is `bad_args` or `not_found`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
+
+### draft.get
+
+State: real (O-1)
+
+`{id}` or `{messageId}`. One of them is required. `id` is the local draft id. `messageId` is `msg:<raId>:<emailId>`. A stored `$draft` with no local row is copied into `draft_local`. Result: the Lock draft object, plus `serverEmailId` (null until the first successful server save). `format` is `html` or `plain`. A missing `format` on an old row is `html`. A missing both, both present, an unknown key, or an id that is not a draft is `bad_args` or `not_found`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### draft.new
 
-State: planned (O-1)
+State: real (O-1)
 
-`{mode, sourceId?, identityId?}`. Starts a new, reply, reply-all, or forward draft.
+`{mode, sourceId?, identityId?, accountId?}`. `mode` is `new`, `reply`, `reply_all`, `forward`, or `forward_attach`. Starts a draft and writes `draft_local` at once. Omitted `identityId` uses `preferences.default_identity`, else the first identity of `accountId`, else the first identity in the profile. A new draft copies that identity's stored Reply-To onto `replyTo` when the identity has one. A new draft copies `preferences.mail.composeFormat` onto `format`. `reply` and `reply_all` set `inReplyTo` and `references` from `sourceId`. Result: the Lock draft object.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### draft.save
 
-State: planned (O-1)
+State: real (O-1)
 
-Saves the draft locally and queues the server copy.
+`{id, to?, cc?, bcc?, replyTo?, subject?, text?, html?, identityId?, server?}`. Writes `draft_local`. `replyTo` is the draft Reply-To list. `html` is sanitized in compose mode before it is stored. When `html` is present and `text` is omitted, `text` is `pav_html_text` of that HTML. `server` true queues `draft.save` (`Email/set` create with `$draft` and `$seen`, destroying the previous server draft id). Omitted `server` is false. Result: the Lock draft object.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
+
+### html.sanitize
+
+State: real (O-2)
+
+`{html}`. Sanitizes `html` in compose mode and returns `{html, text}`. `text` is `pav_html_text` of the sanitized HTML. A missing `html`, a non-string, or an unknown key is `bad_args`. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_ready`, `internal`.
 
 ### draft.send
 
@@ -746,9 +794,9 @@ State: real (N-1)
 
 One stored message. Args: `{id, allowRemote, trusted, headers}`. `id` is `msg:<ra_id>:<emailId>`, the same non-splitting shape as a mailbox id. `allowRemote` is a boolean and defaults to false. `trusted` is a boolean and defaults to false. `headers` is a boolean and defaults to false. Any other key, a missing or empty id, an id that does not start with `msg:`, a non-boolean `allowRemote`, a non-boolean `trusted`, or a non-boolean `headers` is `bad_args`. A well-formed id that is not a stored row is `not_found`. Adding `trusted` does not bump `PAVILLION_API_VERSION`. Adding `headers` does not bump it either.
 
-A cached body is returned when `body_state` is `fetched` and every stored body file is still on disk. When `body_cache.store_version` is missing or behind the current store version, that open downloads the raw message once and stores the current parse. A failed upgrade still returns the old cache. Anything else fetches. When an HTML file is present, this command uses the sanitized files written when the body was stored, writes them first if they are missing or stale, and returns `htmlUrl`, `htmlBytes`, `links`, and `linkText`. `htmlBytes` is the size of the HTML `pav-html` will serve for this viewing. `hasRemote` is true when that HTML referred to a remote image. `allowRemote` false serves the blocked file for this viewing and drops a loaded viewing. `allowRemote` true sanitizes the raw HTML again with those remote addresses kept, fetches the images for this viewing, rewrites them to `data:` URLs, and does not write the cached files or the shared store. A fetch follows one same-host `http` to `https` redirect. `remoteLoaded` is true only when at least one image was embedded.
+A cached body is returned when `body_state` is `fetched` and every stored body file is still on disk. When `body_cache.store_version` is missing or behind the current store version, that open downloads the raw message once and stores the current parse. A failed upgrade still returns the old cache. Anything else fetches. When an HTML file is present, this command uses the sanitized files written when the body was stored, writes them first if they are missing or stale, and returns `htmlUrl`, `htmlBytes`, `links`, and `linkText`. `htmlBytes` is the size of the HTML `pav-html` will serve for this viewing. `hasRemote` is true when that HTML referred to a remote image. `allowRemote` false serves the blocked file for this viewing and drops a loaded viewing. `allowRemote` true sanitizes the raw HTML again with those remote addresses kept, fetches the images for this viewing, rewrites them to `data:` URLs, and does not write the cached sanitized files. A picture already saved for that email and URL is read from the shared store. A new successful fetch is written to the shared store and `remote_image`. A fetch follows one same-host `http` to `https` redirect. A `cf-mitigated: challenge` reply retries that URL in the hidden browser view. That view keeps bytes only when the loaded resource is that same URL. If that fetch does not return the picture, Load tries that URL two more times. After the third miss, that picture stays the pixel. `remoteLoaded` is true only when at least one image was embedded. When this call has `allowRemote` true, `attachments` includes each saved remote picture.
 
-`trusted` true serves the cached trusted file, which keeps a checkbox `input` and a `label` `for`, and which writes chart tooltips as `data-pav-tip`. Scripts stay out. An untrusted file writes no chart tip. That file is written with the untrusted file. It does not replace the untrusted file. `trusted` false, or the next `message.get` that omits it, serves the untrusted file and drops a loaded slot unless `allowRemote` installed one. Leaving the message, which is the next `message.get` with `allowRemote` false and `trusted` false, drops that copy. A failed image stays the pixel. Attachment rows carry part id, name, mime, size, cid, disposition, and the leaf hash when that parse stored it. A Content-ID leaf is served on `pav-cid` when that cid belongs to that email. Other attachment bytes stay in the shared store after the parse. Opening and saving them stays N-7. A cached body whose store version is behind, or whose cid leaf is missing, downloads the raw message once and splits every leaf into the profile-wide store. When the cached sanitizer version is older, and the letter has Content-ID parts, that open downloads the raw message again and stores those parts again. `headers` true downloads the raw message once when `body-head:<rowid>` is missing, and writes that header block.
+`trusted` true serves the cached trusted file, which keeps a checkbox `input` and a `label` `for`, and which writes chart tooltips as `data-pav-tip`. Scripts stay out. An untrusted file writes no chart tip. That file is written with the untrusted file. It does not replace the untrusted file. `trusted` false, or the next `message.get` that omits it, serves the untrusted file and drops a loaded slot unless `allowRemote` installed one. Leaving the message, which is the next `message.get` with `allowRemote` false and `trusted` false, drops that copy. A failed image stays the pixel. Attachment rows carry part id, name, mime, size, cid, disposition, and the leaf hash when that parse stored it. Embedded Content also includes each `data:image` picture and each top-level inline SVG drawing extracted from the stored HTML. Those rows use part ids `html:img:<n>` and `html:svg:<n>`. When this call has `allowRemote` true, Embedded Content also includes each saved remote picture as part id `remote:<n>`. Before Load, those remote rows are omitted. A Content-ID leaf is served on `pav-cid` when that cid belongs to that email. Other attachment bytes stay in the shared store after the parse. `pav-blob://<raId>/<hash>` serves a stored leaf when that remote account names the hash. The page asks with `pav-blob://localhost/<raId>/<hash>`. Opening and saving them is `attachment.open`, `attachment.save`, and `attachment.save_all`. A cached body whose store version is behind, or whose cid leaf is missing, downloads the raw message once and splits every leaf into the profile-wide store. When the cached sanitizer version is older, and the letter has Content-ID parts, that open downloads the raw message again and stores those parts again. `headers` true downloads the raw message once when `body-head:<rowid>` is missing, and writes that header block.
 
 Result:
 
@@ -854,7 +902,7 @@ Result:
 }
 ```
 
-`messages` is at most `preferences.cache.listRows` (default 10,000, from 1 to 10,000). `total` counts every matching row, including rows past that cap and past the 2 MB cut. A row whose `keywords` object contains `$deleted` is omitted, and `total` counts the rows that remain. Null or invalid keywords stay. The keyword stays stored. Order for a mailbox, a role, a smart folder, or a flat thread is `received_at` descending, then `email.rowid` descending. `receivedAt` for those is the mailbox membership time. A smart folder uses the newest membership time among its member mailboxes. Unread, flagged, and search use the message's `received_at`. Search order is bm25, then that time, then `email.rowid`. `from` and `to` are the first address's name, or its email when the name is empty, or `""`. `subject` and `preview` are `""` when stored null. The result `accountId` is the profile account for `mailbox` and `threaded`, and null for `unified`, `smart`, and for a search that is not pinned to one account. Each row's `accountId` is the profile account that owns that message. Each row includes `raId`, the remote account id. Each row also includes `marks`, the six names `heart`, `star`, `bookmark`, `tag`, `clock`, and `briefcase` that are on in that message's keywords (Andrew, 2026-12-21). Each row includes `threadId`, the stored server thread id, or `""` when that id is missing (N-6c). Adding `threadId` does not bump `PAVILLION_API_VERSION`. The row `id` stays the stored email id, and the page asks `message.get` for `msg:<raId>:<id>`. Strings are data. The reply stays under 2 MB: a further row that would pass that is left out, and the first row is kept even when it alone passes 2 MB. `total` does not change.
+`messages` is at most `preferences.cache.listRows` (default 10,000, from 1 to 10,000). `total` counts every matching row, including rows past that cap and past the 2 MB cut. A row whose `keywords` object contains `$deleted` is omitted, and `total` counts the rows that remain. Null or invalid keywords stay. The keyword stays stored. Order for a mailbox, a role, a smart folder, or a flat thread is `received_at` descending, then `email.rowid` descending. `receivedAt` for those is the mailbox membership time. A smart folder uses the newest membership time among its member mailboxes. Unread, flagged, and search use the message's `received_at`. Search order is bm25, then that time, then `email.rowid`. `from` and `to` are the first address's name, or its email when the name is empty, or `""`. `subject` and `preview` are `""` when stored null. The result `accountId` is the profile account for `mailbox` and `threaded`, and null for `unified`, `smart`, and for a search that is not pinned to one account. Each row's `accountId` is the profile account that owns that message. Each row includes `raId`, the remote account id. Each row also includes `marks`, the six names `heart`, `star`, `bookmark`, `tag`, `clock`, and `briefcase` that are on in that message's keywords (Andrew, 2026-12-21). Each row includes `threadId`, the stored server thread id, or `""` when that id is missing (N-6c). Adding `threadId` does not bump `PAVILLION_API_VERSION`. Each row includes `draft`, true when the stored keywords contain `$draft` (O-1). Adding `draft` does not bump `PAVILLION_API_VERSION`. The row `id` stays the stored email id, and the page asks `message.get` for `msg:<raId>:<id>`. Strings are data. The reply stays under 2 MB: a further row that would pass that is left out, and the first row is kept even when it alone passes 2 MB. `total` does not change.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `internal`, `too_large`.
 
@@ -868,9 +916,17 @@ Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### message.raw
 
-State: planned (N-7)
+State: real (N-7)
 
-Writes the raw `.eml` into the cache and returns its path.
+Writes the raw `.eml` into the profile cache and returns its path.
+
+Args: `{id, destPath?}`. `id` is `msg:<ra_id>:<emailId>`. Any other key, a missing or empty id, or an id that does not start with `msg:` is `bad_args`. A well-formed id that is not a stored row is `not_found`. `destPath`, when present, is an absolute path. The page opens the host save dialog and then calls again with that path.
+
+The exact server bytes stay named by `email.blob_id`. When that file is not already in the cache, this command downloads it. The page then offers the path through the host save dialog. When `destPath` is set, the cache file is copied there.
+
+Result: `{path}`. `path` is the absolute cache file.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `auth`, `network`, `server`, `internal`.
 
 ### message.set_flags
 
@@ -959,8 +1015,9 @@ Result:
   "chrome": "system",
   "logLevel": "info",
   "cache": { "bodiesMb": 2048, "blobsMb": 4096, "listRows": 10000, "inlineMb": 2 },
-  "mail": { "cssExtra": [], "messageTheme": null, "remoteImageMb": 10, "remoteImageCount": 500, "remoteImagesMb": 50, "remoteImageSec": 8, "remoteImagesSec": 20, "readingWpm": 250, "markReadMs": 1000 },
-  "sync": { "maxInFlightPerServer": 6, "maxInFlightPerAccount": 2 }
+  "mail": { "cssExtra": [], "messageTheme": null, "remoteImageMb": 10, "remoteImageCount": 500, "remoteImagesMb": 50, "remoteImageSec": 8, "remoteImagesSec": 20, "readingWpm": 250, "markReadMs": 1000, "composeFormat": "html" },
+  "sync": { "maxInFlightPerServer": 6, "maxInFlightPerAccount": 2 },
+  "defaultIdentity": null
 }
 ```
 
@@ -978,9 +1035,11 @@ Args: any subset of the `prefs.get` result. Booleans are JSON booleans. Width, h
 
 `cache` is an object with `bodiesMb`, `blobsMb`, `listRows`, `inlineMb`, or any subset of those. `bodiesMb`, `blobsMb`, and `inlineMb` are integers from 1 to 1048576. `inlineMb` defaults to 2 and is the largest plain-text file `message.get` includes. `listRows` is an integer from 1 to 10000. An empty `cache` object, or any other cache key, is `bad_args`. Absent cache keys stay as stored.
 
-`mail` is an object with `cssExtra`, `messageTheme`, `remoteImageMb`, `remoteImageCount`, `remoteImagesMb`, `remoteImageSec`, `remoteImagesSec`, `readingWpm`, `markReadMs`, or any subset of those. `cssExtra` is an array of property names. A name matches `^[a-z][a-z0-9-]{0,39}$`. `position`, `behavior`, and a leading `-` are rejected. At most 32 names. Duplicates are allowed. An empty array clears the extras. `messageTheme` is `light` or `dark`. `remoteImageMb` is an integer from 1 to 20. `remoteImageCount` is an integer from 1 to 1000. `remoteImagesMb` is an integer from 1 to 100. `remoteImageSec` is an integer from 1 to 16. `remoteImagesSec` is an integer from 1 to 40. `readingWpm` is an integer from 50 to 1000. `markReadMs` is an integer from 0 to 60000. Absent mail keys stay as stored. An empty `mail` object, a non-string, an unknown mail key, a `messageTheme` outside that pair, a Load cap, `readingWpm`, or `markReadMs` that is not an integer or is outside its range, or a name outside that rule is `bad_args`. The built-in CSS list does not change. `prefs.get` returns `messageTheme` as the stored string, or null when it is unset. `prefs.get` returns the five Load caps, `readingWpm`, and `markReadMs` as stored integers.
+`mail` is an object with `cssExtra`, `messageTheme`, `remoteImageMb`, `remoteImageCount`, `remoteImagesMb`, `remoteImageSec`, `remoteImagesSec`, `readingWpm`, `markReadMs`, `composeFormat`, or any subset of those. `composeFormat` is `html` or `plain`. `cssExtra` is an array of property names. A name matches `^[a-z][a-z0-9-]{0,39}$`. `position`, `behavior`, and a leading `-` are rejected. At most 32 names. Duplicates are allowed. An empty array clears the extras. `messageTheme` is `light` or `dark`. `remoteImageMb` is an integer from 1 to 20. `remoteImageCount` is an integer from 1 to 1000. `remoteImagesMb` is an integer from 1 to 100. `remoteImageSec` is an integer from 1 to 16. `remoteImagesSec` is an integer from 1 to 40. `readingWpm` is an integer from 50 to 1000. `markReadMs` is an integer from 0 to 60000. Absent mail keys stay as stored. An empty `mail` object, a non-string, an unknown mail key, a `messageTheme` outside that pair, a `composeFormat` outside `html` and `plain`, a Load cap, `readingWpm`, or `markReadMs` that is not an integer or is outside its range, or a name outside that rule is `bad_args`. The built-in CSS list does not change. `prefs.get` returns `messageTheme` as the stored string, or null when it is unset. `prefs.get` returns the five Load caps, `readingWpm`, and `markReadMs` as stored integers.
 
 `sync` is an object with `maxInFlightPerServer`, `maxInFlightPerAccount`, or both. Each is an integer from 1 to 32. The account cap is stored no higher than the server cap. An empty `sync` object, or any other sync key, is `bad_args`. Absent sync keys stay as stored. The running caps change with the write.
+
+`defaultIdentity` is `{accountId, raId, id}` or null. Null clears the key. A missing identity is `not_found`. Adding the field does not bump `PAVILLION_API_VERSION`.
 
 Result: the `prefs.get` object after the write.
 

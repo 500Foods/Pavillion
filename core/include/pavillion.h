@@ -148,6 +148,12 @@ int pav_print_pdf_path(char *out, size_t len);
 /* Opens an absolute file path in the system handler. Returns 0, or -1. */
 int pav_open_path(const char *path);
 
+/* Hidden browser fetch for a challenged remote picture. The shell installs
+   the host callback. 0 and bytes, 1 when the picture did not arrive, -1. */
+typedef int (*pav_browser_fetch_fn)(const char *url, int timeout_ms, unsigned char **out, size_t *out_n, char *mime,
+                                    size_t mime_n);
+void pav_browser_fetch_set(pav_browser_fetch_fn fn);
+
 /* H-5 host heartbeats. Safe from the native main thread. */
 void pav_watchdog_host_beat(void);
 void pav_watchdog_set_ui_visible(int visible);

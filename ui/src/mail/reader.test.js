@@ -14,10 +14,28 @@ function fakeApi(messages) {
   return {
     calls,
     opened,
+    attachment: {
+      open(body) {
+        calls.push({ open: body });
+        return Promise.resolve({});
+      },
+      save(body) {
+        calls.push({ save: body });
+        return Promise.resolve({});
+      },
+      saveAll(body) {
+        calls.push({ saveAll: body });
+        return Promise.resolve({});
+      },
+    },
     message: {
       thread(body) {
         calls.push({ thread: body });
         return Promise.resolve({ threadId: "", messages: [] });
+      },
+      raw(body) {
+        calls.push({ raw: body });
+        return Promise.resolve({ path: "/tmp/pavillion-cache/raw/1.eml" });
       },
       get(body) {
         calls.push(body);
@@ -278,9 +296,13 @@ test("a selected message is text plus the sandboxed html url", async () => {
     [...row.querySelectorAll("td")].map((cell) => cell.textContent),
   );
   expect(attachRows).toEqual([
-    ["icon", "saved.txt", "text/plain", "4 b"],
-    ["preview", "pic.png", "image/png", "68 b"],
+    ["Attachments1"],
+    ["icon", "4 b", "saved.txt", "text/plain"],
+    ["Embedded Content1"],
   ]);
+  expect([...pane.querySelectorAll(".mail-reader-files .pav-group-count")].map((node) => node.textContent)).toEqual(["1", "1"]);
+  pane.querySelector(".mail-reader-files tr[data-attach-group='Embedded Content']").click();
+  expect([...pane.querySelectorAll(".mail-reader-files tr")].some((row) => row.textContent.includes("pic.png"))).toBe(true);
   expect(pane.querySelector(".mail-reader-zoom").dataset.zoom).toBe("mailAttachments");
   pane.querySelector(".mail-reader-tab[data-view='plain']").click();
   expect(pane.querySelector(".mail-reader-zoom").dataset.zoom).toBe("mailPlain");
@@ -795,6 +817,47 @@ test("the expanded header shows Reply-To when that list is present", async () =>
   pane.remove();
 });
 
+test("Load refreshes Embedded Content from the reply", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const blocked = { ...htmlMessage, attachments: [] };
+  const api = fakeApi({ "msg:foods/a1:e1": blocked });
+  const inner = api.message.get.bind(api);
+  api.message.get = (body) => inner(body).then((found) => {
+    if (body && body.allowRemote === true) {
+      return {
+        ...found,
+        remoteLoaded: true,
+        attachments: [{
+          partId: "remote:1",
+          name: "sale.png",
+          mime: "image/png",
+          size: 12,
+          disposition: "inline",
+          blobId: "abc",
+        }],
+      };
+    }
+    return found;
+  });
+  const reader = createMailReader(pane, { api, confirm: () => Promise.resolve(false) });
+  await reader.open("msg:foods/a1:e1");
+  pane.querySelector(".mail-reader-tab[data-view='attachments']").click();
+  expect(pane.querySelector(".mail-reader-files").hidden).toBe(true);
+  expect(pane.querySelector(".mail-reader-nofiles").textContent).toBe("No attachments.");
+  pane.querySelector(".mail-reader-tab[data-view='message']").click();
+  pane.querySelector(".mail-reader-load-remote").click();
+  await vi.waitFor(() => {
+    expect(api.calls.at(-1)).toEqual({ id: "msg:foods/a1:e1", allowRemote: true });
+    expect(pane.querySelector(".mail-reader-remote").hidden).toBe(true);
+  });
+  pane.querySelector(".mail-reader-tab[data-view='attachments']").click();
+  pane.querySelector(".mail-reader-files tr[data-attach-group='Embedded Content']").click();
+  expect([...pane.querySelectorAll(".mail-reader-files tr")].some((row) => row.textContent.includes("sale.png"))).toBe(true);
+  reader.stop();
+  pane.remove();
+});
+
 test("the attachments tab uses the shared navigator", async () => {
   const pane = document.createElement("div");
   const footer = document.createElement("div");
@@ -809,15 +872,160 @@ test("the attachments tab uses the shared navigator", async () => {
   });
   await reader.open("msg:foods/a1:e1");
   pane.querySelector(".mail-reader-tab[data-view='attachments']").click();
-  expect([...footer.querySelectorAll(".pav-module-nav button")].map((b) => b.dataset.moduleAction || b.dataset.step)).toEqual([
-    "first", "pagePrev", "prev", "refresh", "add", "clone", "delete", "export", "settings", "next", "pageNext", "last",
+  expect([...footer.querySelectorAll(".pav-module-nav button")].map((b) => b.dataset.moduleAction || b.dataset.step).filter(Boolean)).toEqual([
+    "first", "pagePrev", "prev", "refresh", "save", "open", "saveAll", "export", "settings", "next", "pageNext", "last",
   ]);
   expect(footer.querySelectorAll(".pav-nav-gap")).toHaveLength(2);
-  expect(footer.querySelector('[data-module-action="add"]').disabled).toBe(true);
+  expect(footer.querySelector('[data-module-action="add"]')).toBeNull();
   expect(footer.querySelector('[data-module-action="export"]').disabled).toBe(false);
+  expect(footer.querySelector(".mail-footer-info")).toBeNull();
+  expect(footer.querySelector('[data-attach-action="save"]')).not.toBeNull();
+  expect(footer.querySelector('[data-attach-action="open"]')).not.toBeNull();
+  expect(footer.querySelector('[data-attach-action="saveAll"]')).not.toBeNull();
   pane.querySelector(".mail-reader-tab[data-view='plain']").click();
   expect(footer.querySelector(".mail-footer-stats")).not.toBeNull();
   reader.stop();
   pane.remove();
   footer.remove();
+});
+
+const HASH = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+test("attachment click selects, double-click previews an image, and Open asks before an executable", async () => {
+  const pane = document.createElement("div");
+  const footer = document.createElement("div");
+  footer.className = "button-bar";
+  document.body.append(pane, footer);
+  const confirms = [];
+  const saved = [];
+  const api = fakeApi({
+    "msg:foods/a1:e1": {
+      ...htmlMessage,
+      attachments: [
+        { partId: "2", name: "pic.png", mime: "image/png", size: 68, blobId: HASH, disposition: "attachment" },
+        { partId: "3", name: "setup.exe", mime: "application/x-msdownload", size: 12, blobId: HASH, disposition: "attachment" },
+      ],
+    },
+  });
+  const reader = createMailReader(pane, {
+    api,
+    footer,
+    menu: { open() {} },
+    confirm(spec) {
+      confirms.push(spec);
+      return Promise.resolve(false);
+    },
+    hostServices: {
+      dialog: {
+        save: async (spec) => {
+          saved.push(spec);
+          return "/tmp/out.bin";
+        },
+        open: async (spec) => {
+          saved.push(spec);
+          return "/tmp/all";
+        },
+      },
+    },
+  });
+  await reader.open("msg:foods/a1:e1");
+  const strip = pane.querySelector(".mail-reader-images");
+  expect(strip.hidden).toBe(false);
+  expect(strip.querySelector("figcaption").textContent).toBe("pic.png");
+  expect(strip.querySelector("img").getAttribute("src")).toBe(`pav-blob://localhost/foods%2Fa1/${HASH}`);
+  strip.querySelector(".mail-reader-image").click();
+  const dialog = document.querySelector(".mail-reader-preview-dialog");
+  expect(dialog.hidden).toBe(false);
+  expect(dialog.querySelector("p").textContent).toBe("pic.png");
+  expect(dialog.querySelector(".mail-reader-preview-close").getAttribute("aria-label")).toBe("Close");
+  dialog.querySelector(".mail-reader-preview-close").click();
+  expect(dialog.hidden).toBe(true);
+  strip.querySelector(".mail-reader-image").click();
+  expect(dialog.hidden).toBe(false);
+  dialog.click();
+  expect(dialog.hidden).toBe(true);
+
+  pane.querySelector(".mail-reader-tab[data-view='attachments']").click();
+  const rows = [...pane.querySelectorAll(".mail-reader-files tr[data-attach-id]")];
+  rows[0].click();
+  expect(api.calls.filter((item) => item.open)).toEqual([]);
+  rows[0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  expect(dialog.hidden).toBe(false);
+  dialog.querySelector(".mail-reader-preview-close").click();
+
+  rows[1].click();
+  footer.querySelector('[data-attach-action="open"]').click();
+  await vi.waitFor(() => expect(confirms.at(-1) && confirms.at(-1).okLabel).toBe("Open"));
+  expect(api.calls.filter((item) => item.open)).toEqual([]);
+
+  footer.querySelector('[data-attach-action="save"]').click();
+  await vi.waitFor(() => expect(api.calls.at(-1)).toEqual({
+    save: { messageId: "msg:foods/a1:e1", partId: "3", destPath: "/tmp/out.bin" },
+  }));
+  expect(saved).toHaveLength(1);
+
+  footer.querySelector('[data-attach-action="saveAll"]').click();
+  await vi.waitFor(() => expect(api.calls.at(-1)).toEqual({
+    saveAll: { messageId: "msg:foods/a1:e1", destDir: "/tmp/all" },
+  }));
+  expect(saved.at(-1)).toEqual({ directory: true, title: "Save all attachments" });
+
+  pane.querySelector(".mail-reader-tab[data-view='source']").click();
+  pane.querySelector(".mail-reader-save-eml").click();
+  await vi.waitFor(() => expect(api.calls.filter((item) => item.raw).length).toBe(2));
+  expect(api.calls.filter((item) => item.raw)).toEqual([
+    { raw: { id: "msg:foods/a1:e1" } },
+    { raw: { id: "msg:foods/a1:e1", destPath: "/tmp/out.bin" } },
+  ]);
+  reader.stop();
+  pane.remove();
+  footer.remove();
+});
+
+test("the Embedded Content group count uses thousands separators", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const attachments = Array.from({ length: 1158 }, (_, i) => ({
+    partId: `html:img:${i + 1}`,
+    name: `pic-${i + 1}.png`,
+    mime: "image/png",
+    size: 68,
+    blobId: HASH,
+    disposition: "inline",
+  }));
+  const api = fakeApi({
+    "msg:foods/a1:e1": { ...htmlMessage, attachments },
+  });
+  const reader = createMailReader(pane, { api });
+  await reader.open("msg:foods/a1:e1");
+  pane.querySelector(".mail-reader-tab[data-view='attachments']").click();
+  expect(pane.querySelector(".mail-reader-files .pav-group-count").textContent).toBe("1,158");
+  reader.stop();
+  pane.remove();
+});
+
+test("an SVG picture sits on white in the table, the strip, and the viewer", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const api = fakeApi({
+    "msg:foods/a1:e1": {
+      ...htmlMessage,
+      attachments: [
+        { partId: "html:svg:1", name: "chart.svg", mime: "image/svg+xml", size: 120, blobId: HASH, disposition: "attachment" },
+      ],
+    },
+  });
+  const reader = createMailReader(pane, { api });
+  await reader.open("msg:foods/a1:e1");
+  const stripImg = pane.querySelector(".mail-reader-images img");
+  expect(stripImg.classList.contains("mail-reader-svg")).toBe(true);
+  stripImg.closest(".mail-reader-image").click();
+  expect(document.querySelector(".mail-reader-preview-dialog img").classList.contains("mail-reader-svg")).toBe(true);
+  document.querySelector(".mail-reader-preview-close").click();
+  pane.querySelector(".mail-reader-tab[data-view='attachments']").click();
+  expect([...pane.querySelectorAll(".mail-reader-files th")].map((node) => node.textContent)).toEqual([
+    "Preview", "Size", "Filename", "Type",
+  ]);
+  reader.stop();
+  pane.remove();
 });

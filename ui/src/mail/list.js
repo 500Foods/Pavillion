@@ -516,6 +516,16 @@ export function createMailList(api, pane, options = {}) {
     return options.onSelect(stored === "" ? "" : wireId(stored));
   }
 
+  function chooseRow(id) {
+    if (typeof options.onChoose !== "function") {
+      return;
+    }
+    const row = shown.find((item) => item && item.id === id) || null;
+    if (row) {
+      options.onChoose(row);
+    }
+  }
+
   function paintPicked() {
     if (table && typeof table.selectMany === "function") {
       table.selectMany(picked);
@@ -551,6 +561,7 @@ export function createMailList(api, pane, options = {}) {
     paintPicked();
     paintNav();
     publish(selected);
+    chooseRow(selected);
   }
 
   function togglePick(id) {
@@ -795,6 +806,7 @@ export function createMailList(api, pane, options = {}) {
     host.focus();
     if (selected !== "") {
       publish(selected);
+      chooseRow(selected);
     }
   }
 

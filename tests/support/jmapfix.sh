@@ -49,6 +49,8 @@
 #   ?remote=1            -> on GET /jmap/session, e0's HTML names one image on
 #                           this fixture host. A later download of b0 is that
 #                           raw message, even if an earlier test left a blob.
+#   ?challenge=1         -> on GET /jmap/session, e0's HTML names one image
+#                           that answers 403 with cf-mitigated: challenge.
 #   ?redirect=1          -> on GET /jmap/session, e0's HTML names one http
 #                           image that answers 301 to the https pixel. A later
 #                           download of b0 is that raw message.
@@ -161,6 +163,7 @@ reason() {
     307) echo "Temporary Redirect" ;;
     400) echo "Bad Request" ;;
     401) echo "Unauthorized" ;;
+    403) echo "Forbidden" ;;
     404) echo "Not Found" ;;
     429) echo "Too Many Requests" ;;
     501) echo "Not Implemented" ;;
@@ -404,6 +407,8 @@ synth_fixture_blob() {
     html="<p>Hello e0</p><img src=\"https://${host}${worker_prefix}/img/pixel.png\">"
   elif [ "$kind" = "redirect" ] && [ "$n" = "0" ]; then
     html="<p>Hello e0</p><img src=\"http://127.0.0.1:${http}${worker_prefix}/img/moved.png\">"
+  elif [ "$kind" = "challenge" ] && [ "$n" = "0" ]; then
+    html="<p>Hello e0</p><img src=\"https://${host}${worker_prefix}/img/gated.png\">"
   fi
   mkdir -p "$run/blobs"
   # Write beside the live file and rename. A second download of the same
@@ -735,6 +740,11 @@ do_get() {
       printf 'Content-Type: image/png\r\nContent-Length: %s\r\nConnection: close\r\n\r\n' "$size"
       cat "$png"
       ;;
+    /img/gated.png)
+      body='<!DOCTYPE html><html><body>Just a moment...</body></html>'
+      status_line 403
+      printf 'Content-Type: text/html; charset=utf-8\r\ncf-mitigated: challenge\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' "${#body}" "$body"
+      ;;
     /img/moved.png)
       httpsport=""
       if [ -f "$run/https-port" ]; then httpsport=$(cat "$run/https-port"); fi
@@ -834,6 +844,8 @@ EOF
         printf 'remote\n' > "$run/mail-kind"
       elif [ "$(qget redirect || true)" = "1" ]; then
         printf 'redirect\n' > "$run/mail-kind"
+      elif [ "$(qget challenge || true)" = "1" ]; then
+        printf 'challenge\n' > "$run/mail-kind"
       fi
       # The file names apiUrl after the fixture domain. That name does not
       # resolve. Serve the host the client actually connected to, port included.

@@ -49,10 +49,18 @@ void test_mime_cid_signature(void) {
     TEST_ASSERT_EQUAL_STRING("logo@pavillion.test", doc.parts[0].cid);
     TEST_ASSERT_EQUAL_STRING("inline", doc.parts[0].disposition);
     TEST_ASSERT_TRUE(doc.parts[0].size > 0);
-    TEST_ASSERT_NOT_NULL(doc.parts[0].bytes);
+    TEST_ASSERT_NOT_NULL(doc.parts[0].path);
     TEST_ASSERT_TRUE(doc.parts[0].bytes_n > 8);
-    TEST_ASSERT_EQUAL_UINT8(0x89, doc.parts[0].bytes[0]);
-    TEST_ASSERT_EQUAL_UINT8('P', doc.parts[0].bytes[1]);
+    {
+        FILE *fp = fopen(doc.parts[0].path, "rb");
+        unsigned char head[2];
+
+        TEST_ASSERT_NOT_NULL(fp);
+        TEST_ASSERT_EQUAL_INT(2, (int)fread(head, 1, 2, fp));
+        fclose(fp);
+        TEST_ASSERT_EQUAL_UINT8(0x89, head[0]);
+        TEST_ASSERT_EQUAL_UINT8('P', head[1]);
+    }
     pav_mime_free(&doc);
 }
 
@@ -126,6 +134,8 @@ void test_mime_huge_attachment(void) {
     TEST_ASSERT_NOT_NULL(strstr(doc.text, "short"));
     TEST_ASSERT_EQUAL_INT(1, doc.part_n);
     TEST_ASSERT_EQUAL_INT64((int64_t)bytes, doc.parts[0].size);
+    TEST_ASSERT_NOT_NULL(doc.parts[0].path);
+    TEST_ASSERT_EQUAL_INT64((int64_t)bytes, pav_file_size(doc.parts[0].path));
     pav_mime_free(&doc);
 }
 

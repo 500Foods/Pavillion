@@ -515,6 +515,48 @@ test("a click, j, and Enter tell the reader which message is selected", async ()
   root.remove();
 });
 
+test("opening a folder selects a row without choosing it", async () => {
+  const root = document.createElement("div");
+  const pane = document.createElement("div");
+  root.append(pane);
+  document.body.append(root);
+  const keys = createKeys(root);
+  const picked = [];
+  const chosen = [];
+  const list = createMailList(fakeApi([first]), pane, {
+    keys,
+    onSelect(id) {
+      picked.push(id);
+    },
+    onChoose(row) {
+      chosen.push(row.id);
+    },
+    mailboxOf() {
+      return { role: "inbox" };
+    },
+  });
+  const before = made.length;
+  await list.open("mbx:foods/a1:in");
+  await vi.waitFor(() => expect(made.length).toBe(before + 1));
+  const table = made[before];
+  table.handlers.tableBuilt();
+  expect(picked.at(-1)).toBe("a");
+  expect(chosen).toEqual([]);
+  table.handlers.rowClick(null, { getData: () => ({ id: "a" }) });
+  expect(chosen).toEqual(["a"]);
+  const host = pane.querySelector(".mail-list-table");
+  host.tabIndex = 0;
+  host.focus();
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }));
+  expect(picked.at(-1)).toBe("b");
+  expect(chosen).toEqual(["a"]);
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(chosen).toEqual(["a", "b"]);
+  list.stop();
+  keys.destroy();
+  root.remove();
+});
+
 test("Ctrl+Enter opens the selected row in a tab and leaves the home pane", async () => {
   const root = document.createElement("div");
   const pane = document.createElement("div");

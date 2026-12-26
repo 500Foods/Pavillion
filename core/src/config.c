@@ -260,6 +260,11 @@ static int fill_mail(json_t *prefs, PavProfile *profile, char *err, size_t err_l
             cfg_err(err, err_len, "out of memory");
             return -1;
         }
+        if (json_object_set_new(mail, "composeFormat", json_string("html")) != 0) {
+            json_decref(mail);
+            cfg_err(err, err_len, "out of memory");
+            return -1;
+        }
         if (json_object_set_new(prefs, "mail", mail) != 0) {
             cfg_err(err, err_len, "out of memory");
             return -1;
@@ -289,6 +294,25 @@ static int fill_mail(json_t *prefs, PavProfile *profile, char *err, size_t err_l
                 if (!json_is_string(theme) || name == NULL ||
                     (strcmp(name, "light") != 0 && strcmp(name, "dark") != 0)) {
                     cfg_err(err, err_len, "preferences.mail.messageTheme is not light or dark");
+                    return -1;
+                }
+            }
+        }
+        {
+            json_t *format = json_object_get(mail, "composeFormat");
+
+            if (format == NULL) {
+                if (json_object_set_new(mail, "composeFormat", json_string("html")) != 0) {
+                    cfg_err(err, err_len, "out of memory");
+                    return -1;
+                }
+                filled = 1;
+            } else {
+                const char *name = json_string_value(format);
+
+                if (!json_is_string(format) || name == NULL ||
+                    (strcmp(name, "html") != 0 && strcmp(name, "plain") != 0)) {
+                    cfg_err(err, err_len, "preferences.mail.composeFormat is not html or plain");
                     return -1;
                 }
             }

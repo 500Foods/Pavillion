@@ -1,0 +1,656 @@
+/* O-2 composer. From, Reply-To, To, Cc, Bcc, Subject, and a sandboxed
+   SunEditor frame that fills the remaining space. Address fields turn a
+   usable mailbox into a pill on space, Tab, or Enter. Autosave locally
+   every 5 s while changed and on blur; save to the server every 30 s and
+   on close. The footer has Discard on the left and Save, Save and Close,
+   and Send on the right. Tab-bar close does the same Save and Close.
+   Send stays disabled until O-5. Discard is explicit and goes on the
+   tab-bar undo stack. */
+
+import { appliedIcons, iconNode } from "../common/icons/registry.js";
+import { createComposeHost } from "../compose/host.js";
+
+const LOCAL_MS = 5000;
+const SERVER_MS = 30000;
+const EMAIL_RE =
+  /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+const ADDR_FIELDS = ["replyTo", "to", "cc", "bcc"];
+let dragAddr = null;
+
+function textOf(value) {
+  return typeof value === "string" ? value : "";
+}
+
+export function usableEmail(text) {
+  const raw = String(text || "").trim();
+  if (raw === "") {
+    return "";
+  }
+  const angled = raw.match(/<([^<>]+)>\s*$/);
+  const email = (angled ? angled[1] : raw).trim();
+  return EMAIL_RE.test(email) ? email : "";
+}
+
+function addrList(list) {
+  const out = [];
+  if (!Array.isArray(list)) {
+    return out;
+  }
+  for (const item of list) {
+    if (typeof item === "string") {
+      const email = usableEmail(item);
+      if (email !== "") {
+        out.push({ name: "", email });
+      }
+      continue;
+    }
+    if (item && typeof item.email === "string") {
+      const email = usableEmail(item.email) || item.email.trim();
+      if (email !== "") {
+        out.push({ name: textOf(item.name), email });
+      }
+    }
+  }
+  return out;
+}
+
+function paintLabelIcon(span, key, doc) {
+  const node = iconNode(key, { icons: appliedIcons(), documentRef: doc });
+  if (!node) {
+    return;
+  }
+  node.setAttribute("aria-hidden", "true");
+  node.draggable = false;
+  span.append(node);
+}
+
+function headerRow(doc, label, name, iconKey, control) {
+  const row = doc.createElement("div");
+  row.className = "compose-row";
+  const caption = doc.createElement("label");
+  caption.className = "compose-label";
+  caption.htmlFor = `compose-${name}`;
+  const icon = doc.createElement("span");
+  icon.className = "compose-label-icon";
+  paintLabelIcon(icon, iconKey, doc);
+  const text = doc.createElement("span");
+  text.textContent = label;
+  caption.append(icon, text);
+  const focus = control.matches("input, select, textarea") ? control : control.querySelector("input");
+  if (focus) {
+    focus.id = `compose-${name}`;
+    focus.setAttribute("aria-label", label);
+  }
+  row.append(caption, control);
+  return row;
+}
+
+function createAddrField(doc, name, onChange) {
+  const wrap = doc.createElement("div");
+  wrap.className = "compose-addrs";
+  wrap.dataset.addrField = name;
+  const pills = doc.createElement("div");
+  pills.className = "compose-pills";
+  const input = doc.createElement("input");
+  input.type = "text";
+  input.name = name;
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  wrap.append(pills, input);
+  const field = {
+    wrap,
+    input,
+    addrs: [],
+    name,
+  };
+
+  function paint() {
+    pills.replaceChildren();
+    field.addrs.forEach((addr, index) => {
+      const pill = doc.createElement("span");
+      pill.className = "compose-pill";
+      pill.draggable = true;
+      pill.dataset.index = String(index);
+      const label = doc.createElement("span");
+      label.className = "compose-pill-text";
+      label.textContent = addr.email;
+      const remove = doc.createElement("button");
+      remove.type = "button";
+      remove.className = "compose-pill-x";
+      remove.setAttribute("aria-label", `Remove ${addr.email}`);
+      remove.textContent = "×";
+      remove.addEventListener("click", (event) => {
+        event.preventDefault();
+        field.addrs.splice(index, 1);
+        paint();
+        onChange();
+      });
+      pill.append(label, remove);
+      pill.addEventListener("dragstart", (event) => {
+        dragAddr = { from: name, index };
+        if (event.dataTransfer) {
+          event.dataTransfer.setData("text/plain", `${name}:${index}`);
+          event.dataTransfer.effectAllowed = "move";
+        }
+        pill.classList.add("is-dragging");
+      });
+      pill.addEventListener("dragend", () => {
+        pill.classList.remove("is-dragging");
+        dragAddr = null;
+      });
+      pills.append(pill);
+    });
+  }
+
+  function commit(raw) {
+    const email = usableEmail(raw);
+    if (email === "") {
+      return false;
+    }
+    if (!field.addrs.some((item) => item.email.toLowerCase() === email.toLowerCase())) {
+      field.addrs.push({ name: "", email });
+    }
+    input.value = "";
+    input.classList.remove("is-invalid");
+    paint();
+    onChange();
+    return true;
+  }
+
+  function takeDrop(payload) {
+    const cut = String(payload || "").split(":");
+    if (cut.length !== 2) {
+      return null;
+    }
+    const from = cut[0];
+    const index = Number(cut[1]);
+    if (!ADDR_FIELDS.includes(from) || !Number.isInteger(index) || index < 0) {
+      return null;
+    }
+    return { from, index };
+  }
+
+  input.addEventListener("keydown", (event) => {
+    if (event.key === " " || event.key === "Tab" || event.key === "Enter") {
+      if (input.value.trim() === "") {
+        return;
+      }
+      if (commit(input.value)) {
+        if (event.key !== "Tab") {
+          event.preventDefault();
+        }
+        return;
+      }
+      input.classList.add("is-invalid");
+      if (event.key !== "Tab") {
+        event.preventDefault();
+      }
+    }
+    if (event.key === "Backspace" && input.value === "" && field.addrs.length > 0) {
+      field.addrs.pop();
+      paint();
+      onChange();
+    }
+  });
+  input.addEventListener("blur", () => {
+    if (input.value.trim() !== "") {
+      if (!commit(input.value)) {
+        input.classList.add("is-invalid");
+      }
+    }
+  });
+  wrap.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = "move";
+    }
+  });
+  wrap.addEventListener("drop", (event) => {
+    event.preventDefault();
+    const payload = event.dataTransfer ? event.dataTransfer.getData("text/plain") : "";
+    const move = takeDrop(payload) || dragAddr;
+    dragAddr = null;
+    if (!move) {
+      return;
+    }
+    wrap.dispatchEvent(new CustomEvent("compose-addr-drop", { bubbles: true, detail: move }));
+  });
+  field.paint = paint;
+  field.set = (list) => {
+    field.addrs = addrList(list);
+    input.value = "";
+    input.classList.remove("is-invalid");
+    paint();
+  };
+  field.value = () => field.addrs.map((item) => ({ name: item.name, email: item.email }));
+  return field;
+}
+
+export function createDraftTabs(options = {}) {
+  const api = options.api || {};
+  const slots = new Map();
+
+  function slotOf(tabId) {
+    return typeof tabId === "string" ? slots.get(tabId) || null : null;
+  }
+
+  function report(err) {
+    if (typeof options.onError === "function") {
+      options.onError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function readForm(slot) {
+    const from = slot.from.value;
+    const body = slot.body && typeof slot.body.get === "function"
+      ? await slot.body.get()
+      : { html: "", text: "" };
+    return {
+      to: slot.to.value(),
+      cc: slot.cc.value(),
+      bcc: slot.bcc.value(),
+      replyTo: slot.replyTo.value(),
+      subject: slot.subject.value,
+      html: body.html,
+      text: body.text,
+      identityId: from !== "" ? from : undefined,
+    };
+  }
+
+  function fillFrom(slot, identities, chosen) {
+    const select = slot.from;
+    const doc = select.ownerDocument;
+    select.replaceChildren();
+    for (const row of Array.isArray(identities) ? identities : []) {
+      if (!row || typeof row.id !== "string") {
+        continue;
+      }
+      const option = doc.createElement("option");
+      option.value = row.id;
+      option.textContent = typeof row.email === "string" && row.email !== "" ? row.email : row.id;
+      select.append(option);
+    }
+    if (typeof chosen === "string" && chosen !== "") {
+      select.value = chosen;
+    }
+    if (select.value === "" && select.options.length > 0) {
+      select.selectedIndex = 0;
+    }
+  }
+
+  function paint(slot, draft) {
+    fillFrom(slot, slot.identities, draft && draft.identityId);
+    slot.replyTo.set(draft && draft.replyTo);
+    slot.to.set(draft && draft.to);
+    slot.cc.set(draft && draft.cc);
+    slot.bcc.set(draft && draft.bcc);
+    slot.subject.value = textOf(draft && draft.subject);
+    slot.format = draft && draft.format === "plain" ? "plain" : "html";
+    if (slot.body && typeof slot.body.set === "function") {
+      void slot.body.set({
+        html: textOf(draft && draft.html),
+        text: textOf(draft && draft.text),
+        format: slot.format,
+      });
+    }
+    slot.dirty = false;
+    if (typeof options.onTitle === "function") {
+      options.onTitle(slot.tabId, slot.subject.value);
+    }
+  }
+
+  function markDirty(slot) {
+    slot.dirty = true;
+    slot.needsServer = true;
+  }
+
+  async function save(slot, server, force) {
+    if (!slot || slot.discarded || !slot.draftId) {
+      return true;
+    }
+    if (force !== true) {
+      if (server === true) {
+        if (!slot.dirty && !slot.needsServer) {
+          return true;
+        }
+      } else if (!slot.dirty) {
+        return true;
+      }
+    }
+    const body = { id: slot.draftId, ...(await readForm(slot)) };
+    if (body.identityId === undefined) {
+      delete body.identityId;
+    }
+    if (server === true) {
+      body.server = true;
+    }
+    try {
+      const draft = await api.draft.save(body);
+      slot.dirty = false;
+      if (server === true) {
+        slot.needsServer = false;
+      }
+      if (draft && typeof draft.subject === "string" && typeof options.onTitle === "function") {
+        options.onTitle(slot.tabId, draft.subject);
+      }
+      return true;
+    } catch (err) {
+      report(err);
+      return false;
+    }
+  }
+
+  function arm(slot) {
+    if (!slot) {
+      return;
+    }
+    if (slot.localTimer) {
+      clearTimeout(slot.localTimer);
+    }
+    if (slot.serverTimer) {
+      clearTimeout(slot.serverTimer);
+    }
+    slot.localTimer = setTimeout(() => {
+      slot.localTimer = 0;
+      if (slot.dirty) {
+        void save(slot, false);
+      }
+    }, LOCAL_MS);
+    slot.serverTimer = setTimeout(() => {
+      slot.serverTimer = 0;
+      if (slot.needsServer) {
+        void save(slot, true);
+      }
+      arm(slot);
+    }, SERVER_MS);
+  }
+
+  function clearTimers(slot) {
+    if (!slot) {
+      return;
+    }
+    if (slot.localTimer) {
+      clearTimeout(slot.localTimer);
+      slot.localTimer = 0;
+    }
+    if (slot.serverTimer) {
+      clearTimeout(slot.serverTimer);
+      slot.serverTimer = 0;
+    }
+  }
+
+  async function saveNow(slot, close) {
+    if (!slot) {
+      return;
+    }
+    const local = await save(slot, false, true);
+    const remote = local ? await save(slot, true, true) : false;
+    if (remote && close && typeof options.onCloseTab === "function") {
+      options.onCloseTab(slot.tabId);
+    }
+  }
+
+  function toolButton(doc, key, label, text) {
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.className = "pav-labeled-action";
+    button.dataset.pavTip = label;
+    button.setAttribute("aria-label", label);
+    const icon = iconNode(key, { icons: appliedIcons(), documentRef: doc });
+    if (icon) {
+      icon.draggable = false;
+      button.append(icon);
+    }
+    const caption = doc.createElement("span");
+    caption.className = "pav-action-label";
+    caption.textContent = text;
+    button.append(caption);
+    return button;
+  }
+
+  async function discard(slot) {
+    if (!slot || !slot.draftId) {
+      return;
+    }
+    const saved = await save(slot, false);
+    if (!saved) {
+      return;
+    }
+    try {
+      const reply = await api.draft.discard({ id: slot.draftId });
+      slot.discarded = true;
+      slot.dirty = false;
+      if (typeof options.onDiscard === "function") {
+        await options.onDiscard(reply, slot);
+      }
+      if (typeof options.onCloseTab === "function") {
+        options.onCloseTab(slot.tabId);
+      }
+    } catch (err) {
+      report(err);
+    }
+  }
+
+  const view = {
+    resolve(ctx) {
+      return Boolean(ctx && typeof ctx.draftId === "string" && ctx.draftId !== "");
+    },
+    create(el, ctx) {
+      const doc = el.ownerDocument;
+      const tabId = ctx && typeof ctx.id === "string" ? ctx.id : "";
+      const draftId = ctx && typeof ctx.draftId === "string" ? ctx.draftId : "";
+      el.classList.add("mail-compose");
+      const form = doc.createElement("form");
+      form.className = "compose-form";
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+      });
+      const header = doc.createElement("div");
+      header.className = "compose-header";
+      const from = doc.createElement("select");
+      from.name = "from";
+      const slot = {
+        tabId,
+        draftId,
+        from,
+        replyTo: null,
+        to: null,
+        cc: null,
+        bcc: null,
+        subject: null,
+        body: null,
+        identities: [],
+        dirty: false,
+        needsServer: false,
+        discarded: false,
+        localTimer: 0,
+        serverTimer: 0,
+      };
+      const replyTo = createAddrField(doc, "replyTo", () => {
+        markDirty(slot);
+        arm(slot);
+      });
+      const to = createAddrField(doc, "to", () => {
+        markDirty(slot);
+        arm(slot);
+      });
+      const cc = createAddrField(doc, "cc", () => {
+        markDirty(slot);
+        arm(slot);
+      });
+      const bcc = createAddrField(doc, "bcc", () => {
+        markDirty(slot);
+        arm(slot);
+      });
+      const subject = doc.createElement("input");
+      subject.type = "text";
+      subject.name = "subject";
+      const bodyWrap = doc.createElement("div");
+      bodyWrap.className = "compose-body";
+      const body = createComposeHost(bodyWrap, {
+        api,
+        onDirty() {
+          markDirty(slot);
+          arm(slot);
+        },
+        onZoom(delta) {
+          if (typeof options.onZoom === "function") {
+            options.onZoom(delta);
+          }
+        },
+        onCommand(name) {
+          if (name === "save") {
+            void saveNow(slot, false);
+          }
+        },
+        onError: report,
+      });
+      const actions = doc.createElement("div");
+      actions.className = "compose-actions button-bar pav-module-footer";
+      actions.setAttribute("role", "toolbar");
+      actions.setAttribute("aria-label", "Composer");
+      const discardBtn = toolButton(doc, "mail.compose.discard", "Discard", "Discard");
+      const right = doc.createElement("div");
+      right.className = "pav-module-footer-end";
+      const saveBtn = toolButton(doc, "mail.compose.save", "Save", "Save");
+      const saveCloseBtn = toolButton(doc, "mail.compose.saveClose", "Save and Close", "Save and Close");
+      const sendBtn = toolButton(doc, "mail.compose.send", "Send", "Send");
+      sendBtn.disabled = true;
+      sendBtn.dataset.pavTip = "Send is not available yet";
+      right.append(saveBtn, saveCloseBtn, sendBtn);
+      actions.append(discardBtn, right);
+      header.append(
+        headerRow(doc, "From", "from", "mail.compose.from", from),
+        headerRow(doc, "Reply-To", "replyTo", "mail.compose.replyTo", replyTo.wrap),
+        headerRow(doc, "To", "to", "mail.compose.to", to.wrap),
+        headerRow(doc, "Cc", "cc", "mail.compose.cc", cc.wrap),
+        headerRow(doc, "Bcc", "bcc", "mail.compose.bcc", bcc.wrap),
+        headerRow(doc, "Subject", "subject", "mail.compose.subject", subject),
+      );
+      form.append(header, bodyWrap, actions);
+      el.append(form);
+      slot.replyTo = replyTo;
+      slot.to = to;
+      slot.cc = cc;
+      slot.bcc = bcc;
+      slot.subject = subject;
+      slot.body = body;
+      slots.set(tabId, slot);
+      form.addEventListener("compose-addr-drop", (event) => {
+        const move = event.detail;
+        const targetName = event.target.closest("[data-addr-field]")?.dataset.addrField;
+        if (!move || !ADDR_FIELDS.includes(targetName) || move.from === targetName) {
+          return;
+        }
+        const source = slot[move.from];
+        const dest = slot[targetName];
+        if (!source || !dest || !source.addrs[move.index]) {
+          return;
+        }
+        const [addr] = source.addrs.splice(move.index, 1);
+        if (!dest.addrs.some((item) => item.email.toLowerCase() === addr.email.toLowerCase())) {
+          dest.addrs.push(addr);
+        }
+        source.paint();
+        dest.paint();
+        markDirty(slot);
+        arm(slot);
+      });
+      for (const input of [slot.from, slot.subject]) {
+        input.addEventListener("input", () => {
+          markDirty(slot);
+          arm(slot);
+        });
+        input.addEventListener("change", () => {
+          markDirty(slot);
+          arm(slot);
+        });
+        input.addEventListener("blur", () => {
+          if (slot.dirty) {
+            void save(slot, false);
+          }
+        });
+      }
+      for (const field of [slot.replyTo, slot.to, slot.cc, slot.bcc]) {
+        field.input.addEventListener("blur", () => {
+          if (slot.dirty) {
+            void save(slot, false);
+          }
+        });
+      }
+      discardBtn.addEventListener("click", () => {
+        void discard(slot);
+      });
+      saveBtn.addEventListener("click", () => {
+        void saveNow(slot, false);
+      });
+      saveCloseBtn.addEventListener("click", () => {
+        void saveNow(slot, true);
+      });
+      if (typeof options.onPaint === "function") {
+        options.onPaint(el);
+      }
+      const load = ctx && ctx.messageId
+        ? api.draft.get({ messageId: ctx.messageId })
+        : api.draft.get({ id: draftId });
+      void Promise.all([Promise.resolve(load), api.identity.list()]).then(([draft, listed]) => {
+        if (!slots.has(tabId)) {
+          return;
+        }
+        slot.identities = listed && Array.isArray(listed.identities) ? listed.identities : [];
+        if (draft && typeof draft.id === "string") {
+          slot.draftId = draft.id;
+        }
+        paint(slot, draft);
+        arm(slot);
+      }).catch(report);
+    },
+    onOpen(ctx) {
+      const slot = slotOf(ctx && ctx.id);
+      if (slot && slot.subject) {
+        slot.subject.focus();
+      }
+    },
+    async unsaved(ctx) {
+      const slot = slotOf(ctx && ctx.id);
+      if (!slot || slot.discarded) {
+        return false;
+      }
+      const local = await save(slot, false, true);
+      const remote = local ? await save(slot, true, true) : false;
+      return remote !== true;
+    },
+    onClose(ctx) {
+      const tabId = ctx && typeof ctx.id === "string" ? ctx.id : "";
+      const slot = slotOf(tabId);
+      if (slot) {
+        clearTimers(slot);
+        if (slot.body && typeof slot.body.destroy === "function") {
+          slot.body.destroy();
+        }
+        slots.delete(tabId);
+      }
+    },
+  };
+
+  return {
+    view,
+    saveAll(server) {
+      const jobs = [];
+      for (const slot of slots.values()) {
+        jobs.push(save(slot, server === true));
+      }
+      return Promise.all(jobs);
+    },
+    stopAll() {
+      for (const slot of slots.values()) {
+        clearTimers(slot);
+      }
+      slots.clear();
+    },
+  };
+}
+
+export function draftTitle(subject) {
+  return typeof subject === "string" && subject.trim() !== "" ? subject : "New message";
+}

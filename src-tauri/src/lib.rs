@@ -1,6 +1,7 @@
 use std::ffi::{CStr, CString, c_char, c_void};
 mod capture;
 mod print;
+mod remote_fetch;
 mod splash;
 mod watchdog;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
@@ -617,6 +618,7 @@ fn build_app(workdir: &str, single_instance: bool) -> Result<tauri::App, tauri::
     }
     builder.setup(move |app| {
         IN_BUILD.store(false, Ordering::SeqCst);
+        remote_fetch::install(app.handle());
         start_core(&workdir);
         start_events(app.handle());
         watchdog::start(app.handle());

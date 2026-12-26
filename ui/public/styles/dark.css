@@ -50,6 +50,7 @@
   --pav-surface-button: linear-gradient(160deg, #1c0a0a 0%, #050505 100%);
   --pav-surface-button-active: linear-gradient(160deg, #2a1010 0%, #0a0a0a 100%);
   --pav-surface-scrim: rgb(0 0 0 / 40%);
+  --pav-svg-paper: #ffffff;
   --pav-swatch-1: #800000;
   --pav-swatch-2: #cc9999;
   /* Color picker row. Space-separated hex. Saved colors are added after these, up to 24. */

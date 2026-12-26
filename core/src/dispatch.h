@@ -67,6 +67,15 @@ int pav_cmd_smartfolder_rename(json_t *args, json_t **data, PavError *err);
 int pav_cmd_smartfolder_delete(json_t *args, json_t **data, PavError *err);
 int pav_cmd_smartfolder_set(json_t *args, json_t **data, PavError *err);
 int pav_cmd_message_print(json_t *args, json_t **data, PavError *err);
+int pav_cmd_message_raw(json_t *args, json_t **data, PavError *err);
+int pav_cmd_attachment_open(json_t *args, json_t **data, PavError *err);
+int pav_cmd_attachment_save(json_t *args, json_t **data, PavError *err);
+int pav_cmd_attachment_save_all(json_t *args, json_t **data, PavError *err);
+int pav_cmd_draft_new(json_t *args, json_t **data, PavError *err);
+int pav_cmd_draft_get(json_t *args, json_t **data, PavError *err);
+int pav_cmd_draft_save(json_t *args, json_t **data, PavError *err);
+int pav_cmd_draft_discard(json_t *args, json_t **data, PavError *err);
+int pav_cmd_html_sanitize(json_t *args, json_t **data, PavError *err);
 int pav_cmd_link_open(json_t *args, json_t **data, PavError *err);
 
 int pav_activity_cmd_list(json_t *args, json_t **data, PavError *err);

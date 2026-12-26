@@ -750,7 +750,8 @@ void test_profile_mail_css_extra_fill(void) {
                           "    \"mail\": {\n      \"cssExtra\": [],\n      \"remoteImageMb\": 10,\n"
                           "      \"remoteImageCount\": 500,\n      \"remoteImagesMb\": 50,\n"
                           "      \"remoteImageSec\": 8,\n      \"remoteImagesSec\": 20,\n"
-                          "      \"readingWpm\": 250,\n      \"markReadMs\": 1000\n    },\n",
+                          "      \"readingWpm\": 250,\n      \"markReadMs\": 1000,\n"
+                          "      \"composeFormat\": \"html\"\n    },\n",
                           "");
     TEST_ASSERT_NOT_NULL(nomail);
     err[0] = '\0';
@@ -792,7 +793,8 @@ void test_profile_mail_css_extra_fill(void) {
                        "    \"mail\": {\n      \"cssExtra\": [],\n      \"remoteImageMb\": 10,\n"
                        "      \"remoteImageCount\": 500,\n      \"remoteImagesMb\": 50,\n"
                        "      \"remoteImageSec\": 8,\n      \"remoteImagesSec\": 20,\n"
-                       "      \"readingWpm\": 250,\n      \"markReadMs\": 1000\n    },\n",
+                       "      \"readingWpm\": 250,\n      \"markReadMs\": 1000,\n"
+                       "      \"composeFormat\": \"html\"\n    },\n",
                        "    \"mail\": {\n      \"split\": 0.5,\n      \"min\": 0.25,\n      \"max\": 0.75,\n"
                        "      \"cssExtra\": [\"gap\"]\n    },\n");
     TEST_ASSERT_NOT_NULL(bad);
@@ -1016,7 +1018,8 @@ void test_prefs_mail_load_caps(void) {
                            "      \"cssExtra\": [],\n      \"remoteImageMb\": 10,\n"
                            "      \"remoteImageCount\": 500,\n      \"remoteImagesMb\": 50,\n"
                            "      \"remoteImageSec\": 8,\n      \"remoteImagesSec\": 20,\n"
-                           "      \"readingWpm\": 250,\n      \"markReadMs\": 1000\n",
+                           "      \"readingWpm\": 250,\n      \"markReadMs\": 1000,\n"
+                           "      \"composeFormat\": \"html\"\n",
                            "      \"cssExtra\": []\n");
     TEST_ASSERT_NOT_NULL(missing);
     err[0] = '\0';

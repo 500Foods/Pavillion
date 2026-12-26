@@ -1,6 +1,7 @@
 /* Every icon the page paints. Account icons and profile photos are callers, not rows.
    An entry with alias is hidden. It paints as that other icon. */
 import { paintIcon, warnIconOnce } from "../iconsan.js";
+import { SUNEDITOR_ICONS } from "./suneditor.js";
 
 const SOLID = "fa-solid";
 
@@ -69,6 +70,17 @@ export const REGISTRY = [
   row("mail.nav.newSmart", "Mail", "New smart folder", `${SOLID} fa-plus`, { smallChrome: true, sizeHint: 16 }),
   row("mail.nav.newFolder", "Mail", "New folder", `${SOLID} fa-folder`, { smallChrome: true, sizeHint: 16 }),
   row("mail.nav.newSearch", "Mail", "New search smart folder", `${SOLID} fa-magnifying-glass`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.nav.compose", "Mail", "Compose", `${SOLID} fa-pen-to-square`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.compose.from", "Mail", "From", `${SOLID} fa-user`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.compose.replyTo", "Mail", "Reply-To", `${SOLID} fa-reply`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.compose.to", "Mail", "To", `${SOLID} fa-envelope`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.compose.cc", "Mail", "Cc", `${SOLID} fa-copy`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.compose.bcc", "Mail", "Bcc", `${SOLID} fa-user-secret`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.compose.subject", "Mail", "Subject", `${SOLID} fa-heading`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.compose.discard", "Mail", "Discard", `${SOLID} fa-trash`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.compose.save", "Mail", "Save", `${SOLID} fa-floppy-disk`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.compose.saveClose", "Mail", "Save and Close", `${SOLID} fa-floppy-disk`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.compose.send", "Mail", "Send", `${SOLID} fa-paper-plane`, { smallChrome: true, sizeHint: 16 }),
   row("mail.role.error", "Mail", "Error", `${SOLID} fa-circle-exclamation`, { smallChrome: true, sizeHint: 16 }),
   row("mail.list.flag", "Mail list", "Flag", `${SOLID} fa-flag`, { smallChrome: true, sizeHint: 16 }),
   row("mail.list.unread", "Mail list", "Unread", `${SOLID} fa-eye`, { smallChrome: true, sizeHint: 16 }),
@@ -169,6 +181,9 @@ export const REGISTRY = [
   row("module.delete", "Module bars", "Delete", `${SOLID} fa-trash`),
   row("module.export", "Module bars", "Export", `${SOLID} fa-file-export`),
   row("module.settings", "Module bars", "Settings", `${SOLID} fa-sliders`),
+  row("module.save", "Module bars", "Save", `${SOLID} fa-floppy-disk`),
+  row("module.open", "Module bars", "Open", `${SOLID} fa-arrow-up-right-from-square`),
+  row("module.saveAll", "Module bars", "Save all", `${SOLID} fa-download`),
   row("module.pageNext", "Module bars", "Next page", `${SOLID} fa-angles-right`),
   row("module.next", "Module bars", "Next record", `${SOLID} fa-chevron-right`),
   row("module.last", "Module bars", "Last record", `${SOLID} fa-forward-step`),
@@ -192,6 +207,7 @@ export const REGISTRY = [
 
   row("settings.nav.accounts", "Settings", "Accounts", `${SOLID} fa-users`, { smallChrome: true, sizeHint: 16 }),
   row("settings.nav.assets", "Settings", "Assets", `${SOLID} fa-image`, { smallChrome: true, sizeHint: 16 }),
+  row("settings.nav.composer", "Settings", "Composer", `${SOLID} fa-pen-to-square`, { smallChrome: true, sizeHint: 16 }),
   row("settings.nav.features", "Settings", "Features", `${SOLID} fa-sliders`, { smallChrome: true, sizeHint: 16 }),
   row("settings.nav.fonts", "Settings", "Fonts", `${SOLID} fa-font`, { smallChrome: true, sizeHint: 16 }),
   row("settings.nav.formats", "Settings", "Formats", `${SOLID} fa-calendar-day`, { smallChrome: true, sizeHint: 16 }),
@@ -264,6 +280,7 @@ export const REGISTRY = [
   { key: "help.chevron", alias: "ui.disclosure" },
   { key: "help.chevron.left", alias: "ui.disclosure" },
   { key: "mail.filter.chevron", alias: "ui.disclosure" },
+  ...SUNEDITOR_ICONS,
 ];
 
 const BY_KEY = new Map(REGISTRY.map((entry) => [entry.key, entry]));

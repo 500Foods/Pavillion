@@ -224,6 +224,83 @@ int pav_blob_shared_write(const char *hash, const void *buf, size_t n) {
     return platform->write_private(path, buf, n);
 }
 
+static int copy_private(const char *src, const char *dst) {
+    const PavPlatform *platform = pav_platform();
+    FILE *in;
+    FILE *out;
+    unsigned char buf[65536];
+    size_t n;
+    char tmp[4096];
+    size_t len;
+
+    if (src == NULL || dst == NULL || platform == NULL) {
+        return -1;
+    }
+    len = strlen(dst);
+    if (len + 5 > sizeof(tmp)) {
+        return -1;
+    }
+    memcpy(tmp, dst, len);
+    memcpy(tmp + len, ".tmp", 5);
+    in = fopen(src, "rb");
+    if (in == NULL) {
+        return -1;
+    }
+    out = fopen(tmp, "wb");
+    if (out == NULL) {
+        fclose(in);
+        return -1;
+    }
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) {
+            fclose(in);
+            fclose(out);
+            remove(tmp);
+            return -1;
+        }
+    }
+    if (ferror(in) || fclose(out) != 0) {
+        fclose(in);
+        remove(tmp);
+        return -1;
+    }
+    fclose(in);
+    if (rename(tmp, dst) != 0) {
+        remove(tmp);
+        return -1;
+    }
+    return pav_file_private(dst);
+}
+
+int pav_blob_shared_take(const char *hash, const char *src_path) {
+    const PavPlatform *platform = pav_platform();
+    char path[4096];
+    char parent[4096];
+
+    if (src_path == NULL || src_path[0] == '\0') {
+        return -1;
+    }
+    if (pav_blob_shared_path(hash, path, sizeof(path)) != 0 ||
+        pav_path_parent(parent, sizeof(parent), path) != 0) {
+        return -1;
+    }
+    if (pav_blob_shared_exists(hash)) {
+        remove(src_path);
+        return 0;
+    }
+    if (platform == NULL || platform->mkdir_private == NULL || platform->mkdir_private(parent) != 0) {
+        return -1;
+    }
+    if (rename(src_path, path) == 0) {
+        return pav_file_private(path);
+    }
+    if (copy_private(src_path, path) != 0) {
+        return -1;
+    }
+    remove(src_path);
+    return 0;
+}
+
 int pav_blob_shared_exists(const char *hash) {
     char path[4096];
 
@@ -288,6 +365,7 @@ typedef struct BlobCand {
     int protect;
     int64_t bytes;
     int attachment;
+    int remote;
     char *ra;
     char *blob_id;
     char *part_id;
@@ -489,6 +567,14 @@ static int push_blob(BlobCand **rows, size_t *n, size_t *cap, BlobCand row, int6
 static int load_blobs(BlobCand **out, size_t *out_n, int64_t *total) {
     static const char k_email_key[] = "cache.email_blobs";
     static const char k_part_key[] = "cache.part_blobs";
+    static const char k_remote_key[] = "cache.remote_blobs";
+    static const char k_remote_blob_sql[] =
+        "SELECT e.rowid, COALESCE(e.last_opened, 0), "
+        "CASE WHEN COALESCE(e.draft, 0) != 0 OR COALESCE(e.flagged, 0) != 0 OR EXISTS ("
+        "  SELECT 1 FROM outbox o WHERE o.ra_id = e.ra_id AND o.draft_email_id = e.id"
+        ") THEN 1 ELSE 0 END, e.ra_id, r.blob_id, r.url "
+        "FROM remote_image r JOIN email e ON e.rowid = r.email_rowid "
+        "WHERE r.blob_id IS NOT NULL AND r.blob_id != ''";
     PavDbRead *read = NULL;
     sqlite3_stmt *stmt = NULL;
     BlobCand *rows = NULL;
@@ -562,6 +648,38 @@ static int load_blobs(BlobCand **out, size_t *out_n, int64_t *total) {
             return -1;
         }
     }
+    if (rc != SQLITE_DONE) {
+        free_blobs(rows, n);
+        pav_db_read_end(read);
+        return -1;
+    }
+    if (pav_db_prepare(pav_db_read_handle(read), k_remote_key, k_remote_blob_sql, &stmt) != 0) {
+        free_blobs(rows, n);
+        pav_db_read_end(read);
+        return -1;
+    }
+    while ((rc = pav_db_step(stmt)) == SQLITE_ROW) {
+        BlobCand row;
+        char path[4096];
+
+        memset(&row, 0, sizeof(row));
+        row.attachment = 1;
+        row.remote = 1;
+        row.rowid = sqlite3_column_int64(stmt, 0);
+        row.opened = sqlite3_column_int64(stmt, 1);
+        row.protect = sqlite3_column_int(stmt, 2);
+        row.ra = dup_text(sqlite3_column_text(stmt, 3));
+        row.blob_id = dup_text(sqlite3_column_text(stmt, 4));
+        row.part_id = dup_text(sqlite3_column_text(stmt, 5));
+        if (row.blob_id != NULL && hash_ok(row.blob_id) && pav_blob_shared_path(row.blob_id, path, sizeof(path)) == 0) {
+            row.bytes = file_bytes(path);
+        }
+        if (push_blob(&rows, &n, &cap, row, total) != 0) {
+            free_blobs(rows, n);
+            pav_db_read_end(read);
+            return -1;
+        }
+    }
     pav_db_read_end(read);
     if (rc != SQLITE_DONE) {
         free_blobs(rows, n);
@@ -617,17 +735,30 @@ typedef struct BlobUpdate {
 
 static const char k_clear_local[] =
     "UPDATE attachment SET local_path = NULL WHERE email_rowid = ? AND part_id = ?";
+static const char k_clear_remote[] = "DELETE FROM remote_image WHERE email_rowid = ? AND url = ?";
 
 static int clear_blob_job(void *ctx, sqlite3 *db) {
     static const char k_key[] = "cache.clear_local_path";
+    static const char k_remote_key[] = "cache.clear_remote";
     BlobUpdate *job = ctx;
     sqlite3_stmt *stmt = NULL;
+    sqlite3_stmt *remote = NULL;
     int i;
 
-    if (pav_db_prepare(db, k_key, k_clear_local, &stmt) != 0) {
+    if (pav_db_prepare(db, k_key, k_clear_local, &stmt) != 0 ||
+        pav_db_prepare(db, k_remote_key, k_clear_remote, &remote) != 0) {
         return -1;
     }
     for (i = 0; i < job->n; i++) {
+        if (job->rows[i].remote && job->rows[i].part_id != NULL) {
+            if (pav_db_bind_int64(remote, 1, job->rows[i].rowid) != 0 ||
+                pav_db_bind_text(remote, 2, job->rows[i].part_id) != 0 || pav_db_step(remote) != SQLITE_DONE) {
+                return -1;
+            }
+            sqlite3_reset(remote);
+            sqlite3_clear_bindings(remote);
+            continue;
+        }
         if (!job->rows[i].attachment || job->rows[i].part_id == NULL) {
             continue;
         }
@@ -949,6 +1080,12 @@ static const char k_usage_blobs[] =
     " JOIN email e ON e.rowid = a.email_rowid"
     " JOIN remote_account ra ON ra.id = e.ra_id"
     " WHERE a.blob_id IS NOT NULL AND a.blob_id != ''"
+    " UNION"
+    " SELECT ra.account_id, e.ra_id, r.blob_id"
+    " FROM remote_image r"
+    " JOIN email e ON e.rowid = r.email_rowid"
+    " JOIN remote_account ra ON ra.id = e.ra_id"
+    " WHERE r.blob_id IS NOT NULL AND r.blob_id != ''"
     ")";
 
 void pav_cache_local_usage_free(PavCacheUse *rows, size_t n) {

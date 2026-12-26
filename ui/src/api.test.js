@@ -125,6 +125,35 @@ describe("createApi over the mock transport", () => {
       cmd: "message.print",
       args: { id: "msg:foods/a1:e1", tab: "plain" },
     });
+    await expect(api.message.raw({ id: "msg:foods/a1:e1" })).resolves.toEqual({
+      path: "/tmp/pavillion-cache/raw/1.eml",
+    });
+    expect(transport.seen.at(-1)).toEqual({
+      cmd: "message.raw",
+      args: { id: "msg:foods/a1:e1" },
+    });
+    await expect(api.attachment.open({ messageId: "msg:foods/a1:e1", partId: "2" })).resolves.toEqual({});
+    expect(transport.seen.at(-1)).toEqual({
+      cmd: "attachment.open",
+      args: { messageId: "msg:foods/a1:e1", partId: "2" },
+    });
+    await expect(api.attachment.save({
+      messageId: "msg:foods/a1:e1",
+      partId: "2",
+      destPath: "/tmp/note.pdf",
+    })).resolves.toEqual({});
+    expect(transport.seen.at(-1)).toEqual({
+      cmd: "attachment.save",
+      args: { messageId: "msg:foods/a1:e1", partId: "2", destPath: "/tmp/note.pdf" },
+    });
+    await expect(api.attachment.saveAll({
+      messageId: "msg:foods/a1:e1",
+      destDir: "/tmp/out",
+    })).resolves.toEqual({});
+    expect(transport.seen.at(-1)).toEqual({
+      cmd: "attachment.save_all",
+      args: { messageId: "msg:foods/a1:e1", destDir: "/tmp/out" },
+    });
     await api.account.add({
       name: "Print Me",
       kind: "jmap",
@@ -194,6 +223,22 @@ describe("createApi over the mock transport", () => {
       "message.archive",
       "mailbox.create",
       "undo.run",
+    ]);
+  });
+
+  test("draft.new and identity.list go through the named commands", async () => {
+    const { api, transport } = apiWith(mockTransport());
+    const listed = await api.identity.list();
+    expect(listed.identities[0].email).toBe("andrew@example.com");
+    const draft = await api.draft.new({ mode: "new" });
+    expect(draft.mode).toBe("new");
+    await expect(api.draft.save({ id: draft.id, text: "hello" })).resolves.toMatchObject({ text: "hello" });
+    await expect(api.html.sanitize({ html: "<p>Hi</p>" })).resolves.toMatchObject({ html: "<p>Hi</p>" });
+    expect(transport.seen.slice(-4).map((item) => item.cmd)).toEqual([
+      "identity.list",
+      "draft.new",
+      "draft.save",
+      "html.sanitize",
     ]);
   });
 

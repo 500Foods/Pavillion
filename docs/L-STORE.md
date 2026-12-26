@@ -50,7 +50,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 - Settings → Limits also edits `preferences.sync.maxInFlightPerServer` (default 6) and `preferences.sync.maxInFlightPerAccount` (default 2). Each is a whole number from 1 to 32, and the account cap is not stored above the server cap. An account that is the only one with work on a server uses the server cap. The M Lock owns the rule.
 - `preferences.cache.inlineMb` (default 2, range 1 to 1048576) is the largest plain-text file `message.get` includes. The label is Inline text. Over that size `text` is null and `textOmitted` is true. The file on disk stays the full part. HTML is not included in the reply. The N Lock owns the rule.
 - Settings → Limits also edits the Load caps in `preferences.mail`: `remoteImageMb`, `remoteImageCount`, `remoteImagesMb`, `remoteImageSec`, and `remoteImagesSec`. The N Lock owns the defaults and the ranges.
-- Opened attachments are copied to `$XDG_RUNTIME_DIR/pavillion/open/` (via `PAV_DIR_RUNTIME`) and that directory is removed on exit.
+- Opened attachments are copied to `$XDG_RUNTIME_DIR/pavillion/open/` (via `PAV_DIR_RUNTIME`) and that directory is removed on exit. N-7 copies the stored leaf there under a sanitized filename, then opens that copy. Save writes the stored leaf to the path the host dialog picked. `message.raw` writes the server `.eml` under the profile cache, then the page offers that file through the same save dialog.
 - FTS5 tables are contentless (`content=''`), keyed by the row id of the source table. A header-only row is inserted on sync; when the body is fetched the row is deleted and reinserted with the body. Rebuild is a command (`index.rebuild`) and an activity.
 - Statement helpers: `pav_db_prepare(cached key, sql)`, `pav_db_bind_*`, `pav_db_step_row`, a statement cache keyed by a static string, `pav_db_tx_begin/commit/rollback`. No string-built SQL with values; always bind.
 
@@ -103,6 +103,9 @@ CREATE TABLE body_cache (email_rowid INT PRIMARY KEY REFERENCES email ON DELETE 
 CREATE TABLE attachment (email_rowid INT REFERENCES email ON DELETE CASCADE, part_id TEXT,
   blob_id TEXT, name TEXT, mime TEXT, size INT, cid TEXT, disposition TEXT, local_path TEXT,
   PRIMARY KEY (email_rowid, part_id));
+-- remote_image is schema v12, migration 012 (Andrew, 2026-12-25). Load writes one row per saved remote picture.
+CREATE TABLE remote_image (email_rowid INT NOT NULL REFERENCES email ON DELETE CASCADE, url TEXT NOT NULL,
+  blob_id TEXT NOT NULL, name TEXT, mime TEXT, size INT, PRIMARY KEY (email_rowid, url));
 CREATE VIRTUAL TABLE email_fts USING fts5(subject, from_text, to_text, body,
   content='', tokenize='unicode61 remove_diacritics 2');
 CREATE TABLE remote_allow (pattern TEXT PRIMARY KEY, kind TEXT NOT NULL);  -- 002. Unused. Nothing writes it. L-3 drops it. Do not edit 002_mail.sql
@@ -367,3 +370,4 @@ L-2 stays Done. The next session does not need to reconstruct this sitting from 
 - 2026-12-23 Not a phase. Andrew closed this cleanup round. Lessons learned for schema v9 body stats are in this file. Next session is M-6. Stamp stays `0.76.0`. The agent does not commit.
 - 2026-12-23 Not a phase. Schema v10 adds `smart_folder` and `smart_folder_member`. `010_smart.sql` is `user_version` 10. The L Lock was written first. N-6a is in progress. Stamp stays `0.79.0`. The agent does not commit.
 - 2026-12-23 Not a phase. Schema v11 adds `smart_folder.icon` and `smart_folder.query`. `011_smart_icon.sql` is `user_version` 11. Do not edit `010_smart.sql`. The L Lock was written first. N-6a is in progress. Stamp stays `0.79.0`. The agent does not commit.
+- 2026-12-25 Not a phase. Schema v12 adds `remote_image`. `012_remote_image.sql` is `user_version` 12. Do not edit `011_smart_icon.sql`. The L Lock, the N Lock, the F Lock, the G Lock, and the API heading were written first. Stamp stays `0.85.0`. O-2 was not started. The agent does not commit.

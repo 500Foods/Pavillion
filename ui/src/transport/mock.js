@@ -26,6 +26,7 @@ const PREF_KEYS = [
   "cache",
   "mail",
   "sync",
+  "defaultIdentity",
 ];
 
 function defaultPrefs() {
@@ -53,8 +54,10 @@ function defaultPrefs() {
       remoteImagesSec: 20,
       readingWpm: 250,
       markReadMs: 1000,
+      composeFormat: "html",
     },
     sync: { maxInFlightPerServer: 6, maxInFlightPerAccount: 2 },
+    defaultIdentity: null,
   };
 }
 
@@ -124,9 +127,11 @@ function takeMail(value, current) {
     remoteImagesSec: storedMailInt(current, "remoteImagesSec"),
     readingWpm: storedMailInt(current, "readingWpm"),
     markReadMs: storedMailInt(current, "markReadMs"),
+    composeFormat: current && current.composeFormat === "plain" ? "plain" : "html",
   };
   for (const key of keys) {
-    if (key !== "cssExtra" && key !== "messageTheme" && !Object.prototype.hasOwnProperty.call(MAIL_LOAD, key)) {
+    if (key !== "cssExtra" && key !== "messageTheme" && key !== "composeFormat" &&
+        !Object.prototype.hasOwnProperty.call(MAIL_LOAD, key)) {
       throw fail("bad_args", `unknown preference mail.${key}`);
     }
   }
@@ -153,6 +158,12 @@ function takeMail(value, current) {
       throw fail("bad_args", "messageTheme must be light or dark");
     }
     next.messageTheme = value.messageTheme;
+  }
+  if (Object.prototype.hasOwnProperty.call(value, "composeFormat")) {
+    if (value.composeFormat !== "html" && value.composeFormat !== "plain") {
+      throw fail("bad_args", "composeFormat must be html or plain");
+    }
+    next.composeFormat = value.composeFormat;
   }
   for (const key of Object.keys(MAIL_LOAD)) {
     if (!Object.prototype.hasOwnProperty.call(value, key)) {
@@ -214,6 +225,7 @@ export function mockTransport() {
   const LOG_ROW_BYTES = 200;
   const exportFiles = new Map();
   let mockOp = 0;
+  const mockDrafts = new Map();
 
   async function call(cmd, args) {
     const input = args ?? {};
@@ -429,6 +441,97 @@ export function mockTransport() {
       mockOp += 1;
       return { opId: mockOp };
     }
+    if (cmd === "identity.list") {
+      return {
+        identities: [{
+          accountId: "default",
+          raId: "default/a1",
+          id: "idn1",
+          name: "Default",
+          email: "andrew@example.com",
+          replyTo: null,
+          bcc: null,
+          mayDelete: false,
+        }],
+      };
+    }
+    if (cmd === "draft.new") {
+      mockOp += 1;
+      const id = `dr-mock-${mockOp}`;
+      const draft = {
+        id,
+        accountId: "default",
+        identityId: "idn1",
+        mode: typeof input.mode === "string" ? input.mode : "new",
+        to: [],
+        cc: [],
+        bcc: [],
+        replyTo: [],
+        subject: "",
+        text: "",
+        html: "",
+        format: prefs.mail && prefs.mail.composeFormat === "plain" ? "plain" : "html",
+        attachments: [],
+        references: [],
+        updatedMs: Date.now(),
+        serverEmailId: null,
+      };
+      mockDrafts.set(id, draft);
+      return structuredClone(draft);
+    }
+    if (cmd === "draft.get") {
+      const id = typeof input.id === "string" ? input.id : "";
+      if (id !== "" && mockDrafts.has(id)) {
+        return structuredClone(mockDrafts.get(id));
+      }
+      if (typeof input.messageId === "string" && input.messageId.startsWith("msg:")) {
+        for (const draft of mockDrafts.values()) {
+          if (draft.messageId === input.messageId) {
+            return structuredClone(draft);
+          }
+        }
+      }
+      throw fail("not_found", "draft is missing");
+    }
+    if (cmd === "draft.save") {
+      if (typeof input.id !== "string" || !mockDrafts.has(input.id)) {
+        throw fail("not_found", "draft is missing");
+      }
+      const draft = mockDrafts.get(input.id);
+      for (const key of ["to", "cc", "bcc", "replyTo", "subject", "text", "html", "identityId"]) {
+        if (input[key] !== undefined) {
+          draft[key] = structuredClone(input[key]);
+        }
+      }
+      if (typeof input.html === "string") {
+        draft.html = input.html.replace(/<script[\s\S]*?<\/script>/gi, "");
+        if (input.text === undefined) {
+          draft.text = draft.html.replace(/<[^>]+>/g, "");
+        }
+      }
+      draft.updatedMs = Date.now();
+      if (input.server === true) {
+        draft.serverEmailId = draft.serverEmailId || `c${mockOp}`;
+        draft.messageId = `msg:default/a1:${draft.serverEmailId}`;
+      }
+      return structuredClone(draft);
+    }
+    if (cmd === "html.sanitize") {
+      if (typeof input.html !== "string") {
+        throw fail("bad_args", "html is required");
+      }
+      const html = input.html.replace(/<script[\s\S]*?<\/script>/gi, "");
+      const text = html.replace(/<[^>]+>/g, "");
+      return { html, text };
+    }
+    if (cmd === "draft.discard") {
+      if (typeof input.id !== "string" || !mockDrafts.has(input.id)) {
+        throw fail("not_found", "draft is missing");
+      }
+      mockDrafts.delete(input.id);
+      mockOp += 1;
+      return { opId: mockOp };
+    }
     if (cmd === "undo.run") {
       if (!Number.isInteger(input.opId) || input.opId <= 0) {
         throw fail("bad_args", "opId must be a positive integer");
@@ -493,6 +596,61 @@ export function mockTransport() {
       }
       return { threadId: "", messages: [] };
     }
+    if (cmd === "attachment.open") {
+      const extra = Object.keys(input).filter((key) => key !== "messageId" && key !== "partId");
+      if (extra.length > 0) {
+        throw fail("bad_args", `unknown argument ${extra[0]}`);
+      }
+      if (typeof input.messageId !== "string" || !input.messageId.startsWith("msg:")) {
+        throw fail("bad_args", "messageId is required");
+      }
+      if (typeof input.partId !== "string" || input.partId === "") {
+        throw fail("bad_args", "partId is required");
+      }
+      return {};
+    }
+    if (cmd === "attachment.save") {
+      const extra = Object.keys(input).filter((key) => key !== "messageId" && key !== "partId" && key !== "destPath");
+      if (extra.length > 0) {
+        throw fail("bad_args", `unknown argument ${extra[0]}`);
+      }
+      if (typeof input.messageId !== "string" || !input.messageId.startsWith("msg:")) {
+        throw fail("bad_args", "messageId is required");
+      }
+      if (typeof input.partId !== "string" || input.partId === "") {
+        throw fail("bad_args", "partId is required");
+      }
+      if (typeof input.destPath !== "string" || input.destPath === "") {
+        throw fail("bad_args", "destPath is required");
+      }
+      return {};
+    }
+    if (cmd === "attachment.save_all") {
+      const extra = Object.keys(input).filter((key) => key !== "messageId" && key !== "destDir");
+      if (extra.length > 0) {
+        throw fail("bad_args", `unknown argument ${extra[0]}`);
+      }
+      if (typeof input.messageId !== "string" || !input.messageId.startsWith("msg:")) {
+        throw fail("bad_args", "messageId is required");
+      }
+      if (typeof input.destDir !== "string" || input.destDir === "") {
+        throw fail("bad_args", "destDir is required");
+      }
+      return {};
+    }
+    if (cmd === "message.raw") {
+      const extra = Object.keys(input).filter((key) => key !== "id" && key !== "destPath");
+      if (extra.length > 0) {
+        throw fail("bad_args", `unknown argument ${extra[0]}`);
+      }
+      if (typeof input.id !== "string" || !input.id.startsWith("msg:")) {
+        throw fail("bad_args", "id is required");
+      }
+      if (input.destPath !== undefined && (typeof input.destPath !== "string" || input.destPath === "")) {
+        throw fail("bad_args", "destPath must be an absolute path");
+      }
+      return { path: "/tmp/pavillion-cache/raw/1.eml" };
+    }
     if (cmd === "message.print") {
       const extra = Object.keys(input).filter((key) => key !== "id" && key !== "tab");
       if (extra.length > 0) {
@@ -533,6 +691,30 @@ export function mockTransport() {
       }
       if (view.kind === "search" && (typeof view.query !== "string" || view.query === "")) {
         throw fail("bad_args", "query is empty");
+      }
+      const draftsView = (view.kind === "mailbox" && view.id === "drafts")
+        || (view.kind === "smart" && view.id === "sf:drafts");
+      if (draftsView) {
+        const messages = [...mockDrafts.values()]
+          .filter((draft) => typeof draft.serverEmailId === "string" && draft.serverEmailId !== "")
+          .map((draft) => ({
+            id: draft.serverEmailId,
+            raId: "default/a1",
+            from: "andrew@example.com",
+            to: Array.isArray(draft.to) && draft.to[0] && draft.to[0].email ? draft.to[0].email : "",
+            subject: typeof draft.subject === "string" ? draft.subject : "",
+            preview: typeof draft.text === "string" ? draft.text : "",
+            receivedAt: new Date(draft.updatedMs || Date.now()).toISOString(),
+            seen: true,
+            flagged: false,
+            answered: false,
+            forwarded: false,
+            hasAttachment: false,
+            accountId: "default",
+            threadId: draft.serverEmailId,
+            draft: true,
+          }));
+        return { accountId: view.kind === "smart" ? null : "default", messages, total: messages.length };
       }
       return { accountId: view.kind === "search" || view.kind === "smart" ? null : "default", messages: [], total: 0 };
     }

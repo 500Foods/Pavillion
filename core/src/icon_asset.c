@@ -213,6 +213,40 @@ int pav_icon_sha256(const void *data, size_t n, char out[65]) {
     return 0;
 }
 
+int pav_icon_sha256_file(const char *path, char out[65]) {
+    Sha256 s;
+    unsigned char dig[32];
+    unsigned char buf[65536];
+    static const char hex[] = "0123456789abcdef";
+    FILE *fp;
+    size_t n;
+    size_t i;
+
+    if (path == NULL || path[0] == '\0' || out == NULL) {
+        return -1;
+    }
+    fp = fopen(path, "rb");
+    if (fp == NULL) {
+        return -1;
+    }
+    sha_init(&s);
+    while ((n = fread(buf, 1, sizeof(buf), fp)) > 0) {
+        sha_update(&s, buf, n);
+    }
+    if (ferror(fp)) {
+        fclose(fp);
+        return -1;
+    }
+    fclose(fp);
+    sha_final(&s, dig);
+    for (i = 0; i < 32; i++) {
+        out[i * 2] = hex[dig[i] >> 4];
+        out[i * 2 + 1] = hex[dig[i] & 0x0f];
+    }
+    out[64] = '\0';
+    return 0;
+}
+
 static int b64_value(int c) {
     if (c >= 'A' && c <= 'Z') {
         return c - 'A';

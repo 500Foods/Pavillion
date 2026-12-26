@@ -6,8 +6,8 @@
 
 /* Email/get asks the server to keep a body value under this. A body store
    downloads the raw message. The stored text and HTML files are the full
-   decoded parts. Every leaf keeps its decoded bytes so the store can hash
-   that part into the shared blob store. */
+   decoded parts. Every leaf is written to a temp file so the store can hash
+   that part into the shared blob store without holding the part in memory. */
 #define PAV_MIME_BODY_MAX (2u * 1024u * 1024u)
 
 typedef struct PavMimePart {
@@ -17,7 +17,7 @@ typedef struct PavMimePart {
     int64_t size;
     char *cid;
     char *disposition;
-    unsigned char *bytes;
+    char *path;
     size_t bytes_n;
 } PavMimePart;
 

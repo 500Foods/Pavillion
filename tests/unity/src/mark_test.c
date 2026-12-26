@@ -52,7 +52,7 @@ void test_mark_activity_log_watchdog_round_trip(void) {
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
     snprintf(path, sizeof(path), "%s/default.sqlite", g_cfg_dir);
-    TEST_ASSERT_EQUAL_INT(11, user_version(path));
+    TEST_ASSERT_EQUAL_INT(12, user_version(path));
 
     id = pav_activity_begin("export", NULL, "mark me", 0, 0);
     TEST_ASSERT_TRUE(id > 0);

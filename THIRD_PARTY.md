@@ -7,6 +7,8 @@ Pavillion itself is MIT licensed — see [LICENSE.md](LICENSE.md).
 | Component | License | Where |
 |---|---|---|
 | [Font Awesome Free](https://fontawesome.com) 7.3.1 | CC BY 4.0 (icons), SIL OFL 1.1 (fonts), MIT (code) | npm `@fortawesome/fontawesome-free`, imported from `ui/src/main.js`. Not copied into the git tree. Font Awesome Free by Fonticons, Inc. — https://fontawesome.com |
+| [SunEditor](https://github.com/JiHong88/SunEditor) 3.4.3 | MIT | npm `suneditor`, bundled into `ui/compose.html`. Toolbar SVGs (Lucide ISC, Tabler MIT) are copied into the icon registry as Wizard presets. |
+| [KaTeX](https://katex.org) | MIT | npm `katex`, bundled into `ui/compose.html`. Fonts stay in `node_modules`. |
 
 ## Vendored in the source tree
 

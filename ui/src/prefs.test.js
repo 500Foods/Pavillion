@@ -193,6 +193,8 @@ test("log zoom snaps and the activity view defaults to log", () => {
   expect(clampUi({ zoom: { mailDetail: 0.9, mailPlain: 1.2 } }).zoom.mailPlain).toBe(1.2);
   expect(clampUi({}).zoom.mailSource).toBe(1);
   expect(clampUi({}).zoom.mailWrapper).toBe(1);
+  expect(clampUi({}).zoom.composeHeader).toBe(1);
+  expect(clampUi({}).zoom.composeBody).toBe(1);
   expect(clampUi({ zoom: { mailDetail: 0.9 } }).zoom.mailWrapper).toBe(1);
   expect(clampUi({ zoom: { wheel: 1 } }).zoom.wheel).toBe("away");
   expect(stored.activity.view).toBe("activity");

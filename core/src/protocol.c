@@ -1,5 +1,6 @@
 #include "pavillion.h"
 #include "dispatch.h"
+#include "pav_blob.h"
 #include "pav_body.h"
 #include "pav_icon.h"
 #include "pav_platform.h"
@@ -138,11 +139,6 @@ static int fill_status(PavBytes *out, int status, const char *body) {
     return 0;
 }
 
-static int handle_pav_blob(json_t *root, PavBytes *out) {
-    (void)root;
-    return fill_status(out, 404, "not found");
-}
-
 static int hex_val(char c) {
     if (c >= '0' && c <= '9') {
         return c - '0';
@@ -156,19 +152,173 @@ static int hex_val(char c) {
     return -1;
 }
 
+static int pct_decode(const char *in, char *out, size_t cap) {
+    size_t o = 0;
+
+    if (in == NULL || out == NULL || cap < 2) {
+        return -1;
+    }
+    while (*in != '\0') {
+        unsigned char c = (unsigned char)*in;
+
+        if (c == '%') {
+            int hi;
+            int lo;
+
+            if (in[1] == '\0' || in[2] == '\0') {
+                return -1;
+            }
+            hi = hex_val(in[1]);
+            lo = hex_val(in[2]);
+            if (hi < 0 || lo < 0) {
+                return -1;
+            }
+            c = (unsigned char)((hi << 4) | lo);
+            in += 3;
+        } else {
+            in++;
+        }
+        if (c == 0 || o + 1 >= cap) {
+            return -1;
+        }
+        out[o++] = (char)c;
+    }
+    if (o == 0) {
+        return -1;
+    }
+    out[o] = '\0';
+    return 0;
+}
+
+static int hash_ok(const char *hash) {
+    size_t i;
+
+    if (hash == NULL || strlen(hash) != 64) {
+        return 0;
+    }
+    for (i = 0; i < 64; i++) {
+        char c = hash[i];
+
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Tauri may hand C pav-blob://…, pav-blob://localhost/…, or
+   http(s)://pav-blob.localhost/…. Same forms pav-asset already accepts. */
+static int scheme_rest(const char *url, const char *scheme, const char **rest_out) {
+    size_t slen;
+    const char *rest;
+    char expect[64];
+    const char *host;
+    const char *slash;
+    size_t host_n;
+
+    if (url == NULL || scheme == NULL || rest_out == NULL) {
+        return -1;
+    }
+    slen = strlen(scheme);
+    if (strncmp(url, scheme, slen) == 0 && url[slen] == ':') {
+        rest = url + slen + 1;
+        while (*rest == '/') {
+            rest++;
+        }
+        if (strncmp(rest, "localhost/", 10) == 0) {
+            rest += 10;
+        }
+        while (*rest == '/') {
+            rest++;
+        }
+        *rest_out = rest;
+        return rest[0] != '\0' ? 0 : -1;
+    }
+    if (strncmp(url, "https://", 8) == 0) {
+        host = url + 8;
+    } else if (strncmp(url, "http://", 7) == 0) {
+        host = url + 7;
+    } else {
+        return -1;
+    }
+    slash = strchr(host, '/');
+    if (slash == NULL) {
+        return -1;
+    }
+    host_n = (size_t)(slash - host);
+    if (snprintf(expect, sizeof(expect), "%s.localhost", scheme) < 0 ||
+        host_n != strlen(expect) || strncmp(host, expect, host_n) != 0) {
+        return -1;
+    }
+    rest = slash + 1;
+    while (*rest == '/') {
+        rest++;
+    }
+    *rest_out = rest;
+    return rest[0] != '\0' ? 0 : -1;
+}
+
+/* pav-blob://<raId>/<hash>. raId may contain a slash. The hash is the last segment. */
+static int parse_pav_blob(const char *url, char *ra, size_t ra_cap, char *hash, size_t hash_cap) {
+    const char *rest;
+    const char *slash;
+    char raw_ra[512];
+    size_t n;
+
+    if (scheme_rest(url, "pav-blob", &rest) != 0) {
+        return -1;
+    }
+    slash = strrchr(rest, '/');
+    if (slash == NULL || slash == rest || slash[1] == '\0') {
+        return -1;
+    }
+    n = (size_t)(slash - rest);
+    if (n == 0 || n >= sizeof(raw_ra) || strlen(slash + 1) + 1 > hash_cap) {
+        return -1;
+    }
+    memcpy(raw_ra, rest, n);
+    raw_ra[n] = '\0';
+    if (pct_decode(raw_ra, ra, ra_cap) != 0 || !hash_ok(slash + 1)) {
+        return -1;
+    }
+    memcpy(hash, slash + 1, strlen(slash + 1) + 1);
+    return 0;
+}
+
+static int handle_pav_blob(json_t *root, PavBytes *out) {
+    const char *url = json_string_value(json_object_get(root, "url"));
+    char ra[256];
+    char hash[80];
+    char mime[128];
+    unsigned char *bytes = NULL;
+    size_t n = 0;
+    int got;
+    int rc;
+
+    if (parse_pav_blob(url, ra, sizeof(ra), hash, sizeof(hash)) != 0) {
+        return fill_status(out, 404, "not found");
+    }
+    got = pav_blob_read(ra, hash, &bytes, &n, mime, sizeof(mime));
+    if (got != 0 || bytes == NULL) {
+        free(bytes);
+        return fill_status(out, got < 0 ? 500 : 404, got < 0 ? "error" : "not found");
+    }
+    rc = fill_bytes(out, 200, mime[0] != '\0' ? mime : "application/octet-stream", bytes, n);
+    free(bytes);
+    return rc;
+}
+
 /* pav-cid://<rowid>/<cid>. The cid is one percent-encoded path segment. */
 static int parse_pav_cid(const char *url, int64_t *rowid_out, char *cid, size_t cid_cap) {
-    static const char prefix[] = "pav-cid://";
     const char *rest;
     const char *slash;
     const char *digits;
     int64_t rowid = 0;
     size_t o = 0;
 
-    if (url == NULL || cid == NULL || cid_cap < 2 || strncmp(url, prefix, sizeof(prefix) - 1) != 0) {
+    if (url == NULL || cid == NULL || cid_cap < 2 || scheme_rest(url, "pav-cid", &rest) != 0) {
         return -1;
     }
-    rest = url + (sizeof(prefix) - 1);
     slash = strchr(rest, '/');
     if (slash == NULL || slash == rest || slash[1] == '\0' || strchr(slash + 1, '/') != NULL) {
         return -1;

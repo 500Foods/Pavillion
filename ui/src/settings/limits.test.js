@@ -553,6 +553,7 @@ test("Apply writes the Load caps and clamps them", async () => {
     remoteImagesSec: 20,
     readingWpm: 250,
     markReadMs: 1000,
+    composeFormat: "html",
   });
   settings.destroy();
 });

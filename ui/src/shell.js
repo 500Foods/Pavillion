@@ -21,6 +21,7 @@ import { createLogSettings } from "./settings/log.js";
 import { createLimitsSettings } from "./settings/limits.js";
 import { createFormatsSettings } from "./settings/formats.js";
 import { createMailSettings } from "./settings/mail.js";
+import { createComposerSettings } from "./settings/composer.js";
 import { createShortcutsSettings } from "./settings/shortcuts.js";
 import { chordsToStored, clampKeyOverrides } from "./common/keys.js";
 import { collisionOf } from "./common/shortcut-catalog.js";
@@ -39,6 +40,7 @@ import {
   tabKeyOf,
   tabTitle,
 } from "./mail/msg-tab.js";
+import { createDraftTabs, draftTitle } from "./mail/compose.js";
 import { createMailNav } from "./mail/nav.js";
 import { createMailSearch } from "./mail/search.js";
 import { createMailToolbar, mailboxPath } from "./mail/toolbar.js";
@@ -393,11 +395,30 @@ function paintFilterStrips(scale) {
   }
 }
 
+function paintComposeZoom() {
+  if (!mountRoot) {
+    return;
+  }
+  const header = ui.zoom.shell * ui.zoom.composeHeader;
+  const body = ui.zoom.shell * ui.zoom.composeBody;
+  for (const element of mountRoot.querySelectorAll(".compose-header")) {
+    paintCssZoom(element, header);
+  }
+  for (const element of mountRoot.querySelectorAll(".compose-body")) {
+    paintCssZoom(element, body);
+  }
+}
+
 function applyZoomKey(key) {
   if (!mountRoot || !(key in ui.zoom)) {
     return;
   }
   const scale = ui.zoom.shell * ui.zoom[key];
+  if (key === "composeHeader" || key === "composeBody") {
+    paintComposeZoom();
+    refreshScrollbars();
+    return;
+  }
   if (MAIL_READER_ZOOM_KEYS.has(key) || key === "shell") {
     if (key === "shell") {
       applyZoom();
@@ -560,6 +581,7 @@ function applyZoom() {
   scaleTables();
   scaleMailList();
   paintMailDetailZoom("shell");
+  paintComposeZoom();
   refreshScrollbars();
 }
 
@@ -609,6 +631,12 @@ function zoomKeyAt(target) {
   }
   if (target.closest(".nav-body") || target.closest("#month")) {
     return "navBody";
+  }
+  if (target.closest(".compose-header")) {
+    return "composeHeader";
+  }
+  if (target.closest(".compose-body")) {
+    return "composeBody";
   }
   if (target.closest("#panel-mail .pane-list")) {
     return "mailList";
@@ -1445,6 +1473,9 @@ function onPageHide() {
     return;
   }
   quitNoted = true;
+  if (draftTabs && typeof draftTabs.saveAll === "function") {
+    void draftTabs.saveAll(true);
+  }
   finishSession("clean");
 }
 
@@ -2039,6 +2070,7 @@ let accountsView = null;
 let logSettings = null;
 let limitsSettings = null;
 let mailSettings = null;
+let composerSettings = null;
 let shortcutsSettings = null;
 let formatsSettings = null;
 let unlistenFormats = null;
@@ -2054,6 +2086,7 @@ let mailTreeStrip = null;
 let mailToolbar = null;
 let mailReader = null;
 let msgTabs = null;
+let draftTabs = null;
 let syncing = 0;
 let syncTurn = null;
 let syncIds = [];
@@ -2363,6 +2396,47 @@ function paintSessionRestore() {
   }
 }
 
+function openDraftTab(draft, messageId) {
+  if (!tabCtl || !draft || typeof draft.id !== "string" || draft.id === "") {
+    return null;
+  }
+  return tabCtl.openTab({
+    section: "mail",
+    kind: "draft",
+    key: draft.id,
+    title: draftTitle(draft.subject),
+    icon: KIND_ICONS.draft,
+    context: {
+      draftId: draft.id,
+      messageId: typeof messageId === "string" ? messageId : "",
+    },
+  });
+}
+
+async function composeNew() {
+  if (!api || !api.draft) {
+    return;
+  }
+  try {
+    const draft = await api.draft.new({ mode: "new" });
+    openDraftTab(draft, "");
+  } catch (err) {
+    showBanner(err instanceof Error && err.message ? err.message : "Could not start a draft");
+  }
+}
+
+async function openDraftFromMessage(messageId) {
+  if (!api || !api.draft || typeof messageId !== "string" || messageId === "") {
+    return;
+  }
+  try {
+    const draft = await api.draft.get({ messageId });
+    openDraftTab(draft, messageId);
+  } catch (err) {
+    showBanner(err instanceof Error && err.message ? err.message : "Could not open that draft");
+  }
+}
+
 function openMailMessageTab(ctx) {
   if (!tabCtl || !ctx || typeof ctx.messageId !== "string" || ctx.messageId === "") {
     return null;
@@ -2422,6 +2496,9 @@ function applyHomeContext(entry) {
       }
       if (ctx.heading === "mail" && mailSettings) {
         mailSettings.refresh();
+      }
+      if (ctx.heading === "composer" && composerSettings) {
+        composerSettings.refresh();
       }
       if (ctx.heading === "shortcuts" && shortcutsSettings) {
         shortcutsSettings.refresh();
@@ -3072,6 +3149,9 @@ function bindSettings() {
       if (button.dataset.heading === "mail" && mailSettings) {
         mailSettings.refresh();
       }
+      if (button.dataset.heading === "composer" && composerSettings) {
+        composerSettings.refresh();
+      }
       if (button.dataset.heading === "shortcuts" && shortcutsSettings) {
         shortcutsSettings.refresh();
       }
@@ -3697,6 +3777,10 @@ export function stopShell() {
     mailSettings.destroy();
     mailSettings = null;
   }
+  if (composerSettings) {
+    composerSettings.destroy();
+    composerSettings = null;
+  }
   if (shortcutsSettings) {
     shortcutsSettings.destroy();
     shortcutsSettings = null;
@@ -3711,6 +3795,10 @@ export function stopShell() {
   if (msgTabs) {
     msgTabs.stopAll();
     msgTabs = null;
+  }
+  if (draftTabs) {
+    draftTabs.stopAll();
+    draftTabs = null;
   }
   if (mailSearch) {
     mailSearch.stop();
@@ -4311,6 +4399,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
     const newSmart = mountRoot.querySelector("#mail-nav-new-smart");
     const newFolderBtn = mountRoot.querySelector("#mail-nav-new-folder");
     const newSearch = mountRoot.querySelector("#mail-nav-new-search");
+    const composeBtn = mountRoot.querySelector("#mail-nav-compose");
     if (newSmart) {
       newSmart.addEventListener("click", () => {
         if (mailActions && typeof mailActions.newSmartFolder === "function") {
@@ -4330,6 +4419,11 @@ export async function startShell(surface, nextApi, nextHost, result) {
         if (mailActions && typeof mailActions.newSearchFolder === "function") {
           void mailActions.newSearchFolder();
         }
+      });
+    }
+    if (composeBtn) {
+      composeBtn.addEventListener("click", () => {
+        void composeNew();
       });
     }
 
@@ -4676,6 +4770,11 @@ export async function startShell(surface, nextApi, nextHost, result) {
       showBanner(text);
     },
   });
+  composerSettings = createComposerSettings(api, mountRoot, {
+    onError(text) {
+      showBanner(text);
+    },
+  });
   shortcutsSettings = createShortcutsSettings(mountRoot, {
     ui: () => ui,
     keys,
@@ -4924,12 +5023,31 @@ export async function startShell(surface, nextApi, nextHost, result) {
         paintThreadedMode();
       },
       onSelect(id) {
+        const row = mailList && typeof mailList.selectedRow === "function" ? mailList.selectedRow() : null;
+        if (row && row.draft === true) {
+          return undefined;
+        }
         if (mailReader) {
           return mailReader.open(id);
         }
         return undefined;
       },
+      onChoose(row) {
+        if (row && row.draft === true) {
+          const ctx = contextFromRow(row, mailList && typeof mailList.mailboxId === "function" ? mailList.mailboxId() : "");
+          if (ctx && ctx.messageId) {
+            void openDraftFromMessage(ctx.messageId);
+          }
+        }
+      },
       onOpenTab(row) {
+        if (row && row.draft === true) {
+          const ctx = contextFromRow(row, mailList && typeof mailList.mailboxId === "function" ? mailList.mailboxId() : "");
+          if (ctx && ctx.messageId) {
+            void openDraftFromMessage(ctx.messageId);
+          }
+          return;
+        }
         openMailMessageTab(contextFromRow(row, mailList && typeof mailList.mailboxId === "function" ? mailList.mailboxId() : ""));
       },
       ...tableStore(),
@@ -5050,6 +5168,43 @@ export async function startShell(surface, nextApi, nextHost, result) {
       },
     });
     tabCtl.register("msg", msgTabs.view);
+  }
+  if (!draftTabs) {
+    draftTabs = createDraftTabs({
+      api,
+      onPaint() {
+        paintComposeZoom();
+      },
+      onZoom(delta) {
+        stepZoom("composeBody", -delta);
+      },
+      onError(text) {
+        showBanner(text);
+      },
+      onTitle(tabId, subject) {
+        if (tabCtl && typeof tabCtl.setTitle === "function") {
+          tabCtl.setTitle(tabId, draftTitle(subject));
+        }
+      },
+      async onDiscard(reply) {
+        if (!historyCtl || !reply || !Number.isInteger(reply.opId)) {
+          return;
+        }
+        await historyCtl.push({
+          kind: "mail",
+          label: "Discard draft",
+          iconKey: "nav.mail",
+          target: "Mail",
+          bytes: new TextEncoder().encode(JSON.stringify({ opIds: [reply.opId], command: "draft.discard", args: {}, label: "Discard draft" })),
+        });
+      },
+      onCloseTab(tabId) {
+        if (tabCtl) {
+          void tabCtl.closeTab(tabId);
+        }
+      },
+    });
+    tabCtl.register("draft", draftTabs.view);
   }
   waitLog("initial tabs", "start");
   await openInitialTabs();

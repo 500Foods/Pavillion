@@ -67,6 +67,7 @@ struct BodyJob {
     char email_id[256];
     char jmap_id[128];
     char blob_id[256];
+    char activity_kind[32];
     char api_url[2048];
     char download_url[2048];
     char username[256];
@@ -856,8 +857,8 @@ static void blob_ids_free(char **ids, int n) {
     free(ids);
 }
 
-/* Hash each leaf that kept its decoded bytes and write it once. */
-static int write_leaf_hashes(const PavMimeDoc *doc, char ***out) {
+/* Hash each leaf file and move it into the shared store. */
+static int write_leaf_hashes(PavMimeDoc *doc, char ***out) {
     char **ids;
     int i;
 
@@ -870,17 +871,18 @@ static int write_leaf_hashes(const PavMimeDoc *doc, char ***out) {
         return -1;
     }
     for (i = 0; i < doc->part_n; i++) {
-        const PavMimePart *part = &doc->parts[i];
+        PavMimePart *part = &doc->parts[i];
         char hash[65];
 
-        if (part->bytes == NULL) {
+        if (part->path == NULL) {
             continue;
         }
-        if (pav_icon_sha256(part->bytes, part->bytes_n, hash) != 0 ||
-            pav_blob_shared_write(hash, part->bytes, part->bytes_n) != 0) {
+        if (pav_icon_sha256_file(part->path, hash) != 0 || pav_blob_shared_take(hash, part->path) != 0) {
             blob_ids_free(ids, doc->part_n);
             return -1;
         }
+        free(part->path);
+        part->path = NULL;
         ids[i] = dup_text(hash);
         if (ids[i] == NULL) {
             blob_ids_free(ids, doc->part_n);
@@ -943,7 +945,7 @@ static int write_skel(const char *ra, int64_t rowid, const PavMimeDoc *doc, char
     return rc;
 }
 
-static int store_doc(int64_t rowid, const char *ra, const PavMimeDoc *doc, int headers_only) {
+static int store_doc(int64_t rowid, const char *ra, PavMimeDoc *doc, int headers_only) {
     StoreCtx ctx;
     char text_path[4096];
     char html_path[4096];
@@ -1589,13 +1591,40 @@ static char *identity_for(const char *ra, const char *from_json) {
     return id;
 }
 
-static json_t *attachment_json(int64_t rowid) {
+static int append_part(json_t *arr, const char *part_id, const char *name, const char *mime, int64_t size,
+                       const char *cid, const char *disp, const char *hash) {
+    json_t *one = json_object();
+
+    if (one == NULL || json_object_set_new(one, "partId", json_string(part_id != NULL ? part_id : "")) != 0 ||
+        json_object_set_new(one, "name", json_string(name != NULL ? name : "")) != 0 ||
+        json_object_set_new(one, "mime", json_string(mime != NULL ? mime : "")) != 0 ||
+        json_object_set_new(one, "size", json_integer(size)) != 0 ||
+        json_object_set_new(one, "cid", cid != NULL ? json_string(cid) : json_null()) != 0 ||
+        json_object_set_new(one, "disposition", disp != NULL ? json_string(disp) : json_null()) != 0) {
+        json_decref(one);
+        return -1;
+    }
+    if (hash != NULL && hash[0] != '\0' && json_object_set_new(one, "blobId", json_string(hash)) != 0) {
+        json_decref(one);
+        return -1;
+    }
+    if (json_array_append_new(arr, one) != 0) {
+        json_decref(one);
+        return -1;
+    }
+    return 0;
+}
+
+static json_t *attachment_json(int64_t rowid, int allow_remote) {
     PavDbRead *read = NULL;
     sqlite3_stmt *stmt = NULL;
     json_t *arr = json_array();
+    int remote_n = 0;
     static const char k_sql[] =
         "SELECT part_id, name, mime, size, cid, disposition, blob_id FROM attachment WHERE email_rowid = ? "
-        "ORDER BY part_id";
+        "AND part_id != 'html:done' AND part_id != 'html:v2' ORDER BY part_id";
+    static const char k_remote[] =
+        "SELECT name, mime, size, blob_id FROM remote_image WHERE email_rowid = ? ORDER BY url";
 
     if (arr == NULL || pav_db_read_begin(&read) != 0) {
         json_decref(arr);
@@ -1608,39 +1637,39 @@ static json_t *attachment_json(int64_t rowid) {
         return NULL;
     }
     while (pav_db_step(stmt) == SQLITE_ROW) {
-        json_t *one = json_object();
         const char *disp = (const char *)sqlite3_column_text(stmt, 5);
+        const char *cid = sqlite3_column_type(stmt, 4) == SQLITE_NULL ? NULL : (const char *)sqlite3_column_text(stmt, 4);
+        const char *hash = sqlite3_column_type(stmt, 6) == SQLITE_NULL ? NULL : (const char *)sqlite3_column_text(stmt, 6);
 
-        if (one == NULL || json_object_set_new(one, "partId", json_string((const char *)sqlite3_column_text(stmt, 0))) != 0 ||
-            json_object_set_new(one, "name", json_string((const char *)sqlite3_column_text(stmt, 1) != NULL
-                                                              ? (const char *)sqlite3_column_text(stmt, 1)
-                                                              : "")) != 0 ||
-            json_object_set_new(one, "mime", json_string((const char *)sqlite3_column_text(stmt, 2) != NULL
-                                                              ? (const char *)sqlite3_column_text(stmt, 2)
-                                                              : "")) != 0 ||
-            json_object_set_new(one, "size", json_integer(sqlite3_column_int64(stmt, 3))) != 0 ||
-            json_object_set_new(one, "cid", sqlite3_column_type(stmt, 4) == SQLITE_NULL
-                                                ? json_null()
-                                                : json_string((const char *)sqlite3_column_text(stmt, 4))) != 0 ||
-            json_object_set_new(one, "disposition", disp != NULL ? json_string(disp) : json_null()) != 0) {
-            json_decref(one);
+        if (append_part(arr, (const char *)sqlite3_column_text(stmt, 0), (const char *)sqlite3_column_text(stmt, 1),
+                        (const char *)sqlite3_column_text(stmt, 2), sqlite3_column_int64(stmt, 3), cid, disp, hash) !=
+            0) {
             json_decref(arr);
             pav_db_read_end(read);
             return NULL;
         }
-        if (sqlite3_column_type(stmt, 6) != SQLITE_NULL && sqlite3_column_text(stmt, 6) != NULL &&
-            ((const char *)sqlite3_column_text(stmt, 6))[0] != '\0' &&
-            json_object_set_new(one, "blobId", json_string((const char *)sqlite3_column_text(stmt, 6))) != 0) {
-            json_decref(one);
-            json_decref(arr);
+    }
+    if (allow_remote) {
+        if (pav_db_prepare(pav_db_read_handle(read), "body.remote.list", k_remote, &stmt) != 0 ||
+            pav_db_bind_int64(stmt, 1, rowid) != 0) {
             pav_db_read_end(read);
+            json_decref(arr);
             return NULL;
         }
-        if (json_array_append_new(arr, one) != 0) {
-            json_decref(one);
-            json_decref(arr);
-            pav_db_read_end(read);
-            return NULL;
+        while (pav_db_step(stmt) == SQLITE_ROW) {
+            char part_id[32];
+            const char *hash =
+                sqlite3_column_type(stmt, 3) == SQLITE_NULL ? NULL : (const char *)sqlite3_column_text(stmt, 3);
+
+            remote_n++;
+            snprintf(part_id, sizeof(part_id), "remote:%d", remote_n);
+            if (append_part(arr, part_id, (const char *)sqlite3_column_text(stmt, 0),
+                            (const char *)sqlite3_column_text(stmt, 1), sqlite3_column_int64(stmt, 2), NULL, "inline",
+                            hash) != 0) {
+                json_decref(arr);
+                pav_db_read_end(read);
+                return NULL;
+            }
         }
     }
     pav_db_read_end(read);
@@ -1653,6 +1682,7 @@ typedef struct HtmlReady {
     json_t *link_texts;
     int has_remote;
     int remote_loaded;
+    int allow_remote;
     int64_t bytes;
 } HtmlReady;
 
@@ -3223,7 +3253,7 @@ static int build_reply(const char *wire_id, MailRow *row, const HtmlReady *html,
     }
     from = parse_array(row->from_json);
     msgid = parse_message_id(row->message_id);
-    attachments = attachment_json(row->rowid);
+    attachments = attachment_json(row->rowid, html != NULL && html->allow_remote);
     hint = identity_for(row->ra, row->from_json);
     obj = json_object();
     if (from == NULL || msgid == NULL || attachments == NULL || obj == NULL) {
@@ -3759,7 +3789,8 @@ static int run_fetch(BodyJob *job, PavError *err) {
     pav_sync_set_body_hold(job->account_id, 1);
     slot_user(job->account_id, 1);
     open_begin(job);
-    job->activity = pav_activity_begin("body.fetch", job->account_id, job->email_id, 1, 0);
+    job->activity = pav_activity_begin(job->activity_kind[0] != '\0' ? job->activity_kind : "body.fetch",
+                                      job->account_id, job->email_id, 1, 0);
     if (submit_json(job) != 0 || wait_net(job) != 0) {
         map_status(job, 0, err);
         goto done;
@@ -4583,6 +4614,7 @@ int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {
             pav_error_set(err, "internal", "out of memory", 0);
             return -1;
         }
+        ready.allow_remote = allow_remote;
         view_set(row.rowid, trusted);
         if (!allow_remote) {
             pav_remote_view_clear();
@@ -4627,6 +4659,9 @@ int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {
             if (!installed) {
                 pav_remote_view_clear();
             }
+        }
+        if (row.html_path != NULL && row.html_path[0] != '\0') {
+            (void)pav_html_embed_ensure(row.rowid);
         }
         if (build_reply(id, &row, &ready, data, err) != 0) {
             html_ready_clear(&ready);
@@ -5105,4 +5140,258 @@ int pav_cmd_message_print(json_t *args, json_t **data, PavError *err) {
         return -1;
     }
     return print_finish(&body, built, data, err);
+}
+
+int pav_body_ensure(const char *wire_id, const char *activity_kind, PavError *err) {
+    MailRow row;
+    BodyJob *job = NULL;
+
+    if (wire_id == NULL || strncmp(wire_id, "msg:", 4) != 0) {
+        pav_error_set(err, "bad_args", "id is required", 0);
+        return -1;
+    }
+    if (load_row(wire_id, &row) != 0) {
+        pav_error_set(err, "internal", "cannot read message", 0);
+        return -1;
+    }
+    if (!row.found) {
+        mail_row_free(&row);
+        pav_error_set(err, "not_found", "unknown message", 0);
+        return -1;
+    }
+    if (row.cache && row.store_version >= PAV_BODY_STORE_VERSION) {
+        mail_row_free(&row);
+        return 0;
+    }
+    job = job_new(&row);
+    if (job == NULL || fill_session(job, row.session_json, err) != 0) {
+        if (err->code[0] == '\0') {
+            pav_error_set(err, "internal", "out of memory", 0);
+        }
+        job_free(job);
+        mail_row_free(&row);
+        return -1;
+    }
+    if (activity_kind != NULL && activity_kind[0] != '\0') {
+        copy_fit(job->activity_kind, sizeof(job->activity_kind), activity_kind);
+    }
+    job->wait = 1;
+    if (row.cache) {
+        pav_sync_set_body_hold(job->account_id, 1);
+        slot_user(job->account_id, 1);
+        open_begin(job);
+        job->activity = pav_activity_begin(job->activity_kind[0] != '\0' ? job->activity_kind : "body.fetch",
+                                          job->account_id, job->email_id, 1, 0);
+        if (submit_download(job) != 0 || wait_net(job) != 0 || job->cancelled ||
+            pav_activity_cancelled(job->activity) || finish_download_file(job) != 0 ||
+            pav_work_call(store_path_job, job) != 0) {
+            if (job->tmp_path[0] != '\0') {
+                remove(job->tmp_path);
+            }
+            map_status(job, 0, err);
+            if (job->activity > 0) {
+                pav_activity_end(job->activity, PAV_ACT_FAILED, err->message);
+            }
+            open_end(job);
+            slot_user(job->account_id, -1);
+            pav_sync_set_body_hold(job->account_id, 0);
+            job_free(job);
+            mail_row_free(&row);
+            return -1;
+        }
+        if (job->activity > 0) {
+            pav_activity_end(job->activity, PAV_ACT_DONE, NULL);
+        }
+        open_end(job);
+        slot_user(job->account_id, -1);
+        pav_sync_set_body_hold(job->account_id, 0);
+        job_free(job);
+        mail_row_free(&row);
+        return 0;
+    }
+    if (run_fetch(job, err) != 0) {
+        job_free(job);
+        mail_row_free(&row);
+        return -1;
+    }
+    job_free(job);
+    mail_row_free(&row);
+    return 0;
+}
+
+int pav_body_download_raw(const char *wire_id, const char *dest, PavError *err) {
+    MailRow row;
+    BodyJob *job = NULL;
+
+    if (dest == NULL || dest[0] == '\0' || !pav_path_is_absolute(dest)) {
+        pav_error_set(err, "bad_args", "path is required", 0);
+        return -1;
+    }
+    if (wire_id == NULL || strncmp(wire_id, "msg:", 4) != 0) {
+        pav_error_set(err, "bad_args", "id is required", 0);
+        return -1;
+    }
+    if (pav_exists(dest) && !pav_is_dir(dest)) {
+        return 0;
+    }
+    if (load_row(wire_id, &row) != 0) {
+        pav_error_set(err, "internal", "cannot read message", 0);
+        return -1;
+    }
+    if (!row.found) {
+        mail_row_free(&row);
+        pav_error_set(err, "not_found", "unknown message", 0);
+        return -1;
+    }
+    job = job_new(&row);
+    if (job == NULL || fill_session(job, row.session_json, err) != 0) {
+        if (err->code[0] == '\0') {
+            pav_error_set(err, "internal", "out of memory", 0);
+        }
+        job_free(job);
+        mail_row_free(&row);
+        return -1;
+    }
+    copy_fit(job->activity_kind, sizeof(job->activity_kind), "attachment.download");
+    job->wait = 1;
+    pav_sync_set_body_hold(job->account_id, 1);
+    slot_user(job->account_id, 1);
+    open_begin(job);
+    job->activity = pav_activity_begin("attachment.download", job->account_id, job->email_id, 1, 0);
+    if (submit_download(job) != 0 || wait_net(job) != 0 || job->cancelled ||
+        pav_activity_cancelled(job->activity) || finish_download_file(job) != 0) {
+        if (job->tmp_path[0] != '\0') {
+            remove(job->tmp_path);
+        }
+        map_status(job, 0, err);
+        if (job->activity > 0) {
+            pav_activity_end(job->activity, PAV_ACT_FAILED, err->message);
+        }
+        open_end(job);
+        slot_user(job->account_id, -1);
+        pav_sync_set_body_hold(job->account_id, 0);
+        job_free(job);
+        mail_row_free(&row);
+        return -1;
+    }
+    if (rename(job->final_path, dest) != 0) {
+        FILE *in = fopen(job->final_path, "rb");
+        FILE *out = fopen(dest, "wb");
+        unsigned char buf[65536];
+        size_t n;
+        int bad = in == NULL || out == NULL;
+
+        while (!bad && (n = fread(buf, 1, sizeof(buf), in)) > 0) {
+            if (fwrite(buf, 1, n, out) != n) {
+                bad = 1;
+            }
+        }
+        if (in != NULL) {
+            fclose(in);
+        }
+        if (out != NULL && fclose(out) != 0) {
+            bad = 1;
+        }
+        remove(job->final_path);
+        if (bad) {
+            remove(dest);
+            pav_error_set(err, "internal", "cannot write raw message", 0);
+            if (job->activity > 0) {
+                pav_activity_end(job->activity, PAV_ACT_FAILED, err->message);
+            }
+            open_end(job);
+            slot_user(job->account_id, -1);
+            pav_sync_set_body_hold(job->account_id, 0);
+            job_free(job);
+            mail_row_free(&row);
+            return -1;
+        }
+    }
+    (void)pav_file_private(dest);
+    if (job->activity > 0) {
+        pav_activity_end(job->activity, PAV_ACT_DONE, NULL);
+    }
+    open_end(job);
+    slot_user(job->account_id, -1);
+    pav_sync_set_body_hold(job->account_id, 0);
+    job_free(job);
+    mail_row_free(&row);
+    return 0;
+}
+
+int pav_blob_owned(const char *ra, const char *hash) {
+    PavDbRead *read = NULL;
+    sqlite3_stmt *stmt = NULL;
+    int owned = 0;
+    static const char k_sql[] =
+        "SELECT 1 FROM attachment a JOIN email e ON e.rowid = a.email_rowid "
+        "WHERE e.ra_id = ? AND a.blob_id = ? "
+        "UNION SELECT 1 FROM remote_image r JOIN email e ON e.rowid = r.email_rowid "
+        "WHERE e.ra_id = ? AND r.blob_id = ? LIMIT 1";
+
+    if (ra == NULL || ra[0] == '\0' || hash == NULL || hash[0] == '\0') {
+        return 0;
+    }
+    if (pav_db_read_begin(&read) != 0) {
+        return 0;
+    }
+    if (pav_db_prepare(pav_db_read_handle(read), "body.blob.owned", k_sql, &stmt) != 0 ||
+        pav_db_bind_text(stmt, 1, ra) != 0 || pav_db_bind_text(stmt, 2, hash) != 0 ||
+        pav_db_bind_text(stmt, 3, ra) != 0 || pav_db_bind_text(stmt, 4, hash) != 0) {
+        pav_db_read_end(read);
+        return 0;
+    }
+    owned = pav_db_step(stmt) == SQLITE_ROW;
+    pav_db_read_end(read);
+    return owned;
+}
+
+int pav_blob_read(const char *ra, const char *hash, unsigned char **out, size_t *out_n, char *mime, size_t mime_n) {
+    PavDbRead *read = NULL;
+    sqlite3_stmt *stmt = NULL;
+    const char *type;
+    char path[4096];
+    char *bytes;
+    size_t n = 0;
+    static const char k_sql[] =
+        "SELECT mime FROM ("
+        "SELECT a.mime AS mime FROM attachment a JOIN email e ON e.rowid = a.email_rowid "
+        "WHERE e.ra_id = ? AND a.blob_id = ? "
+        "UNION ALL SELECT r.mime FROM remote_image r JOIN email e ON e.rowid = r.email_rowid "
+        "WHERE e.ra_id = ? AND r.blob_id = ?) LIMIT 1";
+
+    if (out == NULL || out_n == NULL) {
+        return -1;
+    }
+    *out = NULL;
+    *out_n = 0;
+    if (mime != NULL && mime_n > 0) {
+        mime[0] = '\0';
+    }
+    if (!pav_blob_owned(ra, hash) || pav_blob_shared_path(hash, path, sizeof(path)) != 0) {
+        return 1;
+    }
+    if (mime != NULL && mime_n > 0 && pav_db_read_begin(&read) == 0) {
+        if (pav_db_prepare(pav_db_read_handle(read), "body.blob.mime", k_sql, &stmt) == 0 &&
+            pav_db_bind_text(stmt, 1, ra) == 0 && pav_db_bind_text(stmt, 2, hash) == 0 &&
+            pav_db_bind_text(stmt, 3, ra) == 0 && pav_db_bind_text(stmt, 4, hash) == 0 &&
+            pav_db_step(stmt) == SQLITE_ROW) {
+            type = (const char *)sqlite3_column_text(stmt, 0);
+            if (type != NULL && type[0] != '\0') {
+                size_t len = strlen(type);
+
+                if (len + 1 <= mime_n) {
+                    memcpy(mime, type, len + 1);
+                }
+            }
+        }
+        pav_db_read_end(read);
+    }
+    bytes = read_file_all(path, &n);
+    if (bytes == NULL) {
+        return 1;
+    }
+    *out = (unsigned char *)bytes;
+    *out_n = n;
+    return 0;
 }

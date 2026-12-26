@@ -171,7 +171,7 @@ void write_profile(const char *path, const char *id, const char *name);
 int tree_has_sqlite(const char *path);
 void write_index(const char *path, const char *active, const char *profile_dir);
 void profile_text(char *dst, size_t dst_len, const char *storage);
-enum { PAV_STORE_TABLES = 28 };
+enum { PAV_STORE_TABLES = 29 };
 int user_table_count(const char *path);
 void *platform_thread_fn(void *arg);
 json_t *call_reply(const char *cmd, const char *args);
