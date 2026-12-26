@@ -75,7 +75,7 @@ The Font Awesome kit replaces `<i class="fa-...">` with `<svg>`. A grip or other
 | `make test` | Unity (`build/unity/*_test`, up to `nproc` at once), then Vitest (`npm --prefix ui test`). Pavillion C compiles with `-Wall -Wextra -Wpedantic -Werror`. Does not bump the build count. A file-scoped `npm --prefix ui test -- <file>` is a check while editing. It is not this gate. The count in a phase Status is the last full `make test`. |
 | `make dev` | Library, bump, Vite, window. Optional working directory: `make dev DEV_DIR=...` |
 | `make build` | Release binary at `dist/pavillion`. Also the CSP check. |
-| `make mini` | Size build at `dist/pavillion-mini`. Needs `upx`, `strip`, and ImageMagick. Not the rpm. |
+| `make mini` | Size build at `dist/pavillion-mini`. Needs `upx`, `strip`, and ImageMagick. Not the rpm. If the mini inputs have not changed since the last successful pack, it keeps that binary and the build count. `make mini FORCE=1` rebuilds anyway. |
 | `make clean` | Removes `build/` and `dist/`. |
 
 No argument uses `~/.local/share/pavillion`. One argument is the working directory. A second argument is an error. `~` is expanded by the invoking shell, not by Pavillion.

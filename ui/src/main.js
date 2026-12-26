@@ -6,6 +6,7 @@ import { clampUi } from "./prefs.js";
 import { installLogHooks } from "./log.js";
 import { defaultLibraries, mergeShippedLibraries } from "./common/iconhosts.js";
 import { librariesFromKit, librariesWithThemeKit, loadIconLibraries } from "./common/icons/libraries.js";
+import { warmPaintedIcons } from "./compose/host.js";
 
 const api = createApi(tauriTransport());
 const hostServices = tauriHost();
@@ -290,4 +291,5 @@ try {
   await settleIcons();
   appReady();
   scheduleLaunchSync();
+  void warmPaintedIcons(document);
 }

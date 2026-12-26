@@ -41,6 +41,7 @@ import {
   tabTitle,
 } from "./mail/msg-tab.js";
 import { createDraftTabs, draftTitle } from "./mail/compose.js";
+import { dropPaintedIcons, startComposeWarm, stopComposeWarm } from "./compose/host.js";
 import { createMailNav } from "./mail/nav.js";
 import { createMailSearch } from "./mail/search.js";
 import { createMailToolbar, mailboxPath } from "./mail/toolbar.js";
@@ -405,7 +406,10 @@ function paintComposeZoom() {
     paintCssZoom(element, header);
   }
   for (const element of mountRoot.querySelectorAll(".compose-body")) {
-    paintCssZoom(element, body);
+    element.style.removeProperty("zoom");
+  }
+  if (draftTabs && typeof draftTabs.setBodyZoom === "function") {
+    draftTabs.setBodyZoom(body);
   }
 }
 
@@ -452,6 +456,9 @@ function applyZoomKey(key) {
       paintFilterStrips(scale);
       relayoutScrollbars((element) => !!element.closest(".button-bar"));
       paintNavChrome();
+      if (draftTabs && typeof draftTabs.refreshChrome === "function") {
+        draftTabs.refreshChrome();
+      }
     } else {
       refreshScrollbars();
     }
@@ -967,9 +974,24 @@ function paintHelpMarks() {
   }
 }
 
+/* Opening a draft paints that composer's zoom and chrome. The Icons table
+   stays as it is. */
+function paintDraftChrome(el) {
+  paintComposeZoom();
+  applyZoomKey("navButtons");
+  if (!el) {
+    return;
+  }
+  const fa = window.FontAwesome;
+  if (fa && fa.dom && typeof fa.dom.i2svg === "function") {
+    void Promise.resolve(fa.dom.i2svg({ node: el })).catch(() => {});
+  }
+}
+
 /* Override wins, then a file theme's --pav-icon-*, then the shipped default.
    Replace the node: WebKit's SVG className is read-only after Font Awesome swaps <i>. */
 function applyIcons() {
+  dropPaintedIcons();
   setAppliedIcons(ui.icons);
   setAppliedLabels(ui.iconLabels);
   if (!mountRoot) {
@@ -1004,6 +1026,9 @@ function applyIcons() {
   }
   if (featureEditor) {
     featureEditor.refreshIcons();
+  }
+  if (draftTabs && typeof draftTabs.refreshIcons === "function") {
+    draftTabs.refreshIcons();
   }
   if (iconsPanel && typeof iconsPanel.paintRows === "function") {
     iconsPanel.paintRows();
@@ -1220,6 +1245,9 @@ function paintTheme() {
     showBanner(messageOf(err));
   }
   paintThemeActions();
+  if (draftTabs && typeof draftTabs.refreshChrome === "function") {
+    draftTabs.refreshChrome();
+  }
 }
 
 function paintThemeBody() {
@@ -1541,17 +1569,48 @@ function paintDraftActions() {
   }
 }
 
+function activeDraftId() {
+  if (!tabCtl || typeof tabCtl.list !== "function") {
+    return "";
+  }
+  const active = tabCtl.list().find((item) => item.active);
+  return active && typeof active.id === "string" && active.id.startsWith("mail:draft:") ? active.id : "";
+}
+
+function runHistory(dir) {
+  const draftId = activeDraftId();
+  if (draftId && draftTabs && typeof draftTabs[dir] === "function" && draftTabs[dir](draftId)) {
+    return;
+  }
+  if (historyCtl) {
+    void historyCtl[dir]();
+  }
+}
+
 function paintHistory(undoBtn, redoBtn) {
+  if (!mountRoot) {
+    return;
+  }
+  if (!undoBtn) {
+    undoBtn = mountRoot.querySelector("#undo");
+  }
+  if (!redoBtn) {
+    redoBtn = mountRoot.querySelector("#redo");
+  }
   if (!historyCtl || !undoBtn || !redoBtn) {
     return;
   }
   const next = historyCtl.view();
-  const undoTip = next.canUndo ? `Undo ${next.undoLabel}` : "Nothing to undo";
-  const redoTip = next.canRedo ? `Redo ${next.redoLabel}` : "Nothing to redo";
-  undoBtn.disabled = !next.canUndo;
-  redoBtn.disabled = !next.canRedo;
-  undoBtn.setAttribute("aria-disabled", next.canUndo ? "false" : "true");
-  redoBtn.setAttribute("aria-disabled", next.canRedo ? "false" : "true");
+  const draftId = activeDraftId();
+  const draft = draftId && draftTabs && typeof draftTabs.history === "function" ? draftTabs.history(draftId) : null;
+  const canUndo = Boolean((draft && draft.undo) || next.canUndo);
+  const canRedo = Boolean((draft && draft.redo) || next.canRedo);
+  const undoTip = draft && draft.undo ? "Undo" : next.canUndo ? `Undo ${next.undoLabel}` : "Nothing to undo";
+  const redoTip = draft && draft.redo ? "Redo" : next.canRedo ? `Redo ${next.redoLabel}` : "Nothing to redo";
+  undoBtn.disabled = !canUndo;
+  redoBtn.disabled = !canRedo;
+  undoBtn.setAttribute("aria-disabled", canUndo ? "false" : "true");
+  redoBtn.setAttribute("aria-disabled", canRedo ? "false" : "true");
   undoBtn.setAttribute("aria-label", undoTip);
   redoBtn.setAttribute("aria-label", redoTip);
   undoBtn.setAttribute("data-pav-tip", undoTip);
@@ -1589,19 +1648,19 @@ function bindHistory() {
   if (undoBtn && undoBtn.dataset.historyBound !== "1") {
     undoBtn.dataset.historyBound = "1";
     undoBtn.addEventListener("click", () => {
-      if (!historyCtl || undoBtn.getAttribute("aria-disabled") === "true") {
+      if (undoBtn.getAttribute("aria-disabled") === "true") {
         return;
       }
-      void historyCtl.undo();
+      runHistory("undo");
     });
   }
   if (redoBtn && redoBtn.dataset.historyBound !== "1") {
     redoBtn.dataset.historyBound = "1";
     redoBtn.addEventListener("click", () => {
-      if (!historyCtl || redoBtn.getAttribute("aria-disabled") === "true") {
+      if (redoBtn.getAttribute("aria-disabled") === "true") {
         return;
       }
-      void historyCtl.redo();
+      runHistory("redo");
     });
   }
   if (historyCtl) {
@@ -2680,9 +2739,7 @@ function bindTabKeys() {
     scope: "global",
     chords: [["Ctrl+Z"]],
     run() {
-      if (historyCtl) {
-        void historyCtl.undo();
-      }
+      runHistory("undo");
     },
   });
   keys.register({
@@ -2690,9 +2747,7 @@ function bindTabKeys() {
     scope: "global",
     chords: [["Ctrl+Shift+Z"]],
     run() {
-      if (historyCtl) {
-        void historyCtl.redo();
-      }
+      runHistory("redo");
     },
   });
   tab("tab.reload", [["Ctrl+R"]], () => {
@@ -3800,6 +3855,7 @@ export function stopShell() {
     draftTabs.stopAll();
     draftTabs = null;
   }
+  stopComposeWarm();
   if (mailSearch) {
     mailSearch.stop();
     mailSearch = null;
@@ -4003,6 +4059,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
     }
     syncActivityLive();
     paintDraftActions();
+    paintHistory();
     paintHelpBack();
     if (!restoring && change.type !== "limit") {
       noteSession();
@@ -5172,11 +5229,15 @@ export async function startShell(surface, nextApi, nextHost, result) {
   if (!draftTabs) {
     draftTabs = createDraftTabs({
       api,
-      onPaint() {
-        paintComposeZoom();
+      swatches: () => ui.colorSwatches,
+      onPaint(el) {
+        paintDraftChrome(el);
       },
-      onZoom(delta) {
-        stepZoom("composeBody", -delta);
+      onHistory() {
+        paintHistory();
+      },
+      onZoom(delta, bar) {
+        stepZoom(bar ? "navButtons" : "composeBody", -delta);
       },
       onError(text) {
         showBanner(text);
@@ -5226,4 +5287,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
     waitLog("activity", "stop (ready)");
   }
   syncActivityLive();
+  if (mountRoot) {
+    startComposeWarm(mountRoot.ownerDocument);
+  }
 }

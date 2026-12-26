@@ -43,7 +43,7 @@ test("the release frame-src allows pav-link and pav-html and no remote host", ()
   const file = join(dirname(fileURLToPath(import.meta.url)), "../../../src-tauri/tauri.conf.json");
   const csp = JSON.parse(readFileSync(file, "utf8")).app.security.csp;
   const frame = csp.split(";").map((part) => part.trim()).find((part) => part.startsWith("frame-src "));
-  expect(frame).toBe("frame-src 'self' pav-link: pav-html:");
+  expect(frame).toBe("frame-src 'self' pav-link: pav-html: pav-compose:");
   const connect = csp.split(";").map((part) => part.trim()).find((part) => part.startsWith("connect-src "));
   expect(connect).toContain("pav-html:");
 });

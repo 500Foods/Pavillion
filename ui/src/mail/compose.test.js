@@ -61,6 +61,8 @@ test("Compose opens a composer with From, Reply-To, To, Cc, Bcc, Subject, and a 
   expect(panel.querySelector('[aria-label="Bcc"]')).not.toBeNull();
   expect(panel.querySelector('[aria-label="Subject"]')).not.toBeNull();
   expect(panel.querySelector('[aria-label="Body"]')).not.toBeNull();
+  expect(root.querySelector(".compose-frame-hold iframe.compose-frame[aria-label='Body']")).not.toBeNull();
+  expect(panel.querySelector(".compose-color")).not.toBeNull();
   expect(panel.querySelectorAll(".compose-label")).toHaveLength(6);
   expect(panel.querySelector(".compose-actions").classList.contains("button-bar")).toBe(true);
   expect(panel.querySelector('[aria-label="Discard"]')).not.toBeNull();

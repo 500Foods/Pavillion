@@ -233,7 +233,7 @@ describe("createApi over the mock transport", () => {
     const draft = await api.draft.new({ mode: "new" });
     expect(draft.mode).toBe("new");
     await expect(api.draft.save({ id: draft.id, text: "hello" })).resolves.toMatchObject({ text: "hello" });
-    await expect(api.html.sanitize({ html: "<p>Hi</p>" })).resolves.toMatchObject({ html: "<p>Hi</p>" });
+    await expect(api.html.sanitize({ html: "<p>Hi</p>" })).resolves.toMatchObject({ html: "<p>Hi</p>", wordCount: 1 });
     expect(transport.seen.slice(-4).map((item) => item.cmd)).toEqual([
       "identity.list",
       "draft.new",

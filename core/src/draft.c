@@ -10,6 +10,7 @@
 #include "pav_opqueue.h"
 #include "pav_platform.h"
 #include "pav_sanitize.h"
+#include "pav_text_stats.h"
 #include "pavillion.h"
 
 #include <jansson.h>
@@ -1675,11 +1676,17 @@ int pav_draft_undo_destroy(sqlite3 *db, const char *ra_id, json_t *undo) {
 }
 
 int pav_cmd_html_sanitize(json_t *args, json_t **data, PavError *err) {
-    static const char *const ok[] = {"html", NULL};
+    static const char *const ok[] = {"html", "text", NULL};
     const char *html;
+    const char *plain;
     char *safe = NULL;
     char *text = NULL;
+    const char *owned_html = NULL;
+    const char *owned_text = NULL;
+    int words = 0;
+    int grade = -1;
     json_t *out;
+    json_t *grade_json;
 
     if (data == NULL) {
         pav_error_set(err, "internal", "missing data", 0);
@@ -1690,18 +1697,42 @@ int pav_cmd_html_sanitize(json_t *args, json_t **data, PavError *err) {
         return -1;
     }
     html = json_string_value(json_object_get(args, "html"));
-    if (html == NULL) {
+    plain = json_string_value(json_object_get(args, "text"));
+    if (html == NULL && plain == NULL) {
         pav_error_set(err, "bad_args", "html is required", 0);
         return -1;
     }
-    if (sanitize_compose(html, &safe, &text) != 0) {
-        pav_error_set(err, "internal", "cannot sanitize html", 0);
+    if (html != NULL) {
+        if (sanitize_compose(html, &safe, &text) != 0) {
+            pav_error_set(err, "internal", "cannot sanitize html", 0);
+            return -1;
+        }
+        owned_html = safe;
+        owned_text = text != NULL ? text : "";
+    } else {
+        owned_html = "";
+        owned_text = plain;
+    }
+    if (pav_text_stats(owned_text, &words, &grade) != 0) {
+        words = 0;
+        grade = -1;
+    }
+    grade_json = grade >= 1 ? json_integer(grade) : json_null();
+    out = json_object();
+    if (out == NULL || grade_json == NULL ||
+        json_object_set_new(out, "html", json_string(owned_html)) != 0 ||
+        json_object_set_new(out, "text", json_string(owned_text)) != 0 ||
+        json_object_set_new(out, "wordCount", json_integer(words > 0 ? words : 0)) != 0) {
+        json_decref(out);
+        json_decref(grade_json);
+        free(safe);
+        free(text);
+        pav_error_set(err, "internal", "out of memory", 0);
         return -1;
     }
-    out = json_object();
-    if (out == NULL || json_object_set_new(out, "html", json_string(safe)) != 0 ||
-        json_object_set_new(out, "text", json_string(text != NULL ? text : "")) != 0) {
+    if (json_object_set_new(out, "readingGrade", grade_json) != 0) {
         json_decref(out);
+        json_decref(grade_json);
         free(safe);
         free(text);
         pav_error_set(err, "internal", "out of memory", 0);

@@ -517,12 +517,13 @@ export function mockTransport() {
       return structuredClone(draft);
     }
     if (cmd === "html.sanitize") {
-      if (typeof input.html !== "string") {
+      if (typeof input.html !== "string" && typeof input.text !== "string") {
         throw fail("bad_args", "html is required");
       }
-      const html = input.html.replace(/<script[\s\S]*?<\/script>/gi, "");
-      const text = html.replace(/<[^>]+>/g, "");
-      return { html, text };
+      const html = typeof input.html === "string" ? input.html.replace(/<script[\s\S]*?<\/script>/gi, "") : "";
+      const text = typeof input.html === "string" ? html.replace(/<[^>]+>/g, "") : input.text;
+      const words = String(text || "").trim() === "" ? 0 : String(text).trim().split(/\s+/).length;
+      return { html, text, wordCount: words, readingGrade: null };
     }
     if (cmd === "draft.discard") {
       if (typeof input.id !== "string" || !mockDrafts.has(input.id)) {

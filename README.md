@@ -111,7 +111,7 @@ dnf install $(grep -vE '^[[:space:]]*(#|$)' scripts/fedora-deps.txt)
 | `make test` | C tests, then the UI tests. Does not bump the build count. |
 | `make dev` | Library, page, and window. The mail screens are still empty. |
 | `make build` | Release binary at `dist/pavillion`, and the content-security check. No rpm, deb, or AppImage. |
-| `make mini` | Size build at `dist/pavillion-mini`, packed with UPX. Needs `upx`, `strip`, and ImageMagick. Not a package. |
+| `make mini` | Size build at `dist/pavillion-mini`, packed with UPX. Needs `upx`, `strip`, and ImageMagick. Not a package. Unchanged inputs keep the last binary and the build count. `make mini FORCE=1` rebuilds anyway. |
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) installs that same package list, then runs `make test` and `make build`.
 

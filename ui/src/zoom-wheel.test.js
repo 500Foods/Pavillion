@@ -140,9 +140,13 @@ test("ctrl wheel steps the pane under the pointer and the switch flips direction
     wheel(composeBody);
     expect(scale("composeBody")).toEqual({ value: "1.05", text: "105%" });
     expect(scale("composeHeader").value).toBe("1.05");
-    expect(composeBody.style.zoom).toBe("1.05");
+    expect(composeBody.style.zoom).toBe("");
     const composeFooter = document.querySelector(".compose-actions");
     expect(composeFooter.classList.contains("button-bar")).toBe(true);
+    const paintedBar = [...document.querySelectorAll(".button-bar")].find((bar) => bar !== composeFooter && !bar.closest(".nav-body"));
+    expect(paintedBar).toBeTruthy();
+    expect(composeFooter.style.zoom).toBe(paintedBar.style.zoom);
+    expect(composeFooter.style.getPropertyValue("--pav-bar-zoom")).toBe(paintedBar.style.getPropertyValue("--pav-bar-zoom"));
     wheel(composeFooter);
     expect(scale("navButtons").value).toBe("1.15");
     expect(scale("composeHeader").value).toBe("1.05");

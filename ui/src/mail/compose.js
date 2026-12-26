@@ -8,6 +8,7 @@
    tab-bar undo stack. */
 
 import { appliedIcons, iconNode } from "../common/icons/registry.js";
+import { hexColor, mountColoris } from "../common/coloris.js";
 import { createComposeHost } from "../compose/host.js";
 
 const LOCAL_MS = 5000;
@@ -19,6 +20,56 @@ let dragAddr = null;
 
 function textOf(value) {
   return typeof value === "string" ? value : "";
+}
+
+function colorField(doc, form) {
+  const input = doc.createElement("input");
+  input.type = "text";
+  input.className = "compose-color";
+  input.setAttribute("aria-hidden", "true");
+  input.tabIndex = -1;
+  form.append(input);
+  return input;
+}
+
+function placeComposeColor(input, left, top) {
+  input.style.left = `${left}px`;
+  input.style.top = `${top}px`;
+  const field = input.parentElement;
+  if (field && field.classList.contains("clr-field")) {
+    field.style.left = `${left}px`;
+    field.style.top = `${top}px`;
+  }
+}
+
+function framePoint(frame, x, y) {
+  if (!frame || typeof frame.getBoundingClientRect !== "function") {
+    return { left: Number(x) || 0, top: Number(y) || 0 };
+  }
+  const box = frame.getBoundingClientRect();
+  const width = frame.clientWidth || box.width || 1;
+  const height = frame.clientHeight || box.height || 1;
+  return {
+    left: box.left + (Number(x) || 0) * (box.width / width),
+    top: box.top + (Number(y) || 0) * (box.height / height),
+  };
+}
+
+function openComposeColor(slot, request, frame) {
+  if (!slot || !slot.colorInput || !request) {
+    return;
+  }
+  const input = slot.colorInput;
+  const point = framePoint(frame, request.x, request.y);
+  placeComposeColor(input, point.left, point.top);
+  const hex = hexColor(request.value);
+  input.value = hex;
+  slot.colorKind = request.kind === "back" ? "back" : "font";
+  const swatches = typeof slot.swatches === "function" ? slot.swatches() : slot.swatches;
+  void mountColoris(input, swatches).then(() => {
+    placeComposeColor(input, point.left, point.top);
+    input.click();
+  });
 }
 
 export function usableEmail(text) {
@@ -493,10 +544,13 @@ export function createDraftTabs(options = {}) {
           markDirty(slot);
           arm(slot);
         },
-        onZoom(delta) {
+        onZoom(delta, bar) {
           if (typeof options.onZoom === "function") {
-            options.onZoom(delta);
+            options.onZoom(delta, bar);
           }
+        },
+        onColor(request, frame) {
+          openComposeColor(slot, request, frame);
         },
         onCommand(name) {
           if (name === "save") {
@@ -504,6 +558,11 @@ export function createDraftTabs(options = {}) {
           }
         },
         onError: report,
+        onHistory() {
+          if (typeof options.onHistory === "function") {
+            options.onHistory();
+          }
+        },
       });
       const actions = doc.createElement("div");
       actions.className = "compose-actions button-bar pav-module-footer";
@@ -535,6 +594,15 @@ export function createDraftTabs(options = {}) {
       slot.bcc = bcc;
       slot.subject = subject;
       slot.body = body;
+      slot.colorInput = colorField(doc, form);
+      slot.swatches = options.swatches;
+      slot.colorInput.addEventListener("input", () => {
+        if (!slot.body || typeof slot.body.applyColor !== "function") {
+          return;
+        }
+        const next = hexColor(slot.colorInput.value) || slot.colorInput.value;
+        slot.body.applyColor(slot.colorKind === "back" ? "back" : "font", next);
+      });
       slots.set(tabId, slot);
       form.addEventListener("compose-addr-drop", (event) => {
         const move = event.detail;
@@ -610,6 +678,9 @@ export function createDraftTabs(options = {}) {
       if (slot && slot.subject) {
         slot.subject.focus();
       }
+      if (slot && slot.body && typeof slot.body.refreshChrome === "function") {
+        slot.body.refreshChrome();
+      }
     },
     async unsaved(ctx) {
       const slot = slotOf(ctx && ctx.id);
@@ -645,8 +716,63 @@ export function createDraftTabs(options = {}) {
     stopAll() {
       for (const slot of slots.values()) {
         clearTimers(slot);
+        if (slot.body && typeof slot.body.destroy === "function") {
+          slot.body.destroy();
+        }
       }
       slots.clear();
+    },
+    setBodyZoom(scale) {
+      for (const slot of slots.values()) {
+        if (slot.body && typeof slot.body.setZoom === "function") {
+          slot.body.setZoom(scale);
+        }
+      }
+    },
+    refreshChrome() {
+      for (const slot of slots.values()) {
+        if (slot.body && typeof slot.body.refreshChrome === "function") {
+          slot.body.refreshChrome();
+        }
+      }
+    },
+    refreshIcons() {
+      for (const slot of slots.values()) {
+        if (slot.body && typeof slot.body.refreshIcons === "function") {
+          slot.body.refreshIcons();
+        }
+      }
+    },
+    history(tabId) {
+      const slot = slotOf(tabId);
+      if (!slot || !slot.body || typeof slot.body.history !== "function") {
+        return { undo: false, redo: false };
+      }
+      return slot.body.history();
+    },
+    undo(tabId) {
+      const slot = slotOf(tabId);
+      if (!slot || !slot.body || typeof slot.body.undo !== "function") {
+        return false;
+      }
+      const state = slot.body.history();
+      if (!state.undo) {
+        return false;
+      }
+      slot.body.undo();
+      return true;
+    },
+    redo(tabId) {
+      const slot = slotOf(tabId);
+      if (!slot || !slot.body || typeof slot.body.redo !== "function") {
+        return false;
+      }
+      const state = slot.body.history();
+      if (!state.redo) {
+        return false;
+      }
+      slot.body.redo();
+      return true;
     },
   };
 }

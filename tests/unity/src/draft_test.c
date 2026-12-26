@@ -155,6 +155,14 @@ void test_draft_format_and_sanitize(void) {
     assert_ok(root);
     TEST_ASSERT_NULL(strstr(data_str(root, "html"), "script"));
     TEST_ASSERT_NOT_NULL(strstr(data_str(root, "text"), "Safe"));
+    TEST_ASSERT_EQUAL_INT(1, (int)json_integer_value(json_object_get(json_object_get(root, "data"), "wordCount")));
+    TEST_ASSERT_TRUE(json_is_null(json_object_get(json_object_get(root, "data"), "readingGrade")));
+    json_decref(root);
+    root = call_reply("html.sanitize", "{\"text\":\"one two three\"}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_STRING("", data_str(root, "html"));
+    TEST_ASSERT_EQUAL_STRING("one two three", data_str(root, "text"));
+    TEST_ASSERT_EQUAL_INT(3, (int)json_integer_value(json_object_get(json_object_get(root, "data"), "wordCount")));
     json_decref(root);
     root = call_reply("prefs.set", "{\"mail\":{\"composeFormat\":\"plain\"}}");
     assert_ok(root);

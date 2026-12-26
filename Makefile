@@ -134,10 +134,17 @@ build: lib PAVILLION_BUILD
 
 # Same program as make build, aimed at the smallest file. Uses build-mini/ and
 # target/mini/ so it does not rewrite build/ or dist/pavillion.
+# If those inputs have not changed since the last successful pack, keep
+# dist/pavillion-mini and the build count. make mini FORCE=1 rebuilds anyway.
 mini: PAVILLION_BUILD
 	@command -v upx >/dev/null 2>&1 || { printf '%s\n' "make mini needs upx" >&2; exit 1; }
 	@command -v strip >/dev/null 2>&1 || { printf '%s\n' "make mini needs strip" >&2; exit 1; }
 	@command -v magick >/dev/null 2>&1 || command -v convert >/dev/null 2>&1 || { printf '%s\n' "make mini needs ImageMagick" >&2; exit 1; }
+	@if [ "$(FORCE)" != "1" ] && UPX_FLAGS="$(UPX_FLAGS)" MINI_RUSTFLAGS="$(MINI_RUSTFLAGS)" bash scripts/mini-stamp.sh check; then \
+		printf '%s\n' "mini unchanged: $(MINI_DIST)"; \
+		$(MINI_DIST) --version; \
+		exit 0; \
+	fi
 	bash scripts/bump-build.sh
 	npm --prefix ui install
 	PAVILLION_CMAKE_DIR=$(MINI_CMAKE_DIR) PAVILLION_SIZE=1 \
@@ -158,6 +165,7 @@ mini: PAVILLION_BUILD
 	@echo "mini unpacked $$(stat -c%s $(MINI_BIN)) bytes"
 	@echo "mini packed   $$(stat -c%s $(MINI_DIST)) bytes"
 	@if [ -f $(DIST_DIR)/pavillion ]; then echo "make build    $$(stat -c%s $(DIST_DIR)/pavillion) bytes"; fi
+	UPX_FLAGS="$(UPX_FLAGS)" MINI_RUSTFLAGS="$(MINI_RUSTFLAGS)" bash scripts/mini-stamp.sh write
 	@$(PRINT_ELAPSED)
 
 # Portable AppImage (bundles WebKitGTK, W-SHIP) from the unpacked release binary. Run make build first.

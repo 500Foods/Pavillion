@@ -1,5 +1,6 @@
 use std::ffi::{CStr, CString, c_char, c_void};
 mod capture;
+mod compose_page;
 mod print;
 mod remote_fetch;
 mod splash;
@@ -551,6 +552,7 @@ fn mark_pav_html_cors(view: &webkit2gtk::WebView) -> bool {
     let Some(context) = view.web_context() else { return false };
     let Some(manager) = context.security_manager() else { return false };
     manager.register_uri_scheme_as_cors_enabled("pav-html");
+    manager.register_uri_scheme_as_cors_enabled("pav-compose");
     true
 }
 
@@ -616,6 +618,7 @@ fn build_app(workdir: &str, single_instance: bool) -> Result<tauri::App, tauri::
         let name = scheme.to_string();
         builder = builder.register_uri_scheme_protocol(scheme, move |_ctx, request| scheme_reply(&name, &request));
     }
+    builder = builder.register_uri_scheme_protocol("pav-compose", |ctx, request| compose_page::reply(ctx.app_handle(), &request));
     builder.setup(move |app| {
         IN_BUILD.store(false, Ordering::SeqCst);
         remote_fetch::install(app.handle());

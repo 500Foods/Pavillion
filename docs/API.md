@@ -448,7 +448,7 @@ Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 State: real (O-2)
 
-`{html}`. Sanitizes `html` in compose mode and returns `{html, text}`. `text` is `pav_html_text` of the sanitized HTML. A missing `html`, a non-string, or an unknown key is `bad_args`. Adding this command does not bump `PAVILLION_API_VERSION`.
+`{html?, text?}`. Sanitizes `html` in compose mode and returns `{html, text, wordCount, readingGrade}`. `text` is `pav_html_text` of the sanitized HTML. When `html` is omitted, `text` is required and the reply keeps that text with an empty `html`. `wordCount` and `readingGrade` are the same core count the reader stores: words of the whole text, and an English Flesch–Kincaid grade or null when that estimate is not made. A missing `html` and a missing `text`, a non-string, or an unknown key is `bad_args`. Adding this command, and adding `wordCount` and `readingGrade`, does not bump `PAVILLION_API_VERSION`.
 
 Errors: `bad_args`, `not_ready`, `internal`.
 

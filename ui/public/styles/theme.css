@@ -2000,7 +2000,7 @@
   display: flex;
   flex: 1;
   min-height: 0;
-  padding: 0.45rem 0.75rem 0.6rem;
+  padding: 0;
 }
 
 .pav-root .compose-body textarea,
@@ -2016,8 +2016,40 @@
 
 .pav-root .compose-frame {
   display: block;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
   border: 0;
   background: transparent;
+}
+
+.pav-root .compose-frame-hold {
+  position: fixed;
+  z-index: 3;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.pav-root .compose-frame-hold[hidden] {
+  display: none;
+}
+
+.pav-root .compose-frame-hold .compose-frame {
+  width: 100%;
+  height: 100%;
+}
+
+.pav-root .compose-color,
+.pav-root .clr-field:has(> .compose-color) {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  border: 0;
+  padding: 0;
 }
 
 .pav-root .compose-actions {

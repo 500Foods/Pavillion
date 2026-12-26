@@ -2,6 +2,7 @@
 import { expect, test } from "vitest";
 import { paintIcon } from "../iconsan.js";
 import { REGISTRY } from "./registry.js";
+import { parseComposeMessage } from "../../compose/schema.js";
 import { SUNEDITOR_ICONS, SUNEDITOR_ICON_NAMES } from "./suneditor.js";
 
 test("all 178 SunEditor icons are Composer rows with a Classic Solid default and an SVG preset", () => {
@@ -16,4 +17,17 @@ test("all 178 SunEditor icons are Composer rows with a Classic Solid default and
     const painted = paintIcon(row.presets[0], document);
     expect(painted.ok).toBe(true);
   }
+  const icons = {};
+  for (const name of SUNEDITOR_ICON_NAMES) {
+    icons[name] = "<i></i>";
+  }
+  const frame = { id: "frame" };
+  expect(parseComposeMessage({
+    type: "init",
+    html: "",
+    text: "",
+    format: "html",
+    icons,
+    zoom: 1,
+  }, frame, frame, false)).toMatchObject({ type: "init" });
 });
