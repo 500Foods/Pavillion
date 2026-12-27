@@ -123,15 +123,15 @@ The license is [MIT](LICENSE.md). Third-party notices (including LGPL runtimes i
 
 <!--CLOC-START -->
 ```cloc
-Last updated at 2026-12-26 21:25:33 UTC
+Last updated at 2026-12-27 01:24:56 UTC
 -------------------------------------------------------------------------------
 Language                     files          blank        comment           code
 -------------------------------------------------------------------------------
-C                              378          24999           4794         452044
-C/C++ Header                   294           6422           7040         241935
-JavaScript                     215           3947           1457          68530
-Markdown                        43           3717              2           8935
-CSS                              8            976            118           7124
+C                              379          25014           4798         452187
+C/C++ Header                   294           6424           7047         241941
+JavaScript                     217           3995           1461          69196
+Markdown                        43           3722              2           8957
+CSS                              8            976            118           7129
 JSON                            15              0              0           3161
 Rust                            10            178            146           2420
 Bourne Shell                    18            180            296           2068
@@ -144,7 +144,7 @@ TOML                             2             11             10             64
 Text                             2              9              0             61
 Linker Script                    1              0              6              9
 -------------------------------------------------------------------------------
-SUM:                          1058          40899          14145         789111
+SUM:                          1061          40969          14160         789953
 -------------------------------------------------------------------------------
 52 Files were skipped (duplicate, binary, or without source code):
   png: 21
