@@ -17,6 +17,12 @@ static const char *data_str(json_t *root, const char *key) {
     return json_string_value(json_object_get(data, key));
 }
 
+static json_t *addr0(json_t *root, const char *key) {
+    json_t *list = json_object_get(json_object_get(root, "data"), key);
+
+    return json_is_array(list) && json_array_size(list) > 0 ? json_array_get(list, 0) : NULL;
+}
+
 void test_draft_new_reply_sets_headers(void) {
     char path[160];
     char got[192];
@@ -209,6 +215,128 @@ void test_draft_survives_restart(void) {
     remove_fixture_account("drst");
 }
 
+void test_identity_choice_order(void) {
+    char path[160];
+    char got[192];
+    json_t *root;
+
+    wait_ready("idor", path, sizeof(path), got, sizeof(got));
+    TEST_ASSERT_TRUE(exec_sql(path,
+                              "INSERT INTO identity (ra_id, id, name, email, may_delete) "
+                              "VALUES ('idor/a1', 'idn-alias', 'Alias', 'alias@test-a.local', 0)"));
+    TEST_ASSERT_TRUE(exec_sql(path,
+                              "UPDATE email SET to_json='[{\"name\":\"Other\",\"email\":\"other@example.com\"}]', "
+                              "cc_json='[{\"name\":\"Alias\",\"email\":\"alias@test-a.local\"}]' "
+                              "WHERE ra_id='idor/a1' AND id='e1'"));
+    root = call_reply("draft.new", "{\"mode\":\"reply\",\"sourceId\":\"msg:idor/a1:e1\"}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_STRING("idn-alias", data_str(root, "identityId"));
+    json_decref(root);
+    TEST_ASSERT_TRUE(exec_sql(path,
+                              "UPDATE email SET to_json='[{\"name\":\"Andrew\",\"email\":\"andrew@test-a.local\"}]' "
+                              "WHERE ra_id='idor/a1' AND id='e1'"));
+    root = call_reply("draft.new", "{\"mode\":\"reply\",\"sourceId\":\"msg:idor/a1:e1\"}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_STRING("idn-andrew", data_str(root, "identityId"));
+    json_decref(root);
+    remove_fixture_account("idor");
+}
+
+void test_reply_all_removes_self(void) {
+    char path[160];
+    char got[192];
+    json_t *root;
+    json_t *to0;
+    json_t *cc;
+    size_t i;
+    int saw_bea = 0;
+    int saw_self = 0;
+
+    wait_ready("dral", path, sizeof(path), got, sizeof(got));
+    root = call_reply("draft.new", "{\"mode\":\"reply_all\",\"sourceId\":\"msg:dral/a1:e1\"}");
+    assert_ok(root);
+    to0 = addr0(root, "to");
+    TEST_ASSERT_NOT_NULL(to0);
+    TEST_ASSERT_EQUAL_STRING("ann@example.com", json_string_value(json_object_get(to0, "email")));
+    cc = json_object_get(json_object_get(root, "data"), "cc");
+    TEST_ASSERT_TRUE(json_is_array(cc));
+    for (i = 0; i < json_array_size(cc); i++) {
+        const char *email = json_string_value(json_object_get(json_array_get(cc, i), "email"));
+
+        if (email != NULL && strcmp(email, "bea@example.com") == 0) {
+            saw_bea = 1;
+        }
+        if (email != NULL && strcmp(email, "andrew@test-a.local") == 0) {
+            saw_self = 1;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(1, saw_bea);
+    TEST_ASSERT_EQUAL_INT(0, saw_self);
+    json_decref(root);
+    remove_fixture_account("dral");
+}
+
+void test_subject_prefix_once(void) {
+    char path[160];
+    char got[192];
+    json_t *root;
+
+    wait_ready("dsub", path, sizeof(path), got, sizeof(got));
+    TEST_ASSERT_TRUE(exec_sql(path, "UPDATE email SET subject='Re: Hello 1' WHERE ra_id='dsub/a1' AND id='e1'"));
+    root = call_reply("draft.new", "{\"mode\":\"reply\",\"sourceId\":\"msg:dsub/a1:e1\"}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_STRING("Re: Hello 1", data_str(root, "subject"));
+    json_decref(root);
+    TEST_ASSERT_TRUE(exec_sql(path, "UPDATE email SET subject='Hello 1' WHERE ra_id='dsub/a1' AND id='e1'"));
+    root = call_reply("draft.new", "{\"mode\":\"reply\",\"sourceId\":\"msg:dsub/a1:e1\"}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_STRING("Re: Hello 1", data_str(root, "subject"));
+    json_decref(root);
+    root = call_reply("draft.new", "{\"mode\":\"forward\",\"sourceId\":\"msg:dsub/a1:e1\"}");
+    assert_ok(root);
+    TEST_ASSERT_EQUAL_STRING("Fwd: Hello 1", data_str(root, "subject"));
+    json_decref(root);
+    remove_fixture_account("dsub");
+}
+
+void test_attribution_24h_vancouver(void) {
+    char path[160];
+    char got[192];
+    json_t *root;
+    const char *text;
+
+    wait_ready("datr", path, sizeof(path), got, sizeof(got));
+    root = call_reply("draft.new", "{\"mode\":\"reply\",\"sourceId\":\"msg:datr/a1:e1\"}");
+    assert_ok(root);
+    text = data_str(root, "text");
+    TEST_ASSERT_NOT_NULL(text);
+    TEST_ASSERT_NOT_NULL(strstr(text, "On 2023-11-14 14:12, Ann <ann@example.com> wrote:"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "| "));
+    json_decref(root);
+    remove_fixture_account("datr");
+}
+
+void test_contact_autocomplete_recents(void) {
+    char path[160];
+    char got[192];
+    json_t *root;
+    json_t *matches;
+
+    wait_ready("dacm", path, sizeof(path), got, sizeof(got));
+    TEST_ASSERT_TRUE(exec_sql(path,
+                              "INSERT INTO recent_address (email, name, last_used, count) "
+                              "VALUES ('pat@example.com', 'Pat', 1700000000000, 3)"));
+    root = call_reply("contact.autocomplete", "{\"prefix\":\"pat\"}");
+    assert_ok(root);
+    matches = json_object_get(json_object_get(root, "data"), "matches");
+    TEST_ASSERT_TRUE(json_is_array(matches));
+    TEST_ASSERT_TRUE(json_array_size(matches) >= 1);
+    TEST_ASSERT_EQUAL_STRING("pat@example.com",
+                             json_string_value(json_object_get(json_array_get(matches, 0), "email")));
+    json_decref(root);
+    remove_fixture_account("dacm");
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     pav_platform_install(pav_platform_fake());
@@ -218,5 +346,10 @@ int main(void) {
     RUN_TEST(test_draft_server_replace_destroys_old);
     RUN_TEST(test_draft_format_and_sanitize);
     RUN_TEST(test_draft_survives_restart);
+    RUN_TEST(test_identity_choice_order);
+    RUN_TEST(test_reply_all_removes_self);
+    RUN_TEST(test_subject_prefix_once);
+    RUN_TEST(test_attribution_24h_vancouver);
+    RUN_TEST(test_contact_autocomplete_recents);
     return UNITY_END();
 }

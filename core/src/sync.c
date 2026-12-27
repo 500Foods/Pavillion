@@ -13,6 +13,7 @@
 #include "pav_mark.h"
 #include "pav_opqueue.h"
 #include "pav_sync.h"
+#include "pav_compose.h"
 
 #include "account.h"
 #include "dispatch.h"
@@ -4002,8 +4003,7 @@ int pav_cmd_identity_list(json_t *args, json_t **data, PavError *err) {
             put_text(obj, "name", name != NULL ? name : "") != 0 ||
             put_text(obj, "email", email != NULL ? email : "") != 0 || put_json(obj, "replyTo", reply_json) != 0 ||
             put_json(obj, "bcc", bcc_json) != 0 ||
-            put_json(obj, "mayDelete", json_boolean(sqlite3_column_int(stmt, 7) ? 1 : 0)) != 0 ||
-            json_array_append_new(rows, obj) != 0) {
+            put_json(obj, "mayDelete", json_boolean(sqlite3_column_int(stmt, 7) ? 1 : 0)) != 0) {
             json_decref(reply_json);
             json_decref(bcc_json);
             json_decref(obj);
@@ -4012,6 +4012,37 @@ int pav_cmd_identity_list(json_t *args, json_t **data, PavError *err) {
             json_decref(root);
             pav_error_set(err, "internal", "out of memory", 0);
             return -1;
+        }
+        {
+            PavConfigLoad *load = pav_core_load();
+            json_t *accounts = load != NULL && load->profile != NULL
+                                   ? json_object_get((json_t *)load->profile->doc, "accounts")
+                                   : NULL;
+            const char *number = "";
+            size_t ai;
+
+            if (json_is_array(accounts)) {
+                for (ai = 0; ai < json_array_size(accounts); ai++) {
+                    json_t *acct = json_array_get(accounts, ai);
+                    const char *id = json_string_value(json_object_get(acct, "id"));
+
+                    if (id != NULL && strcmp(id, account_id) == 0) {
+                        number = json_string_value(json_object_get(acct, "number"));
+                        if (number == NULL) {
+                            number = "";
+                        }
+                        break;
+                    }
+                }
+            }
+            if (put_text(obj, "number", number) != 0 || json_array_append_new(rows, obj) != 0) {
+                json_decref(obj);
+                sqlite3_finalize(stmt);
+                pav_db_read_end(read);
+                json_decref(root);
+                pav_error_set(err, "internal", "out of memory", 0);
+                return -1;
+            }
         }
     }
     sqlite3_finalize(stmt);

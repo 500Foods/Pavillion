@@ -33,6 +33,10 @@ int pav_query_jmap(const PavQuery *query, const char *zone, json_t **out, char *
    at or after it. 0, or -1. */
 int pav_local_day_utc_ms(const char *zone, int year, int month, int day, int64_t *utc_ms);
 
+/* Writes `YYYY-MM-DD HH:MM` in zone for utc_ms. zone NULL or empty is
+   America/Vancouver. buf needs 17 bytes. 0, or -1. */
+int pav_local_stamp(const char *zone, int64_t utc_ms, char *buf, size_t n);
+
 /* SQL pieces the search command binds. Dates are resolved in zone.
    Pointers are NULL when that filter is absent. The ints are -1 when absent,
    0 or 1 when set, and 2 when both polarities were requested (is:read and

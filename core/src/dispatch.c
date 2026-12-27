@@ -15,6 +15,7 @@
 #include "pav_mark.h"
 #include "pav_opqueue.h"
 #include "pav_draft.h"
+#include "pav_compose.h"
 
 #include "pav_platform.h"
 #include "pav_watchdog.h"
@@ -103,6 +104,7 @@ static const PavCommand k_commands[] = {
     {"attachment.save", pav_cmd_attachment_save, PAV_CMD_WORKER | PAV_CMD_NET},
     {"attachment.save_all", pav_cmd_attachment_save_all, PAV_CMD_WORKER | PAV_CMD_NET},
     {"cache.usage", pav_cache_usage, PAV_CMD_WORKER | PAV_CMD_NET},
+    {"contact.autocomplete", pav_cmd_contact_autocomplete, 0},
 #ifndef NDEBUG
     {"debug.activity_demo", pav_activity_cmd_demo, PAV_CMD_WORKER},
     {"debug.secret_smoke", pav_cmd_secret_smoke, 0},
@@ -110,7 +112,7 @@ static const PavCommand k_commands[] = {
 #endif
     {"draft.discard", pav_cmd_draft_discard, 0},
     {"draft.get", pav_cmd_draft_get, 0},
-    {"draft.new", pav_cmd_draft_new, 0},
+    {"draft.new", pav_cmd_draft_new, PAV_CMD_WORKER | PAV_CMD_NET},
     {"draft.save", pav_cmd_draft_save, 0},
     {"export.read_text", cmd_export_read_text, 0},
     {"export.write_bytes", cmd_export_write_bytes, 0},

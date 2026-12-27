@@ -30,7 +30,7 @@ export function createDialogs(root) {
     }
   }
 
-  function open({ title, text, okLabel, danger, field, choice }) {
+  function open({ title, text, okLabel, danger, field, choice, buttons }) {
     return new Promise((resolve) => {
     finishCurrent();
     const previous = root.ownerDocument.activeElement;
@@ -74,6 +74,7 @@ export function createDialogs(root) {
       }
       dialog.append(select);
     }
+    const actionButtons = Array.isArray(buttons) ? buttons.filter((item) => item && typeof item.id === "string" && item.id !== "") : [];
     const form = document.createElement("form");
     form.className = "pav-dialog-actions";
     const cancel = document.createElement("button");
@@ -87,13 +88,27 @@ export function createDialogs(root) {
       ok.classList.add("is-danger");
     }
     ok.textContent = textOf(okLabel) || "OK";
-    form.append(cancel, ok);
+    if (actionButtons.length > 0) {
+      for (const item of actionButtons) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.dialogAction = item.id;
+        button.className = item.id === "cancel" ? "pav-dialog-cancel" : "pav-dialog-ok";
+        if (item.danger === true) {
+          button.classList.add("is-danger");
+        }
+        button.textContent = textOf(item.label) || item.id;
+        form.append(button);
+      }
+    } else {
+      form.append(cancel, ok);
+    }
     dialog.append(form);
     root.append(dialog);
 
     let settled = false;
     const session = {
-      cancelValue: field || choice ? null : false,
+      cancelValue: actionButtons.length > 0 || field || choice ? null : false,
       finish(value) {
         if (settled) {
           return;
@@ -121,14 +136,14 @@ export function createDialogs(root) {
 
     function onCancel(event) {
       event.preventDefault();
-      session.finish(field || choice ? null : false);
+      session.finish(actionButtons.length > 0 || field || choice ? null : false);
     }
 
     function onKeyDown(event) {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        session.finish(field || choice ? null : false);
+        session.finish(actionButtons.length > 0 || field || choice ? null : false);
         return;
       }
       if (event.key !== "Tab") {
@@ -154,16 +169,28 @@ export function createDialogs(root) {
     dialog.addEventListener("cancel", onCancel);
     dialog.addEventListener("keydown", onKeyDown);
     cancel.addEventListener("click", () => {
-      session.finish(field || choice ? null : false);
+      session.finish(actionButtons.length > 0 || field || choice ? null : false);
     });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
+      if (actionButtons.length > 0) {
+        return;
+      }
       session.finish(field ? input.value : (select ? select.value : true));
     });
+    if (actionButtons.length > 0) {
+      for (const button of form.querySelectorAll("button")) {
+        button.addEventListener("click", () => {
+          const id = button.dataset.dialogAction || "";
+          session.finish(id === "cancel" || id === "" ? null : id);
+        });
+      }
+    }
 
     current = session;
     show(dialog);
-    const initial = danger ? cancel : (input || select || ok);
+    const cancelAction = actionButtons.length > 0 ? form.querySelector("[data-dialog-action='cancel']") : cancel;
+    const initial = danger || actionButtons.length > 0 ? (cancelAction || cancel) : (input || select || ok);
     initial.focus();
     });
   }
@@ -194,6 +221,15 @@ export function createDialogs(root) {
         okLabel: options.okLabel || "Move",
         danger: false,
         choice: { items: Array.isArray(options.items) ? options.items : [] },
+      });
+    },
+    actions(options = {}) {
+      return open({
+        title: options.title,
+        text: options.text,
+        danger: false,
+        field: null,
+        buttons: Array.isArray(options.buttons) ? options.buttons : [],
       });
     },
     destroy() {

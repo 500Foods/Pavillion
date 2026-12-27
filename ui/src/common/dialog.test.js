@@ -59,6 +59,46 @@ test("choose resolves the selected id or null", async () => {
   dialogs.destroy();
 });
 
+test("actions resolves the chosen id or null", async () => {
+  const { root, dialogs } = setup();
+  const picked = dialogs.actions({
+    title: "Close this draft?",
+    text: "This draft has changes.",
+    buttons: [
+      { id: "discard", label: "Discard", danger: true },
+      { id: "save", label: "Save as draft" },
+      { id: "cancel", label: "Cancel" },
+    ],
+  });
+  expect(root.querySelector(".pav-dialog-title").textContent).toBe("Close this draft?");
+  expect([...root.querySelectorAll(".pav-dialog-actions button")].map((button) => button.textContent)).toEqual([
+    "Discard",
+    "Save as draft",
+    "Cancel",
+  ]);
+  expect(root.querySelector("b")).toBeNull();
+  root.querySelector("[data-dialog-action='save']").click();
+  await expect(picked).resolves.toBe("save");
+
+  const cancelled = dialogs.actions({
+    title: "<b>no</b>",
+    text: "<i>x</i>",
+    buttons: [{ id: "cancel", label: "Cancel" }],
+  });
+  expect(root.querySelector("b")).toBeNull();
+  expect(root.querySelector("i")).toBeNull();
+  root.querySelector("[data-dialog-action='cancel']").click();
+  await expect(cancelled).resolves.toBeNull();
+
+  const escaped = dialogs.actions({
+    title: "Leave",
+    buttons: [{ id: "save", label: "Save as draft" }, { id: "cancel", label: "Cancel" }],
+  });
+  root.querySelector("dialog").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await expect(escaped).resolves.toBeNull();
+  dialogs.destroy();
+});
+
 test("prompt resolves the typed value or null", async () => {
   const { root, dialogs } = setup();
   const named = dialogs.prompt({ title: "Name", text: "Who", value: "Ada" });

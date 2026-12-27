@@ -5,6 +5,8 @@
 #include "pav_draft.h"
 
 #include "dispatch.h"
+#include "pav_body.h"
+#include "pav_compose.h"
 #include "pav_config.h"
 #include "pav_db.h"
 #include "pav_opqueue.h"
@@ -455,6 +457,126 @@ static int choose_identity(const char *identity_id, const char *account_id, cons
     return 0;
 }
 
+typedef struct SourceAddrs {
+    char ra_id[RA_MAX];
+    char email_id[ID_MAX];
+    json_t *to;
+    json_t *cc;
+    json_t *bcc;
+    int missing;
+} SourceAddrs;
+
+static int load_source_job(void *ctx, sqlite3 *db) {
+    SourceAddrs *src = ctx;
+    sqlite3_stmt *stmt = NULL;
+
+    src->missing = 0;
+    if (sqlite3_prepare_v2(db,
+                           "SELECT IFNULL(to_json, '[]'), IFNULL(cc_json, '[]'), IFNULL(bcc_json, '[]') "
+                           "FROM email WHERE ra_id = ? AND id = ?",
+                           -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_text(stmt, 1, src->ra_id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, src->email_id, -1, SQLITE_TRANSIENT);
+    if (sqlite3_step(stmt) != SQLITE_ROW) {
+        sqlite3_finalize(stmt);
+        src->missing = 1;
+        return 0;
+    }
+    src->to = load_json_array((const char *)sqlite3_column_text(stmt, 0));
+    src->cc = load_json_array((const char *)sqlite3_column_text(stmt, 1));
+    src->bcc = load_json_array((const char *)sqlite3_column_text(stmt, 2));
+    sqlite3_finalize(stmt);
+    return src->to != NULL && src->cc != NULL && src->bcc != NULL ? 0 : -1;
+}
+
+typedef struct MatchJob {
+    json_t *to;
+    json_t *cc;
+    json_t *bcc;
+    char prefer_ra[RA_MAX];
+    IdentPick pick;
+    int none;
+} MatchJob;
+
+static int match_ident_job(void *ctx, sqlite3 *db) {
+    MatchJob *job = ctx;
+    int rc;
+
+    memset(&job->pick, 0, sizeof(job->pick));
+    rc = pav_compose_match_identity(db, job->to, job->cc, job->bcc, job->prefer_ra, job->pick.account_id,
+                                    sizeof(job->pick.account_id), job->pick.ra_id, sizeof(job->pick.ra_id), job->pick.id,
+                                    sizeof(job->pick.id));
+    if (rc < 0) {
+        return -1;
+    }
+    if (rc > 0) {
+        job->none = 1;
+        return 0;
+    }
+    job->pick.found = 1;
+    return pick_ident_job(&job->pick, db);
+}
+
+static int choose_reply_identity(const char *identity_id, const char *account_id, const char *source_ra,
+                                 const char *source_email, IdentPick *pick, PavError *err) {
+    SourceAddrs src;
+    MatchJob match;
+
+    if (identity_id != NULL && identity_id[0] != '\0') {
+        return choose_identity(identity_id, account_id, source_ra, pick, err);
+    }
+    memset(&src, 0, sizeof(src));
+    snprintf(src.ra_id, sizeof(src.ra_id), "%s", source_ra != NULL ? source_ra : "");
+    snprintf(src.email_id, sizeof(src.email_id), "%s", source_email != NULL ? source_email : "");
+    if (pav_db_call(load_source_job, &src) != 0) {
+        json_decref(src.to);
+        json_decref(src.cc);
+        json_decref(src.bcc);
+        pav_error_set(err, "internal", "cannot read source", 0);
+        return -1;
+    }
+    if (src.missing) {
+        json_decref(src.to);
+        json_decref(src.cc);
+        json_decref(src.bcc);
+        pav_error_set(err, "not_found", "source message is missing", 0);
+        return -1;
+    }
+    memset(&match, 0, sizeof(match));
+    match.to = src.to;
+    match.cc = src.cc;
+    match.bcc = src.bcc;
+    snprintf(match.prefer_ra, sizeof(match.prefer_ra), "%s", source_ra != NULL ? source_ra : "");
+    if (pav_db_call(match_ident_job, &match) != 0) {
+        json_decref(src.to);
+        json_decref(src.cc);
+        json_decref(src.bcc);
+        pav_error_set(err, "internal", "cannot read identities", 0);
+        return -1;
+    }
+    json_decref(src.to);
+    json_decref(src.cc);
+    json_decref(src.bcc);
+    if (match.pick.found) {
+        *pick = match.pick;
+        return 0;
+    }
+    memset(pick, 0, sizeof(*pick));
+    if (source_ra != NULL) {
+        snprintf(pick->ra_id, sizeof(pick->ra_id), "%s", source_ra);
+        if (pav_db_call(pick_ident_job, pick) != 0) {
+            pav_error_set(err, "internal", "cannot read identities", 0);
+            return -1;
+        }
+    }
+    if (pick->found) {
+        return 0;
+    }
+    return choose_identity(NULL, account_id, NULL, pick, err);
+}
+
 typedef struct DraftRow {
     char id[ID_MAX];
     char ra_id[RA_MAX];
@@ -872,6 +994,7 @@ typedef struct NewJob {
     char ra_id[RA_MAX];
     char source_id[256];
     int reply;
+    int fill;
     int missing_source;
     int missing_mailbox;
 } NewJob;
@@ -883,6 +1006,13 @@ static int new_job(void *ctx, sqlite3 *db) {
 
     if (job->reply) {
         hdr = fill_reply_headers(db, job->source_id, job->draft);
+        if (hdr != 0) {
+            job->missing_source = hdr > 0;
+            return hdr > 0 ? 0 : -1;
+        }
+    }
+    if (job->fill) {
+        hdr = pav_compose_fill(db, job->draft);
         if (hdr != 0) {
             job->missing_source = hdr > 0;
             return hdr > 0 ? 0 : -1;
@@ -944,6 +1074,10 @@ int pav_cmd_draft_new(json_t *args, json_t **data, PavError *err) {
         pav_error_set(err, "bad_args", "mode is missing or unknown", 0);
         return -1;
     }
+    if (strcmp(mode, "forward_attach") == 0) {
+        pav_error_set(err, "bad_args", "forward_attach waits for O-4", 0);
+        return -1;
+    }
     if ((strcmp(mode, "new") != 0) && (source == NULL || source[0] == '\0')) {
         pav_error_set(err, "bad_args", "sourceId is required", 0);
         return -1;
@@ -952,11 +1086,25 @@ int pav_cmd_draft_new(json_t *args, json_t **data, PavError *err) {
         char source_ra[RA_MAX];
         char source_email[ID_MAX];
         const char *source_ra_id = NULL;
+        int reply_mode = strcmp(mode, "reply") == 0 || strcmp(mode, "reply_all") == 0 || strcmp(mode, "forward") == 0;
 
         if (source != NULL && parse_message_id(source, source_ra, sizeof(source_ra), source_email, sizeof(source_email)) == 0) {
             source_ra_id = source_ra;
         }
-        if (choose_identity(identity_id, account_id, source_ra_id, &ident, err) != 0) {
+        if (reply_mode) {
+            if (source_ra_id == NULL) {
+                pav_error_set(err, "bad_args", "sourceId is required", 0);
+                return -1;
+            }
+            if (pav_body_ensure(source, "body.fetch", err) != 0 && err->code[0] != '\0' &&
+                strcmp(err->code, "not_found") == 0) {
+                return -1;
+            }
+            err->code[0] = '\0';
+            if (choose_reply_identity(identity_id, account_id, source_ra, source_email, &ident, err) != 0) {
+                return -1;
+            }
+        } else if (choose_identity(identity_id, account_id, source_ra_id, &ident, err) != 0) {
             return -1;
         }
     }
@@ -990,6 +1138,7 @@ int pav_cmd_draft_new(json_t *args, json_t **data, PavError *err) {
     snprintf(job.ra_id, sizeof(job.ra_id), "%s", ident.ra_id);
     job.draft = draft;
     job.reply = strcmp(mode, "reply") == 0 || strcmp(mode, "reply_all") == 0;
+    job.fill = job.reply || strcmp(mode, "forward") == 0;
     if (source != NULL) {
         snprintf(job.source_id, sizeof(job.source_id), "%s", source);
     }

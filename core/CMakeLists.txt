@@ -116,6 +116,8 @@ add_library(pavillion_core STATIC
      src/html_embed.c
      src/attach.c
      src/draft.c
+     src/compose_reply.c
+     src/recent.c
      src/text_stats.c
      src/work.c
      src/remote_view.c

@@ -416,6 +416,7 @@ export function createMailReader(pane, options = {}) {
   const tools = doc.createElement("div");
   tools.className = "mail-reader-tools";
   const headerTools = options.headerTools !== false;
+  const composeTools = options.composeTools === true;
   const revealMore = options.revealMore === true;
   if (!headerTools) {
     tools.hidden = true;
@@ -439,6 +440,52 @@ export function createMailReader(pane, options = {}) {
     }
   });
   tools.append(revealBtn, ownTab, palette);
+  const composeBar = doc.createElement("div");
+  composeBar.className = "mail-reader-compose";
+  function composeLaunch(className, label, iconKey) {
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.className = className;
+    button.setAttribute("aria-label", label);
+    const icon = iconNode(iconKey, { documentRef: doc, icons: appliedIcons() });
+    if (icon) {
+      icon.draggable = false;
+      icon.setAttribute("draggable", "false");
+      const slot = doc.createElement("span");
+      slot.className = "tab-icon";
+      slot.setAttribute("aria-hidden", "true");
+      slot.append(icon);
+      button.append(slot);
+    }
+    const text = doc.createElement("span");
+    text.textContent = label;
+    button.append(text);
+    return button;
+  }
+  const replyBtn = composeLaunch("mail-reader-reply", "Reply", "mail.toolbar.reply");
+  const replyAllBtn = composeLaunch("mail-reader-reply-all", "Reply all", "mail.toolbar.replyAll");
+  const forwardBtn = composeLaunch("mail-reader-forward", "Forward", "mail.toolbar.forward");
+  replyBtn.disabled = true;
+  replyAllBtn.disabled = true;
+  forwardBtn.disabled = true;
+  composeBar.append(replyBtn, replyAllBtn, forwardBtn);
+  if (!composeTools) {
+    composeBar.hidden = true;
+  }
+  function paintCompose() {
+    const on = composeTools && messageId !== "" && !(current && current.isDraft === true);
+    replyBtn.disabled = !on;
+    replyAllBtn.disabled = !on;
+    forwardBtn.disabled = !on;
+  }
+  function startCompose(mode) {
+    if (typeof options.onCompose === "function" && messageId !== "") {
+      options.onCompose(mode, messageId);
+    }
+  }
+  replyBtn.addEventListener("click", () => startCompose("reply"));
+  replyAllBtn.addEventListener("click", () => startCompose("reply_all"));
+  forwardBtn.addEventListener("click", () => startCompose("forward"));
 
   const head = doc.createElement("header");
   head.className = "mail-reader-head";
@@ -459,7 +506,7 @@ export function createMailReader(pane, options = {}) {
   trustBtn.setAttribute("aria-pressed", "false");
   const printBtn = toolButton(doc, "mail-reader-print", "Print", "mail.print");
   side.append(themeBtn, trustBtn, printBtn);
-  top.append(tools, head, side);
+  top.append(tools, composeBar, head, side);
 
   const tabs = doc.createElement("div");
   tabs.className = "button-bar mail-reader-tabs";
@@ -1545,6 +1592,7 @@ export function createMailReader(pane, options = {}) {
     fetching = false;
     view = "message";
     messageId = "";
+    paintCompose();
     loadStarted = 0;
     loadLabel = "";
     hoverUrl = "";
@@ -1795,10 +1843,12 @@ export function createMailReader(pane, options = {}) {
       files: attachRows(record.attachments, rowid, raFromMessageId(typeof record.id === "string" ? record.id : messageId)),
       hasRemote: record.hasRemote === true,
       remoteLoaded: record.remoteLoaded === true,
+      isDraft: record.isDraft === true,
     };
     if (typeof record.id === "string" && record.id !== "") {
       messageId = record.id;
     }
+    paintCompose();
     /* The first message after an empty pane opens on Message, or Plain with no HTML.
        A later selection keeps the tab already chosen when that tab can show. */
     view = tabForMessage(view, htmlUrl, sourceUrl);
@@ -2049,6 +2099,7 @@ export function createMailReader(pane, options = {}) {
       return {
         messageId,
         subject: subject.textContent === "(No subject)" ? "" : subject.textContent,
+        isDraft: Boolean(current && current.isDraft),
       };
     },
     setThreaded(on) {

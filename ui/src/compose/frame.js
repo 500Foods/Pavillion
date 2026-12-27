@@ -88,6 +88,13 @@ function current() {
   return { html: typeof html === "string" ? html : "", text: lastText };
 }
 
+function postContent() {
+  const now = current();
+  lastHtml = now.html;
+  lastText = now.text;
+  post({ type: "content", html: now.html, text: now.text });
+}
+
 function snapshot() {
   const now = current();
   return `${now.html}\n${now.text}`;
@@ -303,6 +310,11 @@ function runHistory(dir) {
 
 function bindKeys(target) {
   target.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      post({ type: "command", name: "close" });
+      return;
+    }
     if (!(event.ctrlKey || event.metaKey)) {
       return;
     }
@@ -447,6 +459,7 @@ function showHtml(html, icons) {
         baseline = snapshot();
         undone = false;
         postHistory();
+        postContent();
       },
     },
   });
@@ -465,6 +478,7 @@ function applyInit(message) {
     baseline = snapshot();
     undone = false;
     postHistory();
+    postContent();
   } else {
     lastIcons = message.icons && typeof message.icons === "object" ? message.icons : {};
     showHtml(message.html, lastIcons);

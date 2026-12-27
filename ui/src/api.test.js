@@ -234,11 +234,13 @@ describe("createApi over the mock transport", () => {
     expect(draft.mode).toBe("new");
     await expect(api.draft.save({ id: draft.id, text: "hello" })).resolves.toMatchObject({ text: "hello" });
     await expect(api.html.sanitize({ html: "<p>Hi</p>" })).resolves.toMatchObject({ html: "<p>Hi</p>", wordCount: 1 });
-    expect(transport.seen.slice(-4).map((item) => item.cmd)).toEqual([
+    await expect(api.contact.autocomplete({ prefix: "an" })).resolves.toEqual({ matches: [] });
+    expect(transport.seen.slice(-5).map((item) => item.cmd)).toEqual([
       "identity.list",
       "draft.new",
       "draft.save",
       "html.sanitize",
+      "contact.autocomplete",
     ]);
   });
 

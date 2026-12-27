@@ -115,6 +115,25 @@ test("a usable address becomes a pill on space, and a pill can move to Cc", asyn
   expect(panel.querySelector(".compose-pill")).toBeNull();
 });
 
+test("paste of many addresses makes a pill for each usable mailbox", async () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const api = createApi(mockTransport());
+  await mount(el, api, { hostServices: { setRootFontSize() {} } });
+  const root = el.querySelector(".pav-root");
+  root.querySelector("#mail-nav-compose").click();
+  await flush();
+  const panel = root.querySelector(".mail-compose");
+  const to = panel.querySelector('[aria-label="To"]');
+  const paste = new Event("paste", { bubbles: true, cancelable: true });
+  paste.clipboardData = { getData: () => "Ann <ann@example.com>, bea@example.com; nope" };
+  to.dispatchEvent(paste);
+  const pills = [...panel.querySelectorAll('[data-addr-field="to"] .compose-pill-text')].map((node) => node.textContent);
+  expect(pills).toEqual(["ann@example.com", "bea@example.com"]);
+  expect(to.value).toBe("nope");
+  expect(to.classList.contains("is-invalid")).toBe(true);
+});
+
 test("Save writes the draft and Save and Close asks to close the tab", async () => {
   const el = document.createElement("div");
   document.body.append(el);
@@ -223,4 +242,42 @@ test("a Drafts row opens the reader on click and the composer on double-click", 
   await flush();
   expect(root.querySelector('#tablist [data-tab-id^="mail:draft:"]').getAttribute("aria-selected")).toBe("true");
   expect(root.querySelector(".mail-compose")).not.toBeNull();
+});
+
+test("Escape closes an unchanged composer, and a changed draft asks first", async () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const api = createApi(mockTransport());
+  await mount(el, api, { hostServices: { setRootFontSize() {} } });
+  const root = el.querySelector(".pav-root");
+  root.querySelector("#mail-nav-compose").click();
+  await flush();
+  const subject = root.querySelector('.mail-compose [aria-label="Subject"]');
+  expect(subject).not.toBeNull();
+  subject.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await flush();
+  expect(root.querySelector('#tablist [data-tab-id^="mail:draft:"]')).toBeNull();
+
+  root.querySelector("#mail-nav-compose").click();
+  await flush();
+  const again = root.querySelector('.mail-compose [aria-label="Subject"]');
+  again.value = "Changed";
+  again.dispatchEvent(new Event("input", { bubbles: true }));
+  again.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await flush();
+  const dialog = document.querySelector(".pav-dialog");
+  expect(dialog).not.toBeNull();
+  expect([...dialog.querySelectorAll(".pav-dialog-actions button")].map((button) => button.textContent)).toEqual([
+    "Discard",
+    "Save as draft",
+    "Cancel",
+  ]);
+  dialog.querySelector("[data-dialog-action='cancel']").click();
+  await flush();
+  expect(root.querySelector('#tablist [data-tab-id^="mail:draft:"]')).not.toBeNull();
+  again.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await flush();
+  document.querySelector("[data-dialog-action='save']").click();
+  await flush();
+  expect(root.querySelector('#tablist [data-tab-id^="mail:draft:"]')).toBeNull();
 });

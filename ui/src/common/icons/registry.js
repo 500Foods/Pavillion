@@ -86,6 +86,7 @@ export const REGISTRY = [
   row("mail.list.unread", "Mail list", "Unread", `${SOLID} fa-eye`, { smallChrome: true, sizeHint: 16 }),
   row("mail.list.reply", "Mail list", "Reply", `${SOLID} fa-reply`, { smallChrome: true, sizeHint: 16 }),
   row("mail.toolbar.reply", "Mail", "Reply", `${SOLID} fa-reply`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.toolbar.replyAll", "Mail", "Reply all", `${SOLID} fa-reply-all`, { smallChrome: true, sizeHint: 16 }),
   row("mail.toolbar.forward", "Mail", "Forward", `${SOLID} fa-share`, { smallChrome: true, sizeHint: 16 }),
   row("mail.toolbar.mark", "Mail", "Mark", `${SOLID} fa-flag`, { smallChrome: true, sizeHint: 16 }),
   row("mail.toolbar.actions", "Mail", "Actions", `${SOLID} fa-ellipsis`, { smallChrome: true, sizeHint: 16 }),

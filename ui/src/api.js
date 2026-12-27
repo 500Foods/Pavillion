@@ -225,6 +225,11 @@ export function createApi(transport) {
         return call("message.delete", body ?? {});
       },
     },
+    contact: {
+      autocomplete(body) {
+        return call("contact.autocomplete", body ?? {});
+      },
+    },
     identity: {
       list(body) {
         const args = {};

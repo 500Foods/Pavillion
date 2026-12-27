@@ -622,6 +622,14 @@ Andrew accepted M-7 on 2026-12-23 after moving mail in another client and seeing
 
 **Handoff:** The next session resumes D-9. Do not reopen this. The 15-minute cap and the overlapping-run note are in [W-SHIP.md](W-SHIP.md).
 
+## Lessons learned (2026-12-26 sync queue kinds, not a phase)
+
+M-7 stays Done. The next session does not need to reconstruct this repair from the Working log.
+
+- Every object posted to the sync thread starts with a kind. `pav_sync_on_result` dispatches on that integer. A reused value sends the object to the wrong handler. Body core is 7. Push stays 4. Kick stays 5. Op result stays 6. Session, types, email, and body resume stay 0 through 3.
+- `pav_sync_result_free` already treated body kinds before push. The apply path did not. Both paths have to agree.
+- A fixture message that always carries `blobId` never exercises the Email/get continuation. The uniqueness test and the no-`blobId` prefetch test are the gate for that path.
+
 ## Working log
 
 - 2026-10-16 Opened from plan §2.1, §2.4, §3, §5 and F-6. Decisions: C core owns JMAP; one net thread with one multi handle and per-account supervisors (replaces one thread per login); per-account in-flight cap of 2 within the global 6; explicit retry, timeout, and redaction rules; held ops for undo; account states; push retry while polling; IMAP after the initial working copy.
@@ -687,3 +695,4 @@ Andrew accepted M-7 on 2026-12-23 after moving mail in another client and seeing
 - 2026-12-24 Not a phase. Two logins on one host each held an EventSource, and those streams filled the two host connections. Later Session GET and API POST waited in libcurl until the 10 s timeout with 0 bytes. The Lock was written first. Two connections stay for API calls, and each queued or live EventSource takes one more. `test_two_logins_keep_api_open` holds two streams on one host and then stores a new message through `sync.now`. `make test`: 321 Unity, 2 Rust, 699 Vitest, exit 0. Stamp stays `0.82.0`. N-6d stays in progress. The agent does not commit.
 - 2026-12-24 Not a phase. Andrew asked to stop the first-sync JS stall. The Lock was written first. Change events wait until the account leaves `syncing` after the body wave. The page holds the tree and list refresh while any account is `syncing`, then waits 200 ms and refreshes once. `make test`: 322 Unity, 2 Rust, 702 Vitest, exit 0. Stamp stays `0.82.0`. N-6d stays in progress. The agent does not commit.
 - 2026-12-26 Not a phase. Completions on the sync queue share one kind field. Body core used kind 4, the same as push, so a prefetch that asked Email/get because the header had no `blobId` was applied as a push result and crashed in `strcmp`. Body core is kind 7. `pav_sync_on_result` handles body kinds before push. `_Static_assert` and `test_sync_queue_kinds_are_unique` keep the values distinct. `make test`: 340 Unity, 2 Rust, 740 Vitest, exit 0. Stamp stays `0.86.0`. O-3 was not started. The agent does not commit.
+- 2026-12-26 Not a phase. The sync-queue lessons from that crash are in this file. Stamp stays `0.86.0`. O-3 was not started. The agent does not commit.

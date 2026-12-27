@@ -34,8 +34,16 @@ test("the mail toolbar opens the shared filter strip and paints the path", () =>
   expect(panel.querySelector('[data-filter="expand"]').nextElementSibling.dataset.filter).toBe("unthreaded");
   expect(panel.querySelector('[data-filter="unthreaded"]').getAttribute("aria-pressed")).toBe("true");
   expect(panel.querySelector('[data-filter="threaded"]').getAttribute("aria-pressed")).toBe("false");
-  expect(bar.querySelector("#mail-reply")).toBeNull();
-  expect(bar.querySelector("#mail-forward")).toBeNull();
+  expect(bar.querySelector("#mail-reply")).not.toBeNull();
+  expect(bar.querySelector("#mail-reply-all")).not.toBeNull();
+  expect(bar.querySelector("#mail-forward")).not.toBeNull();
+  expect(bar.querySelector("#mail-reply").textContent).toBe("Reply");
+  expect(bar.querySelector("#mail-reply-all").textContent).toBe("Reply all");
+  expect(bar.querySelector("#mail-forward").textContent).toBe("Forward");
+  expect(bar.querySelector("#mail-reply .tab-icon [data-icon-key]").getAttribute("data-icon-key")).toBe("mail.toolbar.reply");
+  expect(bar.querySelector("#mail-reply-all .tab-icon [data-icon-key]").getAttribute("data-icon-key")).toBe("mail.toolbar.replyAll");
+  expect(bar.querySelector("#mail-forward .tab-icon [data-icon-key]").getAttribute("data-icon-key")).toBe("mail.toolbar.forward");
+  expect(bar.querySelector("#mail-reply").disabled).toBe(true);
   expect(bar.querySelector("#mail-mark")).toBeNull();
   expect(bar.querySelector("#mail-actions")).toBeNull();
   expect(bar.querySelector("#mail-toolbar-search")).toBe(toolbar.searchHost);
@@ -43,6 +51,9 @@ test("the mail toolbar opens the shared filter strip and paints the path", () =>
   expect(bar.lastElementChild.dataset.helpPage).toBe("mail");
   expect(bar.lastElementChild.dataset.helpSection).toBe("layout");
   expect(toolbar.searchHost.nextElementSibling).toBe(bar.lastElementChild);
+  expect(bar.querySelector(".mail-toolbar-compose").nextElementSibling).toBe(toolbar.searchHost);
+  toolbar.setCompose(true);
+  expect(bar.querySelector("#mail-reply").disabled).toBe(false);
   expect(panel.getAttribute("aria-hidden")).toBe("true");
   bar.querySelector("#mail-filter-toggle").click();
   expect(panel.getAttribute("aria-hidden")).toBe("false");

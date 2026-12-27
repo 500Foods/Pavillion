@@ -5,7 +5,8 @@
    on close. The footer has Discard on the left and Save, Save and Close,
    and Send on the right. Tab-bar close does the same Save and Close.
    Send stays disabled until O-5. Discard is explicit and goes on the
-   tab-bar undo stack. */
+   tab-bar undo stack. Escape closes the tab: an unchanged draft closes
+   at once; a changed draft asks Discard, Save as draft, or Cancel. */
 
 import { appliedIcons, iconNode } from "../common/icons/registry.js";
 import { hexColor, mountColoris } from "../common/coloris.js";
@@ -136,7 +137,7 @@ function headerRow(doc, label, name, iconKey, control) {
   return row;
 }
 
-function createAddrField(doc, name, onChange) {
+function createAddrField(doc, name, onChange, api) {
   const wrap = doc.createElement("div");
   wrap.className = "compose-addrs";
   wrap.dataset.addrField = name;
@@ -147,7 +148,10 @@ function createAddrField(doc, name, onChange) {
   input.name = name;
   input.autocomplete = "off";
   input.spellcheck = false;
-  wrap.append(pills, input);
+  const suggest = doc.createElement("div");
+  suggest.className = "compose-suggest";
+  suggest.hidden = true;
+  wrap.append(pills, input, suggest);
   const field = {
     wrap,
     input,
@@ -193,19 +197,111 @@ function createAddrField(doc, name, onChange) {
     });
   }
 
+  function hideSuggest() {
+    suggest.hidden = true;
+    suggest.replaceChildren();
+  }
+
+  function addPill(nameText, email) {
+    if (!field.addrs.some((item) => item.email.toLowerCase() === email.toLowerCase())) {
+      field.addrs.push({ name: nameText || "", email });
+    }
+  }
+
   function commit(raw) {
     const email = usableEmail(raw);
     if (email === "") {
       return false;
     }
-    if (!field.addrs.some((item) => item.email.toLowerCase() === email.toLowerCase())) {
-      field.addrs.push({ name: "", email });
-    }
+    const angled = String(raw || "").trim().match(/^(.*)<([^<>]+)>\s*$/);
+    addPill(angled ? angled[1].trim().replace(/^"|"$/g, "") : "", email);
     input.value = "";
     input.classList.remove("is-invalid");
+    hideSuggest();
     paint();
     onChange();
     return true;
+  }
+
+  function commitMany(raw) {
+    const parts = String(raw || "").split(/[,;\n]+/);
+    let kept = [];
+    let added = false;
+    for (const part of parts) {
+      const email = usableEmail(part);
+      if (email === "") {
+        if (part.trim() !== "") {
+          kept.push(part.trim());
+        }
+        continue;
+      }
+      const angled = part.trim().match(/^(.*)<([^<>]+)>\s*$/);
+      addPill(angled ? angled[1].trim().replace(/^"|"$/g, "") : "", email);
+      added = true;
+    }
+    input.value = kept.join(", ");
+    if (added) {
+      paint();
+      onChange();
+    }
+    input.classList.toggle("is-invalid", kept.length > 0);
+    hideSuggest();
+    return kept.length === 0;
+  }
+
+  let suggestTimer = 0;
+  function paintSuggest(matches) {
+    suggest.replaceChildren();
+    const rows = Array.isArray(matches) ? matches.slice(0, 8) : [];
+    if (rows.length === 0) {
+      hideSuggest();
+      return;
+    }
+    rows.forEach((row, index) => {
+      const button = doc.createElement("button");
+      button.type = "button";
+      button.className = "compose-suggest-row";
+      button.dataset.index = String(index);
+      const bar = doc.createElement("span");
+      bar.className = "compose-suggest-color";
+      if (row && typeof row.color === "string" && row.color !== "") {
+        bar.style.background = row.color;
+      }
+      const text = doc.createElement("span");
+      text.className = "compose-suggest-text";
+      const nameText = row && typeof row.name === "string" ? row.name : "";
+      const email = row && typeof row.email === "string" ? row.email : "";
+      text.textContent = nameText !== "" ? `${nameText} ${email}` : email;
+      button.append(bar, text);
+      button.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        if (email !== "") {
+          addPill(nameText, email);
+          input.value = "";
+          paint();
+          onChange();
+        }
+        hideSuggest();
+      });
+      suggest.append(button);
+    });
+    suggest.hidden = false;
+  }
+
+  function askSuggest() {
+    const prefix = input.value.trim();
+    if (prefix.length < 1 || !api || !api.contact || typeof api.contact.autocomplete !== "function") {
+      hideSuggest();
+      return;
+    }
+    void api.contact.autocomplete({ prefix, limit: 8 }).then((data) => {
+      if (input.value.trim() !== prefix) {
+        return;
+      }
+      paintSuggest(data && data.matches);
+    }).catch(() => {
+      hideSuggest();
+    });
   }
 
   function takeDrop(payload) {
@@ -226,7 +322,15 @@ function createAddrField(doc, name, onChange) {
       if (input.value.trim() === "") {
         return;
       }
-      if (commit(input.value)) {
+      if (!suggest.hidden && event.key === "Enter") {
+        const first = suggest.querySelector(".compose-suggest-row");
+        if (first) {
+          event.preventDefault();
+          first.dispatchEvent(new Event("mousedown"));
+          return;
+        }
+      }
+      if (commitMany(input.value) || commit(input.value)) {
         if (event.key !== "Tab") {
           event.preventDefault();
         }
@@ -237,15 +341,36 @@ function createAddrField(doc, name, onChange) {
         event.preventDefault();
       }
     }
+    if (event.key === "Escape") {
+      if (!suggest.hidden) {
+        event.preventDefault();
+        event.stopPropagation();
+        hideSuggest();
+      }
+    }
     if (event.key === "Backspace" && input.value === "" && field.addrs.length > 0) {
       field.addrs.pop();
       paint();
       onChange();
     }
   });
+  input.addEventListener("input", () => {
+    if (suggestTimer) {
+      clearTimeout(suggestTimer);
+    }
+    suggestTimer = setTimeout(askSuggest, 80);
+  });
+  input.addEventListener("paste", (event) => {
+    const text = event.clipboardData ? event.clipboardData.getData("text") : "";
+    if (text !== "" && /[,;\n]/.test(text)) {
+      event.preventDefault();
+      commitMany(`${input.value}${text}`);
+    }
+  });
   input.addEventListener("blur", () => {
+    hideSuggest();
     if (input.value.trim() !== "") {
-      if (!commit(input.value)) {
+      if (!commitMany(input.value) && !commit(input.value)) {
         input.classList.add("is-invalid");
       }
     }
@@ -274,6 +399,7 @@ function createAddrField(doc, name, onChange) {
     paint();
   };
   field.value = () => field.addrs.map((item) => ({ name: item.name, email: item.email }));
+  field.pending = () => input.value.trim();
   return field;
 }
 
@@ -308,18 +434,61 @@ export function createDraftTabs(options = {}) {
     };
   }
 
+  function snapshotOf(slot, form) {
+    return {
+      identityId: form && typeof form.identityId === "string" ? form.identityId : "",
+      replyTo: form && Array.isArray(form.replyTo) ? form.replyTo : [],
+      to: form && Array.isArray(form.to) ? form.to : [],
+      cc: form && Array.isArray(form.cc) ? form.cc : [],
+      bcc: form && Array.isArray(form.bcc) ? form.bcc : [],
+      subject: form && typeof form.subject === "string" ? form.subject : "",
+      html: form && typeof form.html === "string" ? form.html : "",
+      text: form && typeof form.text === "string" ? form.text : "",
+      pending: {
+        replyTo: slot.replyTo && typeof slot.replyTo.pending === "function" ? slot.replyTo.pending() : "",
+        to: slot.to && typeof slot.to.pending === "function" ? slot.to.pending() : "",
+        cc: slot.cc && typeof slot.cc.pending === "function" ? slot.cc.pending() : "",
+        bcc: slot.bcc && typeof slot.bcc.pending === "function" ? slot.bcc.pending() : "",
+      },
+    };
+  }
+
+  async function formChanged(slot) {
+    if (!slot) {
+      return false;
+    }
+    if (!slot.opened) {
+      return slot.dirty === true;
+    }
+    const now = snapshotOf(slot, await readForm(slot));
+    return JSON.stringify(now) !== JSON.stringify(slot.opened);
+  }
+
   function fillFrom(slot, identities, chosen) {
     const select = slot.from;
     const doc = select.ownerDocument;
     select.replaceChildren();
+    const groups = new Map();
     for (const row of Array.isArray(identities) ? identities : []) {
       if (!row || typeof row.id !== "string") {
         continue;
       }
-      const option = doc.createElement("option");
-      option.value = row.id;
-      option.textContent = typeof row.email === "string" && row.email !== "" ? row.email : row.id;
-      select.append(option);
+      const number = typeof row.number === "string" && row.number !== "" ? row.number : (row.accountId || "");
+      if (!groups.has(number)) {
+        groups.set(number, []);
+      }
+      groups.get(number).push(row);
+    }
+    for (const [number, rows] of groups) {
+      const group = doc.createElement("optgroup");
+      group.label = number;
+      for (const row of rows) {
+        const option = doc.createElement("option");
+        option.value = row.id;
+        option.textContent = typeof row.email === "string" && row.email !== "" ? row.email : row.id;
+        group.append(option);
+      }
+      select.append(group);
     }
     if (typeof chosen === "string" && chosen !== "") {
       select.value = chosen;
@@ -329,7 +498,7 @@ export function createDraftTabs(options = {}) {
     }
   }
 
-  function paint(slot, draft) {
+  async function paint(slot, draft) {
     fillFrom(slot, slot.identities, draft && draft.identityId);
     slot.replyTo.set(draft && draft.replyTo);
     slot.to.set(draft && draft.to);
@@ -338,12 +507,16 @@ export function createDraftTabs(options = {}) {
     slot.subject.value = textOf(draft && draft.subject);
     slot.format = draft && draft.format === "plain" ? "plain" : "html";
     if (slot.body && typeof slot.body.set === "function") {
-      void slot.body.set({
+      await slot.body.set({
         html: textOf(draft && draft.html),
         text: textOf(draft && draft.text),
         format: slot.format,
       });
     }
+    if (slot.body && typeof slot.body.settle === "function") {
+      await slot.body.settle();
+    }
+    slot.opened = snapshotOf(slot, await readForm(slot));
     slot.dirty = false;
     if (typeof options.onTitle === "function") {
       options.onTitle(slot.tabId, slot.subject.value);
@@ -474,11 +647,51 @@ export function createDraftTabs(options = {}) {
       if (typeof options.onDiscard === "function") {
         await options.onDiscard(reply, slot);
       }
+      slot.quietClose = true;
       if (typeof options.onCloseTab === "function") {
         options.onCloseTab(slot.tabId);
       }
     } catch (err) {
       report(err);
+    }
+  }
+
+  async function escapeClose(slot) {
+    if (!slot || slot.discarded || slot.closing) {
+      return;
+    }
+    slot.closing = true;
+    try {
+      if (slot.painting) {
+        await slot.painting;
+      }
+      if (!(await formChanged(slot))) {
+        slot.quietClose = true;
+        if (typeof options.onCloseTab === "function") {
+          options.onCloseTab(slot.tabId);
+        }
+        return;
+      }
+      const dialogs = options.dialogs;
+      if (!dialogs || typeof dialogs.actions !== "function") {
+        return;
+      }
+      const choice = await dialogs.actions({
+        title: "Close this draft?",
+        text: "This draft has changes.",
+        buttons: [
+          { id: "discard", label: "Discard", danger: true },
+          { id: "save", label: "Save as draft" },
+          { id: "cancel", label: "Cancel" },
+        ],
+      });
+      if (choice === "discard") {
+        await discard(slot);
+      } else if (choice === "save") {
+        await saveNow(slot, true);
+      }
+    } finally {
+      slot.closing = false;
     }
   }
 
@@ -514,25 +727,29 @@ export function createDraftTabs(options = {}) {
         dirty: false,
         needsServer: false,
         discarded: false,
+        quietClose: false,
+        closing: false,
+        painting: null,
+        opened: null,
         localTimer: 0,
         serverTimer: 0,
       };
       const replyTo = createAddrField(doc, "replyTo", () => {
         markDirty(slot);
         arm(slot);
-      });
+      }, api);
       const to = createAddrField(doc, "to", () => {
         markDirty(slot);
         arm(slot);
-      });
+      }, api);
       const cc = createAddrField(doc, "cc", () => {
         markDirty(slot);
         arm(slot);
-      });
+      }, api);
       const bcc = createAddrField(doc, "bcc", () => {
         markDirty(slot);
         arm(slot);
-      });
+      }, api);
       const subject = doc.createElement("input");
       subject.type = "text";
       subject.name = "subject";
@@ -555,6 +772,8 @@ export function createDraftTabs(options = {}) {
         onCommand(name) {
           if (name === "save") {
             void saveNow(slot, false);
+          } else if (name === "close") {
+            void escapeClose(slot);
           }
         },
         onError: report,
@@ -587,6 +806,13 @@ export function createDraftTabs(options = {}) {
         headerRow(doc, "Subject", "subject", "mail.compose.subject", subject),
       );
       form.append(header, bodyWrap, actions);
+      form.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || event.defaultPrevented) {
+          return;
+        }
+        event.preventDefault();
+        void escapeClose(slot);
+      });
       el.append(form);
       slot.replyTo = replyTo;
       slot.to = to;
@@ -669,8 +895,9 @@ export function createDraftTabs(options = {}) {
         if (draft && typeof draft.id === "string") {
           slot.draftId = draft.id;
         }
-        paint(slot, draft);
-        arm(slot);
+        slot.painting = paint(slot, draft).then(() => {
+          arm(slot);
+        });
       }).catch(report);
     },
     onOpen(ctx) {
@@ -684,7 +911,7 @@ export function createDraftTabs(options = {}) {
     },
     async unsaved(ctx) {
       const slot = slotOf(ctx && ctx.id);
-      if (!slot || slot.discarded) {
+      if (!slot || slot.discarded || slot.quietClose) {
         return false;
       }
       const local = await save(slot, false, true);

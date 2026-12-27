@@ -1634,6 +1634,28 @@ static int store_email_row(sqlite3 *db, const char *ra, EmailPage *page, EmailRo
             return -1;
         }
     }
+    {
+        sqlite3_stmt *sent_stmt = NULL;
+        int in_sent = 0;
+
+        if (pav_db_prepare(db, "sync.email_sent",
+                           "SELECT 1 FROM email_mailbox em JOIN mailbox m ON m.ra_id = em.ra_id AND m.id = em.mailbox_id "
+                           "WHERE em.email_rowid = ? AND m.role = 'sent' LIMIT 1",
+                           &sent_stmt) != 0 ||
+            pav_db_bind_int64(sent_stmt, 1, rowid) != 0) {
+            free(kept_body);
+            return -1;
+        }
+        if (pav_db_step(sent_stmt) == SQLITE_ROW) {
+            in_sent = 1;
+        }
+        if (in_sent && row->is_new &&
+            pav_recent_from_sent(db, ra, row->to_json, row->cc_json, row->bcc_json,
+                                 row->sent_at > 0 ? row->sent_at : row->received_at) != 0) {
+            free(kept_body);
+            return -1;
+        }
+    }
     /* A header row (no fetched body) uses the straight-line insert. A fetched
        body is bound as its own parameter. */
     if (kept_body == NULL || kept_body[0] == '\0') {

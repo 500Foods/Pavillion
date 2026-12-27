@@ -802,7 +802,7 @@ These sittings were not a sequenced phase. The next session does not need to rec
 - A grouped table has one owner of open state. Collapse all stays collapsed after a later paint. A collapsing group is treated as closed. Expand all cancels leftover collapse timers. After a redraw, a closed group is hidden immediately.
 - Every Button bars toolbar has the same height, including Help and the mailbox header. The Mail list column chooser opens from the row-indicator header. The header row is 3 px shorter, and titles and icons sit on one vertical center.
 - Accept in the embedded Icon Wizard leaves the Wizard in the pane. The label field sits on the centered caption line.
-- Reply, Forward, Mark, and Actions stay off the mail toolbar until N-5. A mark stays local until M-6.
+- Reply, Forward, Mark, and Actions stay off the mail toolbar until N-5. A mark stays local until M-6. O-3 puts Reply, Reply all, and Forward on that toolbar, right-justified against search (Andrew, 2026-12-26). Those three buttons show the icon and the label, the same as a message viewer tab. Settings → Icons can change the icons.
 - The window is the UI check. Mock Tabulator tests do not show a virtual-row redraw fight. `make test` is the automated gate. The agent does not open the window and does not commit.
 - All already called `onAll`, and UI-FILTER already said that callback clears search and marks. No view passed `onAll`, so All cleared marks only. The strip now always calls it, and each attached view clears its own search.
 

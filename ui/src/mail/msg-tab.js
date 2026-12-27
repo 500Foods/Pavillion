@@ -181,9 +181,11 @@ export function createMsgTabs(options = {}) {
         menu: options.menu,
         ownTab: false,
         headerTools: false,
+        composeTools: true,
         revealMore: true,
         confirm: options.confirm,
         onTab: options.onTab,
+        onCompose: options.onCompose,
       });
       slots.set(tabId, {
         reader,

@@ -330,9 +330,11 @@ State: planned (S-3)
 
 ### contact.autocomplete
 
-State: planned (S-4)
+State: real (O-3)
 
-`{prefix, limit}`. Returns matching contacts and recent addresses.
+`{prefix, limit?}`. `prefix` is a string. An omitted `limit` is 8. `limit` is an integer from 1 to 8. Matches `recent_address` whose email or name contains `prefix`, ignoring case. Rank is `count` × recency of `last_used`. Result: `{matches:[{email, name, accountId, color, count, lastUsed}]}`. `accountId` and `color` are the account that last saw that address, or null. Contacts join this list in S-4. A missing `prefix`, a non-string, a `limit` outside that range, or an unknown key is `bad_args`. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_ready`, `internal`.
 
 ### contact.delete
 
@@ -432,7 +434,7 @@ Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 State: real (O-1)
 
-`{mode, sourceId?, identityId?, accountId?}`. `mode` is `new`, `reply`, `reply_all`, `forward`, or `forward_attach`. Starts a draft and writes `draft_local` at once. Omitted `identityId` uses `preferences.default_identity`, else the first identity of `accountId`, else the first identity in the profile. A new draft copies that identity's stored Reply-To onto `replyTo` when the identity has one. A new draft copies `preferences.mail.composeFormat` onto `format`. `reply` and `reply_all` set `inReplyTo` and `references` from `sourceId`. Result: the Lock draft object.
+`{mode, sourceId?, identityId?, accountId?}`. `mode` is `new`, `reply`, `reply_all`, `forward`, or `forward_attach`. Starts a draft and writes `draft_local` at once. A new draft with omitted `identityId` uses `preferences.default_identity`, else the first identity of `accountId`, else the first identity in the profile. `reply`, `reply_all`, and `forward` with omitted `identityId` use the O Lock order: the identity whose email matches the original To, then Cc, then Bcc, else the first identity of the source mailbox's remote account, else `preferences.default_identity`. An explicit `identityId` wins. A new draft copies that identity's stored Reply-To onto `replyTo` when the identity has one. A new draft copies `preferences.mail.composeFormat` onto `format`. `reply` and `reply_all` set `inReplyTo` and `references` from `sourceId`, fill To and Cc per the O Lock, prefix the subject once, and quote the sanitized original. `forward` prefixes the subject once and quotes with the forward header block. `forward_attach` waits for O-4. Result: the Lock draft object.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
@@ -608,7 +610,7 @@ State: real (M-3)
 
 Args: `{accountId?}`. Omitted lists every account. An unknown id returns an empty list.
 
-Result: `{identities:[{accountId, raId, id, name, email, replyTo, bcc, mayDelete}]}`. `replyTo` and `bcc` are the stored JSON or null. `mayDelete` is a boolean. Signatures are stored and are not returned.
+Result: `{identities:[{accountId, raId, id, name, email, replyTo, bcc, mayDelete, number}]}`. `replyTo` and `bcc` are the stored JSON or null. `mayDelete` is a boolean. `number` is the account number. Signatures are stored and are not returned.
 
 Errors: `bad_args`, `not_ready`, `internal`.
 

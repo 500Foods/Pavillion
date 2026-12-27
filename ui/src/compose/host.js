@@ -347,6 +347,9 @@ export function createComposeHost(wrap, options = {}) {
   let canUndo = false;
   let canRedo = false;
   const waiters = [];
+  const settleWaiters = [];
+  let settled = false;
+  let initPosted = false;
 
   function source() {
     return iframe.contentWindow;
@@ -367,6 +370,8 @@ export function createComposeHost(wrap, options = {}) {
   }
 
   async function sendInit() {
+    initPosted = true;
+    settled = false;
     const theme = composeChrome(doc, wrap);
     const message = {
       type: "init",
@@ -380,6 +385,57 @@ export function createComposeHost(wrap, options = {}) {
       message.theme = theme;
     }
     post(message);
+  }
+
+  function noteSettled() {
+    settled = true;
+    while (settleWaiters.length > 0) {
+      settleWaiters.shift()();
+    }
+  }
+
+  function jsdom() {
+    return typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent);
+  }
+
+  function waitFor(check, ms) {
+    if (check()) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      const start = Date.now();
+      const timer = setInterval(() => {
+        if (check() || Date.now() - start >= ms) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, 20);
+    });
+  }
+
+  async function settle() {
+    if (jsdom()) {
+      return requestContent();
+    }
+    await waitFor(() => ready && Boolean(source()), 1500);
+    if (!ready || !source()) {
+      return { html, text };
+    }
+    if (!initPosted) {
+      await sendInit();
+      armStats();
+    }
+    await waitFor(() => initPosted, 1500);
+    if (!settled) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 1500);
+        settleWaiters.push(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+    return requestContent();
   }
 
   async function sendIcons() {
@@ -516,7 +572,9 @@ export function createComposeHost(wrap, options = {}) {
       return;
     }
     if (message.type === "content") {
-      void takeContent(message.html, message.text);
+      void takeContent(message.html, message.text).then(() => {
+        noteSettled();
+      });
     }
   }
 
@@ -639,10 +697,19 @@ export function createComposeHost(wrap, options = {}) {
       if (ready) {
         sendInit();
         armStats();
+      } else {
+        initPosted = false;
+        settled = false;
       }
     },
     get() {
       return requestContent();
+    },
+    settle() {
+      return settle();
+    },
+    peek() {
+      return { html, text };
     },
     destroy() {
       window.removeEventListener("message", onMessage);

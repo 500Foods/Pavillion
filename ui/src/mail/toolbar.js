@@ -1,6 +1,6 @@
-/* Mail workspace toolbar (Q-2). Filter chevron, folder path, a host for
-   the query field, and the Help jump. Reply, Forward, Mark, and Actions
-   wait for N-5. */
+/* Mail workspace toolbar (Q-2). Filter chevron, folder path, Reply,
+   Reply all, and Forward against search, a host for the query field,
+   and the Help jump. */
 
 import { appliedIcons, iconNode } from "../common/icons/registry.js";
 import { createFilterStrip, wrapFilterCaret } from "../common/filter-strip.js";
@@ -16,6 +16,32 @@ function paintIcon(button, key, documentRef) {
       button.append(icon);
     }
   }
+}
+
+function composeButton(doc, id, label, iconKey, tips) {
+  const button = doc.createElement("button");
+  button.type = "button";
+  button.id = id;
+  button.className = "mail-toolbar-compose-btn";
+  button.setAttribute("aria-label", label);
+  button.disabled = true;
+  const icon = iconNode(iconKey, { icons: appliedIcons(), documentRef: doc });
+  if (icon) {
+    icon.draggable = false;
+    icon.setAttribute("draggable", "false");
+    const slot = doc.createElement("span");
+    slot.className = "tab-icon";
+    slot.setAttribute("aria-hidden", "true");
+    slot.append(icon);
+    button.append(slot);
+  }
+  const text = doc.createElement("span");
+  text.textContent = label;
+  button.append(text);
+  if (tips && typeof tips.bind === "function") {
+    tips.bind(button, label);
+  }
+  return button;
 }
 
 export function mailboxPath(tree, mailboxId) {
@@ -62,6 +88,13 @@ export function createMailToolbar(bar, panel, options = {}) {
   path.className = "mail-toolbar-path";
   path.id = "mail-toolbar-path";
 
+  const compose = doc.createElement("div");
+  compose.className = "mail-toolbar-compose";
+  const reply = composeButton(doc, "mail-reply", "Reply", "mail.toolbar.reply", tips);
+  const replyAll = composeButton(doc, "mail-reply-all", "Reply all", "mail.toolbar.replyAll", tips);
+  const forward = composeButton(doc, "mail-forward", "Forward", "mail.toolbar.forward", tips);
+  compose.append(reply, replyAll, forward);
+
   const searchHost = doc.createElement("div");
   searchHost.className = "mail-toolbar-search";
   searchHost.id = "mail-toolbar-search";
@@ -79,7 +112,21 @@ export function createMailToolbar(bar, panel, options = {}) {
   helpIcon.draggable = false;
   help.append(helpIcon);
 
-  bar.append(chevron, separator, path, searchHost, help);
+  bar.append(chevron, separator, path, compose, searchHost, help);
+
+  function onCompose(mode) {
+    return () => {
+      if (typeof options.onCompose === "function") {
+        options.onCompose(mode);
+      }
+    };
+  }
+  const replyClick = onCompose("reply");
+  const replyAllClick = onCompose("reply_all");
+  const forwardClick = onCompose("forward");
+  reply.addEventListener("click", replyClick);
+  replyAll.addEventListener("click", replyAllClick);
+  forward.addEventListener("click", forwardClick);
 
   let strip = null;
   if (panel) {
@@ -144,6 +191,12 @@ export function createMailToolbar(bar, panel, options = {}) {
         path.append(bit);
       });
     },
+    setCompose(enabled) {
+      const on = enabled === true;
+      reply.disabled = !on;
+      replyAll.disabled = !on;
+      forward.disabled = !on;
+    },
     setMode(threaded) {
       if (strip && typeof strip.setMode === "function") {
         strip.setMode(threaded ? "threaded" : "unthreaded");
@@ -151,6 +204,9 @@ export function createMailToolbar(bar, panel, options = {}) {
     },
     stop() {
       chevron.removeEventListener("click", onToggle);
+      reply.removeEventListener("click", replyClick);
+      replyAll.removeEventListener("click", replyAllClick);
+      forward.removeEventListener("click", forwardClick);
       if (strip) {
         strip.stop();
       }

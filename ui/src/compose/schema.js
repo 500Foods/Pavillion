@@ -4,7 +4,7 @@
 export const COMPOSE_TYPES = ["init", "content", "command", "ready", "dirty", "zoom", "color", "stats", "theme", "history", "icons"];
 const PARENT_TYPES = new Set(["init", "content", "command", "zoom", "color", "stats", "theme", "icons"]);
 const FRAME_TYPES = new Set(["ready", "dirty", "zoom", "content", "command", "color", "history"]);
-const COMMANDS = new Set(["save", "send", "get", "focus", "undo", "redo"]);
+const COMMANDS = new Set(["save", "send", "get", "focus", "undo", "redo", "close"]);
 const FORMATS = new Set(["html", "plain"]);
 const COLOR_KINDS = new Set(["font", "back"]);
 const ICON_KEY = /^[A-Za-z][A-Za-z0-9_]*$/;

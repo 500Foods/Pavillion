@@ -457,8 +457,12 @@ export function mockTransport() {
           replyTo: null,
           bcc: null,
           mayDelete: false,
+          number: "001",
         }],
       };
+    }
+    if (cmd === "contact.autocomplete") {
+      return { matches: [] };
     }
     if (cmd === "draft.new") {
       mockOp += 1;

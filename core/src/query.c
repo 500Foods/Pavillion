@@ -1583,3 +1583,92 @@ int pav_query_term(const PavQuery *query, int group, int index, int *kind, int *
     }
     return 0;
 }
+
+static void civil_from_days(int64_t z, int *y, int *m, int *d) {
+    int64_t era;
+    unsigned doe;
+    unsigned yoe;
+    unsigned doy;
+    unsigned mp;
+    int year;
+
+    z += 719468;
+    era = (z >= 0 ? z : z - 146096) / 146097;
+    doe = (unsigned)(z - era * 146097);
+    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    year = (int)yoe + (int)era * 400;
+    doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    mp = (5 * doy + 2) / 153;
+    *d = (int)(doy - (153 * mp + 2) / 5 + 1);
+    *m = (int)(mp + (mp < 10 ? 3 : -9));
+    *y = year + (*m <= 2);
+}
+
+static int zone_west_at(const char *zone, int64_t utc_sec, int *west) {
+    const char *name = zone_or_default(zone);
+    int y;
+    int m;
+    int d;
+    int64_t local;
+
+    if (west == NULL || !zone_name_ok(name)) {
+        return -1;
+    }
+    if (strcmp(name, "UTC") == 0 || strcmp(name, "GMT") == 0 || strcmp(name, "Etc/UTC") == 0 ||
+        strcmp(name, "Etc/GMT") == 0) {
+        *west = 0;
+        return 0;
+    }
+    if (strcmp(name, "America/Vancouver") == 0 || strcmp(name, "Canada/Pacific") == 0) {
+        local = utc_sec - 8 * 3600;
+        civil_from_days(local / 86400, &y, &m, &d);
+        *west = vancouver_west(y, m, d);
+        local = utc_sec - *west;
+        civil_from_days(local / 86400, &y, &m, &d);
+        *west = vancouver_west(y, m, d);
+        return 0;
+    }
+    {
+        TzInfo tz;
+        int off;
+
+        if (tz_load(name, &tz) != 0) {
+            return -1;
+        }
+        off = gmtoff_at(&tz, utc_sec);
+        tz_free(&tz);
+        *west = -off;
+        return 0;
+    }
+}
+
+int pav_local_stamp(const char *zone, int64_t utc_ms, char *buf, size_t n) {
+    int west = 0;
+    int64_t local;
+    int y;
+    int m;
+    int d;
+    int hh;
+    int mm;
+    int64_t day;
+    int64_t rem;
+
+    if (buf == NULL || n < 17) {
+        return -1;
+    }
+    if (zone_west_at(zone, utc_ms / 1000, &west) != 0) {
+        return -1;
+    }
+    local = utc_ms / 1000 - west;
+    day = local / 86400;
+    rem = local % 86400;
+    if (rem < 0) {
+        rem += 86400;
+        day -= 1;
+    }
+    civil_from_days(day, &y, &m, &d);
+    hh = (int)(rem / 3600);
+    mm = (int)((rem % 3600) / 60);
+    snprintf(buf, n, "%04d-%02d-%02d %02d:%02d", y, m, d, hh, mm);
+    return 0;
+}

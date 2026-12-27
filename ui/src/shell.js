@@ -3030,6 +3030,29 @@ async function composeNew() {
   }
 }
 
+function paintMailCompose() {
+  if (!mailToolbar || typeof mailToolbar.setCompose !== "function") {
+    return;
+  }
+  const row = mailList && typeof mailList.selectedRow === "function" ? mailList.selectedRow() : null;
+  const current = mailReader && typeof mailReader.current === "function" ? mailReader.current() : null;
+  const on = Boolean(current && typeof current.messageId === "string" && current.messageId !== "" &&
+    !(row && row.draft === true) && current.isDraft !== true);
+  mailToolbar.setCompose(on);
+}
+
+async function composeFromMessage(mode, messageId) {
+  if (!api || !api.draft || typeof messageId !== "string" || messageId === "") {
+    return;
+  }
+  try {
+    const draft = await api.draft.new({ mode, sourceId: messageId });
+    openDraftTab(draft, "");
+  } catch (err) {
+    showBanner(err instanceof Error && err.message ? err.message : "Could not start that draft");
+  }
+}
+
 async function openDraftFromMessage(messageId) {
   if (!api || !api.draft || typeof messageId !== "string" || messageId === "") {
     return;
@@ -5256,6 +5279,12 @@ export async function startShell(surface, nextApi, nextHost, result) {
           mailReader.setThreaded(threaded === true);
         }
       },
+      onCompose(mode) {
+        const current = mailReader && typeof mailReader.current === "function" ? mailReader.current() : null;
+        if (current && typeof current.messageId === "string") {
+          void composeFromMessage(mode, current.messageId);
+        }
+      },
     });
     paintHelpMarks();
     placeRailButtons();
@@ -5377,8 +5406,11 @@ export async function startShell(surface, nextApi, nextHost, result) {
       },
       onSelect(id) {
         if (mailReader) {
-          return mailReader.open(id);
+          return Promise.resolve(mailReader.open(id)).then(() => {
+            paintMailCompose();
+          });
         }
+        paintMailCompose();
         return undefined;
       },
       onDraft(row) {
@@ -5471,6 +5503,9 @@ export async function startShell(surface, nextApi, nextHost, result) {
         paintZoomSliders();
         paintMailDetailZoom();
       },
+      onCompose(mode, messageId) {
+        void composeFromMessage(mode, messageId);
+      },
       mailMenu() {
         return mailActions ? mailActions.mailMenu() : undefined;
       },
@@ -5521,6 +5556,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
   if (!draftTabs) {
     draftTabs = createDraftTabs({
       api,
+      dialogs: widgets && widgets.dialogs,
       swatches: () => ui.colorSwatches,
       onPaint(el) {
         paintDraftChrome(el);

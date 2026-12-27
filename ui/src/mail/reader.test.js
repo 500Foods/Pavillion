@@ -345,7 +345,7 @@ test("Open in a tab calls onOwnTab, and a message tab hides the left header tool
   });
   await reader.open("msg:foods/a1:e1");
   pane.querySelector(".mail-reader-own-tab").click();
-  expect(opened).toEqual([{ messageId: "msg:foods/a1:e1", subject: htmlMessage.subject }]);
+  expect(opened).toEqual([{ messageId: "msg:foods/a1:e1", subject: htmlMessage.subject, isDraft: false }]);
   reader.stop();
   pane.remove();
 
@@ -355,10 +355,17 @@ test("Open in a tab calls onOwnTab, and a message tab hides the left header tool
     api,
     ownTab: false,
     headerTools: false,
+    composeTools: true,
     revealMore: true,
     confirm: () => Promise.resolve(false),
   });
   expect(tabPane.querySelector(".mail-reader-tools").hidden).toBe(true);
+  expect(tabPane.querySelector(".mail-reader-compose").hidden).toBe(false);
+  expect(tabPane.querySelector(".mail-reader-reply")).not.toBeNull();
+  expect(tabPane.querySelector(".mail-reader-reply").textContent).toBe("Reply");
+  expect(tabPane.querySelector(".mail-reader-reply-all").textContent).toBe("Reply all");
+  expect(tabPane.querySelector(".mail-reader-forward").textContent).toBe("Forward");
+  expect(tabPane.querySelector(".mail-reader-reply .tab-icon [data-icon-key]").getAttribute("data-icon-key")).toBe("mail.toolbar.reply");
   expect(tabPane.querySelector(".mail-reader-side").hidden).toBe(false);
   await tabReader.open("msg:foods/a1:e1");
   expect(tabPane.querySelector(".mail-reader-more").hidden).toBe(false);

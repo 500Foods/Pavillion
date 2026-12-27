@@ -65,6 +65,10 @@ test("schema accepts zoom and command and rejects a zero zoom", () => {
     type: "command",
     name: "undo",
   });
+  expect(parseComposeMessage({ type: "command", name: "close" }, frame, frame, true)).toEqual({
+    type: "command",
+    name: "close",
+  });
   expect(parseComposeMessage({ type: "history", undo: true, redo: false }, frame, frame, true)).toEqual({
     type: "history",
     undo: true,

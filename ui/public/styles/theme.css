@@ -770,12 +770,55 @@
   color: var(--pav-text-muted);
 }
 
-.pav-root .mail-toolbar-search {
+.pav-root .mail-toolbar-compose {
   display: flex;
   align-items: stretch;
   flex: none;
   min-height: 0;
   margin-left: auto;
+}
+
+.pav-root .mail-toolbar-compose-btn,
+.pav-root .mail-reader-compose button {
+  display: inline-flex;
+  align-items: center;
+  align-self: stretch;
+  gap: 0.4rem;
+  margin: 0;
+  padding: var(--pav-bar-pad-y) var(--pav-bar-pad-x);
+  border: 0;
+  border-right: calc(1px / var(--pav-bar-zoom)) solid var(--pav-border);
+  background: transparent;
+  color: var(--pav-text);
+  font-size: var(--pav-bar-font-size);
+  line-height: 1.2;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pav-root .mail-toolbar-compose-btn:first-child,
+.pav-root .mail-reader-compose button:first-child {
+  border-left: calc(1px / var(--pav-bar-zoom)) solid var(--pav-border);
+}
+
+.pav-root .mail-toolbar-compose-btn .icon,
+.pav-root .mail-reader-compose button .icon,
+.pav-root .mail-toolbar-compose-btn .tab-icon :is(i, svg, img),
+.pav-root .mail-reader-compose button .tab-icon :is(i, svg, img) {
+  pointer-events: none;
+}
+
+.pav-root .mail-toolbar-compose-btn:disabled,
+.pav-root .mail-reader-compose button:disabled {
+  opacity: 0.45;
+}
+
+.pav-root .mail-toolbar-search {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  min-height: 0;
 }
 
 .pav-root .pav-search,
@@ -1164,6 +1207,13 @@
   border-left: 1px solid var(--pav-border);
 }
 
+.pav-root .mail-reader-compose {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  align-self: stretch;
+}
+
 .pav-root .mail-reader-reveal,
 .pav-root .mail-reader-own-tab,
 .pav-root .mail-reader-palette,
@@ -1185,7 +1235,8 @@
 }
 
 .pav-root .mail-reader-tools .icon,
-.pav-root .mail-reader-side .icon {
+.pav-root .mail-reader-side .icon,
+.pav-root .mail-reader-compose .icon {
   pointer-events: none;
 }
 
@@ -1948,6 +1999,44 @@
   gap: 0.15rem;
   min-height: 1.7rem;
   padding: 0.12rem 0.2rem;
+  position: relative;
+}
+
+.pav-root .compose-suggest {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  background: var(--pav-surface-button);
+  border: 1px solid var(--pav-border);
+}
+
+.pav-root .compose-suggest-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  padding: 0.25rem 0.4rem;
+  cursor: pointer;
+}
+
+.pav-root .compose-suggest-color {
+  width: 0.35rem;
+  align-self: stretch;
+  flex: none;
+  background: var(--pav-border);
+}
+
+.pav-root .compose-suggest-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pav-root .compose-addrs input {
