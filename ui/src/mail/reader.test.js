@@ -1,6 +1,9 @@
 /**
  * @vitest-environment jsdom
  */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test, vi } from "vitest";
 import { formatInstant } from "../formats.js";
 import { setAppliedIcons } from "../common/icons/registry.js";
@@ -1026,6 +1029,33 @@ test("an SVG picture sits on white in the table, the strip, and the viewer", asy
   expect([...pane.querySelectorAll(".mail-reader-files th")].map((node) => node.textContent)).toEqual([
     "Preview", "Size", "Filename", "Type",
   ]);
+  reader.stop();
+  pane.remove();
+});
+
+test("image attachments sit below a full-height letter and the Message tab scrolls", async () => {
+  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../public/styles/theme.css"), "utf8");
+  expect(css).toMatch(/\.pav-root \.mail-reader-body \{[^}]*overflow:\s*auto;/);
+  expect(css).toMatch(/\.pav-root \.mail-reader-frame-host \{[^}]*min-height:\s*100%;/);
+  expect(css).toMatch(/\.pav-root \.mail-reader-images \{[^}]*max-width:\s*100%;/);
+  expect(css).not.toMatch(/\.pav-root \.mail-reader-images \{[^}]*max-height:\s*50%;/);
+
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const api = fakeApi({
+    "msg:foods/a1:e1": {
+      ...htmlMessage,
+      attachments: [
+        { partId: "2", name: "hero.jpg", mime: "image/jpeg", size: 297048, blobId: HASH, disposition: "attachment" },
+        { partId: "3", name: "square.jpg", mime: "image/jpeg", size: 157124, blobId: HASH, disposition: "attachment" },
+      ],
+    },
+  });
+  const reader = createMailReader(pane, { api });
+  await reader.open("msg:foods/a1:e1");
+  expect(pane.querySelector(".mail-reader-frame-host").hidden).toBe(false);
+  expect(pane.querySelector(".mail-reader-images").hidden).toBe(false);
+  expect(pane.querySelectorAll(".mail-reader-images figure")).toHaveLength(2);
   reader.stop();
   pane.remove();
 });

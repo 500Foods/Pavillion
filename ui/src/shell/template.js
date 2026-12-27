@@ -582,6 +582,8 @@ export const shellMarkup = `<div class="shell">
           </div>
           <div data-settings="icons" hidden>
             <div class="button-bar pav-module-toolbar" id="icons-toolbar" role="toolbar" aria-label="Icons">
+              <span class="pav-module-title"><i class="icon fa-solid fa-icons fa-fw" data-icon-key="settings.nav.icons" aria-hidden="true"></i>Icons</span>
+              <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="icons" aria-label="Help for Icons">
                 <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
               </button>
@@ -605,6 +607,8 @@ export const shellMarkup = `<div class="shell">
           </div>
           <div data-settings="libraries" hidden>
             <div class="button-bar pav-module-toolbar" id="libraries-toolbar" role="toolbar" aria-label="Libraries">
+              <span class="pav-module-title"><i class="icon fa-solid fa-book fa-fw" data-icon-key="settings.nav.libraries" aria-hidden="true"></i>Libraries</span>
+              <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="libraries" aria-label="Help for Libraries">
                 <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
               </button>
@@ -627,6 +631,8 @@ export const shellMarkup = `<div class="shell">
           </div>
           <div data-settings="assets" hidden>
             <div class="button-bar pav-module-toolbar" id="assets-toolbar" role="toolbar" aria-label="Assets">
+              <span class="pav-module-title"><i class="icon fa-solid fa-image fa-fw" data-icon-key="settings.nav.assets" aria-hidden="true"></i>Assets</span>
+              <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="assets" aria-label="Help for Assets">
                 <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
               </button>
@@ -681,6 +687,8 @@ export const shellMarkup = `<div class="shell">
            </div>
           <div data-settings="accounts" hidden>
             <div class="button-bar pav-module-toolbar" id="accounts-toolbar" role="toolbar" aria-label="Accounts">
+              <span class="pav-module-title"><i class="icon fa-solid fa-users fa-fw" data-icon-key="settings.nav.accounts" aria-hidden="true"></i>Accounts</span>
+              <span class="log-bar-spacer"></span>
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="accounts" aria-label="Help for Accounts">
                 <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
               </button>

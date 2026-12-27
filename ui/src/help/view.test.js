@@ -58,7 +58,9 @@ test("the help button opens the index and search opens a page", async () => {
     document.querySelector('[data-section="help"]').click();
     const panel = document.querySelector("#panel-help");
     expect(panel.hidden).toBe(false);
-    expect(document.querySelector("#help-article h2").textContent).toBe(`Pavillion ${APP_VERSION}`);
+    await vi.waitFor(() => {
+      expect(document.querySelector("#help-article h2").textContent).toBe(`Pavillion ${APP_VERSION}`);
+    });
     expect(document.querySelector("#help-article .pav-mark-lockup img").getAttribute("src")).toBe("/mark.png");
     expect(document.querySelector("#help-article .pav-mark-lockup h2")).not.toBeNull();
     expect(document.querySelector("#help-index").textContent).toContain("Developer Guide");
@@ -163,6 +165,10 @@ test("D-10: the Help toolbar has the title, search, then Back to the opener", as
   document.body.append(el);
   try {
     await mount(el, createApi(mockTransport()));
+    document.querySelector('[data-section="help"]').click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("#help-toolbar .pav-module-title")).not.toBeNull();
+    });
     const bar = document.querySelector("#help-toolbar");
     const title = bar.querySelector(".pav-module-title");
     expect(title.textContent).toBe("Help");
@@ -187,7 +193,9 @@ test("D-10: the Help toolbar has the title, search, then Back to the opener", as
     expect(treeJump.dataset.helpSection).toBe("tree");
     mailJump.click();
     expect(document.querySelector("#panel-help").hidden).toBe(false);
-    expect(document.querySelector("#help-article h2").textContent).toBe("Mail");
+    await vi.waitFor(() => {
+      expect(document.querySelector("#help-article h2").textContent).toBe("Mail");
+    });
     treeJump.click();
     expect(document.querySelector("#help-article h2").textContent).toBe("Mail folders");
     const botsJump = document.querySelector(".bots-bar .help-jump");
@@ -220,6 +228,10 @@ test("the Help chevron toggles the filter panel and rotates", async () => {
   document.body.append(el);
   try {
     await mount(el, createApi(mockTransport()));
+    document.querySelector('[data-section="help"]').click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("#help-toolbar .pav-module-title")).not.toBeNull();
+    });
     const bar = document.querySelector("#help-toolbar");
     const title = bar.querySelector(".pav-module-title");
     const chevron = document.querySelector("#help-filter-toggle");
@@ -272,6 +284,9 @@ test("the filter strip shows pages that carry a pressed mark", async () => {
     await api.mark.set({ kind: "help", id: "developer", mark: "heart", on: true });
     await mount(el, api);
     document.querySelector('[data-section="help"]').click();
+    await vi.waitFor(() => {
+      expect(document.querySelector('#help-filter-panel [data-mark="heart"]')).not.toBeNull();
+    });
     const panel = document.querySelector("#help-filter-panel");
     const heart = panel.querySelector('[data-mark="heart"]');
     const all = panel.querySelector('[data-filter="all"]');

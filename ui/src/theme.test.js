@@ -97,6 +97,9 @@ test("the theme list persists and system follows the scheme", async () => {
     });
     const root = el.querySelector(".pav-root");
     const note = root.querySelector("#theme-resolved");
+    root.querySelector('[data-section="settings"]').click();
+    root.querySelector('[data-heading="theme"]').click();
+    await settle();
     const radios = [...root.querySelectorAll('input[name="pav-theme"]')].map((input) => input.value);
     expect(radios).toEqual(["light", "dark", "system"]);
     expect(root.querySelector(".theme-divider")).toBeTruthy();

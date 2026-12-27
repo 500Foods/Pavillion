@@ -3,6 +3,7 @@ import { colorZoomOf, mountColoris, pickerZoomAfter, releasePicker } from "../co
 import { zoomStatus } from "../status.js";
 import { paintIcon, removedText, sanitizeIconHtml } from "../iconsan.js";
 import { SYSTEM_ICONS, iconNode, registryEntry } from "./registry.js";
+import { SUNEDITOR_ICONS } from "./suneditor.js";
 import { cleanLabel } from "./labels.js";
 import {
   FA_FLAG_GROUPS,
@@ -183,14 +184,7 @@ function bytesOf(text) {
   return new TextEncoder().encode(text).length;
 }
 
-export function utf8Base64(text) {
-  const bytes = new TextEncoder().encode(text);
-  let bin = "";
-  for (const byte of bytes) {
-    bin += String.fromCharCode(byte);
-  }
-  return btoa(bin);
-}
+export { utf8Base64 } from "./store-svg.js";
 
 const liveWizards = new Set();
 
@@ -241,10 +235,26 @@ export function applyIconEditorZoom(scale) {
   }
 }
 
+let suneditorPresetsReady = false;
+
+function attachSuneditorPresets() {
+  if (suneditorPresetsReady) {
+    return;
+  }
+  suneditorPresetsReady = true;
+  for (const row of SUNEDITOR_ICONS) {
+    const entry = registryEntry(row.key);
+    if (entry) {
+      entry.presets = row.presets;
+    }
+  }
+}
+
 export function openIconWizard(parent, options = {}) {
   if (!(parent instanceof Element)) {
     return Promise.resolve(null);
   }
+  attachSuneditorPresets();
   const doc = parent.ownerDocument;
   const modes = (Array.isArray(options.modes) && options.modes.length
     ? options.modes

@@ -28,6 +28,11 @@ export function createActivityChrome(root, options = {}) {
     log: options.logView,
     watchdog: options.watchdogView,
   };
+
+  function viewOf(name) {
+    const view = views[name];
+    return typeof view === "function" ? view() : view;
+  }
   const queries = { activity: "", log: typeof options.logText === "string" ? options.logText : "", watchdog: "" };
   const open = { activity: false, log: false, watchdog: false };
   const strips = {};
@@ -65,7 +70,7 @@ export function createActivityChrome(root, options = {}) {
   }
 
   function apply(name) {
-    const view = views[name];
+    const view = viewOf(name);
     if (!view) {
       return;
     }
@@ -154,19 +159,19 @@ export function createActivityChrome(root, options = {}) {
         apply(name);
       },
       onChange(pressed) {
-        const view = views[name];
+        const view = viewOf(name);
         if (view && typeof view.setMarks === "function") {
           view.setMarks(pressed);
         }
       },
       onExpand() {
-        const view = views[name];
+        const view = viewOf(name);
         if (view && typeof view.expandAll === "function") {
           view.expandAll();
         }
       },
       onCollapse() {
-        const view = views[name];
+        const view = viewOf(name);
         if (view && typeof view.collapseAll === "function") {
           view.collapseAll();
         }

@@ -4,7 +4,7 @@ import { detailFooter, mountBar } from "../common/module-bar.js";
 import { ensureSplit, mountModuleTable } from "./split-table.js";
 import { clampSavedSearches, dropSavedSearch, editSavedSearchIcon, paintSavedSearchOptions, promptSavedName, putSavedSearch, savedByQuery } from "../common/saved-searches.js";
 import { clampSearchHistory } from "../common/search.js";
-import { storeSvgText } from "../common/icons/panel.js";
+import { storeSvgText } from "../common/icons/store-svg.js";
 
 const CHOOSER = [
   { field: "kindLabel", title: "Kind" },

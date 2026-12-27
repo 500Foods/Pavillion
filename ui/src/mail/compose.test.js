@@ -193,3 +193,34 @@ test("Drafts and the Mail tab stay on Mail home when a draft exists", async () =
   expect(root.querySelector('#tablist [data-tab-id="mail:home"]').getAttribute("aria-selected")).toBe("true");
   expect(root.querySelector("#panel-mail").hidden).toBe(false);
 });
+
+test("a Drafts row opens the reader on click and the composer on double-click", async () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const transport = mockTransport();
+  const api = createApi(transport);
+  await mount(el, api, { hostServices: { setRootFontSize() {} } });
+  const root = el.querySelector(".pav-root");
+  root.querySelector("#mail-nav-compose").click();
+  await flush();
+  const panel = root.querySelector(".mail-compose");
+  panel.querySelector('[aria-label="Subject"]').value = "Listed draft";
+  panel.querySelector('[aria-label="Subject"]').dispatchEvent(new Event("input", { bubbles: true }));
+  panel.querySelector('[aria-label="Save"]').click();
+  await flush();
+  const drafts = root.querySelector('[data-nav="mail"] [role="treeitem"][data-node-id="sf:drafts"]')
+    || root.querySelector('[data-nav="mail"] [role="treeitem"][data-node-id="drafts"]');
+  expect(drafts).not.toBeNull();
+  drafts.click();
+  await flush();
+  const row = root.querySelector("#panel-mail .tabulator-row:not(.tabulator-calcs)");
+  expect(row).not.toBeNull();
+  row.click();
+  await flush();
+  expect(root.querySelector("#panel-mail .mail-reader")).not.toBeNull();
+  expect(root.querySelector('#tablist [data-tab-id^="mail:draft:"]').getAttribute("aria-selected")).toBe("false");
+  row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  await flush();
+  expect(root.querySelector('#tablist [data-tab-id^="mail:draft:"]').getAttribute("aria-selected")).toBe("true");
+  expect(root.querySelector(".mail-compose")).not.toBeNull();
+});

@@ -235,6 +235,24 @@ test("paintedIcons keeps the painted set until the icons change", async () => {
   }
 });
 
+test("opening a composer yields when the body has no layout box", async () => {
+  document.body.replaceChildren();
+  stopComposeWarm();
+  const root = document.createElement("div");
+  root.className = "pav-root";
+  document.body.append(root);
+  const wrap = document.createElement("div");
+  wrap.className = "compose-body";
+  root.append(wrap);
+  const host = createComposeHost(wrap);
+  root.hidden = true;
+  root.hidden = false;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(host.iframe.getAttribute("sandbox")).toBe("allow-scripts");
+  host.destroy();
+  stopComposeWarm();
+});
+
 test("a warm composer frame is adopted without a new iframe", () => {
   document.body.replaceChildren();
   stopComposeWarm();

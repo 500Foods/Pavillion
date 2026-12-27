@@ -7,7 +7,8 @@ import { libraryLoadSignature } from "../iconhosts.js";
 import { postStatus } from "../status.js";
 import { readAssetBytes } from "./bytes.js";
 import { assetId, dropOverride, iconFormat, iconFormatLabel, iconOverrideDocument, iconPackFromText, pushRecent, putOverride } from "./snippet.js";
-import { openIconWizard, utf8Base64 } from "./wizard.js";
+import { openIconWizard } from "./wizard.js";
+import { storeSvgText } from "./store-svg.js";
 import { growWeights } from "../column-widths.js";
 import { detailFooter, mountBar } from "../module-bar.js";
 import { ensureSplit, mountModuleTable } from "../../settings/split-table.js";
@@ -28,9 +29,7 @@ const CHOOSER = [
 
 const WIDTH_FIELDS = ["fallback", "glyph", "label", "format"];
 
-export async function storeSvgText(api, svg) {
-  return api.asset.put({ mime: "image/svg+xml", kind: "svg", base64: utf8Base64(svg) });
-}
+export { storeSvgText };
 
 function sectionOrder(rows) {
   const order = [];

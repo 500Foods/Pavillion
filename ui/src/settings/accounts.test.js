@@ -150,9 +150,12 @@ function getTransport() {
   return { transport, api };
 }
 
-function openAccountsPanel() {
+async function openAccountsPanel() {
   document.querySelector('[data-section="settings"]').click();
   document.querySelector('[data-heading="accounts"]').click();
+  await vi.waitFor(() => {
+    expect(document.querySelector("#account-new")).not.toBeNull();
+  });
 }
 
 test("accounts heading appears in the settings nav", async () => {
@@ -161,7 +164,7 @@ test("accounts heading appears in the settings nav", async () => {
   try {
     const { api } = getTransport();
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
     const heading = document.querySelector('[data-heading="accounts"]');
     expect(heading).not.toBeNull();
     expect(heading.getAttribute("aria-current")).toBe("true");
@@ -179,7 +182,7 @@ test("the empty tree shows a placeholder", async () => {
   try {
     const { api } = getTransport();
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
     const tree = document.querySelector("#accounts-tree");
     expect(tree.textContent).toContain("No accounts yet.");
   } finally {
@@ -194,7 +197,7 @@ test("adding an account lists it in the tree with a number", async () => {
   try {
     const { api } = getTransport();
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
     document.querySelector("#account-name-input").value = "Test Account";
     document.querySelector("#account-session-url-input").value = "https://example.com/.well-known/jmap";
     document.querySelector("#account-username-input").value = "test@example.com";
@@ -225,7 +228,7 @@ test("Test button is disabled until secret is entered", async () => {
   try {
     const { api } = getTransport();
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
     document.querySelector("#account-name-input").value = "Test Account";
     document.querySelector("#account-session-url-input").value = "https://example.com/.well-known/jmap";
     document.querySelector("#account-username-input").value = "test@example.com";
@@ -251,7 +254,7 @@ test("Test with valid credentials shows capabilities", async () => {
   try {
     const { api } = getTransport();
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
     document.querySelector("#account-session-url-input").value = "https://example.com/.well-known/jmap";
     document.querySelector("#account-username-input").value = "test@example.com";
     document.querySelector("#account-secret-input").value = "correct-password";
@@ -281,7 +284,7 @@ test("Test with wrong password shows an error", async () => {
   try {
     const { api } = getTransport();
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
     document.querySelector("#account-session-url-input").value = "https://example.com/.well-known/jmap";
     document.querySelector("#account-username-input").value = "test@example.com";
     document.querySelector("#account-secret-input").value = "wrong";
@@ -309,7 +312,7 @@ test("Save is disabled until Test succeeds", async () => {
   try {
     const { api } = getTransport();
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
     document.querySelector("#account-name-input").value = "Test Account";
     document.querySelector("#account-session-url-input").value = "https://example.com/.well-known/jmap";
     document.querySelector("#account-username-input").value = "test@example.com";
@@ -338,7 +341,7 @@ test("selecting an account in the tree populates the form", async () => {
   try {
     const { api } = getTransport();
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
 
     document.querySelector("#account-name-input").value = "First Account";
     document.querySelector("#account-session-url-input").value = "https://first.com/.well-known/jmap";
@@ -388,7 +391,7 @@ test("removing an account deletes it from the tree", async () => {
   try {
     const { api } = getTransport();
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
 
     document.querySelector("#account-name-input").value = "Test Account";
     document.querySelector("#account-session-url-input").value = "https://example.com/.well-known/jmap";
@@ -433,7 +436,7 @@ test("Save updates account details", async () => {
   try {
     const { api } = getTransport();
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
 
     document.querySelector("#account-name-input").value = "Original Name";
     document.querySelector("#account-session-url-input").value = "https://example.com/.well-known/jmap";
@@ -481,7 +484,7 @@ test("the Advanced CA file field is sent with add, test, and save", async () => 
     const callSpy = vi.spyOn(transport, "call");
     const api = createApi(transport);
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
 
     const caInput = document.querySelector("#account-ca-file-input");
     expect(caInput).not.toBeNull();
@@ -537,7 +540,7 @@ test("a blank CA file is left out of add and test", async () => {
     const callSpy = vi.spyOn(transport, "call");
     const api = createApi(transport);
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
     document.querySelector("#account-name-input").value = "Plain";
     document.querySelector("#account-session-url-input").value = "https://example.com/.well-known/jmap";
     document.querySelector("#account-username-input").value = "p@example.com";
@@ -569,7 +572,7 @@ test("the account form header, switches, and function order", async () => {
     const callSpy = vi.spyOn(transport, "call");
     const api = createApi(transport);
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
 
     const order = [...document.querySelectorAll("#accounts-detail-footer > button")].map((button) => button.id);
     expect(order).toEqual([
@@ -661,7 +664,7 @@ test("a saved Account icon is drawn on the band", async () => {
       },
     });
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
     const mark = document.querySelector('#accounts-form-header [data-icon-key="accounts.section.account"]');
     expect(mark.className).toContain("fa-star");
     expect(mark.className).not.toContain("fa-mailbox-flag-up");
@@ -716,7 +719,7 @@ test("Test with a blank password uses the saved credential", async () => {
     const callSpy = vi.spyOn(transport, "call");
     const api = createApi(transport);
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
     await addSavedAccount();
 
     expect(document.querySelector("#account-secret-input").value).toBe("");
@@ -743,7 +746,7 @@ test("a typed password wins over the saved one", async () => {
     const callSpy = vi.spyOn(transport, "call");
     const api = createApi(transport);
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
     await addSavedAccount();
     typeInto("#account-secret-input", "wrong");
     expect(document.querySelector("#account-secret-input").value).toBe("wrong");
@@ -769,7 +772,7 @@ test("Save on an existing account stores a typed password", async () => {
     const callSpy = vi.spyOn(transport, "call");
     const api = createApi(transport);
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
     await addSavedAccount();
     typeInto("#account-secret-input", "next-secret");
     document.querySelector("#account-test").click();
@@ -794,7 +797,7 @@ test("a new account still needs a password to test", async () => {
   try {
     const { api } = getTransport();
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
     typeInto("#account-session-url-input", "https://example.com/.well-known/jmap");
     typeInto("#account-username-input", "new@example.com");
     expect(document.querySelector("#account-test").disabled).toBe(true);
@@ -813,7 +816,7 @@ test("Email defaults from the username and Detect fills the session URL", async 
     const callSpy = vi.spyOn(transport, "call");
     const api = createApi(transport);
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
     const detect = document.querySelector("#account-detect");
     expect(detect.disabled).toBe(true);
     typeInto("#account-username-input", "andrew");
@@ -840,7 +843,7 @@ test("a typed Email is kept and a failed Detect shows the error inline", async (
   try {
     const { api } = getTransport();
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
     typeInto("#account-email-input", "me@missing.example");
     typeInto("#account-username-input", "other@example.com");
     expect(document.querySelector("#account-email-input").value).toBe("me@missing.example");
@@ -861,7 +864,7 @@ test("the account form groups fields in order", async () => {
   try {
     const { api } = getTransport();
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
     const groups = [...document.querySelectorAll("#account-form [data-group]")].map((g) => g.dataset.group);
     expect(groups).toEqual(["account", "identity", "server", "credentials", "services"]);
     const identity = document.querySelector('[data-group="identity"]');
@@ -904,7 +907,7 @@ test("the email is saved with the account and read back", async () => {
     const callSpy = vi.spyOn(transport, "call");
     const api = createApi(transport);
     await mount(el, api, {});
-    openAccountsPanel();
+    await openAccountsPanel();
     typeInto("#account-name-input", "Mail One");
     typeInto("#account-session-url-input", "https://example.com/.well-known/jmap");
     typeInto("#account-username-input", "login-name");
@@ -953,7 +956,7 @@ async function withView(body, hostExtra = {}) {
       ...hostExtra,
     };
     await mount(el, api, { hostServices: host });
-    openAccountsPanel();
+    await openAccountsPanel();
     await body(callSpy, saves, printed);
   } finally {
     unmount();
@@ -1197,7 +1200,7 @@ test("a JMAP Test that omits a service says Not offered on that line", async () 
       });
     });
     await mount(el, createApi(transport), {});
-    openAccountsPanel();
+    await openAccountsPanel();
     typeInto("#account-name-input", "Partial");
     typeInto("#account-session-url-input", "https://example.com/.well-known/jmap");
     typeInto("#account-username-input", "p@example.com");
@@ -1228,7 +1231,7 @@ test("a JMAP Test shows Testing…. and then Timed out after 30 seconds", async 
       return realCall(cmd, body);
     });
     await mount(el, createApi(transport), {});
-    openAccountsPanel();
+    await openAccountsPanel();
     typeInto("#account-session-url-input", "https://example.com/.well-known/jmap");
     typeInto("#account-username-input", "p@example.com");
     typeInto("#account-secret-input", "pw");
@@ -1368,7 +1371,7 @@ test("the table ticks stored capabilities after a reload", async () => {
   const tip = () => document.querySelector('[data-account-id="saved-one"] [data-field="mail"] .accounts-feature-cell').dataset.pavTip;
   try {
     await mount(el, createApi(transport), {});
-    openAccountsPanel();
+    await openAccountsPanel();
     await addSavedAccount();
     expect(tip()).toMatch(/^Checked /);
     document.querySelector("#account-test").click();
@@ -1377,7 +1380,7 @@ test("the table ticks stored capabilities after a reload", async () => {
     });
     unmount();
     await mount(el, createApi(transport), {});
-    openAccountsPanel();
+    await openAccountsPanel();
     await vi.waitFor(() => {
       expect(box("mail").checked).toBe(true);
     });
@@ -1832,8 +1835,8 @@ test("a saved Accounts zoom moves onto Tables and Details", async () => {
 
 test("K-Q14 zoom in place: the table gets width and font scales, the pane minimum does not move", async () => {
   await withStoredUi({ zoom: { shell: 1.2, accountsTable: 1.5 } }, async () => {
+    await openAccountsPanel();
     await vi.waitFor(() => expect(document.querySelector("#account-new")).not.toBeNull());
-    openAccountsPanel();
     typeInto("#account-name-input", "Zoomed");
     typeInto("#account-session-url-input", "https://z.example/.well-known/jmap");
     typeInto("#account-username-input", "z@example.com");

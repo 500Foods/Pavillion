@@ -1363,6 +1363,7 @@
 
 .pav-root .mail-reader-images {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: 0.75rem;
   padding: 0.75rem;
@@ -1456,14 +1457,16 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: auto;
 }
 
 /* The iframe fills this host. The document inside the frame scrolls. */
 .pav-root .mail-reader-frame-host {
   position: relative;
-  flex: 1;
+  flex: none;
   width: 100%;
-  min-height: 0;
+  height: 100%;
+  min-height: 100%;
   min-width: 0;
   overflow: hidden;
   background: var(--pav-surface-detail);
@@ -5188,6 +5191,7 @@
   .mail-reader-text,
   .mail-reader-header,
   .mail-reader-source,
+  .mail-reader-body,
   .mail-reader-frame-host,
   .settings-body,
   .theme-list,
@@ -5215,6 +5219,7 @@
   .mail-reader-text,
   .mail-reader-header,
   .mail-reader-source,
+  .mail-reader-body,
   .mail-reader-frame-host,
   .settings-body,
   .theme-list,

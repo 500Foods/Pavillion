@@ -1,7 +1,7 @@
 /* Every icon the page paints. Account icons and profile photos are callers, not rows.
    An entry with alias is hidden. It paints as that other icon. */
 import { paintIcon, warnIconOnce } from "../iconsan.js";
-import { SUNEDITOR_ICONS } from "./suneditor.js";
+import { SUNEDITOR_DEFAULTS } from "./suneditor-defaults.js";
 
 const SOLID = "fa-solid";
 
@@ -280,7 +280,7 @@ export const REGISTRY = [
   { key: "help.chevron", alias: "ui.disclosure" },
   { key: "help.chevron.left", alias: "ui.disclosure" },
   { key: "mail.filter.chevron", alias: "ui.disclosure" },
-  ...SUNEDITOR_ICONS,
+  ...SUNEDITOR_DEFAULTS,
 ];
 
 const BY_KEY = new Map(REGISTRY.map((entry) => [entry.key, entry]));

@@ -446,7 +446,9 @@ test("the Features help icon opens that topic", async () => {
   const root = await boot();
   root.querySelector('[data-help-section="features"]').click();
   expect(root.querySelector("#panel-help").hidden).toBe(false);
-  expect(root.querySelector("#help-article h2").textContent).toBe("Features");
+  await vi.waitFor(() => {
+    expect(root.querySelector("#help-article h2").textContent).toBe("Features");
+  });
   expect(root.querySelector("#help-article").textContent).toContain("Dragging the button itself");
   expect(root.querySelector('#help-index button[data-help-section="features"]').getAttribute("aria-current")).toBe("true");
   expect(root.querySelector('#help-index [data-node-id="settings"] [role="treeitem"]').getAttribute("aria-expanded")).toBe("true");
@@ -479,7 +481,9 @@ test("a settings page shows its icon, and Help opens that topic", async () => {
     expect(icon, heading).not.toBeNull();
     expect(icon.getAttribute("data-icon-key"), heading).toBe(`settings.nav.${heading}`);
     pane.querySelector(".help-jump").click();
-    expect(root.querySelector("#help-article h2").textContent, heading).toBe(title);
+    await vi.waitFor(() => {
+      expect(root.querySelector("#help-article h2").textContent, heading).toBe(title);
+    });
     expect(root.querySelector(`#help-index [data-node-id="${nodeId}"] [role="treeitem"]`).getAttribute("aria-current"), heading).toBe("true");
     expect(root.querySelector(`#help-index [data-node-id="${parentId}"] [role="treeitem"]`).getAttribute("aria-expanded"), heading).toBe("true");
     root.querySelector("#help-back").click();

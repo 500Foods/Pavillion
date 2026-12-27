@@ -100,6 +100,7 @@ void test_draft_server_replace_destroys_old(void) {
     assert_ok(root);
     json_decref(root);
     wait_queue_idle(path, "dsrv", got, sizeof(got));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM sync_state WHERE ra_id='dsrv/a1' AND type='Email' AND state != ''"));
     snprintf(args, sizeof(args), "{\"id\":\"%s\"}", saved);
     root = call_reply("draft.get", args);
     assert_ok(root);

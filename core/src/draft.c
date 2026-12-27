@@ -1627,6 +1627,24 @@ static int created_job(void *ctx, sqlite3 *db) {
     return 0;
 }
 
+static int store_email_state(sqlite3 *db, const char *ra_id, const json_t *response) {
+    const char *new_state = json_string_value(json_object_get((json_t *)response, "newState"));
+    sqlite3_stmt *stmt = NULL;
+
+    if (new_state == NULL || new_state[0] == '\0') {
+        return 0;
+    }
+    if (pav_db_prepare(db, "draft.email_state",
+                       "INSERT INTO sync_state (ra_id, type, state, updated) VALUES (?, 'Email', ?, ?) "
+                       "ON CONFLICT(ra_id, type) DO UPDATE SET state = excluded.state, updated = excluded.updated",
+                       &stmt) != 0 ||
+        pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, new_state) != 0 ||
+        pav_db_bind_int64(stmt, 3, pav_now_ms()) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+        return -1;
+    }
+    return 0;
+}
+
 static int result_save(sqlite3 *db, const char *ra_id, json_t *payload, const json_t *response, int *meaningful) {
     const char *draft_id = json_string_value(json_object_get(payload, "draftId"));
     const json_t *created = json_object_get(response, "created");
@@ -1634,7 +1652,6 @@ static int result_save(sqlite3 *db, const char *ra_id, json_t *payload, const js
     const char *sid = row != NULL ? json_string_value(json_object_get(row, "id")) : NULL;
     CreatedJob job;
 
-    (void)db;
     *meaningful = 1;
     if (draft_id == NULL || sid == NULL) {
         return -1;
@@ -1643,16 +1660,16 @@ static int result_save(sqlite3 *db, const char *ra_id, json_t *payload, const js
     snprintf(job.draft_id, sizeof(job.draft_id), "%s", draft_id);
     snprintf(job.ra_id, sizeof(job.ra_id), "%s", ra_id);
     snprintf(job.new_id, sizeof(job.new_id), "%s", sid);
-    return created_job(&job, db);
+    if (created_job(&job, db) != 0) {
+        return -1;
+    }
+    return store_email_state(db, ra_id, response);
 }
 
 static int result_destroy(sqlite3 *db, const char *ra_id, json_t *payload, const json_t *response, int *meaningful) {
-    (void)db;
-    (void)ra_id;
     (void)payload;
-    (void)response;
     *meaningful = 1;
-    return 0;
+    return store_email_state(db, ra_id, response);
 }
 
 int pav_draft_undo_destroy(sqlite3 *db, const char *ra_id, json_t *undo) {

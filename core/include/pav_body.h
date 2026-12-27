@@ -24,10 +24,12 @@ int pav_body_apply_jmap(int64_t email_rowid, const char *ra, const char *email_j
    have_email is 1 only when an email object was applied. */
 int pav_body_after_email_get(int status, int have_email, int missing, int applied);
 
-/* Core thread. A prefetch continuation posted from the net thread.
-   Kind 5 asks the core thread to start the next prefetch. The net thread
-   must not call pav_net_request while it still holds the server mutex. */
-#define PAV_BODY_CORE_KIND 4
+/* Sync thread. A prefetch continuation posted from the net thread.
+   Kind 7 continues one body after Email/get. Kind 5 asks the sync thread
+   to start the next prefetch. The net thread must not call pav_net_request
+   while it still holds the server mutex. These values stay distinct from
+   PAV_SYNC_KIND_PUSH. */
+#define PAV_BODY_CORE_KIND 7
 #define PAV_BODY_KICK_KIND 5
 int pav_body_take_core(void *result);
 

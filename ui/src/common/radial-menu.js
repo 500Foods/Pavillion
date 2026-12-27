@@ -352,6 +352,12 @@ export function bindRowMenu(root, options = {}) {
     }
     event.preventDefault();
     event.stopPropagation();
+    if (typeof options.onDoubleClick === "function") {
+      const data = typeof options.rowData === "function" ? options.rowData(row) : null;
+      if (options.onDoubleClick(data, row, event) === true) {
+        return;
+      }
+    }
     openChosen(row, event);
   }
 

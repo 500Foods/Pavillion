@@ -660,6 +660,13 @@ export function createMailList(api, pane, options = {}) {
       onMark(data, name, on) {
         void setMessageMark(data, name, on);
       },
+      onDoubleClick(data) {
+        if (data && data.draft === true && typeof options.onDraft === "function") {
+          options.onDraft(data);
+          return true;
+        }
+        return false;
+      },
     });
   }
 

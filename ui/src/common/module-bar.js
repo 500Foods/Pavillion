@@ -406,6 +406,10 @@ export function mountBar(host, bar) {
       host.setAttribute(attr.name, attr.value);
     }
   }
+  const incomingTitle = bar.querySelector(":scope > .pav-module-title");
+  if (incomingTitle && host.querySelector(":scope > .pav-module-title, :scope > .settings-bar-title")) {
+    incomingTitle.remove();
+  }
   host.prepend(...bar.childNodes);
   return host;
 }

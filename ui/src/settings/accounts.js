@@ -8,7 +8,7 @@ import { hasMarks, marksOf, toggleMark } from "../common/marks.js";
 import { bindRowMenu } from "../common/radial-menu.js";
 import { createTable, INDICATOR_WIDTH } from "../common/table.js";
 import { appliedIcons, iconNode, resolveIcon } from "../common/icons/registry.js";
-import { storeSvgText } from "../common/icons/panel.js";
+import { storeSvgText } from "../common/icons/store-svg.js";
 import { accountSwatch } from "./account-icon.js";
 import { dbNavigator, detailFooter, moduleToolbar, mountBar, paintFooterNav, tableNavAction } from "../common/module-bar.js";
 import { saveListExport } from "../common/list-export.js";
@@ -2114,6 +2114,7 @@ export function createAccountsView(api, root, options = {}) {
   bindAccountStrip();
   bindSecretInput();
   bindFormInputs();
+  paintTree();
   paintForm();
 
   function repaintTimes() {

@@ -16,6 +16,7 @@ const SCROLL_SELECTOR = [
   ".mail-reader-text",
   ".mail-reader-header",
   ".mail-reader-source",
+  ".mail-reader-body",
   ".settings-body",
   ".theme-list",
   "#bots-transcript",
@@ -208,7 +209,19 @@ function viewOf(element) {
   return (element.ownerDocument && element.ownerDocument.defaultView) || globalThis;
 }
 
+const overflowMemo = new WeakMap();
+const skipMemo = new WeakMap();
+
+function overflowStamp(element) {
+  return `${element.className}\n${element.getAttribute("style") || ""}`;
+}
+
 function canScroll(element) {
+  const stamp = overflowStamp(element);
+  const memo = overflowMemo.get(element);
+  if (memo && memo.stamp === stamp) {
+    return { y: memo.y, x: memo.x };
+  }
   const style = getComputedStyle(element);
   const axes = {
     y: style.overflowY === "auto" || style.overflowY === "scroll",
@@ -219,6 +232,7 @@ function canScroll(element) {
   if (element.classList.contains("pav-icon-bar")) {
     axes.y = false;
   }
+  overflowMemo.set(element, { stamp, y: axes.y, x: axes.x });
   return axes;
 }
 
@@ -226,11 +240,17 @@ function skip(element) {
   if (byElement.has(element)) {
     return true;
   }
-  if (element.closest(".pav-icon-preset-scroll, [data-pav-scroll='off'], .pav-scroll")) {
-    return true;
+  const stamp = overflowStamp(element);
+  const memo = skipMemo.get(element);
+  if (memo && memo.stamp === stamp) {
+    return memo.skip;
   }
-  const can = canScroll(element);
-  return !can.y && !can.x;
+  const skipped = element.closest(".pav-icon-preset-scroll, [data-pav-scroll='off'], .pav-scroll")
+    || (!canScroll(element).y && !canScroll(element).x);
+  if (skipped) {
+    skipMemo.set(element, { stamp, skip: true });
+  }
+  return Boolean(skipped);
 }
 
 function overlayHost(element) {
@@ -875,7 +895,7 @@ export function installScrollbars(root) {
   if (!root || typeof root.querySelectorAll !== "function") {
     return { disconnect() {} };
   }
-  const scan = () => {
+  const scanRoot = () => {
     for (const entry of [...attached]) {
       if (!entry.element.isConnected) {
         entry.destroy();
@@ -885,8 +905,32 @@ export function installScrollbars(root) {
       attachScrollbar(element);
     }
   };
-  scan();
-  const observer = new MutationObserver(() => scan());
+  const scanNode = (node) => {
+    if (!node || node.nodeType !== 1) {
+      return;
+    }
+    if (typeof node.matches === "function" && node.matches(SCROLL_SELECTOR)) {
+      attachScrollbar(node);
+    }
+    if (typeof node.querySelectorAll === "function") {
+      for (const element of node.querySelectorAll(SCROLL_SELECTOR)) {
+        attachScrollbar(element);
+      }
+    }
+  };
+  scanRoot();
+  const observer = new MutationObserver((records) => {
+    for (const entry of [...attached]) {
+      if (!entry.element.isConnected) {
+        entry.destroy();
+      }
+    }
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        scanNode(node);
+      }
+    }
+  });
   observer.observe(root, { childList: true, subtree: true });
   return {
     disconnect() {

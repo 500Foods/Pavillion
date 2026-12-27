@@ -492,7 +492,17 @@ def py: py0 | asc;
               | (if ($a.ids | type) == "array" then $a.ids else [] end) as $ids
               | (reduce $ids[] as $id ({list:[], notFound:[]};
                   (first($all[] | select(.id == $id)) // null) as $hit
-                  | if $hit == null then .notFound += [$id] else .list += [with_body($a; $hit)] end)) as $p
+                  | if $hit == null then .notFound += [$id]
+                    else
+                      # Header Email/get can omit blobId. A body Email/get still
+                      # names it, which is the live path that posts BodyCore.
+                      (if (((($a.properties // []) | index("bodyStructure")) != null)
+                           and (($hit.blobId | type) != "string" or $hit.blobId == "")
+                           and ($id | type) == "string" and ($id | test("^e[0-9]+$")))
+                       then $hit + {blobId: ("b" + $id[1:])}
+                       else $hit end) as $got
+                      | .list += [with_body($a; $got)]
+                    end)) as $p
               | [note($state; "Email/get"),
                  [$m, {accountId:$aid, state:(D.emailState // "em-1"), list:$p.list, notFound:$p.notFound}]]
             elif d_mail($aid) then

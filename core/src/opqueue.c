@@ -71,6 +71,7 @@ typedef struct FlushPick {
     char *payload;
     char *base_state;
     char last_error[160];
+    char skip_account[64];
     int attempts;
     int found;
 } FlushPick;
@@ -138,6 +139,7 @@ static int g_kick_again;
 static int64_t g_flush_op;
 static int g_hold_ms = HOLD_MS_DEFAULT;
 static int64_t g_activity;
+static char g_mismatch_account[64];
 
 static char *dup_text(const char *text) {
     size_t n;
@@ -1682,11 +1684,13 @@ static int pick_job(void *ctx, sqlite3 *db) {
                        "SELECT o.id, o.ra_id, o.kind, o.payload, o.base_state, o.attempts, o.last_error FROM op_queue o "
                        "WHERE ((o.status = 'pending' AND (o.not_before IS NULL OR o.not_before <= 0 OR o.not_before <= ?)) "
                        "OR (o.status = 'held' AND (o.not_before IS NULL OR o.not_before <= ?))) "
+                       "AND (?3 = '' OR (o.ra_id != ?3 AND o.ra_id NOT LIKE (?3 || '/%'))) "
                        "AND NOT EXISTS (SELECT 1 FROM op_queue p WHERE p.ra_id = o.ra_id AND p.id < o.id "
                        "AND p.status IN ('pending', 'held', 'sending')) "
                        "ORDER BY o.id ASC LIMIT 1",
                        &stmt) != 0 ||
-        pav_db_bind_int64(stmt, 1, now) != 0 || pav_db_bind_int64(stmt, 2, now) != 0) {
+        pav_db_bind_int64(stmt, 1, now) != 0 || pav_db_bind_int64(stmt, 2, now) != 0 ||
+        pav_db_bind_text(stmt, 3, pick->skip_account) != 0) {
         return -1;
     }
     if (pav_db_step(stmt) != SQLITE_ROW) {
@@ -1913,6 +1917,7 @@ static void start_flush(void) {
     }
     g_flushing = 1;
     g_kick_again = 0;
+    copy_fit(pick.skip_account, sizeof(pick.skip_account), g_mismatch_account);
     pthread_mutex_unlock(&g_mu);
     if (pav_db_call(pick_job, &pick) != 0 || !pick.found) {
         free(pick.payload);
@@ -2026,6 +2031,23 @@ static void start_flush(void) {
 
 void pav_opqueue_kick(void) {
     start_flush();
+}
+
+void pav_opqueue_sync_settled(const char *account_id) {
+    int kick = 0;
+
+    if (account_id == NULL || account_id[0] == '\0') {
+        return;
+    }
+    pthread_mutex_lock(&g_mu);
+    if (g_mismatch_account[0] != '\0' && strcmp(g_mismatch_account, account_id) == 0) {
+        g_mismatch_account[0] = '\0';
+        kick = 1;
+    }
+    pthread_mutex_unlock(&g_mu);
+    if (kick) {
+        pav_opqueue_kick();
+    }
 }
 
 static void op_on_done(PavReq *req, void *user) {
@@ -2285,6 +2307,10 @@ void pav_opqueue_on_result(void *raw) {
     }
     if (type != NULL && strcmp(type, "stateMismatch") == 0) {
         mark_status(job.op_id, "pending", "stateMismatch", job.attempts, 0);
+        pthread_mutex_lock(&g_mu);
+        copy_fit(g_mismatch_account, sizeof(g_mismatch_account), account_id);
+        g_kick_again = 0;
+        pthread_mutex_unlock(&g_mu);
         pav_sync_now(account_id);
         json_decref(job.payload);
         pav_opqueue_result_free(result);
@@ -2397,6 +2423,7 @@ int pav_opqueue_boot(void) {
     g_alive = 1;
     g_flushing = 0;
     g_kick_again = 0;
+    g_mismatch_account[0] = '\0';
     pthread_mutex_unlock(&g_mu);
     if (register_mail_kinds() != 0) {
         return -1;

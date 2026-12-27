@@ -50,11 +50,16 @@
 #define PAV_SYNC_LIST_MAX 256
 #define PAV_MAIL_URN "urn:ietf:params:jmap:mail"
 #define PAV_SUBMISSION_URN "urn:ietf:params:jmap:submission"
-#define SYNC_KIND_SESSION 0
-#define SYNC_KIND_TYPES 1
-#define SYNC_KIND_EMAIL 2
-#define SYNC_KIND_BODY_RESUME 3
-#define SYNC_KIND_PUSH 4
+#define SYNC_KIND_SESSION PAV_SYNC_KIND_SESSION
+#define SYNC_KIND_TYPES PAV_SYNC_KIND_TYPES
+#define SYNC_KIND_EMAIL PAV_SYNC_KIND_EMAIL
+#define SYNC_KIND_BODY_RESUME PAV_SYNC_KIND_BODY_RESUME
+#define SYNC_KIND_PUSH PAV_SYNC_KIND_PUSH
+_Static_assert(PAV_BODY_CORE_KIND != PAV_SYNC_KIND_PUSH, "body core kind must not match push");
+_Static_assert(PAV_BODY_KICK_KIND != PAV_SYNC_KIND_PUSH, "body kick kind must not match push");
+_Static_assert(PAV_BODY_CORE_KIND != PAV_BODY_KICK_KIND, "body core kind must not match kick");
+_Static_assert(PAV_OP_RESULT_KIND != PAV_SYNC_KIND_PUSH, "op result kind must not match push");
+_Static_assert(PAV_OP_RESULT_KIND != PAV_BODY_CORE_KIND, "op result kind must not match body core");
 #define PAV_SYNC_EMAIL_SLOTS 16
 #define PAV_SYNC_EMAIL_REQ_MAX 10000
 #define PAV_SYNC_EMAIL_PARSE_MAX 4000
@@ -929,6 +934,7 @@ static void publish_state(PavSup *s, const char *state, const char *detail, int 
     }
     if (strcmp(state, "syncing") != 0) {
         flush_ui(s);
+        pav_opqueue_sync_settled(s->account_id);
     }
     memset(&w, 0, sizeof(w));
     copy_fit(w.account_id, sizeof(w.account_id), s->account_id);
@@ -1957,14 +1963,14 @@ void pav_sync_on_result(void *result) {
         pav_opqueue_on_result(result);
         return;
     }
-    if (kind == SYNC_KIND_PUSH) {
-        push_apply(result);
-        return;
-    }
     if (kind == PAV_BODY_CORE_KIND || kind == PAV_BODY_KICK_KIND) {
         if (!pav_body_take_core(result)) {
             free(result);
         }
+        return;
+    }
+    if (kind == SYNC_KIND_PUSH) {
+        push_apply(result);
         return;
     }
     if (kind == SYNC_KIND_BODY_RESUME) {

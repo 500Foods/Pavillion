@@ -16,7 +16,6 @@ import { noteWatchdogOp, startWatchdogBeat, stopWatchdogBeat } from "./watchdog/
 import { bindTableTrace, unbindTableTrace } from "./common/table-trace.js";
 import { createWatchdogView } from "./watchdog/view.js";
 import { createUpdatePie } from "./activity/update-pie.js";
-import { createAccountsView } from "./settings/accounts.js";
 import { createLogSettings } from "./settings/log.js";
 import { createLimitsSettings } from "./settings/limits.js";
 import { createFormatsSettings } from "./settings/formats.js";
@@ -26,7 +25,6 @@ import { createShortcutsSettings } from "./settings/shortcuts.js";
 import { chordsToStored, clampKeyOverrides } from "./common/keys.js";
 import { collisionOf } from "./common/shortcut-catalog.js";
 import { configureFormats, currentZone, subscribeFormats } from "./formats.js";
-import { createHelpView } from "./help/view.js";
 import { createBackTracker } from "./help/back.js";
 import { createLogView } from "./log/view.js";
 import { createMailList } from "./mail/list.js";
@@ -56,11 +54,8 @@ import { refreshIconLabels, setAppliedLabels } from "./common/icons/labels.js";
 import { refreshTableMenuIcons } from "./common/table.js";
 import { librariesFromKit } from "./common/icons/libraries.js";
 import { readAssetBytes, saveIconFile, storeRenderedPng } from "./common/icons/bytes.js";
-import { mountIconsPanel, storeSvgText } from "./common/icons/panel.js";
-import { mountLibrariesPanel } from "./settings/libraries.js";
-import { mountAssetsPanel } from "./settings/assets.js";
+import { storeSvgText as putSvgText } from "./common/icons/store-svg.js";
 import { createIconSearch } from "./common/icons/search.js";
-import { applyIconBenchZoom, applyIconEditorZoom, applyIconResultZoom, applyIconWizardZoom, openIconWizard } from "./common/icons/wizard.js";
 import { bindColorPicker, colorZoomOf } from "./common/coloris.js";
 import { applyMotion } from "./common/motion.js";
 import { postStatus, setStatusPoster, shortDuration, STATUS_FADE_MS, STATUS_HOLD_MS, zoomStatus } from "./common/status.js";
@@ -104,6 +99,8 @@ function waitLog(what, how) {
 let ui = clampUi({});
 let historyCtl = null;
 let scrollbars = null;
+let iconPaintStamp = 0;
+let lastIconPaintSig = "";
 
 /* shell is the master scale on the root; each pane multiplies on top of it.
    Tables and the mail list use setScale. Color picker, Icon Wizard, Icon results,
@@ -904,6 +901,36 @@ function keepIconClasses(from, to) {
 /* Every data-icon-key outside the nav. The rail icons are painted by
    data-rail, because Font Awesome can swap <i> for <svg> and drop the key.
    A saved override was reaching the nav and the Icons table, and stopping there. */
+function iconPaintSig() {
+  const file = activeFile();
+  return JSON.stringify({
+    icons: ui.icons,
+    labels: ui.iconLabels,
+    source: ui.iconSource,
+    theme: ui.themeChoice,
+    file: file ? file.name : "",
+    text: file ? file.text : "",
+  });
+}
+
+function noteIconPaint() {
+  const sig = iconPaintSig();
+  if (sig !== lastIconPaintSig) {
+    iconPaintStamp += 1;
+    lastIconPaintSig = sig;
+  }
+}
+
+function alreadyPainted(el, key) {
+  return Boolean(el && el.dataset && el.dataset.pavIconPaint === String(iconPaintStamp) && paintedKey(el) === key);
+}
+
+function markPainted(node) {
+  if (node && node.dataset) {
+    node.dataset.pavIconPaint = String(iconPaintStamp);
+  }
+}
+
 function paintKeyedIcons() {
   const file = activeFile();
   const nodes = [...mountRoot.querySelectorAll("[data-icon-key], svg.icon")];
@@ -915,6 +942,9 @@ function paintKeyedIcons() {
     /* Scroll arrows are painted from the button. The kit drops the key, and
        replacing the node here would rebuild every bar on a later apply. */
     if (el.closest(".pav-scroll-arrow")) {
+      continue;
+    }
+    if (alreadyPainted(el, key)) {
       continue;
     }
     const entry = registryEntry(key);
@@ -936,6 +966,7 @@ function paintKeyedIcons() {
       node.draggable = false;
       node.setAttribute("draggable", "false");
     }
+    markPainted(node);
     el.replaceWith(node);
   }
 }
@@ -953,6 +984,10 @@ function paintHelpMarks() {
     hosts.push(title);
   }
   for (const host of hosts) {
+    const current = host.querySelector(".icon, svg, i, img");
+    if (alreadyPainted(current, "nav.help")) {
+      continue;
+    }
     const mark = iconNode("nav.help", {
       icons: ui.icons,
       themeHtml: helpTheme,
@@ -963,7 +998,7 @@ function paintHelpMarks() {
       continue;
     }
     mark.draggable = false;
-    const current = host.querySelector(".icon, svg, i, img");
+    markPainted(mark);
     if (current) {
       current.replaceWith(mark);
     } else if (host.classList.contains("pav-module-title")) {
@@ -997,12 +1032,16 @@ function applyIcons() {
   if (!mountRoot) {
     return;
   }
+  noteIconPaint();
   paintKeyedIcons();
   const file = activeFile();
   for (const entry of navEntries()) {
     const rail = entry.key.slice("nav.".length);
     const el = iconElement(rail);
     if (!el) {
+      continue;
+    }
+    if (alreadyPainted(el, entry.key)) {
       continue;
     }
     const themeHtml = file && entry.cssVar ? fileDecl(entry.cssVar) : "";
@@ -1016,6 +1055,7 @@ function applyIcons() {
       continue;
     }
     keepIconClasses(el, node);
+    markPainted(node);
     el.replaceWith(node);
   }
   refreshTableMenuIcons(mountRoot);
@@ -1090,6 +1130,8 @@ let listEpoch = 0;
 let schemeList = null;
 let onScheme = null;
 let hostThemeSent = "";
+let themeListKey = "";
+let lastThemeBodyKey = "";
 
 function systemPrefersLight() {
   const query = schemeQuery();
@@ -1135,12 +1177,53 @@ function applyFileStyle(text) {
   style.textContent = liveThemeCss(text);
 }
 
+function themeCatalogKey() {
+  const light = systemPrefersLight() ? "1" : "0";
+  const names = catalog.themes.map((item) => `${item.name}\n${item.text}`).join("\0");
+  return `${light}\0${names}`;
+}
+
+function fillThemePreviews(rows) {
+  const themePane = mountRoot.querySelector('[data-settings="theme"]');
+  if (!themePane || themePane.hidden) {
+    return;
+  }
+  const frames = [...mountRoot.querySelectorAll("#theme-list iframe")];
+  rows.forEach((row, index) => {
+    const frame = frames[index];
+    if (!frame) {
+      return;
+    }
+    if ((frame.getAttribute("srcdoc") || "") === row.srcdoc) {
+      return;
+    }
+    frame.srcdoc = row.srcdoc;
+    frame.setAttribute("srcdoc", row.srcdoc);
+  });
+  for (const frame of frames) {
+    const height = frame.parentElement.getBoundingClientRect().height;
+    if (height > 0) {
+      frame.style.transform = `scale(${height / 768})`;
+    }
+  }
+}
+
 function renderThemeList(shown) {
   const list = mountRoot.querySelector("#theme-list");
   if (!list) {
     return;
   }
   const rows = buildCatalog(catalog.themes, systemPrefersLight());
+  const key = themeCatalogKey();
+  const existing = list.querySelectorAll('input[name="pav-theme"]');
+  if (themeListKey === key && existing.length === rows.length) {
+    for (const input of existing) {
+      input.checked = input.value === shown;
+    }
+    fillThemePreviews(rows);
+    return;
+  }
+  themeListKey = key;
   list.replaceChildren();
   rows.forEach((row, index) => {
     if (index === 3) {
@@ -1167,8 +1250,6 @@ function renderThemeList(shown) {
     } catch {
       /* The frame is already pointer-events: none. */
     }
-    frame.srcdoc = row.srcdoc;
-    frame.setAttribute("srcdoc", row.srcdoc);
     preview.append(frame);
     const copy = document.createElement("span");
     copy.className = "theme-copy";
@@ -1194,12 +1275,7 @@ function renderThemeList(shown) {
     divider.setAttribute("role", "separator");
     list.append(divider);
   }
-  for (const frame of list.querySelectorAll("iframe")) {
-    const height = frame.parentElement.getBoundingClientRect().height;
-    if (height > 0) {
-      frame.style.transform = `scale(${height / 768})`;
-    }
-  }
+  fillThemePreviews(rows);
 }
 
 function paintThemeActions() {
@@ -1282,19 +1358,27 @@ function paintThemeBody() {
   if (note) {
     note.textContent = noteText;
   }
-  renderThemeList(shown);
-  applyFonts();
-  applyIcons();
-  applyMark();
+  const themePane = mountRoot.querySelector('[data-settings="theme"]');
+  const showPreview = Boolean(themePane && !themePane.hidden);
+  const bodyKey = `${shown}\0${light ? 1 : 0}\0${showPreview ? 1 : 0}\0${dataset}\0${noteText}\0${themeCatalogKey()}`;
+  if (bodyKey !== lastThemeBodyKey) {
+    lastThemeBodyKey = bodyKey;
+    renderThemeList(shown);
+    applyFonts();
+    if (iconPaintSig() !== lastIconPaintSig) {
+      applyIcons();
+    }
+    applyMark();
+    eachMailReader((reader) => {
+      if (typeof reader.noteTheme === "function") {
+        reader.noteTheme();
+      }
+    });
+  }
   if (host && typeof host.onTheme === "function" && hostThemeSent !== hostTheme) {
     hostThemeSent = hostTheme;
     host.onTheme(hostTheme);
   }
-  eachMailReader((reader) => {
-    if (typeof reader.noteTheme === "function") {
-      reader.noteTheme();
-    }
-  });
 }
 
 async function refreshThemes(mine) {
@@ -2124,14 +2208,350 @@ let activityView = null;
 let watchdogView = null;
 let activityChrome = null;
 let helpView = null;
+let helpReady = null;
+let activityLogLevel = "info";
+let iconsPanelMod = null;
+let wizardMod = null;
+let helpMod = null;
+let accountsMod = null;
+let librariesMod = null;
+let assetsMod = null;
+
+function loadAccountsMod() {
+  if (!accountsMod) {
+    accountsMod = import("./settings/accounts.js");
+  }
+  return accountsMod;
+}
+
+function loadLibrariesMod() {
+  if (!librariesMod) {
+    librariesMod = import("./settings/libraries.js");
+  }
+  return librariesMod;
+}
+
+function loadAssetsMod() {
+  if (!assetsMod) {
+    assetsMod = import("./settings/assets.js");
+  }
+  return assetsMod;
+}
+
+function loadHelpMod() {
+  if (!helpMod) {
+    helpMod = import("./help/view.js");
+  }
+  return helpMod;
+}
+
+function loadIconsPanelMod() {
+  if (!iconsPanelMod) {
+    iconsPanelMod = import("./common/icons/panel.js");
+  }
+  return iconsPanelMod;
+}
+
+function loadWizardMod() {
+  if (!wizardMod) {
+    wizardMod = import("./common/icons/wizard.js");
+  }
+  return wizardMod;
+}
+
+async function storeSvgText(svgApi, svg) {
+  return putSvgText(svgApi, svg);
+}
+
+function applyIconWizardZoom(next) {
+  if (wizardMod) {
+    void wizardMod.then((mod) => mod.applyIconWizardZoom(next));
+  }
+}
+
+function applyIconResultZoom(next) {
+  if (wizardMod) {
+    void wizardMod.then((mod) => mod.applyIconResultZoom(next));
+  }
+}
+
+function applyIconBenchZoom(next) {
+  if (wizardMod) {
+    void wizardMod.then((mod) => mod.applyIconBenchZoom(next));
+  }
+}
+
+function applyIconEditorZoom(next) {
+  if (wizardMod) {
+    void wizardMod.then((mod) => mod.applyIconEditorZoom(next));
+  }
+}
+
+function ensureHelpView() {
+  if (helpView || !mountRoot) {
+    return Promise.resolve(helpView);
+  }
+  if (!helpReady) {
+    helpReady = loadHelpMod().then((mod) => {
+      if (helpView || !mountRoot) {
+        return helpView;
+      }
+      helpView = mod.createHelpView(mountRoot, undefined, {
+        api,
+        onBack: helpGoBack,
+        tooltips: widgets && widgets.tooltips,
+        state: ui.trees && ui.trees.help,
+        icons: () => ui.icons,
+        history: ui.helpSearchHistory,
+        onHistory(rows) {
+          ui.helpSearchHistory = rows;
+          persistLayout();
+        },
+        savedSearches: ui.helpSavedSearches,
+        onSavedSearches(rows) {
+          ui.helpSavedSearches = rows;
+          persistLayout();
+        },
+        prompt(spec) {
+          if (!widgets || !widgets.dialogs) {
+            return Promise.resolve("");
+          }
+          return widgets.dialogs.prompt(spec);
+        },
+        openIconWizard: wizardForCaller,
+        iconLibraries: () => ui.iconLibraries,
+        iconRecent: () => ui.iconRecent,
+        swatches: () => ui.colorSwatches,
+        iconConfirm(opts) {
+          if (!widgets) {
+            return Promise.resolve(false);
+          }
+          return widgets.dialogs.confirm(opts);
+        },
+        iconSearch: (body) => searchIcons(body),
+        pickFile: pickIconFile,
+        storePng: (bytes, transform) => storeRenderedPng(api, bytes, transform),
+        storeSvg: (svg) => storeSvgText(api, svg),
+        onPersist(treeId, patch) {
+          ui.trees = ui.trees || {};
+          ui.trees[treeId] = { ...(ui.trees[treeId] || {}), ...patch };
+          persistLayout();
+        },
+      });
+      paintHelpMarks();
+      paintHelpBack();
+      return helpView;
+    });
+  }
+  return helpReady;
+}
 let helpBack = createBackTracker();
 let accountsView = null;
+let accountsReady = null;
 let logSettings = null;
 let limitsSettings = null;
 let mailSettings = null;
 let composerSettings = null;
 let shortcutsSettings = null;
 let formatsSettings = null;
+
+function ensureAccountsView() {
+  if (accountsView || !mountRoot || !api) {
+    return Promise.resolve(accountsView);
+  }
+  if (!accountsReady) {
+    accountsReady = loadAccountsMod().then((mod) => {
+      if (accountsView || !mountRoot || !api) {
+        return accountsView;
+      }
+      accountsView = mod.createAccountsView(api, mountRoot, {
+    host,
+    menu: widgets && widgets.menus,
+    onDraftChange: paintDraftActions,
+    ...tableStore(),
+    timeZone: () => logTimeZone,
+    stampKind: () => (ui.accountStamp === "relative" ? "relative" : "datetime"),
+    onStampKind(next) {
+      ui.accountStamp = next === "relative" ? "relative" : "datetime";
+      persistLayout();
+    },
+    confirm(text, name) {
+      if (!widgets) {
+        return Promise.resolve(false);
+      }
+      return widgets.dialogs.confirm({ title: `Delete ${name}?`, text, okLabel: "Delete", danger: true });
+    },
+    openIconWizard: wizardForCaller,
+    iconConfirm(opts) {
+      if (!widgets) {
+        return Promise.resolve(false);
+      }
+      return widgets.dialogs.confirm(opts);
+    },
+    iconLibraries: () => ui.iconLibraries,
+    iconRecent: () => ui.iconRecent,
+    swatches: () => ui.colorSwatches,
+    pickFile: pickIconFile,
+    storePng: (bytes, transform) => storeRenderedPng(api, bytes, transform),
+    searchHistory: ui.accountsSearchHistory,
+    onSearchHistory(rows) {
+      ui.accountsSearchHistory = rows;
+      persistLayout();
+    },
+    savedSearches: ui.accountsSavedSearches,
+    onSavedSearches(rows) {
+      ui.accountsSavedSearches = rows;
+      persistLayout();
+    },
+        prompt(spec) {
+          if (!widgets || !widgets.dialogs) {
+            return Promise.resolve("");
+          }
+          return widgets.dialogs.prompt(spec);
+        },
+      });
+      scaleTables();
+      applyIcons();
+      return accountsView;
+    });
+  }
+  return accountsReady;
+}
+
+function ensureLogSettings() {
+  if (logSettings || !mountRoot || !api) {
+    return;
+  }
+  logSettings = createLogSettings(api, mountRoot, {
+    timeZone: () => logTimeZone,
+    onError(text) {
+      showBanner(text);
+    },
+  });
+}
+
+function ensureLimitsSettings() {
+  if (limitsSettings || !mountRoot || !api) {
+    return;
+  }
+  limitsSettings = createLimitsSettings(api, mountRoot, {
+    timeZone: () => logTimeZone,
+    onError(text) {
+      showBanner(text);
+    },
+    recentMax: () => ui.iconRecentMax,
+    onRecent(next) {
+      ui.iconRecentMax = next;
+      ui.iconRecent = Array.isArray(ui.iconRecent) ? ui.iconRecent.slice(0, next) : [];
+      dirty = true;
+      return flushUiSave();
+    },
+    motionMs: () => ui.motionMs,
+    onMotion(next) {
+      ui.motionMs = next;
+      applyMotion(next, mountRoot);
+      dirty = true;
+      return flushUiSave();
+    },
+  });
+}
+
+function ensureMailSettings() {
+  if (mailSettings || !mountRoot || !api) {
+    return;
+  }
+  mailSettings = createMailSettings(api, mountRoot, {
+    onError(text) {
+      showBanner(text);
+    },
+  });
+}
+
+function ensureComposerSettings() {
+  if (composerSettings || !mountRoot || !api) {
+    return;
+  }
+  composerSettings = createComposerSettings(api, mountRoot, {
+    onError(text) {
+      showBanner(text);
+    },
+  });
+}
+
+function ensureShortcutsSettings() {
+  if (shortcutsSettings || !mountRoot) {
+    return;
+  }
+  shortcutsSettings = createShortcutsSettings(mountRoot, {
+    ui: () => ui,
+    keys,
+    onRail: onShortcutRail,
+    onKeys: onShortcutKeys,
+    onDefaults: onShortcutDefaults,
+    onStatus: refuseShortcut,
+    confirm(opts) {
+      if (!widgets) {
+        return Promise.resolve(false);
+      }
+      return widgets.dialogs.confirm(opts);
+    },
+  });
+}
+
+function ensureFormatsSettings() {
+  if (formatsSettings || !mountRoot || !api) {
+    return;
+  }
+  formatsSettings = createFormatsSettings(api, mountRoot, {
+    timeFormat: () => profileTimeFormat,
+    getUi: () => ui,
+    onSave(next) {
+      ui.formats = next.formats;
+      persistLayout();
+      const previousZone = profileZone;
+      const zonePromise = next.timezone !== profileZone
+        ? api.prefs.set({ timezone: next.timezone }).then((prefs) => {
+          profileZone = next.timezone;
+          if (prefs && (prefs.timeFormat === "12h" || prefs.timeFormat === "24h")) {
+            profileTimeFormat = prefs.timeFormat;
+          }
+        })
+        : Promise.resolve();
+      return zonePromise.then(() => {
+        applyFormatPrefs({ timezone: profileZone, timeFormat: profileTimeFormat });
+      }, (err) => {
+        applyFormatPrefs({ timezone: previousZone, timeFormat: profileTimeFormat });
+        throw err;
+      });
+    },
+    onError(text) {
+      showBanner(text);
+    },
+  });
+}
+
+function ensureSettingsHeading(heading) {
+  if (heading === "accounts") {
+    void ensureAccountsView().then((view) => {
+      if (view && typeof view.refresh === "function") {
+        void view.refresh();
+      }
+    });
+  } else if (heading === "log") {
+    ensureLogSettings();
+  } else if (heading === "limits") {
+    ensureLimitsSettings();
+  } else if (heading === "mail") {
+    ensureMailSettings();
+  } else if (heading === "composer") {
+    ensureComposerSettings();
+  } else if (heading === "shortcuts") {
+    ensureShortcutsSettings();
+  } else if (heading === "formats") {
+    ensureFormatsSettings();
+  }
+}
+
 let unlistenFormats = null;
 let profileTimeFormat = "24h";
 let profileZone = "";
@@ -2244,6 +2664,107 @@ function activityViewName(name) {
   return name === "activity" || name === "watchdog" ? name : "log";
 }
 
+function ensureActivityView() {
+  if (activityView || !mountRoot || !api) {
+    return;
+  }
+  activityView = createActivityView(mountRoot.querySelector("[data-activity-pane='activity']"), api, {
+    defer: true,
+    timeZone: logTimeZone,
+    history: ui.activity.history === true,
+    onHistory(value) {
+      ui.activity.history = value === true;
+      persistLayout();
+    },
+    onSync(payload) {
+      const snap = syncPayload(payload);
+      const prev = syncing;
+      syncing = snap.count;
+      syncTurn = snap.turn;
+      syncIds = snap.ids;
+      if (snap.count === 0) {
+        if (prev > 0 && !stopRequested) {
+          if (updatePie) {
+            updatePie.finish();
+          }
+          if (updateStartedAt) {
+            showStatus(`Updated in ${shortDuration(Date.now() - updateStartedAt)}`);
+            updateStartedAt = 0;
+          }
+        } else if (stopRequested) {
+          updateStartedAt = 0;
+        }
+        stopRequested = false;
+        cancelSent.clear();
+      } else if (stopRequested) {
+        if (updatePie) {
+          updatePie.hide();
+        }
+        cancelRunningSync();
+      } else if (updatePie) {
+        updatePie.follow(snap.turn);
+      }
+      paintUpdate();
+    },
+    onError(text) {
+      const banner = mountRoot.querySelector("#banner");
+      if (banner && !banner.hidden) {
+        return;
+      }
+      showBanner(text);
+    },
+    optionsbar: mountRoot.querySelector(".log-options"),
+    root: mountRoot,
+    ...tableStore(),
+  });
+  scaleTables();
+}
+
+function ensureLogView() {
+  if (logView || !mountRoot || !api) {
+    return;
+  }
+  logView = createLogView(mountRoot.querySelector("[data-activity-pane='log']"), api, {
+    timeZone: logTimeZone,
+    zoom: ui.zoom.log,
+    filter: ui.log,
+    logLevel: activityLogLevel,
+    root: mountRoot,
+    optionsbar: mountRoot.querySelector(".log-options"),
+    host,
+    onFilter(next) {
+      ui.log = next;
+      persistLayout();
+    },
+    onLogLevel(level) {
+      return api.prefs.set({ logLevel: level });
+    },
+    onError(text) {
+      showBanner(text);
+    },
+    ...tableStore(),
+  });
+}
+
+function ensureWatchdogView() {
+  if (watchdogView || !mountRoot || !api) {
+    return;
+  }
+  watchdogView = createWatchdogView(mountRoot.querySelector("[data-activity-pane='watchdog']"), api, tableStore());
+  scaleTables();
+}
+
+function ensureActivityViews() {
+  const name = activityViewName(ui.activity.view);
+  if (name === "activity") {
+    ensureActivityView();
+  } else if (name === "watchdog") {
+    ensureWatchdogView();
+  } else {
+    ensureLogView();
+  }
+}
+
 function setActivityView(name) {
   const view = activityViewName(name);
   forwarder?.navigate(`activity view ${view}`);
@@ -2299,6 +2820,9 @@ function bindNavAffordances() {
 
 function paintActivity() {
   const name = activityViewName(ui.activity.view);
+  if (activityPanelShowing()) {
+    ensureActivityViews();
+  }
   for (const button of mountRoot.querySelectorAll("[data-activity-view]")) {
     button.setAttribute("aria-selected", button.dataset.activityView === name ? "true" : "false");
   }
@@ -2324,6 +2848,9 @@ function paintActivity() {
 }
 
 function syncLog() {
+  if (activityPanelShowing() && activityViewName(ui.activity.view) === "log") {
+    ensureLogView();
+  }
   if (!logView) {
     return;
   }
@@ -2366,23 +2893,33 @@ function homeIconLabel(section) {
   return icon.dataset.iconDefinition || "";
 }
 
-function openFontAwesomeHelp() {
-  if (!featureVisible("help") || !helpView) {
-    return;
-  }
-  helpView.open("settings", "fontawesome");
+function openHelpTopic(pageId, sectionId) {
   showNav("help");
   openHome("help");
+  if (helpView) {
+    helpView.open(pageId, sectionId);
+    return;
+  }
+  void ensureHelpView().then((view) => {
+    if (view) {
+      view.open(pageId, sectionId);
+    }
+  });
+}
+
+function openFontAwesomeHelp() {
+  if (!featureVisible("help")) {
+    return;
+  }
+  openHelpTopic("settings", "fontawesome");
 }
 
 function onHelpJump(event) {
   const button = event.target instanceof Element ? event.target.closest("[data-help-page]") : null;
-  if (!button || !mountRoot || !mountRoot.contains(button) || !featureVisible("help") || !helpView) {
+  if (!button || !mountRoot || !mountRoot.contains(button) || !featureVisible("help")) {
     return;
   }
-  helpView.open(button.dataset.helpPage || "", button.dataset.helpSection || "");
-  showNav("help");
-  openHome("help");
+  openHelpTopic(button.dataset.helpPage || "", button.dataset.helpSection || "");
 }
 
 /* D-10 (D-Q18): Back on the Help toolbar. */
@@ -2422,10 +2959,15 @@ function showNav(section) {
   for (const body of mountRoot.querySelectorAll("[data-nav]")) {
     body.hidden = body.dataset.nav !== navSection;
   }
+  if (section === "help") {
+    void ensureHelpView();
+  }
   if (navSection === "mail" && mailNav) {
     void Promise.resolve(mailNav.start()).then(() => paintActiveMailPath());
   }
   if (navSection === "activity") {
+    ensureActivityViews();
+    syncLog();
     void kickActivity();
   }
   syncActivityLive();
@@ -2434,11 +2976,15 @@ function showNav(section) {
 /* The activity table is not built until that section is showing. A mail
    restore does not paint the history rows or call activity.list. */
 function kickActivity() {
-  if (!activityView || !mountRoot || ui.activity.view === "log") {
+  if (!mountRoot || ui.activity.view === "log") {
     return Promise.resolve();
   }
   const pane = mountRoot.querySelector('[data-nav="activity"]');
   if (!pane || pane.hidden) {
+    return Promise.resolve();
+  }
+  ensureActivityViews();
+  if (!activityView) {
     return Promise.resolve();
   }
   return activityView.start();
@@ -2532,6 +3078,9 @@ function applyHomeContext(entry) {
   if (!mountRoot || !entry || entry.kind !== "home") {
     return;
   }
+  if (entry.section === "help") {
+    void ensureHelpView();
+  }
   const ctx = entry.context;
   if (entry.section === "settings" && ctx && typeof ctx.heading === "string") {
     const buttons = [...mountRoot.querySelectorAll("[data-heading]")];
@@ -2547,6 +3096,10 @@ function applyHomeContext(entry) {
       for (const pane of mountRoot.querySelectorAll("[data-settings]")) {
         pane.hidden = pane.dataset.settings !== ctx.heading;
       }
+      if (ctx.heading === "theme") {
+        paintTheme();
+      }
+      ensureSettingsHeading(ctx.heading);
       if (ctx.heading === "log" && logSettings) {
         logSettings.refresh();
       }
@@ -2566,26 +3119,21 @@ function applyHomeContext(entry) {
         formatsSettings.refresh();
       }
       if (ctx.heading === "icons") {
-        ensureIconsPanel();
-        if (iconsPanel) {
-          iconsPanel.paintRows();
-        }
+        void ensureIconsPanel();
         paintDraftActions();
       }
       if (ctx.heading === "libraries") {
-        ensureLibrariesPanel();
-        if (librariesPanel) {
-          librariesPanel.paint();
-        }
+        void ensureLibrariesPanel();
       }
       if (ctx.heading === "assets") {
-        ensureAssetsPanel();
-        if (assetsPanel) {
-          assetsPanel.refresh();
-        }
+        void ensureAssetsPanel();
       }
-      if (ctx.heading === "accounts" && accountsView) {
-        void accountsView.refresh();
+      if (ctx.heading === "accounts") {
+        void ensureAccountsView().then((view) => {
+          if (view && typeof view.refresh === "function") {
+            void view.refresh();
+          }
+        });
       }
     }
   }
@@ -2957,19 +3505,19 @@ function bindOneZoom(label) {
         bindColorPicker({ zoom: next });
       } else if (key === "iconWizardZoom") {
         ui.iconWizardZoom = next;
-        applyIconWizardZoom(next);
+        void loadWizardMod().then((mod) => mod.applyIconWizardZoom(next));
       } else if (key === "iconResultZoom") {
         ui.iconResultZoom = next;
-        applyIconResultZoom(next);
+        void loadWizardMod().then((mod) => mod.applyIconResultZoom(next));
       } else if (key === "iconBenchZoom") {
         ui.iconBenchZoom = next;
-        applyIconBenchZoom(next);
+        void loadWizardMod().then((mod) => mod.applyIconBenchZoom(next));
       } else if (key === "radialZoom") {
         ui.radialZoom = next;
         applyRadialZoom(next);
       } else {
         ui.iconEditorZoom = next;
-        applyIconEditorZoom(next);
+        void loadWizardMod().then((mod) => mod.applyIconEditorZoom(next));
       }
       paintZoomSliders();
     };
@@ -3192,49 +3740,6 @@ function bindSettings() {
         pane.hidden = pane.dataset.settings !== button.dataset.heading;
       }
       paintDraftActions();
-      if (button.dataset.heading === "theme") {
-        refreshThemes(session);
-      }
-      if (button.dataset.heading === "log" && logSettings) {
-        logSettings.refresh();
-      }
-      if (button.dataset.heading === "limits" && limitsSettings) {
-        limitsSettings.refresh();
-      }
-      if (button.dataset.heading === "mail" && mailSettings) {
-        mailSettings.refresh();
-      }
-      if (button.dataset.heading === "composer" && composerSettings) {
-        composerSettings.refresh();
-      }
-      if (button.dataset.heading === "shortcuts" && shortcutsSettings) {
-        shortcutsSettings.refresh();
-      }
-      if (button.dataset.heading === "formats" && formatsSettings) {
-        formatsSettings.refresh();
-      }
-      if (button.dataset.heading === "accounts" && accountsView) {
-        void accountsView.refresh();
-      }
-      if (button.dataset.heading === "icons") {
-        ensureIconsPanel();
-        if (iconsPanel) {
-          iconsPanel.paintRows();
-        }
-        paintDraftActions();
-      }
-      if (button.dataset.heading === "libraries") {
-        ensureLibrariesPanel();
-        if (librariesPanel) {
-          librariesPanel.paint();
-        }
-      }
-      if (button.dataset.heading === "assets") {
-        ensureAssetsPanel();
-        if (assetsPanel) {
-          assetsPanel.refresh();
-        }
-      }
       showNav("settings");
       openHome("settings", { heading: button.dataset.heading });
     });
@@ -3431,27 +3936,42 @@ function iconPageCtx() {
 
 function ensureIconsPanel() {
   if (!mountRoot || iconsPanel || !mountRoot.querySelector("#icons-tree")) {
-    return;
+    return Promise.resolve();
   }
-  iconsPanel = mountIconsPanel(mountRoot, iconPageCtx());
-  scaleTables();
-  paintDraftActions();
+  return loadIconsPanelMod().then((mod) => {
+    if (!mountRoot || iconsPanel || !mountRoot.querySelector("#icons-tree")) {
+      return;
+    }
+    iconsPanel = mod.mountIconsPanel(mountRoot, iconPageCtx());
+    scaleTables();
+    paintDraftActions();
+  });
 }
 
 function ensureLibrariesPanel() {
   if (!mountRoot || librariesPanel || !mountRoot.querySelector("#libraries-tree")) {
-    return;
+    return Promise.resolve();
   }
-  librariesPanel = mountLibrariesPanel(mountRoot, iconPageCtx());
-  scaleTables();
+  return loadLibrariesMod().then((mod) => {
+    if (!mountRoot || librariesPanel || !mountRoot.querySelector("#libraries-tree")) {
+      return;
+    }
+    librariesPanel = mod.mountLibrariesPanel(mountRoot, iconPageCtx());
+    scaleTables();
+  });
 }
 
 function ensureAssetsPanel() {
   if (!mountRoot || assetsPanel || !mountRoot.querySelector("#assets-tree")) {
-    return;
+    return Promise.resolve();
   }
-  assetsPanel = mountAssetsPanel(mountRoot, iconPageCtx());
-  scaleTables();
+  return loadAssetsMod().then((mod) => {
+    if (!mountRoot || assetsPanel || !mountRoot.querySelector("#assets-tree")) {
+      return;
+    }
+    assetsPanel = mod.mountAssetsPanel(mountRoot, iconPageCtx());
+    scaleTables();
+  });
 }
 
 async function pickIconFile(kind) {
@@ -3478,7 +3998,7 @@ async function pickIconFile(kind) {
   return { bytes, id: stored.id };
 }
 
-function wizardForCaller(parent, opts) {
+async function wizardForCaller(parent, opts) {
   const caller = { ...(opts || {}) };
   if (typeof caller.search !== "function") {
     caller.search = searchIcons;
@@ -3546,7 +4066,8 @@ function wizardForCaller(parent, opts) {
   if (host && typeof host.openIconWizard === "function") {
     return host.openIconWizard(parent, caller);
   }
-  return openIconWizard(parent, {
+  const wizard = await loadWizardMod();
+  return wizard.openIconWizard(parent, {
     ...caller,
     swatches: ui.colorSwatches,
     zoom: ui.iconWizardZoom,
@@ -3816,10 +4337,12 @@ export function stopShell() {
     helpView = null;
     helpBack = createBackTracker();
   }
+  helpReady = null;
   if (accountsView) {
     accountsView.destroy();
     accountsView = null;
   }
+  accountsReady = null;
   if (logSettings) {
     logSettings.destroy();
     logSettings = null;
@@ -3960,6 +4483,10 @@ export function stopShell() {
   host = null;
   ui = clampUi({});
   historyCtl = null;
+  iconPaintStamp = 0;
+  lastIconPaintSig = "";
+  themeListKey = "";
+  lastThemeBodyKey = "";
 }
 
 export async function startShell(surface, nextApi, nextHost, result) {
@@ -4122,82 +4649,16 @@ export async function startShell(surface, nextApi, nextHost, result) {
   if (!alive(mine)) {
     return;
   }
-  activityView = createActivityView(mountRoot.querySelector("[data-activity-pane='activity']"), api, {
-    defer: true,
-    timeZone,
-    history: ui.activity.history === true,
-    onHistory(value) {
-      ui.activity.history = value === true;
-      persistLayout();
-    },
-    onSync(payload) {
-      const snap = syncPayload(payload);
-      const prev = syncing;
-      syncing = snap.count;
-      syncTurn = snap.turn;
-      syncIds = snap.ids;
-      if (snap.count === 0) {
-        if (prev > 0 && !stopRequested) {
-          if (updatePie) {
-            updatePie.finish();
-          }
-          if (updateStartedAt) {
-            showStatus(`Updated in ${shortDuration(Date.now() - updateStartedAt)}`);
-            updateStartedAt = 0;
-          }
-        } else if (stopRequested) {
-          updateStartedAt = 0;
-        }
-        stopRequested = false;
-        cancelSent.clear();
-      } else if (stopRequested) {
-        if (updatePie) {
-          updatePie.hide();
-        }
-        cancelRunningSync();
-      } else if (updatePie) {
-        updatePie.follow(snap.turn);
-      }
-      paintUpdate();
-    },
-    onError(text) {
-      const banner = mountRoot.querySelector("#banner");
-      if (banner && !banner.hidden) {
-        return;
-      }
-      showBanner(text);
-    },
-    optionsbar: mountRoot.querySelector(".log-options"),
-    root: mountRoot,
-    ...tableStore(),
-  });
-  logView = createLogView(mountRoot.querySelector("[data-activity-pane='log']"), api, {
-    timeZone,
-    zoom: ui.zoom.log,
-    filter: ui.log,
-    logLevel,
-    root: mountRoot,
-    optionsbar: mountRoot.querySelector(".log-options"),
-    host,
-    onFilter(next) {
-      ui.log = next;
-      persistLayout();
-    },
-    onLogLevel(level) {
-      return api.prefs.set({ logLevel: level });
-    },
-    onError(text) {
-      showBanner(text);
-    },
-    ...tableStore(),
-  });
-  watchdogView = createWatchdogView(mountRoot.querySelector("[data-activity-pane='watchdog']"), api, tableStore());
+  activityLogLevel = logLevel;
+  ensureActivityView();
+  ensureLogView();
+  ensureWatchdogView();
   activityChrome = createActivityChrome(mountRoot, {
     view: ui.activity.view,
     logText: ui.log && typeof ui.log.text === "string" ? ui.log.text : "",
-    activityView,
-    logView,
-    watchdogView,
+    activityView: () => activityView,
+    logView: () => logView,
+    watchdogView: () => watchdogView,
     tooltips: widgets && widgets.tooltips,
     historyOf(key) {
       return ui[key];
@@ -4698,48 +5159,6 @@ export async function startShell(surface, nextApi, nextHost, result) {
   forwarder = createForwarder(log);
   unforward = forwardEvents(mountRoot, forwarder);
   bindMailTree();
-  helpView = createHelpView(mountRoot, undefined, {
-    api,
-    onBack: helpGoBack,
-    tooltips: widgets && widgets.tooltips,
-    state: ui.trees && ui.trees.help,
-    icons: () => ui.icons,
-    history: ui.helpSearchHistory,
-    onHistory(rows) {
-      ui.helpSearchHistory = rows;
-      persistLayout();
-    },
-    savedSearches: ui.helpSavedSearches,
-    onSavedSearches(rows) {
-      ui.helpSavedSearches = rows;
-      persistLayout();
-    },
-    prompt(spec) {
-      if (!widgets || !widgets.dialogs) {
-        return Promise.resolve("");
-      }
-      return widgets.dialogs.prompt(spec);
-    },
-    openIconWizard: wizardForCaller,
-    iconLibraries: () => ui.iconLibraries,
-    iconRecent: () => ui.iconRecent,
-    swatches: () => ui.colorSwatches,
-    iconConfirm(opts) {
-      if (!widgets) {
-        return Promise.resolve(false);
-      }
-      return widgets.dialogs.confirm(opts);
-    },
-    iconSearch: (body) => searchIcons(body),
-    pickFile: pickIconFile,
-    storePng: (bytes, transform) => storeRenderedPng(api, bytes, transform),
-    storeSvg: (svg) => storeSvgText(api, svg),
-    onPersist(treeId, patch) {
-      ui.trees = ui.trees || {};
-      ui.trees[treeId] = { ...(ui.trees[treeId] || {}), ...patch };
-      persistLayout();
-    },
-  });
   paintHelpMarks();
   paintHelpBack();
   mountRoot.addEventListener("click", onHelpJump);
@@ -4749,129 +5168,6 @@ export async function startShell(surface, nextApi, nextHost, result) {
       if (editor?.draftState()[action]) void editor[action]();
     });
   }
-  accountsView = createAccountsView(api, mountRoot, {
-    host,
-    menu: widgets.menus,
-    onDraftChange: paintDraftActions,
-    ...tableStore(),
-    timeZone: () => logTimeZone,
-    stampKind: () => (ui.accountStamp === "relative" ? "relative" : "datetime"),
-    onStampKind(next) {
-      ui.accountStamp = next === "relative" ? "relative" : "datetime";
-      persistLayout();
-    },
-    confirm(text, name) {
-      if (!widgets) {
-        return Promise.resolve(false);
-      }
-      return widgets.dialogs.confirm({ title: `Delete ${name}?`, text, okLabel: "Delete", danger: true });
-    },
-    openIconWizard: wizardForCaller,
-    iconConfirm(opts) {
-      if (!widgets) {
-        return Promise.resolve(false);
-      }
-      return widgets.dialogs.confirm(opts);
-    },
-    iconLibraries: () => ui.iconLibraries,
-    iconRecent: () => ui.iconRecent,
-    swatches: () => ui.colorSwatches,
-    pickFile: pickIconFile,
-    storePng: (bytes, transform) => storeRenderedPng(api, bytes, transform),
-    searchHistory: ui.accountsSearchHistory,
-    onSearchHistory(rows) {
-      ui.accountsSearchHistory = rows;
-      persistLayout();
-    },
-    savedSearches: ui.accountsSavedSearches,
-    onSavedSearches(rows) {
-      ui.accountsSavedSearches = rows;
-      persistLayout();
-    },
-    prompt(spec) {
-      if (!widgets || !widgets.dialogs) {
-        return Promise.resolve("");
-      }
-      return widgets.dialogs.prompt(spec);
-    },
-  });
-  scaleTables();
-  logSettings = createLogSettings(api, mountRoot, {
-    timeZone: () => logTimeZone,
-    onError(text) {
-      showBanner(text);
-    },
-  });
-  limitsSettings = createLimitsSettings(api, mountRoot, {
-    timeZone: () => logTimeZone,
-    onError(text) {
-      showBanner(text);
-    },
-    recentMax: () => ui.iconRecentMax,
-    onRecent(next) {
-      ui.iconRecentMax = next;
-      ui.iconRecent = Array.isArray(ui.iconRecent) ? ui.iconRecent.slice(0, next) : [];
-      dirty = true;
-      return flushUiSave();
-    },
-    motionMs: () => ui.motionMs,
-    onMotion(next) {
-      ui.motionMs = next;
-      applyMotion(next, mountRoot);
-      dirty = true;
-      return flushUiSave();
-    },
-  });
-  mailSettings = createMailSettings(api, mountRoot, {
-    onError(text) {
-      showBanner(text);
-    },
-  });
-  composerSettings = createComposerSettings(api, mountRoot, {
-    onError(text) {
-      showBanner(text);
-    },
-  });
-  shortcutsSettings = createShortcutsSettings(mountRoot, {
-    ui: () => ui,
-    keys,
-    onRail: onShortcutRail,
-    onKeys: onShortcutKeys,
-    onDefaults: onShortcutDefaults,
-    onStatus: refuseShortcut,
-    confirm(opts) {
-      if (!widgets) {
-        return Promise.resolve(false);
-      }
-      return widgets.dialogs.confirm(opts);
-    },
-  });
-  formatsSettings = createFormatsSettings(api, mountRoot, {
-    timeFormat: () => profileTimeFormat,
-    getUi: () => ui,
-    onSave(next) {
-      ui.formats = next.formats;
-      persistLayout();
-      const previousZone = profileZone;
-      const zonePromise = next.timezone !== profileZone
-        ? api.prefs.set({ timezone: next.timezone }).then((prefs) => {
-          profileZone = next.timezone;
-          if (prefs && (prefs.timeFormat === "12h" || prefs.timeFormat === "24h")) {
-            profileTimeFormat = prefs.timeFormat;
-          }
-        })
-        : Promise.resolve();
-      return zonePromise.then(() => {
-        applyFormatPrefs({ timezone: profileZone, timeFormat: profileTimeFormat });
-      }, (err) => {
-        applyFormatPrefs({ timezone: previousZone, timeFormat: profileTimeFormat });
-        throw err;
-      });
-    },
-    onError(text) {
-      showBanner(text);
-    },
-  });
   if (unlistenFormats) {
     unlistenFormats();
   }
@@ -5080,16 +5376,12 @@ export async function startShell(surface, nextApi, nextHost, result) {
         paintThreadedMode();
       },
       onSelect(id) {
-        const row = mailList && typeof mailList.selectedRow === "function" ? mailList.selectedRow() : null;
-        if (row && row.draft === true) {
-          return undefined;
-        }
         if (mailReader) {
           return mailReader.open(id);
         }
         return undefined;
       },
-      onChoose(row) {
+      onDraft(row) {
         if (row && row.draft === true) {
           const ctx = contextFromRow(row, mailList && typeof mailList.mailboxId === "function" ? mailList.mailboxId() : "");
           if (ctx && ctx.messageId) {

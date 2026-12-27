@@ -1,3 +1,5 @@
+import { defaultLibraries } from "../common/iconhosts.js";
+
 function fail(code, message) {
   const error = new Error(message);
   error.code = code;
@@ -187,6 +189,9 @@ function defaultUi() {
     nav: { width: 320 },
     zoom: { shell: 1 },
     fontawesome_kit: "4a6b47ce22",
+    icons: {},
+    iconsResetD9: true,
+    iconLibraries: defaultLibraries(),
   };
 }
 

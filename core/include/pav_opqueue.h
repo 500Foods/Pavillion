@@ -33,6 +33,10 @@ int pav_op_enqueue(const char *ra_id, const char *kind, json_t *payload, int hol
 /* Flush due ops. Safe from the core thread. */
 void pav_opqueue_kick(void);
 
+/* The account left syncing. A stateMismatch wait for that account ends,
+   and the queue flushes. Sync thread. */
+void pav_opqueue_sync_settled(const char *account_id);
+
 /* 1 when a held or retrying op has a deadline. *out is CLOCK_REALTIME. */
 int pav_opqueue_deadline(struct timespec *out);
 void pav_opqueue_on_wake(void);

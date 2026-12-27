@@ -6,6 +6,15 @@
 #include <stdint.h>
 #include <time.h>
 
+/* Completions posted to the sync thread. The first field of each object is
+   one of these kinds. Each value is unique: pav_sync_on_result dispatches on
+   it. Body core is 7 so it cannot collide with push. */
+#define PAV_SYNC_KIND_SESSION 0
+#define PAV_SYNC_KIND_TYPES 1
+#define PAV_SYNC_KIND_EMAIL 2
+#define PAV_SYNC_KIND_BODY_RESUME 3
+#define PAV_SYNC_KIND_PUSH 4
+
 /* Register supervisors for the profile's enabled JMAP accounts and start the
    sync thread. Does not open a Session. The page calls pav_sync_now after the
    local UI has painted. Core thread. */

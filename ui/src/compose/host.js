@@ -4,7 +4,7 @@
 
 import { paintIcon } from "../common/iconsan.js";
 import { appliedIcons, iconNode, paintedKey } from "../common/icons/registry.js";
-import { SUNEDITOR_ICON_NAMES } from "../common/icons/suneditor.js";
+import { SUNEDITOR_ICON_NAMES } from "../common/icons/suneditor-defaults.js";
 import { parseComposeMessage, parseComposeTheme } from "./schema.js";
 import { composeStatsText, utf8Size } from "./stats.js";
 
@@ -149,16 +149,22 @@ function wrapVisible(wrap) {
   return rect.width >= 1 && rect.height >= 1;
 }
 
+function setHoldHidden(hold, hidden) {
+  if (hold.hidden !== hidden) {
+    hold.hidden = hidden;
+  }
+}
+
 function placeHold(hold, wrap) {
   if (!hold) {
     return;
   }
   if (!wrapVisible(wrap)) {
-    hold.hidden = true;
+    setHoldHidden(hold, true);
     return;
   }
   const rect = wrap.getBoundingClientRect();
-  hold.hidden = false;
+  setHoldHidden(hold, false);
   hold.style.left = `${rect.left}px`;
   hold.style.top = `${rect.top}px`;
   hold.style.width = `${rect.width}px`;
@@ -522,8 +528,17 @@ export function createComposeHost(wrap, options = {}) {
   }
 
   const view = doc.defaultView;
+  let placing = false;
   function place() {
-    placeHold(hold, wrap);
+    if (placing) {
+      return;
+    }
+    placing = true;
+    try {
+      placeHold(hold, wrap);
+    } finally {
+      placing = false;
+    }
   }
   const onWin = () => {
     place();
@@ -540,8 +555,14 @@ export function createComposeHost(wrap, options = {}) {
   }
   let mutations = null;
   if (view && typeof view.MutationObserver === "function" && doc.documentElement) {
-    mutations = new view.MutationObserver(() => {
-      place();
+    mutations = new view.MutationObserver((records) => {
+      /* The hold's own hidden write must not call place again. */
+      for (const record of records) {
+        if (record.target !== hold) {
+          place();
+          return;
+        }
+      }
     });
     mutations.observe(doc.documentElement, { attributes: true, subtree: true, attributeFilter: ["hidden"] });
   }

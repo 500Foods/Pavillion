@@ -1,4 +1,4 @@
-import { iconClass, iconNode } from "../common/icons/registry.js";
+import { iconClass, iconNode, paintedKey } from "../common/icons/registry.js";
 import { createFilterStrip, wrapFilterCaret } from "../common/filter-strip.js";
 import { marksOf, toggleMark } from "../common/marks.js";
 import { bindRowMenu } from "../common/radial-menu.js";
@@ -317,6 +317,9 @@ export function createHelpView(root, pages = helpPages, options = {}) {
       const region = row.querySelector("[data-region='leading']");
       const current = region && region.firstElementChild;
       if (!current || !page.iconKey || current.classList.contains("tree-row-disclosure")) {
+        continue;
+      }
+      if (paintedKey(current) === page.iconKey) {
         continue;
       }
       const painted = iconNode(page.iconKey, { icons, documentRef: doc });
@@ -883,6 +886,7 @@ export function createHelpView(root, pages = helpPages, options = {}) {
     if (!node || !tree) {
       return false;
     }
+    const rebuild = filtering || query !== "" || markPressed.length > 0;
     query = "";
     if (search) {
       search.value = "";
@@ -894,7 +898,9 @@ export function createHelpView(root, pages = helpPages, options = {}) {
     setFiltering(false);
     showArticle = true;
     showEmpty(false);
-    replaceNodes(pages);
+    if (rebuild) {
+      replaceNodes(pages);
+    }
     const chain = [];
     let parent = node.parentId;
     while (parent) {
