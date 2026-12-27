@@ -5,9 +5,9 @@ import { REGISTRY } from "./registry.js";
 import { parseComposeMessage } from "../../compose/schema.js";
 import { SUNEDITOR_ICONS, SUNEDITOR_ICON_NAMES } from "./suneditor.js";
 
-test("all 178 SunEditor icons are Composer rows with a Classic Solid default and an SVG preset", () => {
-  expect(SUNEDITOR_ICONS).toHaveLength(178);
-  expect(SUNEDITOR_ICON_NAMES).toHaveLength(178);
+test("all 179 SunEditor icons are Composer rows with a Classic Solid default and an SVG preset", () => {
+  expect(SUNEDITOR_ICONS).toHaveLength(179);
+  expect(SUNEDITOR_ICON_NAMES).toHaveLength(179);
   for (const row of SUNEDITOR_ICONS) {
     expect(row.key.startsWith("mail.compose.se.")).toBe(true);
     expect(row.section).toBe("Composer");

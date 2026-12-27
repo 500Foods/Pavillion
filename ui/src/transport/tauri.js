@@ -81,10 +81,31 @@ export function tauriHost() {
         const opts = options && typeof options === "object" ? options : {};
         return open({
           directory: opts.directory === true,
-          multiple: false,
+          multiple: opts.multiple === true,
           title: typeof opts.title === "string" ? opts.title : "Open",
         });
       },
+    },
+    onFileDrop(handler) {
+      if (typeof handler !== "function" || typeof window === "undefined" || !window.__TAURI_INTERNALS__) {
+        return () => {};
+      }
+      let stop = null;
+      getCurrentWindow().onDragDropEvent((event) => {
+        const payload = event && event.payload ? event.payload : {};
+        if (payload.type !== "drop" || !Array.isArray(payload.paths)) {
+          return;
+        }
+        const pos = payload.position && typeof payload.position === "object" ? payload.position : {};
+        handler(payload.paths, { x: Number(pos.x) || 0, y: Number(pos.y) || 0 });
+      }).then((unlisten) => {
+        stop = unlisten;
+      }).catch(() => {});
+      return () => {
+        if (typeof stop === "function") {
+          stop();
+        }
+      };
     },
   };
   /* Rust keeps the window up once this listener exists, and destroys it only

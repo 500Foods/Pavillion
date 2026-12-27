@@ -3,7 +3,7 @@
  */
 import { expect, test, vi } from "vitest";
 import { appliedIcons, paintedKey, setAppliedIcons } from "./icons/registry.js";
-import { dbNavigator, moduleFooter, moduleToolbar, mountBar, navState, navTarget, paintFooterNav, tableNavAction } from "./module-bar.js";
+import { dbNavigator, moduleFooter, moduleToolbar, mountBar, navState, navTarget, paintFooterNav, placeBarTitle, tableNavAction } from "./module-bar.js";
 
 test("the toolbar puts title, actions, spacer, search, then after-buttons", () => {
   const onInput = vi.fn();
@@ -149,6 +149,40 @@ test("bar actions resolve overrides and retain their keys after a kit SVG swap",
   } finally {
     setAppliedIcons(previous);
   }
+});
+
+test("placeBarTitle puts the title first, after only a filter chevron", () => {
+  const bar = document.createElement("div");
+  const spacer = document.createElement("span");
+  spacer.className = "pav-module-spacer";
+  const title = document.createElement("span");
+  title.className = "pav-module-title";
+  title.textContent = "Libraries";
+  const search = document.createElement("input");
+  bar.append(spacer, title, search);
+  placeBarTitle(bar);
+  expect(bar.firstElementChild).toBe(title);
+  const chevron = document.createElement("button");
+  chevron.className = "pav-filter-chevron";
+  const separator = document.createElement("div");
+  separator.className = "help-filter-separator";
+  bar.append(chevron, separator);
+  placeBarTitle(bar);
+  expect([...bar.children].slice(0, 3)).toEqual([chevron, separator, title]);
+});
+
+test("mountBar keeps an existing title on the left", () => {
+  const host = document.createElement("div");
+  host.className = "button-bar";
+  const title = document.createElement("span");
+  title.className = "pav-module-title";
+  title.textContent = "Signatures";
+  const help = document.createElement("button");
+  help.className = "help-jump";
+  host.append(title, help);
+  mountBar(host, moduleToolbar({ title: "Signatures" }));
+  expect(host.firstElementChild).toBe(title);
+  expect(host.lastElementChild).toBe(help);
 });
 
 test("mountBar keeps the host and its own children last", () => {

@@ -873,6 +873,7 @@ test("the account form groups fields in order", async () => {
     expect(identity.querySelector("#account-group-input")).not.toBeNull();
     expect(identity.querySelector("#account-org-input")).not.toBeNull();
     expect(identity.querySelector("#account-reply-input")).not.toBeNull();
+    expect(identity.querySelector("#account-signature-input")).not.toBeNull();
     const server = document.querySelector('[data-group="server"]');
     expect(document.querySelector(".accounts-detail #accounts-detail-footer #account-detect")).not.toBeNull();
     expect(document.querySelector(".accounts-tree-pane #accounts-footer")).not.toBeNull();
@@ -1545,6 +1546,8 @@ test("navigator Add, Clone and search, and footer Refresh first", async () => {
   await withView(async (callSpy) => {
     const toolbar = document.querySelector("#accounts-toolbar");
     expect(toolbar.querySelector(".pav-module-title").textContent).toBe("Accounts");
+    expect(toolbar.firstElementChild.id).toBe("accounts-filter-toggle");
+    expect(toolbar.querySelector("#accounts-filter-toggle").nextElementSibling.classList.contains("pav-module-title")).toBe(true);
     expect([...toolbar.querySelectorAll("button[data-module-action]")].map((b) => b.dataset.moduleAction)).toEqual([]);
     expect(toolbar.querySelector("#accounts-columns")).toBeNull();
     expect(toolbar.lastElementChild.classList.contains("help-jump")).toBe(true);

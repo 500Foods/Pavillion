@@ -25,6 +25,14 @@ test("schema accepts init from the parent and rejects a bad format", () => {
     zoom: 1,
   }, frame, frame, false)).toMatchObject({ type: "init", format: "html" });
   expect(parseComposeMessage({ type: "init", format: "markdown" }, frame, frame, false)).toBeNull();
+  expect(parseComposeMessage({
+    type: "init",
+    html: "<p>Hi</p>",
+    text: "Hi",
+    quoteHtml: "<p>Quoted</p>",
+    quoteText: "Quoted",
+  }, frame, frame, false)).toMatchObject({ type: "init", quoteHtml: "<p>Quoted</p>" });
+  expect(parseComposeMessage({ type: "init", html: "", text: "", quoteHtml: 1 }, frame, frame, false)).toBeNull();
 });
 
 test("schema accepts SunEditor icon names that are not lowercase", () => {
@@ -130,4 +138,32 @@ test("schema accepts color and stats and drops a bad kind", () => {
   }, frame, frame, false)).toEqual({ type: "icons", icons: { bold: "<i></i>" } });
   expect(parseComposeMessage({ type: "icons", icons: { bold: "<i></i>" } }, frame, frame, true)).toBeNull();
   expect(parseComposeMessage({ type: "icons" }, frame, frame, false)).toBeNull();
+});
+
+test("schema accepts media and signature messages", () => {
+  expect(parseComposeMessage({ type: "media", kind: "image" }, frame, frame, true)).toEqual({
+    type: "media",
+    kind: "image",
+  });
+  expect(parseComposeMessage({
+    type: "media",
+    kind: "video",
+    url: "pav-blob://localhost/default/a1/abc",
+    mime: "video/mp4",
+  }, frame, frame, false)).toMatchObject({ type: "media", kind: "video" });
+  expect(parseComposeMessage({
+    type: "media",
+    kind: "image",
+    url: "https://example.com/x.png",
+  }, frame, frame, false)).toBeNull();
+  expect(parseComposeMessage({ type: "signature", id: "sg-1" }, frame, frame, true)).toEqual({
+    type: "signature",
+    id: "sg-1",
+  });
+  expect(parseComposeMessage({
+    type: "signature",
+    signatures: [{ id: "sg-1", name: "Work" }],
+    html: "<p>Hi</p>",
+    text: "Hi",
+  }, frame, frame, false)).toMatchObject({ type: "signature", html: "<p>Hi</p>" });
 });

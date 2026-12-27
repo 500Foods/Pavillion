@@ -10,7 +10,7 @@ import { createTable, INDICATOR_WIDTH } from "../common/table.js";
 import { appliedIcons, iconNode, resolveIcon } from "../common/icons/registry.js";
 import { storeSvgText } from "../common/icons/store-svg.js";
 import { accountSwatch } from "./account-icon.js";
-import { dbNavigator, detailFooter, moduleToolbar, mountBar, paintFooterNav, tableNavAction } from "../common/module-bar.js";
+import { dbNavigator, detailFooter, moduleToolbar, mountBar, paintFooterNav, placeBarTitle, tableNavAction } from "../common/module-bar.js";
 import { saveListExport } from "../common/list-export.js";
 import { accountDocument, accountFromText } from "./account-transfer.js";
 import { openColumnChooser } from "../common/column-chooser.js";
@@ -66,6 +66,9 @@ export function createAccountsView(api, root, options = {}) {
   let accessMs = null;
   let serviceCounts = null;
   let formError = "";
+  let signatureRows = [];
+  let signatureDefaults = [];
+  let signatureIdentities = [];
   /* Email follows the username until the field is edited. */
   let email = "";
   let emailTouched = false;
@@ -837,6 +840,7 @@ export function createAccountsView(api, root, options = {}) {
       const chevronIcon = iconNode("ui.disclosure", { icons: appliedIcons(), documentRef: document });
       wrapFilterCaret(chevron, chevronIcon);
       toolbar.insertBefore(chevron, toolbar.firstChild);
+      placeBarTitle(toolbar);
       if (panel) {
         filterToggle = { chevron, panel };
         chevron.addEventListener("click", () => {
@@ -902,6 +906,7 @@ export function createAccountsView(api, root, options = {}) {
         },
       });
     }
+    placeBarTitle(toolbar);
   }
 
   async function setAccountMark(id, name, on) {
@@ -1228,6 +1233,7 @@ export function createAccountsView(api, root, options = {}) {
     if (groupInput) groupInput.value = formValue("groupName") || "";
     if (orgInput) orgInput.value = formValue("organization") || "";
     if (replyInput) replyInput.value = formValue("replyAddress") || "";
+    paintAccountSignature(formEl, selected);
 
     const sessionUrlInput = formEl.querySelector("#account-session-url-input");
     if (sessionUrlInput) {
@@ -1550,6 +1556,7 @@ export function createAccountsView(api, root, options = {}) {
           syncFormState(match);
         }
       }
+      await loadAccountSignatures();
       paintTree();
       paintHeader();
       paintForm();
@@ -2105,9 +2112,90 @@ export function createAccountsView(api, root, options = {}) {
       paintForm();
     });
     formEl.addEventListener("change", (event) => {
+      const target = event.target;
+      if (target instanceof Element && target.id === "account-signature-input") {
+        void saveAccountSignature(target.value);
+        return;
+      }
       updateFormState(event);
       paintForm();
     });
+  }
+
+  async function loadAccountSignatures() {
+    if (!api.signature || typeof api.signature.list !== "function") {
+      signatureRows = [];
+      signatureDefaults = [];
+      signatureIdentities = [];
+      return;
+    }
+    try {
+      const [listed, idents] = await Promise.all([
+        api.signature.list(),
+        api.identity && typeof api.identity.list === "function" ? api.identity.list() : Promise.resolve({ identities: [] }),
+      ]);
+      signatureRows = listed && Array.isArray(listed.signatures) ? listed.signatures : [];
+      signatureDefaults = listed && Array.isArray(listed.defaults) ? listed.defaults : [];
+      signatureIdentities = idents && Array.isArray(idents.identities) ? idents.identities : [];
+    } catch (err) {
+      signatureRows = [];
+      signatureDefaults = [];
+      signatureIdentities = [];
+      logFailure("signature list", err);
+    }
+  }
+
+  function accountRaId(account) {
+    if (!account || typeof account.id !== "string") {
+      return "";
+    }
+    const match = signatureIdentities.find((row) => row.accountId === account.id);
+    return match && typeof match.raId === "string" ? match.raId : "";
+  }
+
+  function paintAccountSignature(formEl, account) {
+    const select = formEl.querySelector("#account-signature-input");
+    if (!select) {
+      return;
+    }
+    const raId = accountRaId(account);
+    select.replaceChildren();
+    const empty = select.ownerDocument.createElement("option");
+    empty.value = "";
+    empty.textContent = "None";
+    select.append(empty);
+    for (const row of signatureRows) {
+      if (!row || typeof row.id !== "string") {
+        continue;
+      }
+      const option = select.ownerDocument.createElement("option");
+      option.value = row.id;
+      option.textContent = typeof row.name === "string" ? row.name : row.id;
+      select.append(option);
+    }
+    const chosen = signatureDefaults.find((row) => row.raId === raId);
+    select.value = chosen && typeof chosen.signatureId === "string" ? chosen.signatureId : "";
+    select.disabled = !account || raId === "";
+  }
+
+  async function saveAccountSignature(signatureId) {
+    const account = selectedAccount();
+    const raId = accountRaId(account);
+    if (!account || raId === "" || !api.signature || typeof api.signature.set !== "function") {
+      return;
+    }
+    try {
+      await api.signature.set({
+        accountId: account.id,
+        raId,
+        signatureId: signatureId === "" ? null : signatureId,
+      });
+      await loadAccountSignatures();
+      paintForm();
+    } catch (err) {
+      logFailure("signature default", err);
+      showBanner(err);
+    }
   }
 
   bindBars();

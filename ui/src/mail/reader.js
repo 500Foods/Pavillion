@@ -462,13 +462,16 @@ export function createMailReader(pane, options = {}) {
     button.append(text);
     return button;
   }
+  const newBtn = composeLaunch("mail-reader-new", "New", "mail.toolbar.new");
   const replyBtn = composeLaunch("mail-reader-reply", "Reply", "mail.toolbar.reply");
   const replyAllBtn = composeLaunch("mail-reader-reply-all", "Reply all", "mail.toolbar.replyAll");
   const forwardBtn = composeLaunch("mail-reader-forward", "Forward", "mail.toolbar.forward");
+  const forwardAttachBtn = composeLaunch("mail-reader-forward-attach", "Forward as attachment", "mail.toolbar.forwardAttach");
   replyBtn.disabled = true;
   replyAllBtn.disabled = true;
   forwardBtn.disabled = true;
-  composeBar.append(replyBtn, replyAllBtn, forwardBtn);
+  forwardAttachBtn.disabled = true;
+  composeBar.append(newBtn, replyBtn, replyAllBtn, forwardBtn, forwardAttachBtn);
   if (!composeTools) {
     composeBar.hidden = true;
   }
@@ -477,15 +480,25 @@ export function createMailReader(pane, options = {}) {
     replyBtn.disabled = !on;
     replyAllBtn.disabled = !on;
     forwardBtn.disabled = !on;
+    forwardAttachBtn.disabled = !on;
   }
   function startCompose(mode) {
-    if (typeof options.onCompose === "function" && messageId !== "") {
+    if (typeof options.onCompose !== "function") {
+      return;
+    }
+    if (mode === "new") {
+      options.onCompose(mode, messageId);
+      return;
+    }
+    if (messageId !== "") {
       options.onCompose(mode, messageId);
     }
   }
+  newBtn.addEventListener("click", () => startCompose("new"));
   replyBtn.addEventListener("click", () => startCompose("reply"));
   replyAllBtn.addEventListener("click", () => startCompose("reply_all"));
   forwardBtn.addEventListener("click", () => startCompose("forward"));
+  forwardAttachBtn.addEventListener("click", () => startCompose("forward_attach"));
 
   const head = doc.createElement("header");
   head.className = "mail-reader-head";

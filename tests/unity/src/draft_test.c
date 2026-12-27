@@ -312,6 +312,11 @@ void test_attribution_24h_vancouver(void) {
     TEST_ASSERT_NOT_NULL(text);
     TEST_ASSERT_NOT_NULL(strstr(text, "On 2023-11-14 14:12, Ann <ann@example.com> wrote:"));
     TEST_ASSERT_NOT_NULL(strstr(text, "| "));
+    TEST_ASSERT_EQUAL_STRING("", data_str(root, "quoteHtml"));
+    TEST_ASSERT_EQUAL_STRING("", data_str(root, "quoteText"));
+    TEST_ASSERT_NOT_NULL(strstr(data_str(root, "html"), "<blockquote"));
+    TEST_ASSERT_NOT_NULL(strstr(data_str(root, "html"), "wrote:"));
+    TEST_ASSERT_NOT_NULL(strstr(data_str(root, "html"), "<p><br></p>"));
     json_decref(root);
     remove_fixture_account("datr");
 }

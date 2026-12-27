@@ -222,7 +222,7 @@ static int data_image_ok(const char *s, size_t n) {
     return 0;
 }
 
-enum { URL_REJECT = 0, URL_REMOTE, URL_CID, URL_DATA };
+enum { URL_REJECT = 0, URL_REMOTE, URL_CID, URL_DATA, URL_BLOB };
 
 static int classify_img(const char *s, size_t n) {
     if (s == NULL || n == 0 || url_forbidden(s, n)) {
@@ -236,6 +236,9 @@ static int classify_img(const char *s, size_t n) {
     }
     if (scheme_is(s, n, "cid:")) {
         return URL_CID;
+    }
+    if (scheme_is(s, n, "pav-blob:")) {
+        return URL_BLOB;
     }
     if (data_image_ok(s, n)) {
         return URL_DATA;
@@ -503,6 +506,16 @@ static int apply_image(lxb_dom_attr_t *attr, San *s) {
         }
     }
     kind = classify_img(url, n);
+    if (s->compose && kind == URL_BLOB) {
+        wrote = set_val(attr, url, n);
+        free(url);
+        return wrote;
+    }
+    if (s->compose && kind == URL_CID) {
+        wrote = set_val(attr, url, n);
+        free(url);
+        return wrote;
+    }
     if (kind == URL_REMOTE) {
         s->has_remote = 1;
         if (!s->allow_remote) {
@@ -687,8 +700,8 @@ static int apply_style_attr(lxb_dom_attr_t *attr, San *s) {
     if (attr_dup(attr, &css, &n) != 0) {
         return -1;
     }
-    rc = pav_css_filter(css != NULL ? css : "", n, 0, s->allow_remote, s->email_rowid, s->extra, &s->has_remote,
-                        &filtered);
+    rc = pav_css_filter_mode(css != NULL ? css : "", n, 0, s->allow_remote, s->compose, s->email_rowid, s->extra,
+                             &s->has_remote, &filtered);
     free(css);
     if (rc != 0) {
         return -1;
@@ -1375,12 +1388,18 @@ static int filter_attrs(lxb_dom_element_t *el, const char *tag, San *s) {
             }
             attr = next;
             continue;
-        } else if (strcmp(tag, "img") == 0 && strcmp(name, "src") == 0) {
+        } else if ((strcmp(tag, "img") == 0 || (s->compose && (strcmp(tag, "video") == 0 || strcmp(tag, "source") == 0))) &&
+                   strcmp(name, "src") == 0) {
             if (apply_image(attr, s) != 0) {
                 return -1;
             }
             attr = next;
             continue;
+        } else if (s->compose && strcmp(tag, "video") == 0 &&
+                   (strcmp(name, "controls") == 0 || strcmp(name, "width") == 0 || strcmp(name, "height") == 0)) {
+            drop = 0;
+        } else if (s->compose && strcmp(tag, "source") == 0 && strcmp(name, "type") == 0) {
+            drop = 0;
         } else if (strcmp(tag, "img") == 0 && (strcmp(name, "loading") == 0 || strcmp(name, "decoding") == 0)) {
             static const char *const k_loading[] = {"auto", "eager", "lazy"};
             static const char *const k_decoding[] = {"async", "auto", "sync"};
@@ -1512,8 +1531,8 @@ static int handle_style(lxb_dom_element_t *el, San *s) {
         free(raw);
         return -1;
     }
-    if (pav_css_filter(raw != NULL ? raw : "", raw_n, 1, s->allow_remote, s->email_rowid, s->extra, &s->has_remote,
-                       &filtered) != 0) {
+    if (pav_css_filter_mode(raw != NULL ? raw : "", raw_n, 1, s->allow_remote, s->compose, s->email_rowid, s->extra,
+                            &s->has_remote, &filtered) != 0) {
         free(raw);
         return -1;
     }
@@ -1536,7 +1555,7 @@ static int handle_style(lxb_dom_element_t *el, San *s) {
     return 0;
 }
 
-static int classify_tag(const char *tag) {
+static int classify_tag(const char *tag, int compose) {
     if (strcmp(tag, "style") == 0) {
         return ACT_STYLE;
     }
@@ -1550,6 +1569,9 @@ static int classify_tag(const char *tag) {
         return ACT_DROP;
     }
     if (listed(tag, k_keep, sizeof(k_keep) / sizeof(k_keep[0]))) {
+        return ACT_KEEP;
+    }
+    if (compose && (strcmp(tag, "video") == 0 || strcmp(tag, "source") == 0)) {
         return ACT_KEEP;
     }
     return ACT_UNWRAP;
@@ -1684,7 +1706,7 @@ static int finish_element(lxb_dom_node_t *node, San *s) {
         unwrap(node);
         return 0;
     }
-    act = classify_tag(tag);
+    act = classify_tag(tag, s->compose);
     if (act == ACT_TITLE) {
         strip_attrs(el);
         return 0;
@@ -1728,7 +1750,7 @@ static int enter_node(lxb_dom_node_t *node, San *s) {
         tag[0] = '\0';
         act = ACT_UNWRAP;
     } else {
-        act = classify_tag(tag);
+        act = classify_tag(tag, s->compose);
     }
     if (act == ACT_DROP) {
         /* Untrusted mail still drops every input. Trusted viewing keeps a

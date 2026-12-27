@@ -231,6 +231,8 @@ export function mockTransport() {
   const exportFiles = new Map();
   let mockOp = 0;
   const mockDrafts = new Map();
+  const mockSignatures = new Map();
+  const mockSigDefaults = [];
 
   async function call(cmd, args) {
     const input = args ?? {};
@@ -479,12 +481,22 @@ export function mockTransport() {
         subject: "",
         text: "",
         html: "",
+        quoteHtml: "",
+        quoteText: "",
         format: prefs.mail && prefs.mail.composeFormat === "plain" ? "plain" : "html",
         attachments: [],
         references: [],
         updatedMs: Date.now(),
         serverEmailId: null,
+        raId: "default/a1",
       };
+      if (draft.mode === "reply" || draft.mode === "reply_all" || draft.mode === "forward") {
+        const quote = draft.mode === "forward"
+          ? "<p>---------- Forwarded message ----------</p><p>Quoted letter</p>"
+          : "<p>On 2026-12-26 12:00, Ann &lt;ann@example.com&gt; wrote:</p><blockquote><p>Quoted letter</p></blockquote>";
+        draft.html = `<p><br></p>${quote}`;
+        draft.text = "Quoted letter";
+      }
       mockDrafts.set(id, draft);
       return structuredClone(draft);
     }
@@ -533,6 +545,123 @@ export function mockTransport() {
       const text = typeof input.html === "string" ? html.replace(/<[^>]+>/g, "") : input.text;
       const words = String(text || "").trim() === "" ? 0 : String(text).trim().split(/\s+/).length;
       return { html, text, wordCount: words, readingGrade: null };
+    }
+    if (cmd === "draft.attach") {
+      if (typeof input.draftId !== "string" || !mockDrafts.has(input.draftId)) {
+        throw fail("not_found", "draft is missing");
+      }
+      if (typeof input.path !== "string" || input.path === "" || typeof input.inline !== "boolean") {
+        throw fail("bad_args", "draftId, path, and inline are required");
+      }
+      const draft = mockDrafts.get(input.draftId);
+      mockOp += 1;
+      const name = input.path.split(/[/\\]/).pop() || "attachment";
+      const hash = `${"a".repeat(56)}${String(mockOp).padStart(8, "0")}`.slice(0, 64);
+      const row = {
+        id: `att-mock-${mockOp}`,
+        name,
+        mime: name.endsWith(".png") ? "image/png" : "application/octet-stream",
+        size: 12,
+        hash,
+        inline: input.inline === true,
+      };
+      if (row.inline) {
+        row.cid = `pav-${hash}@pavillion`;
+      }
+      draft.attachments = Array.isArray(draft.attachments) ? draft.attachments : [];
+      draft.attachments.push(row);
+      return structuredClone(draft);
+    }
+    if (cmd === "draft.detach") {
+      if (typeof input.draftId !== "string" || !mockDrafts.has(input.draftId)) {
+        throw fail("not_found", "draft is missing");
+      }
+      const draft = mockDrafts.get(input.draftId);
+      const before = Array.isArray(draft.attachments) ? draft.attachments.length : 0;
+      draft.attachments = (draft.attachments || []).filter((row) => row.id !== input.id);
+      if (draft.attachments.length === before) {
+        throw fail("not_found", "attachment is missing");
+      }
+      return structuredClone(draft);
+    }
+    if (cmd === "draft.mime") {
+      if (typeof input.id !== "string" || !mockDrafts.has(input.id)) {
+        throw fail("not_found", "draft is missing");
+      }
+      return { path: `/tmp/${input.id}.eml` };
+    }
+    if (cmd === "signature.list") {
+      return {
+        signatures: [...mockSignatures.values()].map((row) => structuredClone(row)),
+        defaults: structuredClone(mockSigDefaults),
+      };
+    }
+    if (cmd === "signature.set") {
+      if (input.name === undefined && typeof input.raId === "string") {
+        const next = mockSigDefaults.filter((row) => {
+          if (row.raId !== input.raId) {
+            return true;
+          }
+          return typeof input.identityId === "string" ? row.identityId !== input.identityId : false;
+        });
+        mockSigDefaults.length = 0;
+        mockSigDefaults.push(...next);
+        if (typeof input.signatureId === "string" && input.signatureId !== "") {
+          const idents = [{
+            accountId: "default",
+            raId: "default/a1",
+            id: "idn1",
+          }].filter((row) => row.raId === input.raId);
+          const targets = typeof input.identityId === "string"
+            ? idents.filter((row) => row.id === input.identityId)
+            : idents;
+          for (const ident of targets) {
+            mockSigDefaults.push({
+              accountId: input.accountId || ident.accountId || "default",
+              raId: input.raId,
+              identityId: ident.id,
+              signatureId: input.signatureId,
+            });
+          }
+        }
+        return { ok: true };
+      }
+      if (typeof input.name !== "string" || input.name === "") {
+        throw fail("bad_args", "name is required");
+      }
+      mockOp += 1;
+      const id = typeof input.id === "string" && input.id !== "" ? input.id : `sg-mock-${mockOp}`;
+      const parts = Array.isArray(input.parts) ? structuredClone(input.parts) : [];
+      if (typeof input.attachPath === "string" && input.attachPath !== "") {
+        const hash = `${"b".repeat(56)}${String(mockOp).padStart(8, "0")}`.slice(0, 64);
+        parts.push({
+          cid: `pav-${hash}@pavillion`,
+          hash,
+          name: input.attachPath.split(/[/\\]/).pop() || "image",
+          mime: "image/png",
+          size: 12,
+          inline: input.attachInline !== false,
+        });
+      }
+      const prev = mockSignatures.get(id);
+      const row = {
+        id,
+        name: input.name,
+        group: typeof input.group === "string" ? input.group.trim() : (prev && typeof prev.group === "string" ? prev.group : ""),
+        html: typeof input.html === "string" ? input.html : "",
+        text: typeof input.text === "string" ? input.text : "",
+        updatedMs: Date.now(),
+        parts,
+      };
+      mockSignatures.set(id, row);
+      return structuredClone(row);
+    }
+    if (cmd === "signature.delete") {
+      if (typeof input.id !== "string" || !mockSignatures.has(input.id)) {
+        throw fail("not_found", "signature is missing");
+      }
+      mockSignatures.delete(input.id);
+      return {};
     }
     if (cmd === "draft.discard") {
       if (typeof input.id !== "string" || !mockDrafts.has(input.id)) {

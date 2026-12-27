@@ -172,6 +172,10 @@ test("Icons groups the registry, checks defaults, and searches by name", () => {
   const search = host.querySelector("#icons-search");
   expect(search.placeholder).toBe("Search icons");
   expect(host.querySelector("#icons-toolbar .pav-search")).not.toBeNull();
+  const iconsBar = host.querySelector("#icons-toolbar");
+  expect(iconsBar.firstElementChild.id).toBe("icons-filter-toggle");
+  expect(iconsBar.querySelector("#icons-filter-toggle").nextElementSibling.classList.contains("help-filter-separator")).toBe(true);
+  expect(iconsBar.querySelector(".help-filter-separator").nextElementSibling.classList.contains("pav-module-title")).toBe(true);
   expect(host.querySelector("#icons-tree-pane #icons-footer")).not.toBeNull();
   expect(host.querySelector(".settings-detail #icons-detail-footer")).not.toBeNull();
   expect(host.querySelector("#icons-footer .pav-module-footer-end")).toBeNull();

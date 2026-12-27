@@ -37,7 +37,8 @@ html {
 
 .sun-editor .se-wrapper-wysiwyg,
 .sun-editor .se-code-wrapper,
-.compose-plain {
+.compose-plain,
+.compose-quote-text {
   zoom: var(--compose-body-zoom, 1);
 }
 
@@ -46,6 +47,67 @@ html {
 .compose-plain,
 .sun-editor {
   height: 100%;
+}
+
+#compose-root {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+#compose-root > .sun-editor,
+#compose-root > .compose-plain-wrap {
+  flex: 1 1 auto;
+  min-height: 4rem;
+  height: auto;
+}
+
+#compose-root > .compose-quote-split {
+  flex: none;
+  height: 6px;
+  cursor: row-resize;
+  background: var(--compose-bar-border, #3a2020);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+#compose-root > .compose-quote-split[hidden],
+#compose-root > .compose-quote[hidden] {
+  display: none;
+}
+
+#compose-root > .compose-quote {
+  display: flex;
+  flex: 0 0 45%;
+  min-height: 4rem;
+  min-width: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+#compose-root > .compose-quote-frame,
+#compose-root > .compose-quote .compose-quote-frame,
+#compose-root > .compose-quote .compose-quote-text {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  margin: 0;
+  background: #fff;
+  color: #111;
+}
+
+#compose-root > .compose-quote .compose-quote-text {
+  overflow: auto;
+  padding: 0.6rem 0.75rem;
+  white-space: pre-wrap;
+  font: inherit;
+}
+
+#compose-root > .se-status-bar,
+#compose-root > .compose-plain-bar {
+  flex: none;
 }
 
 .compose-plain-wrap {
@@ -68,11 +130,14 @@ html {
 }
 
 .compose-plain-bar,
-.sun-editor .se-status-bar {
+.sun-editor .se-status-bar,
+#compose-root > .se-status-bar {
   display: flex;
   align-items: center;
   flex: none;
+  flex-wrap: nowrap;
   box-sizing: border-box;
+  width: 100%;
   height: var(--compose-bar-height, 36px);
   min-height: var(--compose-bar-height, 36px);
   padding: 0 var(--compose-bar-pad-x, 14px);
@@ -81,20 +146,26 @@ html {
   border-top: 1px solid var(--compose-bar-border, #333);
   font-size: var(--compose-bar-font, 14px);
   line-height: 1;
+  white-space: nowrap;
   overflow: hidden;
   cursor: default;
 }
 
-.sun-editor .se-status-bar .se-navigation {
+.sun-editor .se-status-bar .se-navigation,
+#compose-root > .se-status-bar .se-navigation {
   display: flex;
   align-items: center;
   align-self: stretch;
+  flex: 1 1 auto;
+  min-width: 0;
   height: auto;
   margin: 0;
   padding: 0;
   color: inherit;
   font-size: var(--compose-bar-font, 14px);
   line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
 .compose-stats {
@@ -163,7 +234,7 @@ html {
   background: var(--compose-bar-bg, #160808);
   color: var(--compose-bar-color, #e8e8e8);
   outline: none;
-  overflow: hidden;
+  overflow: visible;
   border-bottom: 1px solid var(--compose-bar-border, #333);
 }
 
@@ -212,6 +283,38 @@ html {
 
 #compose-root .sun-editor .se-toolbar .se-btn {
   width: var(--compose-bar-height, 36px);
+}
+
+#compose-root .compose-signature-wrap {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+}
+
+#compose-root .compose-signature-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 20;
+  min-width: 10rem;
+  margin: 0;
+  padding: 0.2rem 0;
+  list-style: none;
+  color: var(--compose-bar-color, #e8e8e8);
+  background: var(--compose-bar-bg, #2a2a2a);
+  border: 1px solid var(--compose-bar-border, #333);
+}
+
+#compose-root .compose-signature-list li {
+  padding: 0.3rem 0.7rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+#compose-root .compose-signature-list li:hover,
+#compose-root .compose-signature-list li:focus {
+  background-color: color-mix(in srgb, var(--compose-bar-color, #e8e8e8) 12%, transparent);
 }
 
 #compose-root .sun-editor .se-toolbar .se-btn-select {

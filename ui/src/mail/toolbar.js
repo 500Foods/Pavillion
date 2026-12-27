@@ -1,6 +1,6 @@
-/* Mail workspace toolbar (Q-2). Filter chevron, folder path, Reply,
-   Reply all, and Forward against search, a host for the query field,
-   and the Help jump. */
+/* Mail workspace toolbar (Q-2). Filter chevron, folder path, New, Reply,
+   Reply all, Forward, and Forward as attachment against search, a host
+   for the query field, and the Help jump. */
 
 import { appliedIcons, iconNode } from "../common/icons/registry.js";
 import { createFilterStrip, wrapFilterCaret } from "../common/filter-strip.js";
@@ -18,13 +18,13 @@ function paintIcon(button, key, documentRef) {
   }
 }
 
-function composeButton(doc, id, label, iconKey, tips) {
+function composeButton(doc, id, label, iconKey, tips, disabled) {
   const button = doc.createElement("button");
   button.type = "button";
   button.id = id;
   button.className = "mail-toolbar-compose-btn";
   button.setAttribute("aria-label", label);
-  button.disabled = true;
+  button.disabled = disabled !== false;
   const icon = iconNode(iconKey, { icons: appliedIcons(), documentRef: doc });
   if (icon) {
     icon.draggable = false;
@@ -90,10 +90,12 @@ export function createMailToolbar(bar, panel, options = {}) {
 
   const compose = doc.createElement("div");
   compose.className = "mail-toolbar-compose";
+  const newbie = composeButton(doc, "mail-new", "New", "mail.toolbar.new", tips, false);
   const reply = composeButton(doc, "mail-reply", "Reply", "mail.toolbar.reply", tips);
   const replyAll = composeButton(doc, "mail-reply-all", "Reply all", "mail.toolbar.replyAll", tips);
   const forward = composeButton(doc, "mail-forward", "Forward", "mail.toolbar.forward", tips);
-  compose.append(reply, replyAll, forward);
+  const forwardAttach = composeButton(doc, "mail-forward-attach", "Forward as attachment", "mail.toolbar.forwardAttach", tips);
+  compose.append(newbie, reply, replyAll, forward, forwardAttach);
 
   const searchHost = doc.createElement("div");
   searchHost.className = "mail-toolbar-search";
@@ -121,12 +123,16 @@ export function createMailToolbar(bar, panel, options = {}) {
       }
     };
   }
+  const newClick = onCompose("new");
   const replyClick = onCompose("reply");
   const replyAllClick = onCompose("reply_all");
   const forwardClick = onCompose("forward");
+  const forwardAttachClick = onCompose("forward_attach");
+  newbie.addEventListener("click", newClick);
   reply.addEventListener("click", replyClick);
   replyAll.addEventListener("click", replyAllClick);
   forward.addEventListener("click", forwardClick);
+  forwardAttach.addEventListener("click", forwardAttachClick);
 
   let strip = null;
   if (panel) {
@@ -196,6 +202,7 @@ export function createMailToolbar(bar, panel, options = {}) {
       reply.disabled = !on;
       replyAll.disabled = !on;
       forward.disabled = !on;
+      forwardAttach.disabled = !on;
     },
     setMode(threaded) {
       if (strip && typeof strip.setMode === "function") {
@@ -204,9 +211,11 @@ export function createMailToolbar(bar, panel, options = {}) {
     },
     stop() {
       chevron.removeEventListener("click", onToggle);
+      newbie.removeEventListener("click", newClick);
       reply.removeEventListener("click", replyClick);
       replyAll.removeEventListener("click", replyAllClick);
       forward.removeEventListener("click", forwardClick);
+      forwardAttach.removeEventListener("click", forwardAttachClick);
       if (strip) {
         strip.stop();
       }

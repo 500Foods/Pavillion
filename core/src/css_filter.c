@@ -23,6 +23,7 @@ typedef struct Tok {
 
 typedef struct CssOut {
     int allow_remote;
+    int compose;
     int64_t email_rowid;
     const char *const *extra;
     int has_remote;
@@ -991,14 +992,16 @@ static int parse_selector(Tok *t, size_t n, size_t *i, Buf *sel, CssOut *o) {
                 }
                 continue;
             }
-            if (buf_puts(sel, ".m-") != 0 || buf_add(sel, t[*i].raw, t[*i].raw_n) != 0) {
+            if ((!o->compose && buf_puts(sel, ".m-") != 0) || (o->compose && buf_puts(sel, ".") != 0) ||
+                buf_add(sel, t[*i].raw, t[*i].raw_n) != 0) {
                 return -1;
             }
             (*i)++;
             continue;
         }
         if (bracket == 0 && tok->type == LXB_CSS_SYNTAX_TOKEN_HASH) {
-            if (!ident_ok(tok->raw, tok->raw_n) || buf_puts(sel, "#m-") != 0 || buf_add(sel, tok->raw, tok->raw_n) != 0) {
+            if (!ident_ok(tok->raw, tok->raw_n) || (!o->compose && buf_puts(sel, "#m-") != 0) ||
+                (o->compose && buf_puts(sel, "#") != 0) || buf_add(sel, tok->raw, tok->raw_n) != 0) {
                 bad = 1;
             }
             (*i)++;
@@ -1617,8 +1620,8 @@ static int escape_lt(Buf *b) {
     return 0;
 }
 
-int pav_css_filter(const char *css, size_t css_len, int is_stylesheet, int allow_remote, int64_t email_rowid,
-                   const char *const *extra_properties, int *has_remote, char **out) {
+int pav_css_filter_mode(const char *css, size_t css_len, int is_stylesheet, int allow_remote, int compose,
+                        int64_t email_rowid, const char *const *extra_properties, int *has_remote, char **out) {
     Tok *toks = NULL;
     size_t n = 0;
     size_t i = 0;
@@ -1640,6 +1643,7 @@ int pav_css_filter(const char *css, size_t css_len, int is_stylesheet, int allow
     memset(&buf, 0, sizeof(buf));
     memset(&ctx, 0, sizeof(ctx));
     ctx.allow_remote = allow_remote;
+    ctx.compose = compose ? 1 : 0;
     ctx.email_rowid = email_rowid;
     ctx.extra = extra_properties;
     if (collect_toks(css, css_len, &toks, &n) != 0) {
@@ -1666,4 +1670,10 @@ int pav_css_filter(const char *css, size_t css_len, int is_stylesheet, int allow
     }
     *out = buf.data;
     return 0;
+}
+
+int pav_css_filter(const char *css, size_t css_len, int is_stylesheet, int allow_remote, int64_t email_rowid,
+                   const char *const *extra_properties, int *has_remote, char **out) {
+    return pav_css_filter_mode(css, css_len, is_stylesheet, allow_remote, 0, email_rowid, extra_properties, has_remote,
+                               out);
 }

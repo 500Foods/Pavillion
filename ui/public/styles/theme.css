@@ -2095,6 +2095,36 @@
   padding: 0;
 }
 
+.pav-root .compose-quote {
+  display: flex;
+  flex: 1;
+  min-height: 8rem;
+  padding: 0;
+  border-top: 1px solid var(--pav-border);
+}
+
+.pav-root .compose-quote[hidden] {
+  display: none;
+}
+
+.pav-root .compose-quote-frame,
+.pav-root .compose-quote-text {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  margin: 0;
+  background: var(--pav-surface-button);
+  color: inherit;
+}
+
+.pav-root .compose-quote-text {
+  overflow: auto;
+  padding: 0.6rem 0.75rem;
+  white-space: pre-wrap;
+  font: inherit;
+}
+
 .pav-root .compose-body textarea,
 .pav-root .compose-frame {
   flex: 1;
@@ -2146,6 +2176,83 @@
 
 .pav-root .compose-actions {
   flex: 0 0 auto;
+}
+
+.pav-root .compose-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pav-root .compose-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 16rem;
+  padding: 0.1rem 0.35rem;
+  border: 1px solid var(--pav-border);
+  border-radius: 0.15rem;
+  color: var(--pav-text);
+  background: var(--pav-surface-button);
+}
+
+.pav-root .compose-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pav-root .compose-chip-size {
+  color: var(--pav-text-muted);
+}
+
+.pav-root .compose-chip-x {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0 0.15rem;
+}
+
+.pav-root .signatures-editor {
+  min-height: 0;
+  margin: 0;
+  flex: 1 1 auto;
+}
+
+.pav-root #signatures-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+}
+
+.pav-root #signatures-form[hidden] {
+  display: none;
+}
+
+.pav-root .signatures-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.25rem;
+}
+
+.pav-root .signatures-field {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  flex: 1 1 12rem;
+}
+
+.pav-root .signatures-field input {
+  flex: 1;
+  min-width: 0;
 }
 
 .pav-root .composer-identity {
@@ -5115,7 +5222,7 @@
   line-height: 1;
 }
 /* D-10: a module fills its area; a split body meets both bars. */
-.pav-root :is([data-settings="accounts"], [data-settings="icons"], [data-settings="libraries"], [data-settings="assets"], [data-settings="shortcuts"]) > .settings-body {
+.pav-root :is([data-settings="accounts"], [data-settings="icons"], [data-settings="libraries"], [data-settings="assets"], [data-settings="signatures"], [data-settings="shortcuts"]) > .settings-body {
   display: flex;
   flex-direction: column;
   padding: 0;

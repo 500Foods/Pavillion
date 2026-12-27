@@ -106,6 +106,8 @@ CREATE TABLE attachment (email_rowid INT REFERENCES email ON DELETE CASCADE, par
 -- remote_image is schema v12, migration 012 (Andrew, 2026-12-25). Load writes one row per saved remote picture.
 CREATE TABLE remote_image (email_rowid INT NOT NULL REFERENCES email ON DELETE CASCADE, url TEXT NOT NULL,
   blob_id TEXT NOT NULL, name TEXT, mime TEXT, size INT, PRIMARY KEY (email_rowid, url));
+-- signature, signature_part, and identity.signature_id are schema v13, migration 013 (O-4, Andrew, 2026-12-26).
+-- signature.grp is schema v14, migration 014 (O-4, Andrew, 2026-12-26). The wire name is group.
 CREATE VIRTUAL TABLE email_fts USING fts5(subject, from_text, to_text, body,
   content='', tokenize='unicode61 remove_diacritics 2');
 CREATE TABLE remote_allow (pattern TEXT PRIMARY KEY, kind TEXT NOT NULL);  -- 002. Unused. Nothing writes it. L-3 drops it. Do not edit 002_mail.sql
@@ -188,6 +190,26 @@ ALTER TABLE smart_folder ADD COLUMN query TEXT;
 ```
 
 `011_smart_icon.sql` is `user_version` 11. `icon` is an Icon Wizard snippet for a custom smart folder, or NULL. `query` is a Mail search string for a search smart folder, or NULL. A starter leaves both NULL. The N Lock owns when those values are written.
+
+### Schema v13 (O-4, Andrew, 2026-12-26)
+
+```sql
+CREATE TABLE signature (id TEXT PRIMARY KEY, name TEXT NOT NULL, html TEXT, text TEXT, updated INT);
+CREATE TABLE signature_part (signature_id TEXT NOT NULL REFERENCES signature ON DELETE CASCADE,
+  cid TEXT NOT NULL, blob_id TEXT NOT NULL, name TEXT, mime TEXT, size INT,
+  PRIMARY KEY (signature_id, cid));
+ALTER TABLE identity ADD COLUMN signature_id TEXT;
+```
+
+`013_signature.sql` is `user_version` 13. Do not edit `001_accounts.sql`. A named signature is local. `signature_part` names each cid image or video. `identity.signature_id` is that identity's default, or NULL. An account default writes the same value onto every identity of that remote account (Andrew, 2026-12-26). The O Lock owns when those values are written. Writes go through `pav_db_write`.
+
+### Schema v14 (O-4, Andrew, 2026-12-26)
+
+```sql
+ALTER TABLE signature ADD COLUMN grp TEXT NOT NULL DEFAULT '';
+```
+
+`014_signature_group.sql` is `user_version` 14. Do not edit `013_signature.sql`. `grp` is the signature Group. The wire name is `group`. An empty Group is stored as `''`. A signature already stored reads as an empty Group. The O Lock owns when that value is written. Writes go through `pav_db_write`.
 
 ### Schema v3 (L-3)
 

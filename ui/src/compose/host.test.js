@@ -124,6 +124,36 @@ test("composeChrome sizes a hidden footer from Button bars CSS", () => {
   expect(theme.icon).toBeCloseTo(22.08 * 1.2);
 });
 
+test("composeChrome reads the Signatures detail footer", () => {
+  // html-ok: static test fixture, not outside data.
+  document.body.innerHTML = `
+    <div class="pav-root" style="font-size:16px">
+      <div class="button-bar" id="other-bar" style="font-size:11px"></div>
+      <div class="settings-detail">
+        <div class="compose-body"></div>
+        <div class="button-bar pav-module-footer pav-detail-footer" id="signatures-detail-footer" style="font-size:14px;color:rgb(232,232,232);background-color:rgb(22, 8, 8)">
+          <button class="pav-labeled-action" style="padding-left:18px">
+            <i class="icon" style="font-size:23px"></i>
+            <span>Save</span>
+          </button>
+        </div>
+      </div>
+    </div>`;
+  const root = document.querySelector(".pav-root");
+  root.style.setProperty("--pav-border", "#333");
+  root.style.setProperty("--pav-text-muted", "#9a9a9a");
+  const wrap = document.querySelector(".compose-body");
+  const bar = document.querySelector("#signatures-detail-footer");
+  const icon = bar.querySelector(".icon");
+  bar.getBoundingClientRect = () => ({ height: 36, width: 400, top: 0, left: 0, bottom: 36, right: 400, x: 0, y: 0 });
+  Object.defineProperty(bar, "offsetHeight", { configurable: true, value: 36 });
+  icon.getBoundingClientRect = () => ({ height: 18, width: 18, top: 0, left: 0, bottom: 18, right: 18, x: 0, y: 0 });
+  Object.defineProperty(icon, "offsetHeight", { configurable: true, value: 18 });
+  const theme = composeChrome(document, wrap);
+  expect(theme.font).toBe(14);
+  expect(theme.height).toBe(36);
+});
+
 test("paintedIcons posts a Classic Solid i when the kit is off", async () => {
   document.body.replaceChildren();
   dropPaintedIcons();
@@ -278,4 +308,24 @@ test("the composer frame paints duotone layers", () => {
   const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "frame.css"), "utf8");
   expect(css).toMatch(/\.svg-inline--fa \.fa-secondary\s*\{[^}]*opacity:\s*var\(--fa-secondary-opacity,\s*0\.4\)/);
   expect(css).toMatch(/\.svg-inline--fa \.fa-primary\s*\{[^}]*opacity:\s*var\(--fa-primary-opacity,\s*1\)/);
+});
+
+test("the Signature list is not clipped by the editor toolbar", () => {
+  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "frame.css"), "utf8");
+  expect(css).toMatch(/#compose-root \.sun-editor \.se-toolbar \{[^}]*overflow:\s*visible;/);
+  expect(css).toMatch(/#compose-root \.compose-signature-list \{[^}]*z-index:\s*20;/);
+});
+
+test("the pinned status bar keeps the Button bars size", () => {
+  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "frame.css"), "utf8");
+  expect(css).toMatch(/#compose-root > \.se-status-bar \{[^}]*height:\s*var\(--compose-bar-height/);
+  expect(css).toMatch(/#compose-root > \.se-status-bar \{[^}]*white-space:\s*nowrap;/);
+  expect(css).toMatch(/#compose-root > \.se-status-bar \.se-navigation \{[^}]*white-space:\s*nowrap;/);
+});
+
+test("the pictured quote host is not CSS-zoomed", () => {
+  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "frame.css"), "utf8");
+  expect(css).toMatch(/\.compose-quote-text \{[^}]*zoom:\s*var\(--compose-body-zoom/);
+  expect(css).not.toMatch(/\.compose-quote \{[^}]*zoom:\s*var\(--compose-body-zoom/);
+  expect(css).toMatch(/#compose-root > \.compose-quote \{[^}]*overflow:\s*hidden;/);
 });

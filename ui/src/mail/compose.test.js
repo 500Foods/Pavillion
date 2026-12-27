@@ -66,10 +66,29 @@ test("Compose opens a composer with From, Reply-To, To, Cc, Bcc, Subject, and a 
   expect(panel.querySelectorAll(".compose-label")).toHaveLength(6);
   expect(panel.querySelector(".compose-actions").classList.contains("button-bar")).toBe(true);
   expect(panel.querySelector('[aria-label="Discard"]')).not.toBeNull();
+  expect(panel.querySelector('[aria-label="Attach"]')).not.toBeNull();
+  expect(panel.querySelector(".compose-chips")).not.toBeNull();
   expect(panel.querySelector('[aria-label="Save"]')).not.toBeNull();
   expect(panel.querySelector('[aria-label="Save and Close"]')).not.toBeNull();
   expect(panel.querySelector('[aria-label="Send"]').disabled).toBe(true);
   expect(transport.seen.some((item) => item.cmd === "draft.new")).toBe(true);
+});
+
+test("New on the Mail toolbar opens a blank draft", async () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const transport = mockTransport();
+  const api = createApi(transport);
+  await mount(el, api, { hostServices: { setRootFontSize() {} } });
+  const root = el.querySelector(".pav-root");
+  const newbie = root.querySelector("#mail-new");
+  expect(newbie).not.toBeNull();
+  expect(newbie.disabled).toBe(false);
+  expect(newbie.textContent).toBe("New");
+  newbie.click();
+  await flush();
+  expect(root.querySelector(".mail-compose")).not.toBeNull();
+  expect(transport.seen.some((item) => item.cmd === "draft.new" && item.args && item.args.mode === "new")).toBe(true);
 });
 
 test("a usable address becomes a pill on space, and a pill can move to Cc", async () => {

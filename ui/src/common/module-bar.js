@@ -387,6 +387,28 @@ export function paintFooterNav(bar, ids, currentId) {
   }
 }
 
+/* Title at the left. Only a filter chevron, and its separator, may sit
+   before it (Andrew, 2026-12-26). */
+export function placeBarTitle(bar) {
+  if (!bar) {
+    return bar;
+  }
+  const title = bar.querySelector(":scope > .pav-module-title, :scope > .settings-bar-title");
+  if (!title) {
+    return bar;
+  }
+  const chevron = bar.querySelector(":scope > .pav-filter-chevron");
+  const separator = bar.querySelector(":scope > .help-filter-separator");
+  bar.prepend(title);
+  if (separator) {
+    bar.prepend(separator);
+  }
+  if (chevron) {
+    bar.prepend(chevron);
+  }
+  return bar;
+}
+
 /* Mount a built bar into a host already in the page markup. The host keeps
    its own children (a Help jump, debug buttons) after the built items, and
    stays the .button-bar element, so Button bars zoom (applied to the markup
@@ -407,11 +429,16 @@ export function mountBar(host, bar) {
     }
   }
   const incomingTitle = bar.querySelector(":scope > .pav-module-title");
-  if (incomingTitle && host.querySelector(":scope > .pav-module-title, :scope > .settings-bar-title")) {
+  const hostTitle = host.querySelector(":scope > .pav-module-title, :scope > .settings-bar-title");
+  if (incomingTitle && hostTitle) {
     incomingTitle.remove();
   }
-  host.prepend(...bar.childNodes);
-  return host;
+  if (hostTitle) {
+    hostTitle.after(...bar.childNodes);
+  } else {
+    host.prepend(...bar.childNodes);
+  }
+  return placeBarTitle(host);
 }
 
 /* Where First, Previous, Next, Last, and a page step go from currentId.

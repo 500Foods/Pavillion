@@ -34,15 +34,23 @@ test("the mail toolbar opens the shared filter strip and paints the path", () =>
   expect(panel.querySelector('[data-filter="expand"]').nextElementSibling.dataset.filter).toBe("unthreaded");
   expect(panel.querySelector('[data-filter="unthreaded"]').getAttribute("aria-pressed")).toBe("true");
   expect(panel.querySelector('[data-filter="threaded"]').getAttribute("aria-pressed")).toBe("false");
+  expect(bar.querySelector("#mail-new")).not.toBeNull();
   expect(bar.querySelector("#mail-reply")).not.toBeNull();
   expect(bar.querySelector("#mail-reply-all")).not.toBeNull();
   expect(bar.querySelector("#mail-forward")).not.toBeNull();
+  expect(bar.querySelector("#mail-forward-attach")).not.toBeNull();
+  expect(bar.querySelector(".mail-toolbar-compose").firstElementChild.id).toBe("mail-new");
+  expect(bar.querySelector("#mail-new").textContent).toBe("New");
   expect(bar.querySelector("#mail-reply").textContent).toBe("Reply");
   expect(bar.querySelector("#mail-reply-all").textContent).toBe("Reply all");
   expect(bar.querySelector("#mail-forward").textContent).toBe("Forward");
+  expect(bar.querySelector("#mail-forward-attach").textContent).toBe("Forward as attachment");
+  expect(bar.querySelector("#mail-new .tab-icon [data-icon-key]").getAttribute("data-icon-key")).toBe("mail.toolbar.new");
   expect(bar.querySelector("#mail-reply .tab-icon [data-icon-key]").getAttribute("data-icon-key")).toBe("mail.toolbar.reply");
   expect(bar.querySelector("#mail-reply-all .tab-icon [data-icon-key]").getAttribute("data-icon-key")).toBe("mail.toolbar.replyAll");
   expect(bar.querySelector("#mail-forward .tab-icon [data-icon-key]").getAttribute("data-icon-key")).toBe("mail.toolbar.forward");
+  expect(bar.querySelector("#mail-forward-attach .tab-icon [data-icon-key]").getAttribute("data-icon-key")).toBe("mail.toolbar.forwardAttach");
+  expect(bar.querySelector("#mail-new").disabled).toBe(false);
   expect(bar.querySelector("#mail-reply").disabled).toBe(true);
   expect(bar.querySelector("#mail-mark")).toBeNull();
   expect(bar.querySelector("#mail-actions")).toBeNull();
@@ -53,6 +61,7 @@ test("the mail toolbar opens the shared filter strip and paints the path", () =>
   expect(toolbar.searchHost.nextElementSibling).toBe(bar.lastElementChild);
   expect(bar.querySelector(".mail-toolbar-compose").nextElementSibling).toBe(toolbar.searchHost);
   toolbar.setCompose(true);
+  expect(bar.querySelector("#mail-new").disabled).toBe(false);
   expect(bar.querySelector("#mail-reply").disabled).toBe(false);
   expect(panel.getAttribute("aria-hidden")).toBe("true");
   bar.querySelector("#mail-filter-toggle").click();
@@ -67,6 +76,21 @@ test("the mail toolbar opens the shared filter strip and paints the path", () =>
   toolbar.stop();
   bar.remove();
   panel.remove();
+});
+
+test("New on the mail toolbar starts a blank draft and stays on", () => {
+  const bar = document.createElement("div");
+  const panel = document.createElement("div");
+  const modes = [];
+  const toolbar = createMailToolbar(bar, panel, {
+    onCompose(mode) {
+      modes.push(mode);
+    },
+  });
+  expect(bar.querySelector("#mail-new").disabled).toBe(false);
+  bar.querySelector("#mail-new").click();
+  expect(modes).toEqual(["new"]);
+  toolbar.stop();
 });
 
 test("a pressed mark calls the list filter", () => {

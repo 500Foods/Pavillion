@@ -410,9 +410,15 @@ Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### draft.attach
 
-State: planned (O-4)
+State: real (O-4)
 
-`{draftId, path, inline}`. Attaches a file, or marks it inline.
+`{draftId, path, inline}`. `path` is an absolute path. `inline` is boolean. Copies the file into the profile SHA-256 store and appends it to the draft. Result: the Lock draft object. An omitted field, a relative path, or an unknown key is `bad_args`. A missing draft is `not_found`.
+
+### draft.detach
+
+State: real (O-4)
+
+`{draftId, id}`. Removes one attachment from the draft. Result: the Lock draft object.
 
 ### draft.discard
 
@@ -426,7 +432,7 @@ Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 State: real (O-1)
 
-`{id}` or `{messageId}`. One of them is required. `id` is the local draft id. `messageId` is `msg:<raId>:<emailId>`. A stored `$draft` with no local row is copied into `draft_local`. Result: the Lock draft object, plus `serverEmailId` (null until the first successful server save). `format` is `html` or `plain`. A missing `format` on an old row is `html`. A missing both, both present, an unknown key, or an id that is not a draft is `bad_args` or `not_found`.
+`{id}` or `{messageId}`. One of them is required. `id` is the local draft id. `messageId` is `msg:<raId>:<emailId>`. A stored `$draft` with no local row is copied into `draft_local`. Result: the Lock draft object, plus `serverEmailId` (null until the first successful server save). `format` is `html` or `plain`. A missing `format` on an old row is `html`. A missing `quoteHtml` or `quoteText` on an old row is empty. A missing both, both present, an unknown key, or an id that is not a draft is `bad_args` or `not_found`.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
@@ -434,7 +440,7 @@ Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 State: real (O-1)
 
-`{mode, sourceId?, identityId?, accountId?}`. `mode` is `new`, `reply`, `reply_all`, `forward`, or `forward_attach`. Starts a draft and writes `draft_local` at once. A new draft with omitted `identityId` uses `preferences.default_identity`, else the first identity of `accountId`, else the first identity in the profile. `reply`, `reply_all`, and `forward` with omitted `identityId` use the O Lock order: the identity whose email matches the original To, then Cc, then Bcc, else the first identity of the source mailbox's remote account, else `preferences.default_identity`. An explicit `identityId` wins. A new draft copies that identity's stored Reply-To onto `replyTo` when the identity has one. A new draft copies `preferences.mail.composeFormat` onto `format`. `reply` and `reply_all` set `inReplyTo` and `references` from `sourceId`, fill To and Cc per the O Lock, prefix the subject once, and quote the sanitized original. `forward` prefixes the subject once and quotes with the forward header block. `forward_attach` waits for O-4. Result: the Lock draft object.
+`{mode, sourceId?, identityId?, accountId?}`. `mode` is `new`, `reply`, `reply_all`, `forward`, or `forward_attach`. Starts a draft and writes `draft_local` at once. A new draft with omitted `identityId` uses `preferences.default_identity`, else the first identity of `accountId`, else the first identity in the profile. `reply`, `reply_all`, and `forward` with omitted `identityId` use the O Lock order: the identity whose email matches the original To, then Cc, then Bcc, else the first identity of the source mailbox's remote account, else `preferences.default_identity`. An explicit `identityId` wins. A new draft copies that identity's stored Reply-To onto `replyTo` when the identity has one. A new draft copies `preferences.mail.composeFormat` onto `format`. `reply` and `reply_all` set `inReplyTo` and `references` from `sourceId`, fill To and Cc per the O Lock, and prefix the subject once. `forward` prefixes the subject once. When the sanitized original has pictures, the attribution line or forward header plus that body go onto `quoteHtml` and `quoteText`, and the editable `html` is an empty paragraph. That pictured `quoteHtml` carries the light message defaults, black text on white, at the start of the head. A letter that set its own colors keeps them. When that original has no pictures, the quote goes into `html` and `text` as the traditional editable quote, and `quoteHtml` and `quoteText` stay empty. `reply`, `reply_all`, and `forward` copy the source Content-ID parts as inline attachments, copy disposition `attachment` parts as chips, fetch remote pictures with the Load caps, and rewrite those quote pictures to `cid:`. `forward_attach` prefixes the subject once, leaves To empty, and attaches the raw `.eml` of `sourceId`. Result: the Lock draft object.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
@@ -442,7 +448,7 @@ Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 State: real (O-1)
 
-`{id, to?, cc?, bcc?, replyTo?, subject?, text?, html?, identityId?, server?}`. Writes `draft_local`. `replyTo` is the draft Reply-To list. `html` is sanitized in compose mode before it is stored. When `html` is present and `text` is omitted, `text` is `pav_html_text` of that HTML. `server` true queues `draft.save` (`Email/set` create with `$draft` and `$seen`, destroying the previous server draft id). Omitted `server` is false. Result: the Lock draft object.
+`{id, to?, cc?, bcc?, replyTo?, subject?, text?, html?, identityId?, server?}`. Writes `draft_local`. `replyTo` is the draft Reply-To list. `html` is sanitized in compose mode before it is stored. When `html` is present and `text` is omitted, `text` is `pav_html_text` of that HTML. `quoteHtml` and `quoteText` stay as `draft.new` wrote them. The page does not send them. `server` true queues `draft.save` (`Email/set` create with `$draft` and `$seen`, destroying the previous server draft id). When `quoteHtml` is non-empty, that server body is one HTML document: the editable HTML, then `quoteHtml`. When `quoteHtml` is a full document, the editable HTML is inserted at the start of that body. A pictured `quoteHtml` keeps the light message defaults in that joined HTML. The plain part is then the editable text followed by `quoteText`. When `quoteHtml` is empty, the stored `html` and `text` are the body. Omitted `server` is false. Result: the Lock draft object.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
@@ -453,6 +459,12 @@ State: real (O-2)
 `{html?, text?}`. Sanitizes `html` in compose mode and returns `{html, text, wordCount, readingGrade}`. `text` is `pav_html_text` of the sanitized HTML. When `html` is omitted, `text` is required and the reply keeps that text with an empty `html`. `wordCount` and `readingGrade` are the same core count the reader stores: words of the whole text, and an English Flesch–Kincaid grade or null when that estimate is not made. A missing `html` and a missing `text`, a non-string, or an unknown key is `bad_args`. Adding this command, and adding `wordCount` and `readingGrade`, does not bump `PAVILLION_API_VERSION`.
 
 Errors: `bad_args`, `not_ready`, `internal`.
+
+### draft.mime
+
+State: real (O-4)
+
+`{id}`. Builds the draft MIME to a file under the profile cache and returns `{path}`. When `quoteHtml` is non-empty, the HTML part is one document: the editable HTML, then `quoteHtml`. When `quoteHtml` is a full document, the editable HTML is inserted at the start of that body. A pictured `quoteHtml` keeps the light message defaults in that joined HTML. The plain part is then the editable text followed by `quoteText`. When `quoteHtml` is empty, the stored `html` and `text` are the body. Inline parts are `multipart/related` with `Content-ID` matching the `cid:` in that HTML. Send stays O-5.
 
 ### draft.send
 
@@ -1163,15 +1175,21 @@ Errors: `bad_args`, `not_found`, `not_ready`, `internal`, `too_large`, `network`
 
 ### signature.list
 
-State: planned (O-4)
+State: real (O-4)
 
-Lists signatures by identity.
+No args, or `{}`. Result: `{signatures:[{id, name, group, html, text, updatedMs, parts}], defaults:[{accountId, raId, identityId, signatureId}]}`. `html` is compose-mode sanitized. `group` is free text and may be empty (Andrew, 2026-12-26). A part is `{cid, hash, name, mime, size, inline}`. A missing list is empty. Every identity on one account shares that account's default (Andrew, 2026-12-26).
 
 ### signature.set
 
-State: planned (O-4)
+State: real (O-4)
 
-Stores one identity's signature.
+`{id?, name, group?, html, text?, identityId?, accountId?, raId?, signatureId?, parts?, attachPath?, attachInline?}`. Creates or updates a named signature. `group` is free text and may be empty. A missing `group` on an update keeps the stored Group. `attachPath` is an absolute path; the file is copied into the profile SHA-256 store and appended as a part. `attachInline` true makes that part a cid part. A defaults-only call `{accountId, raId, signatureId}` with no `name` sets that account's default on every identity of `raId`, or clears it when `signatureId` is null. `{accountId, raId, identityId, signatureId}` still sets one identity. Result: the signature row, or `{ok:true}` for a default-only write.
+
+### signature.delete
+
+State: real (O-4)
+
+`{id}`. Deletes one named signature and clears any identity default that named it.
 
 ### smartfolder.create
 

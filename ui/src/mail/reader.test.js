@@ -361,10 +361,16 @@ test("Open in a tab calls onOwnTab, and a message tab hides the left header tool
   });
   expect(tabPane.querySelector(".mail-reader-tools").hidden).toBe(true);
   expect(tabPane.querySelector(".mail-reader-compose").hidden).toBe(false);
+  expect(tabPane.querySelector(".mail-reader-new")).not.toBeNull();
+  expect(tabPane.querySelector(".mail-reader-compose").firstElementChild.classList.contains("mail-reader-new")).toBe(true);
+  expect(tabPane.querySelector(".mail-reader-new").textContent).toBe("New");
+  expect(tabPane.querySelector(".mail-reader-new").disabled).toBe(false);
+  expect(tabPane.querySelector(".mail-reader-new .tab-icon [data-icon-key]").getAttribute("data-icon-key")).toBe("mail.toolbar.new");
   expect(tabPane.querySelector(".mail-reader-reply")).not.toBeNull();
   expect(tabPane.querySelector(".mail-reader-reply").textContent).toBe("Reply");
   expect(tabPane.querySelector(".mail-reader-reply-all").textContent).toBe("Reply all");
   expect(tabPane.querySelector(".mail-reader-forward").textContent).toBe("Forward");
+  expect(tabPane.querySelector(".mail-reader-forward-attach").textContent).toBe("Forward as attachment");
   expect(tabPane.querySelector(".mail-reader-reply .tab-icon [data-icon-key]").getAttribute("data-icon-key")).toBe("mail.toolbar.reply");
   expect(tabPane.querySelector(".mail-reader-side").hidden).toBe(false);
   await tabReader.open("msg:foods/a1:e1");

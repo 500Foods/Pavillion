@@ -36,6 +36,10 @@ int pav_body_take_core(void *result);
 /* Parse raw MIME and store it the same way. */
 int pav_body_store_bytes(int64_t email_rowid, const char *ra, const void *bytes, size_t len);
 
+/* CA file and https origin for fetching pictures of this message.
+   Empty strings when that trust is not stored. */
+void pav_body_mail_trust(const char *wire_id, char *ca, size_t ca_n, char *origin, size_t origin_n);
+
 /* Extract data:image pictures and top-level inline SVG drawings from the
    stored HTML into the attachment table. Idempotent. 0, or -1. */
 int pav_html_embed_ensure(int64_t email_rowid);
@@ -141,6 +145,20 @@ int pav_remote_substitute(const char *html, const PavRemoteImage *images, size_t
 int pav_remote_cache_get(int64_t email_rowid, const char *url, unsigned char **out, size_t *out_n, char *mime,
                          size_t mime_n);
 int pav_remote_cache_put(int64_t email_rowid, const char *url, const void *bytes, size_t n, const char *mime);
+
+typedef struct PavFetchedRemote {
+    char *url;
+    unsigned char *bytes;
+    size_t n;
+    char mime[32];
+} PavFetchedRemote;
+
+/* Fetch remote pictures named in html, using the Load cache and caps.
+   Does not install a viewing slot. *out is malloc'd. 0, or -1.
+   Caller frees with pav_remote_fetch_free. */
+int pav_remote_fetch_html(int64_t email_rowid, const char *html, const char *ca_file, const char *mail_origin,
+                          PavFetchedRemote **out, size_t *n);
+void pav_remote_fetch_free(PavFetchedRemote *rows, size_t n);
 
 /* Host browser fetch. 0 and bytes when the picture arrived. 1 when there is
    no host fetch or the picture did not arrive. -1 on failure. *out is

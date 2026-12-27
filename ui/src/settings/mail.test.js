@@ -39,6 +39,7 @@ test("Settings → Mail saves extra properties and drops an unsaved edit on Refr
   expect(pane.hidden).toBe(false);
   expect(root.querySelector('[data-settings="features"]').hidden).toBe(true);
   expect(pane.querySelector(".pav-module-title").textContent).toBe("Mail");
+  expect(pane.querySelector("#mail-toolbar").firstElementChild.classList.contains("pav-module-title")).toBe(true);
   expect(pane.querySelector("#mail-toolbar").lastElementChild.classList.contains("help-jump")).toBe(true);
   expect(pane.querySelector(".help-jump").getAttribute("data-help-section")).toBe("mail");
   const field = pane.querySelector("#mail-css-extra");

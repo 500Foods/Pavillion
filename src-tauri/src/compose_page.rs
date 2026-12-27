@@ -6,7 +6,7 @@
 
 use tauri::http::{header, Request, Response, StatusCode};
 
-const COMPOSE_CSP: &str = "default-src 'none'; script-src pav-compose:; style-src pav-compose: 'unsafe-inline'; font-src pav-compose: data:; img-src pav-compose: data: pav-asset: pav-system:; connect-src 'none'";
+const COMPOSE_CSP: &str = "default-src 'none'; script-src pav-compose:; style-src pav-compose: 'unsafe-inline'; font-src pav-compose: data:; img-src pav-compose: data: pav-asset: pav-system: pav-blob:; media-src pav-blob: data:; frame-src 'self'; connect-src 'none'";
 
 fn asset_path(request: &Request<Vec<u8>>) -> Option<String> {
     let path = request.uri().path().trim_start_matches('/');

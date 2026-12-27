@@ -43,6 +43,7 @@ export const SUNEDITOR_DEFAULTS = [
   se("paragraph_style", "Paragraph style", "fa-solid fa-paragraph"),
   se("text_style", "Text style", "fa-solid fa-font"),
   se("save", "Save", "fa-solid fa-floppy-disk"),
+  se("signature", "Signature", "fa-solid fa-signature"),
   se("blockquote", "Blockquote", "fa-solid fa-quote-left"),
   se("arrow_down", "Arrow down", "fa-solid fa-chevron-down"),
   se("align_justify", "Align justify", "fa-solid fa-align-justify"),

@@ -10,7 +10,7 @@ import { assetId, dropOverride, iconFormat, iconFormatLabel, iconOverrideDocumen
 import { openIconWizard } from "./wizard.js";
 import { storeSvgText } from "./store-svg.js";
 import { growWeights } from "../column-widths.js";
-import { detailFooter, mountBar } from "../module-bar.js";
+import { detailFooter, mountBar, placeBarTitle } from "../module-bar.js";
 import { ensureSplit, mountModuleTable } from "../../settings/split-table.js";
 import { createFilterStrip, wrapFilterCaret } from "../filter-strip.js";
 import { clampSavedSearches, dropSavedSearch, editSavedSearchIcon, paintSavedSearchOptions, promptSavedName, putSavedSearch, savedByQuery } from "../saved-searches.js";
@@ -793,6 +793,7 @@ export function mountIconsPanel(root, ctx) {
         separator.setAttribute("aria-hidden", "true");
         toolbar.insertBefore(separator, chevron.nextSibling);
       }
+      placeBarTitle(toolbar);
     }
     if (panel) {
       strip = createFilterStrip(panel, {

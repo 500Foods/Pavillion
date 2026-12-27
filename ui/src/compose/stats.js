@@ -1,5 +1,6 @@
-/* Composer status-bar stats. Same parts as the reader footer, without
-   attachment count until O-4. The core supplies wordCount and readingGrade. */
+/* Composer status-bar stats. Same parts as the reader footer.
+   The core supplies wordCount and readingGrade. files is the non-inline
+   attachment count. */
 
 function groupDigits(text) {
   const [whole, frac] = String(text).split(".");
@@ -7,7 +8,7 @@ function groupDigits(text) {
   return frac != null ? `${grouped}.${frac}` : grouped;
 }
 
-function formatAttachSize(size) {
+export function formatAttachSize(size) {
   if (!Number.isInteger(size) || size < 0) {
     return "";
   }
@@ -35,6 +36,7 @@ export function utf8Size(text) {
 export function composeStatsText(record, wpm) {
   const parts = [];
   const words = Number.isSafeInteger(record.wordCount) && record.wordCount > 0 ? record.wordCount : 0;
+  const files = Number.isInteger(record.files) && record.files > 0 ? record.files : 0;
   const rate = readingWpmOf(wpm);
   if (Number.isSafeInteger(record.size) && record.size > 0) {
     parts.push(formatAttachSize(record.size));
@@ -43,6 +45,11 @@ export function composeStatsText(record, wpm) {
     parts.push("1 word");
   } else if (words > 1) {
     parts.push(`${groupDigits(words)} words`);
+  }
+  if (files === 1) {
+    parts.push("1 file");
+  } else if (files > 1) {
+    parts.push(`${groupDigits(files)} files`);
   }
   if (Number.isInteger(record.readingGrade) && record.readingGrade > 0) {
     parts.push(`Grade ${record.readingGrade}`);

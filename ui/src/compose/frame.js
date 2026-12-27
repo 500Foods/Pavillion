@@ -24,6 +24,7 @@ import "@fortawesome/fontawesome-free/css/all.min.css";
 import { attachScrollbar } from "../common/scrollbar.js";
 import { codeMirrorAdapter } from "./codemirror.js";
 import { parseComposeMessage } from "./schema.js";
+import { paintQuotePane, paintQuoteZoom } from "./quote.js";
 import { nodeFromPostedIcon } from "./postedicon.js";
 import "./frame.css";
 
@@ -67,6 +68,10 @@ let plain = null;
 let format = "html";
 let lastHtml = "";
 let lastText = "";
+let quoteHtml = "";
+let quoteText = "";
+let quoteShare = 0.45;
+let bodyZoom = 1;
 let statsText = "";
 let savedRange = null;
 let baseline = "";
@@ -74,6 +79,7 @@ let undone = false;
 let chromeIcon = 18;
 let chromeFont = 14;
 let lastIcons = {};
+let signatureRows = [];
 
 function post(message) {
   parent.postMessage(message, "*");
@@ -113,12 +119,144 @@ function markDirty() {
   postHistory();
 }
 
-function disableMedia() {
-  for (const button of document.querySelectorAll('.se-toolbar button[data-command="image"], .se-toolbar button[data-command="video"]')) {
-    button.disabled = true;
-    button.setAttribute("aria-disabled", "true");
-    button.tabIndex = -1;
+function closeSignatureMenu() {
+  const menu = document.querySelector("#compose-root .compose-signature-list");
+  if (menu) {
+    menu.hidden = true;
   }
+  const button = document.querySelector("#compose-root .compose-signature");
+  if (button) {
+    button.setAttribute("aria-expanded", "false");
+  }
+}
+
+function paintSignatureSelect(rows) {
+  signatureRows = Array.isArray(rows) ? rows : signatureRows;
+  const toolbar = document.querySelector("#compose-root .sun-editor .se-toolbar .se-btn-tray")
+    || document.querySelector("#compose-root .sun-editor .se-toolbar");
+  if (!toolbar) {
+    return;
+  }
+  const named = signatureRows.filter((row) => row && typeof row.id === "string" && typeof row.name === "string");
+  let wrap = toolbar.querySelector(".compose-signature-wrap");
+  if (named.length === 0) {
+    if (wrap) {
+      wrap.remove();
+    }
+    return;
+  }
+  if (!wrap) {
+    wrap = document.createElement("div");
+    wrap.className = "compose-signature-wrap";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "se-btn compose-signature";
+    button.setAttribute("aria-label", "Signature");
+    button.setAttribute("aria-haspopup", "listbox");
+    button.setAttribute("aria-expanded", "false");
+    button.dataset.command = "signature";
+    const menu = document.createElement("ul");
+    menu.className = "compose-signature-list";
+    menu.setAttribute("role", "listbox");
+    menu.hidden = true;
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const open = menu.hidden;
+      closeSignatureMenu();
+      menu.hidden = !open;
+      button.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+    wrap.append(button, menu);
+    toolbar.insertBefore(wrap, toolbar.firstChild);
+    document.addEventListener("click", closeSignatureMenu);
+  }
+  const button = wrap.querySelector(".compose-signature");
+  const menu = wrap.querySelector(".compose-signature-list");
+  const glyph = lastIcons.signature ? nodeFromPostedIcon(lastIcons.signature, document) : null;
+  if (button) {
+    button.replaceChildren();
+    if (glyph) {
+      button.append(glyph);
+    } else {
+      const fallback = document.createElement("span");
+      fallback.textContent = "S";
+      button.append(fallback);
+    }
+  }
+  if (menu) {
+    menu.replaceChildren();
+    for (const row of named) {
+      const item = document.createElement("li");
+      item.setAttribute("role", "option");
+      item.dataset.signatureId = row.id;
+      item.textContent = row.name;
+      item.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        post({ type: "signature", id: row.id });
+        closeSignatureMenu();
+      });
+      menu.append(item);
+    }
+  }
+  paintToolbarIcons();
+}
+
+function bindMediaButtons() {
+  for (const button of document.querySelectorAll('.se-toolbar button[data-command="image"], .se-toolbar button[data-command="video"]')) {
+    if (button.dataset.pavMedia === "1") {
+      continue;
+    }
+    button.dataset.pavMedia = "1";
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      post({ type: "media", kind: button.getAttribute("data-command") === "video" ? "video" : "image" });
+    }, true);
+  }
+}
+
+function insertHtml(html) {
+  if (format === "plain" && plain) {
+    plain.value = `${plain.value}${plain.value !== "" ? "\n" : ""}${html.replace(/<[^>]+>/g, "")}`;
+    markDirty();
+    return;
+  }
+  if (editor && editor.$ && editor.$.html && typeof editor.$.html.insert === "function") {
+    editor.$.html.insert(html);
+  } else if (editor && editor.$ && editor.$.html) {
+    editor.$.html.set(`${editor.$.html.get() || ""}${html}`);
+  }
+  markDirty();
+}
+
+function insertMedia(kind, url, mime) {
+  if (typeof url !== "string" || url === "") {
+    return;
+  }
+  if (kind === "video") {
+    const type = typeof mime === "string" && mime !== "" ? mime : "video/mp4";
+    insertHtml(`<video controls src="${url}"><source src="${url}" type="${type}"></video>`);
+    return;
+  }
+  insertHtml(`<img src="${url}" alt="">`);
+}
+
+function insertSignature(html) {
+  const wrap = `<div class="pav-signature">${typeof html === "string" ? html : ""}</div>`;
+  const rootEl = document.querySelector(".sun-editor .se-wrapper-wysiwyg") || document.querySelector(".se-wrapper-inner");
+  const existing = rootEl ? rootEl.querySelector(".pav-signature") : null;
+  if (existing) {
+    const parsed = new DOMParser().parseFromString(wrap, "text/html");
+    const next = parsed.body.firstElementChild;
+    if (next) {
+      existing.replaceWith(document.importNode(next, true));
+    }
+    markDirty();
+    return;
+  }
+  insertHtml(wrap);
 }
 
 function paintStats(text) {
@@ -144,8 +282,93 @@ function ensureStats(host) {
 
 function applyZoom(zoom) {
   const scale = typeof zoom === "number" && Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  bodyZoom = scale;
   document.documentElement.style.removeProperty("zoom");
   document.documentElement.style.setProperty("--compose-body-zoom", String(scale));
+  paintQuoteZoom(root ? root.querySelector(":scope > .compose-quote") : null, bodyZoom);
+}
+
+function pinStatusBar() {
+  const bar = document.querySelector("#compose-root .se-status-bar, #compose-root .compose-plain-bar");
+  if (bar && root && bar.parentElement !== root) {
+    root.append(bar);
+  }
+}
+
+function bindQuoteSplit(split) {
+  if (!split || split.dataset.pavSplit === "1") {
+    return;
+  }
+  split.dataset.pavSplit = "1";
+  split.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) {
+      return;
+    }
+    event.preventDefault();
+    const pane = root.querySelector(":scope > .compose-quote");
+    const editor = root.querySelector(":scope > .sun-editor, :scope > .compose-plain-wrap");
+    if (!pane || !editor || pane.hidden) {
+      return;
+    }
+    const startY = event.clientY;
+    const startEditor = editor.getBoundingClientRect().height;
+    const startQuote = pane.getBoundingClientRect().height;
+    const total = startEditor + startQuote;
+    split.setPointerCapture(event.pointerId);
+    function move(ev) {
+      const nextQuote = Math.min(total - 64, Math.max(64, startQuote - (ev.clientY - startY)));
+      quoteShare = total > 0 ? nextQuote / total : quoteShare;
+      pane.style.flex = `0 0 ${nextQuote}px`;
+      editor.style.flex = "1 1 auto";
+    }
+    function up(ev) {
+      split.releasePointerCapture(ev.pointerId);
+      split.removeEventListener("pointermove", move);
+      split.removeEventListener("pointerup", up);
+    }
+    split.addEventListener("pointermove", move);
+    split.addEventListener("pointerup", up);
+  });
+}
+
+function paintFrameQuote() {
+  if (!root) {
+    return;
+  }
+  pinStatusBar();
+  let split = root.querySelector(":scope > .compose-quote-split");
+  let pane = root.querySelector(":scope > .compose-quote");
+  if (!split) {
+    split = document.createElement("div");
+    split.className = "compose-quote-split";
+    split.setAttribute("role", "separator");
+    split.setAttribute("aria-orientation", "horizontal");
+    split.setAttribute("aria-label", "Resize quote");
+    bindQuoteSplit(split);
+  }
+  if (!pane) {
+    pane = document.createElement("div");
+    pane.className = "compose-quote";
+  }
+  const bar = root.querySelector(":scope > .se-status-bar, :scope > .compose-plain-bar");
+  if (bar) {
+    root.insertBefore(split, bar);
+    root.insertBefore(pane, bar);
+  } else {
+    root.append(split, pane);
+  }
+  paintQuotePane(pane, quoteHtml, quoteText, format);
+  paintQuoteZoom(pane, bodyZoom);
+  split.hidden = pane.hidden;
+  const editor = root.querySelector(":scope > .sun-editor, :scope > .compose-plain-wrap");
+  if (pane.hidden) {
+    pane.style.flex = "";
+    if (editor) {
+      editor.style.flex = "";
+    }
+  } else {
+    pane.style.flex = `0 0 ${Math.round(quoteShare * 100)}%`;
+  }
 }
 
 function barWheel(target) {
@@ -206,6 +429,9 @@ function iconNameFor(button) {
     (button.classList.contains("se-btn-select") && button.querySelector(":scope > .se-txt"))
   ) {
     return "arrow_down";
+  }
+  if (command === "signature") {
+    return "signature";
   }
   if (COMMAND_ICON[command]) {
     return COMMAND_ICON[command];
@@ -412,6 +638,7 @@ function showPlain(text) {
   wrap.append(plain, bar);
   root.append(wrap);
   ensureStats(bar);
+  paintFrameQuote();
 }
 
 function showHtml(html, icons) {
@@ -440,6 +667,7 @@ function showHtml(html, icons) {
     icons: icons && typeof icons === "object" ? icons : {},
     iframe: false,
     height: "100%",
+    allowedClassName: "^pav-signature$",
     statusbar: true,
     statusbar_resizeEnable: false,
     externalLibs: { katex: { src: katex }, codeMirror: { src: codeMirrorAdapter() } },
@@ -449,13 +677,15 @@ function showHtml(html, icons) {
         if (editor && editor.$ && editor.$.html) {
           editor.$.html.set(html || "");
         }
-        disableMedia();
+        bindMediaButtons();
+        paintSignatureSelect(signatureRows);
         const scroller = document.querySelector(".sun-editor .se-wrapper .se-wrapper-inner");
         if (scroller) {
           attachScrollbar(scroller);
         }
         ensureStats(document.querySelector(".se-status-bar"));
         paintToolbarIcons();
+        paintFrameQuote();
         baseline = snapshot();
         undone = false;
         postHistory();
@@ -471,10 +701,14 @@ function applyInit(message) {
   format = message.format === "plain" ? "plain" : "html";
   lastHtml = message.html;
   lastText = message.text;
+  quoteHtml = typeof message.quoteHtml === "string" ? message.quoteHtml : "";
+  quoteText = typeof message.quoteText === "string" ? message.quoteText : "";
+  signatureRows = Array.isArray(message.signatures) ? message.signatures : [];
   applyZoom(message.zoom);
   applyTheme(message.theme);
   if (format === "plain") {
     showPlain(message.text);
+    paintFrameQuote();
     baseline = snapshot();
     undone = false;
     postHistory();
@@ -533,6 +767,23 @@ window.addEventListener("message", (event) => {
   }
   if (message.type === "command" && (message.name === "undo" || message.name === "redo")) {
     runHistory(message.name);
+    return;
+  }
+  if (message.type === "media") {
+    insertMedia(message.kind, message.url, message.mime);
+    return;
+  }
+  if (message.type === "signature") {
+    if (Array.isArray(message.signatures) && message.html === "" && message.text === "") {
+      paintSignatureSelect(message.signatures);
+      return;
+    }
+    if (Array.isArray(message.signatures)) {
+      paintSignatureSelect(message.signatures);
+    }
+    if (message.html !== "" || message.text !== "") {
+      insertSignature(format === "plain" ? message.text : message.html);
+    }
   }
 });
 

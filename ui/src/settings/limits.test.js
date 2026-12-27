@@ -333,6 +333,7 @@ test("Settings → Limits shows the defaults, saves them, and keeps the help jum
   expect(pane.hidden).toBe(false);
   expect(root.querySelector('[data-settings="features"]').hidden).toBe(true);
   expect(pane.querySelector(".pav-module-title").textContent).toBe("Limits");
+  expect(pane.querySelector("#limits-toolbar").firstElementChild.classList.contains("pav-module-title")).toBe(true);
   expect(pane.querySelector("#limits-toolbar").lastElementChild.classList.contains("help-jump")).toBe(true);
   expect(pane.querySelector(".help-jump").getAttribute("data-help-section")).toBe("limits");
   const bodies = pane.querySelector("#limits-bodies");

@@ -106,6 +106,7 @@ export const shellMarkup = `<div class="shell">
               <button type="button" data-heading="log"><i class="icon fa-solid fa-scroll fa-fw" data-icon-key="settings.nav.log" aria-hidden="true"></i>Logs</button>
               <button type="button" data-heading="mail"><i class="icon fa-solid fa-envelope fa-fw" data-icon-key="settings.nav.mail" aria-hidden="true"></i>Mail</button>
               <button type="button" data-heading="shortcuts"><i class="icon fa-solid fa-keyboard fa-fw" data-icon-key="settings.nav.shortcuts" aria-hidden="true"></i>Shortcuts</button>
+              <button type="button" data-heading="signatures"><i class="icon fa-solid fa-signature fa-fw" data-icon-key="settings.nav.signatures" aria-hidden="true"></i>Signatures</button>
               <button type="button" data-heading="tabs"><i class="icon fa-solid fa-window-restore fa-fw" data-icon-key="settings.nav.tabs" aria-hidden="true"></i>Tabs</button>
               <button type="button" data-heading="theme"><i class="icon fa-solid fa-palette fa-fw" data-icon-key="settings.nav.theme" aria-hidden="true"></i>Themes</button>
               <button type="button" data-heading="zoom"><i class="icon fa-solid fa-magnifying-glass fa-fw" data-icon-key="settings.nav.zoom" aria-hidden="true"></i>Zooms</button>
@@ -494,6 +495,40 @@ export const shellMarkup = `<div class="shell">
               <p class="muted">A new draft uses this format. An open draft keeps the format it already has.</p>
             </div>
           </div>
+          <div data-settings="signatures" hidden>
+            <div class="button-bar pav-module-toolbar" id="signatures-toolbar" role="toolbar" aria-label="Signatures">
+              <span class="pav-module-title"><i class="icon fa-solid fa-signature fa-fw" data-icon-key="settings.nav.signatures" aria-hidden="true"></i>Signatures</span>
+              <span class="log-bar-spacer"></span>
+              <button type="button" class="help-jump" data-help-page="settings" data-help-section="signatures" aria-label="Help for Signatures">
+                <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
+              </button>
+            </div>
+            <div class="settings-body">
+              <div class="settings-split">
+                <div class="settings-tree-pane" id="signatures-tree-pane">
+                  <div class="settings-list">
+                    <div id="signatures-tree" class="settings-tree"></div>
+                  </div>
+                  <div class="button-bar pav-module-footer" id="signatures-footer" role="toolbar" aria-label="Signature navigation"></div>
+                </div>
+                <button type="button" class="split-resize" data-split="signaturePane" aria-label="Resize signature panes"></button>
+                <div class="settings-detail">
+                  <div class="settings-form-pane" id="signatures-form" hidden>
+                    <div class="compose-header signatures-fields">
+                      <label class="signatures-field">Name
+                        <input id="signatures-name" type="text" aria-label="Signature name">
+                      </label>
+                      <label class="signatures-field">Group
+                        <input id="signatures-group" type="text" aria-label="Signature group">
+                      </label>
+                    </div>
+                    <div id="signatures-body" class="compose-body signatures-editor"></div>
+                  </div>
+                  <div class="button-bar pav-module-footer pav-detail-footer" id="signatures-detail-footer" role="toolbar" aria-label="Signature actions"></div>
+                </div>
+              </div>
+            </div>
+          </div>
           <div data-settings="mail" hidden>
             <div class="button-bar pav-module-toolbar" id="mail-toolbar" role="toolbar" aria-label="Mail">
               <button type="button" class="help-jump" data-help-page="settings" data-help-section="mail" aria-label="Help for Mail">
@@ -754,6 +789,11 @@ export const shellMarkup = `<div class="shell">
                             <span class="accounts-check"></span>
                             <span class="accounts-label">Reply Address</span>
                             <input id="account-reply-input" type="email" spellcheck="false" autocomplete="off" aria-label="Reply Address" />
+                          </div>
+                          <div class="accounts-row">
+                            <span class="accounts-check"></span>
+                            <span class="accounts-label">Signature</span>
+                            <select id="account-signature-input" aria-label="Signature"></select>
                           </div>
                         </div>
                       </section>

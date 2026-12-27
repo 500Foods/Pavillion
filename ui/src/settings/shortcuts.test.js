@@ -83,6 +83,7 @@ test("Settings → Shortcuts lists chords, remaps, refuses a collision, and clea
   const pane = root.querySelector('[data-settings="shortcuts"]');
   expect(pane.hidden).toBe(false);
   expect(pane.querySelector(".pav-module-title").textContent).toBe("Shortcuts");
+  expect(pane.querySelector("#shortcuts-toolbar").firstElementChild.classList.contains("pav-module-title")).toBe(true);
   expect(pane.querySelector("#shortcuts-search")).not.toBeNull();
   await waitFor(() => pane.querySelector('[data-shortcut-id="tab.close"]'));
   expect(pane.querySelector('[data-shortcut-id="list.next"]').textContent).toBe("j");

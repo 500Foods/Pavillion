@@ -252,6 +252,26 @@ export function createApi(transport) {
       discard(body) {
         return call("draft.discard", body ?? {});
       },
+      attach(body) {
+        return call("draft.attach", body ?? {});
+      },
+      detach(body) {
+        return call("draft.detach", body ?? {});
+      },
+      mime(body) {
+        return call("draft.mime", body ?? {});
+      },
+    },
+    signature: {
+      list(body) {
+        return call("signature.list", body ?? {});
+      },
+      set(body) {
+        return call("signature.set", body ?? {});
+      },
+      delete(body) {
+        return call("signature.delete", body ?? {});
+      },
     },
     html: {
       sanitize(body) {

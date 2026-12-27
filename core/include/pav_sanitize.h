@@ -73,5 +73,7 @@ int pav_css_property_extra_ok(const char *name);
    *out is malloc'd and may be empty. *has_remote is OR'd, not cleared. */
 int pav_css_filter(const char *css, size_t css_len, int is_stylesheet, int allow_remote,
                    int64_t email_rowid, const char *const *extra_properties, int *has_remote, char **out);
+int pav_css_filter_mode(const char *css, size_t css_len, int is_stylesheet, int allow_remote, int compose,
+                        int64_t email_rowid, const char *const *extra_properties, int *has_remote, char **out);
 
 #endif

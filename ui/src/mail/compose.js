@@ -11,6 +11,8 @@
 import { appliedIcons, iconNode } from "../common/icons/registry.js";
 import { hexColor, mountColoris } from "../common/coloris.js";
 import { createComposeHost } from "../compose/host.js";
+import { blobUrl, fileAttachments, pathsOf, previewHtml } from "../compose/attach.js";
+import { formatAttachSize } from "../compose/stats.js";
 
 const LOCAL_MS = 5000;
 const SERVER_MS = 30000;
@@ -403,6 +405,142 @@ function createAddrField(doc, name, onChange, api) {
   return field;
 }
 
+function paintChips(slot) {
+  if (!slot || !slot.chips) {
+    return;
+  }
+  const doc = slot.chips.ownerDocument;
+  slot.chips.replaceChildren();
+  for (const row of fileAttachments(slot.attachments)) {
+    const chip = doc.createElement("span");
+    chip.className = "compose-chip";
+    const name = doc.createElement("span");
+    name.className = "compose-chip-name";
+    name.textContent = typeof row.name === "string" ? row.name : "";
+    const size = doc.createElement("span");
+    size.className = "compose-chip-size";
+    size.textContent = formatAttachSize(row.size);
+    const remove = doc.createElement("button");
+    remove.type = "button";
+    remove.className = "compose-chip-x";
+    remove.setAttribute("aria-label", "Remove");
+    remove.textContent = "×";
+    remove.addEventListener("click", () => {
+      void detachOne(slot, row.id);
+    });
+    chip.append(name, size, remove);
+    slot.chips.append(chip);
+  }
+}
+
+async function detachOne(slot, id) {
+  if (!slot || !slot.draftId || typeof id !== "string") {
+    return;
+  }
+  try {
+    const draft = await apiDraft(slot).draft.detach({ draftId: slot.draftId, id });
+    slot.attachments = draft && Array.isArray(draft.attachments) ? draft.attachments : [];
+    paintChips(slot);
+    if (slot.body && typeof slot.body.setDraft === "function") {
+      slot.body.setDraft({ raId: slot.raId, attachments: slot.attachments });
+    }
+    markDirtySlot(slot);
+  } catch (err) {
+    reportSlot(slot, err);
+  }
+}
+
+function apiDraft(slot) {
+  return slot && slot.api ? slot.api : {};
+}
+
+function markDirtySlot(slot) {
+  if (slot && typeof slot.markDirty === "function") {
+    slot.markDirty();
+  }
+}
+
+function reportSlot(slot, err) {
+  if (slot && typeof slot.report === "function") {
+    slot.report(err);
+  }
+}
+
+function mediaPath(path) {
+  return /\.(png|jpe?g|gif|webp|mp4|webm)$/i.test(typeof path === "string" ? path : "");
+}
+
+async function attachPaths(slot, paths, inlineDrop) {
+  if (!slot || !slot.draftId || !Array.isArray(paths) || paths.length === 0) {
+    return;
+  }
+  const api = apiDraft(slot);
+  try {
+    for (const path of paths) {
+      const asInline = slot.forceMedia === true || (inlineDrop === true && mediaPath(path));
+      const draft = await api.draft.attach({
+        draftId: slot.draftId,
+        path,
+        inline: asInline,
+      });
+      slot.attachments = draft && Array.isArray(draft.attachments) ? draft.attachments : slot.attachments;
+      slot.raId = draft && typeof draft.raId === "string" ? draft.raId : slot.raId;
+      if (asInline && slot.body && typeof slot.body.insertMedia === "function") {
+        const last = slot.attachments[slot.attachments.length - 1];
+        if (last && last.hash) {
+          const video = slot.mediaKind === "video" || (typeof last.mime === "string" && last.mime.startsWith("video/"));
+          slot.body.insertMedia(video ? "video" : "image", blobUrl(slot.raId, last.hash), last.mime || "");
+        }
+      }
+    }
+    paintChips(slot);
+    if (slot.body && typeof slot.body.setDraft === "function") {
+      slot.body.setDraft({ raId: slot.raId, attachments: slot.attachments });
+    }
+    markDirtySlot(slot);
+  } catch (err) {
+    reportSlot(slot, err);
+  }
+}
+
+async function pickAttach(slot, inline) {
+  const host = slot && slot.host;
+  const dialog = host && host.dialog;
+  if (!dialog || typeof dialog.open !== "function") {
+    return;
+  }
+  const picked = await dialog.open({
+    multiple: inline !== true,
+    title: inline === true ? "Insert" : "Attach",
+  });
+  await attachPaths(slot, pathsOf(picked), inline === true);
+}
+
+async function pickMedia(slot, kind) {
+  if (slot) {
+    slot.forceMedia = true;
+    slot.mediaKind = kind;
+  }
+  await pickAttach(slot, true);
+  if (slot) {
+    slot.forceMedia = false;
+  }
+}
+
+async function insertChosenSignature(slot, id) {
+  const api = apiDraft(slot);
+  const rows = Array.isArray(slot.signatureRows) ? slot.signatureRows : [];
+  const row = rows.find((item) => item && item.id === id);
+  if (!row || !slot.body) {
+    return;
+  }
+  const html = previewHtml(typeof row.html === "string" ? row.html : "", row.parts, slot.raId);
+  if (typeof slot.body.insertSignature === "function") {
+    slot.body.insertSignature(html, typeof row.text === "string" ? row.text : "");
+  }
+  markDirtySlot(slot);
+}
+
 export function createDraftTabs(options = {}) {
   const api = options.api || {};
   const slots = new Map();
@@ -506,13 +644,33 @@ export function createDraftTabs(options = {}) {
     slot.bcc.set(draft && draft.bcc);
     slot.subject.value = textOf(draft && draft.subject);
     slot.format = draft && draft.format === "plain" ? "plain" : "html";
+    slot.raId = draft && typeof draft.raId === "string" ? draft.raId : slot.raId;
+    slot.attachments = draft && Array.isArray(draft.attachments) ? draft.attachments : [];
+    let signatures = [];
+    if (api.signature && typeof api.signature.list === "function") {
+      try {
+        const listed = await api.signature.list();
+        signatures = listed && Array.isArray(listed.signatures)
+          ? listed.signatures.map((row) => ({ id: row.id, name: row.name }))
+          : [];
+        slot.signatureRows = listed && Array.isArray(listed.signatures) ? listed.signatures : [];
+      } catch (err) {
+        report(err);
+      }
+    }
     if (slot.body && typeof slot.body.set === "function") {
       await slot.body.set({
         html: textOf(draft && draft.html),
         text: textOf(draft && draft.text),
+        quoteHtml: textOf(draft && draft.quoteHtml),
+        quoteText: textOf(draft && draft.quoteText),
         format: slot.format,
+        raId: slot.raId,
+        attachments: slot.attachments,
+        signatures,
       });
     }
+    paintChips(slot);
     if (slot.body && typeof slot.body.settle === "function") {
       await slot.body.settle();
     }
@@ -733,6 +891,17 @@ export function createDraftTabs(options = {}) {
         opened: null,
         localTimer: 0,
         serverTimer: 0,
+        raId: "",
+        attachments: [],
+        signatureRows: [],
+        chips: null,
+        host: options.host || null,
+        api,
+        report,
+        markDirty() {
+          markDirty(slot);
+          arm(slot);
+        },
       };
       const replyTo = createAddrField(doc, "replyTo", () => {
         markDirty(slot);
@@ -782,12 +951,21 @@ export function createDraftTabs(options = {}) {
             options.onHistory();
           }
         },
+        onMedia(kind) {
+          void pickMedia(slot, kind);
+        },
+        onSignature(id) {
+          void insertChosenSignature(slot, id);
+        },
       });
       const actions = doc.createElement("div");
       actions.className = "compose-actions button-bar pav-module-footer";
       actions.setAttribute("role", "toolbar");
       actions.setAttribute("aria-label", "Composer");
       const discardBtn = toolButton(doc, "mail.compose.discard", "Discard", "Discard");
+      const attachBtn = toolButton(doc, "mail.compose.attach", "Attach", "Attach");
+      const chips = doc.createElement("div");
+      chips.className = "compose-chips";
       const right = doc.createElement("div");
       right.className = "pav-module-footer-end";
       const saveBtn = toolButton(doc, "mail.compose.save", "Save", "Save");
@@ -796,7 +974,9 @@ export function createDraftTabs(options = {}) {
       sendBtn.disabled = true;
       sendBtn.dataset.pavTip = "Send is not available yet";
       right.append(saveBtn, saveCloseBtn, sendBtn);
-      actions.append(discardBtn, right);
+      actions.append(discardBtn, attachBtn, chips, right);
+      slot.chips = chips;
+      slot.attachBtn = attachBtn;
       header.append(
         headerRow(doc, "From", "from", "mail.compose.from", from),
         headerRow(doc, "Reply-To", "replyTo", "mail.compose.replyTo", replyTo.wrap),
@@ -875,6 +1055,19 @@ export function createDraftTabs(options = {}) {
       discardBtn.addEventListener("click", () => {
         void discard(slot);
       });
+      attachBtn.addEventListener("click", () => {
+        void pickAttach(slot, false);
+      });
+      form.addEventListener("dragover", (event) => {
+        event.preventDefault();
+      });
+      form.addEventListener("drop", (event) => {
+        event.preventDefault();
+        const files = event.dataTransfer && event.dataTransfer.files ? [...event.dataTransfer.files] : [];
+        const paths = files.map((file) => file.path).filter((path) => typeof path === "string" && path !== "");
+        const onEditor = event.target && event.target.closest && event.target.closest(".compose-body");
+        void attachPaths(slot, paths, onEditor === true || Boolean(onEditor));
+      });
       saveBtn.addEventListener("click", () => {
         void saveNow(slot, false);
       });
@@ -895,6 +1088,8 @@ export function createDraftTabs(options = {}) {
         if (draft && typeof draft.id === "string") {
           slot.draftId = draft.id;
         }
+        slot.raId = draft && typeof draft.raId === "string" ? draft.raId : "";
+        slot.attachments = draft && Array.isArray(draft.attachments) ? draft.attachments : [];
         slot.painting = paint(slot, draft).then(() => {
           arm(slot);
         });
@@ -930,6 +1125,22 @@ export function createDraftTabs(options = {}) {
       }
     },
   };
+
+  const host = options.host || null;
+  if (host && typeof host.onFileDrop === "function") {
+    host.onFileDrop((paths, point) => {
+      const open = [...slots.values()].find((slot) => slot && slot.chips && slot.chips.isConnected);
+      if (!open) {
+        return;
+      }
+      const scale = typeof window !== "undefined" && window.devicePixelRatio ? window.devicePixelRatio : 1;
+      const x = (point && point.x ? point.x : 0) / scale;
+      const y = (point && point.y ? point.y : 0) / scale;
+      const hit = typeof document !== "undefined" ? document.elementFromPoint(x, y) : null;
+      const onEditor = Boolean(hit && hit.closest && hit.closest(".compose-body, .compose-frame-hold"));
+      void attachPaths(open, pathsOf(paths), onEditor);
+    });
+  }
 
   return {
     view,

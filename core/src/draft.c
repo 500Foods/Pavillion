@@ -4,27 +4,38 @@
 
 #include "pav_draft.h"
 
+#include "account.h"
 #include "dispatch.h"
+#include "pav_blob.h"
 #include "pav_body.h"
 #include "pav_compose.h"
 #include "pav_config.h"
 #include "pav_db.h"
+#include "pav_icon.h"
+#include "pav_jmap.h"
+#include "pav_mime_build.h"
+#include "pav_net.h"
 #include "pav_opqueue.h"
 #include "pav_platform.h"
 #include "pav_sanitize.h"
+#include "pav_signature.h"
 #include "pav_text_stats.h"
 #include "pavillion.h"
 
 #include <jansson.h>
 #include <sqlite3.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define ID_MAX 128
 #define RA_MAX 256
 
 static unsigned g_seq;
+
+static int append_attachment(json_t *draft, const char *path, int inline_part);
 
 static const char *compose_format(void) {
     PavConfigLoad *load = pav_core_load();
@@ -906,6 +917,7 @@ static json_t *draft_reply(const char *id, const char *ra_id, json_t *draft, con
     split_ra(ra_id, account_id, sizeof(account_id));
     json_object_set_new(out, "id", json_string(id));
     json_object_set_new(out, "accountId", json_string(account_id));
+    json_object_set_new(out, "raId", json_string(ra_id != NULL ? ra_id : ""));
     if (!json_is_array(json_object_get(out, "replyTo"))) {
         json_object_set_new(out, "replyTo", json_array());
     }
@@ -915,6 +927,12 @@ static json_t *draft_reply(const char *id, const char *ra_id, json_t *draft, con
         if (format == NULL || (strcmp(format, "html") != 0 && strcmp(format, "plain") != 0)) {
             json_object_set_new(out, "format", json_string("html"));
         }
+    }
+    if (!json_is_string(json_object_get(out, "quoteHtml"))) {
+        json_object_set_new(out, "quoteHtml", json_string(""));
+    }
+    if (!json_is_string(json_object_get(out, "quoteText"))) {
+        json_object_set_new(out, "quoteText", json_string(""));
     }
     if (server_email_id != NULL && server_email_id[0] != '\0') {
         json_object_set_new(out, "serverEmailId", json_string(server_email_id));
@@ -995,8 +1013,11 @@ typedef struct NewJob {
     char source_id[256];
     int reply;
     int fill;
+    int forward_attach;
     int missing_source;
     int missing_mailbox;
+    PavFetchedRemote *remotes;
+    size_t nremotes;
 } NewJob;
 
 static int new_job(void *ctx, sqlite3 *db) {
@@ -1012,11 +1033,50 @@ static int new_job(void *ctx, sqlite3 *db) {
         }
     }
     if (job->fill) {
-        hdr = pav_compose_fill(db, job->draft);
+        hdr = pav_compose_fill(db, job->draft, job->remotes, job->nremotes);
         if (hdr != 0) {
             job->missing_source = hdr > 0;
             return hdr > 0 ? 0 : -1;
         }
+    }
+    if (job->forward_attach) {
+        sqlite3_stmt *stmt = NULL;
+        char ra_id[RA_MAX];
+        char email_id[ID_MAX];
+        char subject[1024];
+        char subj[1032];
+        const char *raw;
+
+        if (parse_message_id(job->source_id, ra_id, sizeof(ra_id), email_id, sizeof(email_id)) != 0) {
+            return -1;
+        }
+        if (sqlite3_prepare_v2(db, "SELECT IFNULL(subject, '') FROM email WHERE ra_id = ? AND id = ?", -1, &stmt, NULL) !=
+            SQLITE_OK) {
+            return -1;
+        }
+        sqlite3_bind_text(stmt, 1, ra_id, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 2, email_id, -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(stmt) != SQLITE_ROW) {
+            sqlite3_finalize(stmt);
+            job->missing_source = 1;
+            return 0;
+        }
+        raw = sqlite3_column_text(stmt, 0) != NULL ? (const char *)sqlite3_column_text(stmt, 0) : "";
+        snprintf(subject, sizeof(subject), "%s", raw);
+        sqlite3_finalize(stmt);
+        if ((subject[0] == 'F' || subject[0] == 'f') && (subject[1] == 'W' || subject[1] == 'w') &&
+            (subject[2] == 'D' || subject[2] == 'd') && subject[3] == ':') {
+            snprintf(subj, sizeof(subj), "%s", subject);
+        } else {
+            snprintf(subj, sizeof(subj), "Fwd: %s", subject);
+        }
+        json_object_set_new(job->draft, "subject", json_string(subj));
+        json_object_set_new(job->draft, "to", json_array());
+        json_object_set_new(job->draft, "cc", json_array());
+        json_object_set_new(job->draft, "bcc", json_array());
+    }
+    if (pav_signature_insert(db, job->draft, job->ra_id) != 0) {
+        return -1;
     }
     {
         IdentPick ident;
@@ -1074,10 +1134,6 @@ int pav_cmd_draft_new(json_t *args, json_t **data, PavError *err) {
         pav_error_set(err, "bad_args", "mode is missing or unknown", 0);
         return -1;
     }
-    if (strcmp(mode, "forward_attach") == 0) {
-        pav_error_set(err, "bad_args", "forward_attach waits for O-4", 0);
-        return -1;
-    }
     if ((strcmp(mode, "new") != 0) && (source == NULL || source[0] == '\0')) {
         pav_error_set(err, "bad_args", "sourceId is required", 0);
         return -1;
@@ -1086,7 +1142,8 @@ int pav_cmd_draft_new(json_t *args, json_t **data, PavError *err) {
         char source_ra[RA_MAX];
         char source_email[ID_MAX];
         const char *source_ra_id = NULL;
-        int reply_mode = strcmp(mode, "reply") == 0 || strcmp(mode, "reply_all") == 0 || strcmp(mode, "forward") == 0;
+        int reply_mode = strcmp(mode, "reply") == 0 || strcmp(mode, "reply_all") == 0 || strcmp(mode, "forward") == 0 ||
+                         strcmp(mode, "forward_attach") == 0;
 
         if (source != NULL && parse_message_id(source, source_ra, sizeof(source_ra), source_email, sizeof(source_email)) == 0) {
             source_ra_id = source_ra;
@@ -1131,6 +1188,8 @@ int pav_cmd_draft_new(json_t *args, json_t **data, PavError *err) {
     json_object_set_new(draft, "subject", json_string(""));
     json_object_set_new(draft, "text", json_string(""));
     json_object_set_new(draft, "html", json_string(""));
+    json_object_set_new(draft, "quoteHtml", json_string(""));
+    json_object_set_new(draft, "quoteText", json_string(""));
     json_object_set_new(draft, "format", json_string(compose_format()));
     json_object_set_new(draft, "attachments", json_array());
     json_object_set_new(draft, "references", json_array());
@@ -1139,10 +1198,15 @@ int pav_cmd_draft_new(json_t *args, json_t **data, PavError *err) {
     job.draft = draft;
     job.reply = strcmp(mode, "reply") == 0 || strcmp(mode, "reply_all") == 0;
     job.fill = job.reply || strcmp(mode, "forward") == 0;
+    job.forward_attach = strcmp(mode, "forward_attach") == 0;
     if (source != NULL) {
         snprintf(job.source_id, sizeof(job.source_id), "%s", source);
     }
+    if (job.fill) {
+        (void)pav_compose_prefetch_remotes(source, &job.remotes, &job.nremotes);
+    }
     if (pav_db_call(new_job, &job) != 0) {
+        pav_remote_fetch_free(job.remotes, job.nremotes);
         json_decref(draft);
         if (job.missing_mailbox) {
             pav_error_set(err, "not_found", "drafts mailbox is missing", 0);
@@ -1151,10 +1215,63 @@ int pav_cmd_draft_new(json_t *args, json_t **data, PavError *err) {
         }
         return -1;
     }
+    pav_remote_fetch_free(job.remotes, job.nremotes);
+    job.remotes = NULL;
+    job.nremotes = 0;
     if (job.missing_source) {
         json_decref(draft);
         pav_error_set(err, "not_found", "source message is missing", 0);
         return -1;
+    }
+    if (job.forward_attach) {
+        PavConfigLoad *load = pav_core_load();
+        DraftRow row;
+        SaveLocal save;
+        PavError raw_err;
+        char dir[4096];
+        char dest[4096];
+        char name[160];
+        const char *slash = strrchr(source, ':');
+        const char *email = slash != NULL && slash[1] != '\0' ? slash + 1 : "message";
+
+        memset(&raw_err, 0, sizeof(raw_err));
+        if (load == NULL || load->profile == NULL ||
+            pav_path_join(dir, sizeof(dir), load->profile->resolved_cache, "attach") != 0 ||
+            pav_platform()->mkdir_private(dir) != 0) {
+            json_decref(draft);
+            pav_error_set(err, "internal", "cannot attach that message", 0);
+            return -1;
+        }
+        snprintf(name, sizeof(name), "%s.eml", email);
+        if (pav_path_join(dest, sizeof(dest), dir, name) != 0 || pav_body_download_raw(source, dest, &raw_err) != 0) {
+            json_decref(draft);
+            pav_error_set(err, raw_err.code[0] != '\0' ? raw_err.code : "internal",
+                          raw_err.message[0] != '\0' ? raw_err.message : "cannot attach that message", 0);
+            return -1;
+        }
+        memset(&row, 0, sizeof(row));
+        snprintf(row.id, sizeof(row.id), "%s", job.id);
+        if (pav_db_call(load_draft_job, &row) != 0 || !row.found || append_attachment(row.json, dest, 0) != 0) {
+            json_decref(row.json);
+            json_decref(draft);
+            pav_error_set(err, "internal", "cannot attach that message", 0);
+            return -1;
+        }
+        memset(&save, 0, sizeof(save));
+        snprintf(save.id, sizeof(save.id), "%s", row.id);
+        snprintf(save.ra_id, sizeof(save.ra_id), "%s", row.ra_id);
+        save.json = row.json;
+        save.updated = pav_now_ms();
+        if (pav_db_call(save_local_job, &save) != 0) {
+            json_decref(row.json);
+            json_decref(draft);
+            pav_error_set(err, "internal", "cannot store draft", 0);
+            return -1;
+        }
+        json_decref(draft);
+        draft = row.json;
+        ident.ra_id[0] = '\0';
+        snprintf(ident.ra_id, sizeof(ident.ra_id), "%s", row.ra_id);
     }
     *data = draft_reply(job.id, ident.ra_id, draft, NULL);
     json_decref(draft);
@@ -1331,6 +1448,122 @@ static int copy_field(json_t *draft, json_t *args, const char *key, int array) {
     return json_object_set(draft, key, value);
 }
 
+typedef struct CidFill {
+    json_t *draft;
+} CidFill;
+
+static int cid_fill_job(void *ctx, sqlite3 *db) {
+    CidFill *job = ctx;
+    json_t *attachments;
+    const char *html;
+    const char *hit;
+
+    html = json_string_value(json_object_get(job->draft, "html"));
+    if (html == NULL) {
+        return 0;
+    }
+    attachments = json_object_get(job->draft, "attachments");
+    if (!json_is_array(attachments)) {
+        attachments = json_array();
+        json_object_set_new(job->draft, "attachments", attachments);
+    }
+    hit = html;
+    while (hit != NULL && *hit != '\0') {
+        char cid[160];
+        char hash[65];
+        size_t n = 0;
+        size_t i;
+        int found = 0;
+        sqlite3_stmt *stmt = NULL;
+        const char *cid_hit = strstr(hit, "cid:");
+        const char *blob_hit = strstr(hit, "pav-blob:");
+
+        hash[0] = '\0';
+        cid[0] = '\0';
+        if (cid_hit == NULL && blob_hit == NULL) {
+            break;
+        }
+        if (blob_hit != NULL && (cid_hit == NULL || blob_hit < cid_hit)) {
+            const char *slash = strrchr(blob_hit, '/');
+
+            hit = blob_hit + 9;
+            if (slash == NULL) {
+                continue;
+            }
+            while (slash[1 + n] != '\0' && slash[1 + n] != '"' && slash[1 + n] != '\'' && slash[1 + n] != ' ' &&
+                   n + 1 < sizeof(hash)) {
+                hash[n] = slash[1 + n];
+                n++;
+            }
+            hash[n] = '\0';
+            if (n != 64) {
+                continue;
+            }
+        } else {
+            hit = cid_hit + 4;
+            while (hit[n] != '\0' && hit[n] != '"' && hit[n] != '\'' && hit[n] != ' ' && hit[n] != '>' &&
+                   n + 1 < sizeof(cid)) {
+                cid[n] = hit[n];
+                n++;
+            }
+            cid[n] = '\0';
+            if (n == 0) {
+                continue;
+            }
+        }
+        for (i = 0; json_is_array(attachments) && i < json_array_size(attachments); i++) {
+            json_t *one = json_array_get(attachments, i);
+            const char *have_cid = json_string_value(json_object_get(one, "cid"));
+            const char *have_hash = json_string_value(json_object_get(one, "hash"));
+
+            if ((cid[0] != '\0' && have_cid != NULL && strcmp(have_cid, cid) == 0) ||
+                (hash[0] != '\0' && have_hash != NULL && strcmp(have_hash, hash) == 0)) {
+                found = 1;
+                break;
+            }
+        }
+        if (found) {
+            continue;
+        }
+        if (hash[0] != '\0') {
+            if (sqlite3_prepare_v2(db,
+                                   "SELECT cid, blob_id, IFNULL(name, ''), IFNULL(mime, ''), IFNULL(size, 0) "
+                                   "FROM signature_part WHERE blob_id = ? LIMIT 1",
+                                   -1, &stmt, NULL) != SQLITE_OK) {
+                return -1;
+            }
+            sqlite3_bind_text(stmt, 1, hash, -1, SQLITE_TRANSIENT);
+        } else if (sqlite3_prepare_v2(db,
+                                      "SELECT cid, blob_id, IFNULL(name, ''), IFNULL(mime, ''), IFNULL(size, 0) "
+                                      "FROM signature_part WHERE cid = ? LIMIT 1",
+                                      -1, &stmt, NULL) != SQLITE_OK) {
+            return -1;
+        } else {
+            sqlite3_bind_text(stmt, 1, cid, -1, SQLITE_TRANSIENT);
+        }
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            json_t *row = json_object();
+            char id[64];
+            static unsigned seq;
+
+            seq++;
+            snprintf(id, sizeof(id), "att-sig-%u", seq);
+            if (row != NULL) {
+                json_object_set_new(row, "id", json_string(id));
+                json_object_set_new(row, "cid", json_string((const char *)sqlite3_column_text(stmt, 0)));
+                json_object_set_new(row, "hash", json_string((const char *)sqlite3_column_text(stmt, 1)));
+                json_object_set_new(row, "name", json_string((const char *)sqlite3_column_text(stmt, 2)));
+                json_object_set_new(row, "mime", json_string((const char *)sqlite3_column_text(stmt, 3)));
+                json_object_set_new(row, "size", json_integer(sqlite3_column_int64(stmt, 4)));
+                json_object_set_new(row, "inline", json_true());
+                json_array_append_new(attachments, row);
+            }
+        }
+        sqlite3_finalize(stmt);
+    }
+    return 0;
+}
+
 int pav_cmd_draft_save(json_t *args, json_t **data, PavError *err) {
     static const char *const ok[] = {"id", "to", "cc", "bcc", "replyTo", "subject", "text", "html", "identityId", "server",
                                      NULL};
@@ -1386,6 +1619,32 @@ int pav_cmd_draft_save(json_t *args, json_t **data, PavError *err) {
             return -1;
         }
         json_object_set_new(row.json, "html", json_string(safe));
+        {
+            CidFill fill;
+
+            memset(&fill, 0, sizeof(fill));
+            fill.draft = row.json;
+            if (pav_db_call(cid_fill_job, &fill) != 0) {
+                free(safe);
+                free(plain);
+                json_decref(row.json);
+                pav_error_set(err, "internal", "cannot attach signature images", 0);
+                return -1;
+            }
+        }
+        {
+            char *mapped = NULL;
+
+            if (pav_mime_map_blobs(safe, json_object_get(row.json, "attachments"), &mapped) != 0) {
+                free(safe);
+                free(plain);
+                json_decref(row.json);
+                pav_error_set(err, "internal", "cannot map draft images", 0);
+                return -1;
+            }
+            json_object_set_new(row.json, "html", json_string(mapped));
+            free(mapped);
+        }
         if (plain != NULL) {
             json_object_set_new(row.json, "text", json_string(plain));
         }
@@ -1578,6 +1837,8 @@ static int apply_destroy(sqlite3 *db, const char *ra_id, json_t *payload, json_t
     return drop_local_job(&drop, db);
 }
 
+static int upload_draft_blobs(DraftRow *row);
+
 static int build_save(const char *jmap_account_id, const char *if_in_state, json_t *payload, json_t **method_calls) {
     const char *draft_id = json_string_value(json_object_get(payload, "draftId"));
     DraftRow row;
@@ -1610,6 +1871,10 @@ static int build_save(const char *jmap_account_id, const char *if_in_state, json
     memset(&row, 0, sizeof(row));
     snprintf(row.id, sizeof(row.id), "%s", draft_id);
     if (pav_db_call(load_draft_job, &row) != 0 || !row.found) {
+        json_decref(row.json);
+        goto fail;
+    }
+    if (upload_draft_blobs(&row) != 0) {
         json_decref(row.json);
         goto fail;
     }
@@ -1660,13 +1925,79 @@ static int build_save(const char *jmap_account_id, const char *if_in_state, json
     if (json_is_array(json_object_get(row.json, "references"))) {
         json_object_set(email, "references", json_object_get(row.json, "references"));
     }
-    json_object_set_new(body, "value", json_string(text != NULL ? text : ""));
+    {
+        char *joined_text = NULL;
+
+        if (pav_draft_join_quote(text, json_string_value(json_object_get(row.json, "quoteText")), &joined_text) != 0) {
+            json_decref(row.json);
+            goto fail;
+        }
+        json_object_set_new(body, "value", json_string(joined_text));
+        free(joined_text);
+    }
     json_object_set_new(body_values, "body", body);
     json_object_set_new(part, "partId", json_string("body"));
     json_object_set_new(part, "type", json_string("text/plain"));
     json_array_append_new(text_body, part);
     json_object_set_new(email, "bodyValues", body_values);
     json_object_set_new(email, "textBody", text_body);
+    {
+        const char *html = json_string_value(json_object_get(row.json, "html"));
+        const char *quote_html = json_string_value(json_object_get(row.json, "quoteHtml"));
+        json_t *attachments = json_object_get(row.json, "attachments");
+        char *joined_html = NULL;
+
+        if (pav_draft_join_html(html, quote_html, &joined_html) != 0) {
+            json_decref(row.json);
+            goto fail;
+        }
+        html = joined_html;
+        if (html != NULL && html[0] != '\0') {
+            json_t *html_body = json_array();
+            json_t *html_part = json_object();
+            json_t *html_val = json_object();
+
+            json_object_set_new(html_val, "value", json_string(html));
+            json_object_set_new(body_values, "html", html_val);
+            json_object_set_new(html_part, "partId", json_string("html"));
+            json_object_set_new(html_part, "type", json_string("text/html"));
+            json_array_append_new(html_body, html_part);
+            json_object_set_new(email, "htmlBody", html_body);
+        }
+        if (json_is_array(attachments) && json_array_size(attachments) > 0) {
+            json_t *list = json_array();
+            size_t i;
+
+            for (i = 0; i < json_array_size(attachments); i++) {
+                json_t *src = json_array_get(attachments, i);
+                json_t *one_att = json_object();
+                const char *blob = json_string_value(json_object_get(src, "serverBlobId"));
+                const char *cid = json_string_value(json_object_get(src, "cid"));
+
+                if (blob == NULL || blob[0] == '\0') {
+                    json_decref(one_att);
+                    continue;
+                }
+                json_object_set_new(one_att, "blobId", json_string(blob));
+                json_object_set_new(one_att, "type",
+                                    json_string(json_string_value(json_object_get(src, "mime")) != NULL
+                                                    ? json_string_value(json_object_get(src, "mime"))
+                                                    : "application/octet-stream"));
+                json_object_set_new(one_att, "name",
+                                    json_string(json_string_value(json_object_get(src, "name")) != NULL
+                                                    ? json_string_value(json_object_get(src, "name"))
+                                                    : "attachment"));
+                json_object_set_new(one_att, "disposition",
+                                    json_string(json_is_true(json_object_get(src, "inline")) ? "inline" : "attachment"));
+                if (cid != NULL && cid[0] != '\0') {
+                    json_object_set_new(one_att, "cid", json_string(cid));
+                }
+                json_array_append_new(list, one_att);
+            }
+            json_object_set_new(email, "attachments", list);
+        }
+        free(joined_html);
+    }
     json_object_set_new(create, draft_id, email);
     json_object_set_new(args, "create", create);
     if (row.server_email_id[0] != '\0') {
@@ -1907,6 +2238,621 @@ int pav_cmd_html_sanitize(json_t *args, json_t **data, PavError *err) {
     free(safe);
     free(text);
     *data = out;
+    return 0;
+}
+
+static const char *base_name(const char *path) {
+    const char *slash;
+    const char *bslash;
+
+    if (path == NULL) {
+        return "attachment";
+    }
+    slash = strrchr(path, '/');
+    bslash = strrchr(path, '\\');
+    if (bslash != NULL && (slash == NULL || bslash > slash)) {
+        slash = bslash;
+    }
+    return slash != NULL && slash[1] != '\0' ? slash + 1 : path;
+}
+
+static const char *mime_of_name(const char *name) {
+    const char *dot = name != NULL ? strrchr(name, '.') : NULL;
+
+    if (dot == NULL) {
+        return "application/octet-stream";
+    }
+    if (strcmp(dot, ".png") == 0 || strcmp(dot, ".PNG") == 0) {
+        return "image/png";
+    }
+    if (strcmp(dot, ".jpg") == 0 || strcmp(dot, ".jpeg") == 0 || strcmp(dot, ".JPG") == 0) {
+        return "image/jpeg";
+    }
+    if (strcmp(dot, ".gif") == 0 || strcmp(dot, ".GIF") == 0) {
+        return "image/gif";
+    }
+    if (strcmp(dot, ".webp") == 0) {
+        return "image/webp";
+    }
+    if (strcmp(dot, ".mp4") == 0) {
+        return "video/mp4";
+    }
+    if (strcmp(dot, ".webm") == 0) {
+        return "video/webm";
+    }
+    if (strcmp(dot, ".pdf") == 0) {
+        return "application/pdf";
+    }
+    if (strcmp(dot, ".eml") == 0) {
+        return "message/rfc822";
+    }
+    if (strcmp(dot, ".txt") == 0) {
+        return "text/plain";
+    }
+    return "application/octet-stream";
+}
+
+static int copy_file(const char *src, const char *dst) {
+    FILE *in = fopen(src, "rb");
+    FILE *out;
+    char buf[8192];
+    size_t n;
+
+    if (in == NULL) {
+        return -1;
+    }
+    out = fopen(dst, "wb");
+    if (out == NULL) {
+        fclose(in);
+        return -1;
+    }
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) {
+            fclose(in);
+            fclose(out);
+            remove(dst);
+            return -1;
+        }
+    }
+    fclose(in);
+    fclose(out);
+    return pav_file_private(dst);
+}
+
+static int store_attach_file(const char *path, char *hash, size_t hash_n, int64_t *size_out) {
+    PavConfigLoad *load = pav_core_load();
+    const PavPlatform *platform = pav_platform();
+    char dir[4096];
+    char tmp[4096];
+    struct stat st;
+    int n;
+
+    if (path == NULL || !pav_path_is_absolute(path) || hash == NULL || hash_n < 65) {
+        return -1;
+    }
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+        return -1;
+    }
+    if (load == NULL || load->profile == NULL || load->profile->resolved_cache[0] == '\0') {
+        return -1;
+    }
+    if (pav_path_join(dir, sizeof(dir), load->profile->resolved_cache, "attach") != 0) {
+        return -1;
+    }
+    if (platform == NULL || platform->mkdir_private == NULL || platform->mkdir_private(dir) != 0) {
+        return -1;
+    }
+    n = snprintf(tmp, sizeof(tmp), "%s/in-%lld.bin", dir, (long long)pav_now_ms());
+    if (n < 0 || (size_t)n >= sizeof(tmp) || pav_path_join(tmp, sizeof(tmp), dir, "incoming.bin") != 0) {
+        /* pav_path_join overwrites tmp; keep a unique name. */
+    }
+    {
+        char name[64];
+
+        snprintf(name, sizeof(name), "in-%lld.bin", (long long)pav_now_ms());
+        if (pav_path_join(tmp, sizeof(tmp), dir, name) != 0) {
+            return -1;
+        }
+    }
+    if (copy_file(path, tmp) != 0 || pav_icon_sha256_file(tmp, hash) != 0 || pav_blob_shared_take(hash, tmp) != 0) {
+        remove(tmp);
+        return -1;
+    }
+    if (size_out != NULL) {
+        *size_out = (int64_t)st.st_size;
+    }
+    return 0;
+}
+
+static int append_attachment(json_t *draft, const char *path, int inline_part) {
+    json_t *attachments = json_object_get(draft, "attachments");
+    json_t *row;
+    char hash[65];
+    char id[64];
+    char cid[96];
+    int64_t size = 0;
+    const char *name;
+    static unsigned seq;
+
+    if (!json_is_array(attachments)) {
+        attachments = json_array();
+        json_object_set_new(draft, "attachments", attachments);
+    }
+    if (store_attach_file(path, hash, sizeof(hash), &size) != 0) {
+        return -1;
+    }
+    seq++;
+    snprintf(id, sizeof(id), "att-%u", seq);
+    name = base_name(path);
+    row = json_object();
+    if (row == NULL) {
+        return -1;
+    }
+    json_object_set_new(row, "id", json_string(id));
+    json_object_set_new(row, "name", json_string(name));
+    json_object_set_new(row, "mime", json_string(mime_of_name(name)));
+    json_object_set_new(row, "size", json_integer(size));
+    json_object_set_new(row, "hash", json_string(hash));
+    json_object_set_new(row, "inline", inline_part ? json_true() : json_false());
+    if (inline_part) {
+        snprintf(cid, sizeof(cid), "pav-%s@pavillion", hash);
+        json_object_set_new(row, "cid", json_string(cid));
+    }
+    return json_array_append_new(attachments, row);
+}
+
+int pav_draft_add_part(json_t *draft, const char *hash, const char *name, const char *mime, int64_t size, int inline_part,
+                       const char *cid) {
+    json_t *attachments;
+    json_t *row;
+    char id[64];
+    size_t i;
+
+    if (draft == NULL || hash == NULL || hash[0] == '\0' || !pav_blob_shared_exists(hash)) {
+        return -1;
+    }
+    if (inline_part && (cid == NULL || cid[0] == '\0')) {
+        return -1;
+    }
+    attachments = json_object_get(draft, "attachments");
+    if (!json_is_array(attachments)) {
+        attachments = json_array();
+        json_object_set_new(draft, "attachments", attachments);
+    }
+    if (inline_part) {
+        for (i = 0; i < json_array_size(attachments); i++) {
+            const char *have = json_string_value(json_object_get(json_array_get(attachments, i), "cid"));
+
+            if (have != NULL && strcmp(have, cid) == 0) {
+                return 0;
+            }
+        }
+    }
+    g_seq++;
+    snprintf(id, sizeof(id), "att-%u", g_seq);
+    row = json_object();
+    if (row == NULL) {
+        return -1;
+    }
+    json_object_set_new(row, "id", json_string(id));
+    json_object_set_new(row, "name", json_string(name != NULL && name[0] != '\0' ? name : "attachment"));
+    json_object_set_new(row, "mime", json_string(mime != NULL && mime[0] != '\0' ? mime : "application/octet-stream"));
+    json_object_set_new(row, "size", json_integer(size));
+    json_object_set_new(row, "hash", json_string(hash));
+    json_object_set_new(row, "inline", inline_part ? json_true() : json_false());
+    if (inline_part) {
+        json_object_set_new(row, "cid", json_string(cid));
+    }
+    return json_array_append_new(attachments, row);
+}
+
+int pav_cmd_draft_attach(json_t *args, json_t **data, PavError *err) {
+    static const char *const ok[] = {"draftId", "path", "inline", NULL};
+    const char *draft_id = json_string_value(json_object_get(args, "draftId"));
+    const char *path = json_string_value(json_object_get(args, "path"));
+    DraftRow row;
+    SaveLocal save;
+    int inline_part;
+
+    if (data == NULL) {
+        pav_error_set(err, "internal", "missing data", 0);
+        return -1;
+    }
+    *data = NULL;
+    if (!ready(err) || unknown_keys(args, ok, err) != 0) {
+        return -1;
+    }
+    if (draft_id == NULL || draft_id[0] == '\0' || path == NULL || !pav_path_is_absolute(path) ||
+        !json_is_boolean(json_object_get(args, "inline"))) {
+        pav_error_set(err, "bad_args", "draftId, path, and inline are required", 0);
+        return -1;
+    }
+    inline_part = json_is_true(json_object_get(args, "inline"));
+    memset(&row, 0, sizeof(row));
+    snprintf(row.id, sizeof(row.id), "%s", draft_id);
+    if (pav_db_call(load_draft_job, &row) != 0) {
+        pav_error_set(err, "internal", "cannot read draft", 0);
+        return -1;
+    }
+    if (!row.found) {
+        pav_error_set(err, "not_found", "draft is missing", 0);
+        return -1;
+    }
+    if (append_attachment(row.json, path, inline_part) != 0) {
+        json_decref(row.json);
+        pav_error_set(err, "bad_args", "cannot copy that file", 0);
+        return -1;
+    }
+    memset(&save, 0, sizeof(save));
+    snprintf(save.id, sizeof(save.id), "%s", row.id);
+    snprintf(save.ra_id, sizeof(save.ra_id), "%s", row.ra_id);
+    snprintf(save.server_email_id, sizeof(save.server_email_id), "%s", row.server_email_id);
+    save.json = row.json;
+    save.updated = pav_now_ms();
+    if (pav_db_call(save_local_job, &save) != 0) {
+        json_decref(row.json);
+        pav_error_set(err, "internal", "cannot store draft", 0);
+        return -1;
+    }
+    *data = draft_reply(row.id, row.ra_id, row.json, row.server_email_id);
+    json_decref(row.json);
+    return *data != NULL ? 0 : -1;
+}
+
+int pav_cmd_draft_detach(json_t *args, json_t **data, PavError *err) {
+    static const char *const ok[] = {"draftId", "id", NULL};
+    const char *draft_id = json_string_value(json_object_get(args, "draftId"));
+    const char *id = json_string_value(json_object_get(args, "id"));
+    DraftRow row;
+    SaveLocal save;
+    json_t *attachments;
+    json_t *next;
+    size_t i;
+    int found = 0;
+
+    if (data == NULL) {
+        pav_error_set(err, "internal", "missing data", 0);
+        return -1;
+    }
+    *data = NULL;
+    if (!ready(err) || unknown_keys(args, ok, err) != 0) {
+        return -1;
+    }
+    if (draft_id == NULL || draft_id[0] == '\0' || id == NULL || id[0] == '\0') {
+        pav_error_set(err, "bad_args", "draftId and id are required", 0);
+        return -1;
+    }
+    memset(&row, 0, sizeof(row));
+    snprintf(row.id, sizeof(row.id), "%s", draft_id);
+    if (pav_db_call(load_draft_job, &row) != 0) {
+        pav_error_set(err, "internal", "cannot read draft", 0);
+        return -1;
+    }
+    if (!row.found) {
+        pav_error_set(err, "not_found", "draft is missing", 0);
+        return -1;
+    }
+    attachments = json_object_get(row.json, "attachments");
+    next = json_array();
+    if (json_is_array(attachments) && next != NULL) {
+        for (i = 0; i < json_array_size(attachments); i++) {
+            json_t *one = json_array_get(attachments, i);
+            const char *aid = json_string_value(json_object_get(one, "id"));
+
+            if (aid != NULL && strcmp(aid, id) == 0) {
+                found = 1;
+                continue;
+            }
+            json_array_append(next, one);
+        }
+    }
+    if (!found) {
+        json_decref(next);
+        json_decref(row.json);
+        pav_error_set(err, "not_found", "attachment is missing", 0);
+        return -1;
+    }
+    json_object_set_new(row.json, "attachments", next);
+    memset(&save, 0, sizeof(save));
+    snprintf(save.id, sizeof(save.id), "%s", row.id);
+    snprintf(save.ra_id, sizeof(save.ra_id), "%s", row.ra_id);
+    snprintf(save.server_email_id, sizeof(save.server_email_id), "%s", row.server_email_id);
+    save.json = row.json;
+    save.updated = pav_now_ms();
+    if (pav_db_call(save_local_job, &save) != 0) {
+        json_decref(row.json);
+        pav_error_set(err, "internal", "cannot store draft", 0);
+        return -1;
+    }
+    *data = draft_reply(row.id, row.ra_id, row.json, row.server_email_id);
+    json_decref(row.json);
+    return *data != NULL ? 0 : -1;
+}
+
+int pav_cmd_draft_mime(json_t *args, json_t **data, PavError *err) {
+    static const char *const ok[] = {"id", NULL};
+    const char *id = json_string_value(json_object_get(args, "id"));
+    DraftRow row;
+    IdentPick ident;
+    PavConfigLoad *load = pav_core_load();
+    PavDbRead *read = NULL;
+    char dir[4096];
+    char path[4096];
+    char name[160];
+
+    if (data == NULL) {
+        pav_error_set(err, "internal", "missing data", 0);
+        return -1;
+    }
+    *data = NULL;
+    if (!ready(err) || unknown_keys(args, ok, err) != 0) {
+        return -1;
+    }
+    if (id == NULL || id[0] == '\0') {
+        pav_error_set(err, "bad_args", "id is required", 0);
+        return -1;
+    }
+    memset(&row, 0, sizeof(row));
+    snprintf(row.id, sizeof(row.id), "%s", id);
+    if (pav_db_call(load_draft_job, &row) != 0) {
+        pav_error_set(err, "internal", "cannot read draft", 0);
+        return -1;
+    }
+    if (!row.found) {
+        pav_error_set(err, "not_found", "draft is missing", 0);
+        return -1;
+    }
+    if (load == NULL || load->profile == NULL ||
+        pav_path_join(dir, sizeof(dir), load->profile->resolved_cache, "mime") != 0 ||
+        pav_platform()->mkdir_private(dir) != 0) {
+        json_decref(row.json);
+        pav_error_set(err, "internal", "cannot write mime", 0);
+        return -1;
+    }
+    snprintf(name, sizeof(name), "%s.eml", row.id);
+    if (pav_path_join(path, sizeof(path), dir, name) != 0) {
+        json_decref(row.json);
+        pav_error_set(err, "internal", "cannot write mime", 0);
+        return -1;
+    }
+    memset(&ident, 0, sizeof(ident));
+    snprintf(ident.ra_id, sizeof(ident.ra_id), "%s", row.ra_id);
+    if (json_is_string(json_object_get(row.json, "identityId"))) {
+        snprintf(ident.id, sizeof(ident.id), "%s", json_string_value(json_object_get(row.json, "identityId")));
+    }
+    if (pav_db_read_begin(&read) == 0) {
+        (void)pick_ident_job(&ident, pav_db_read_handle(read));
+        pav_db_read_end(read);
+    }
+    if (pav_mime_build_draft(row.json, ident.name, ident.email, path) != 0) {
+        json_decref(row.json);
+        pav_error_set(err, "internal", "cannot build mime", 0);
+        return -1;
+    }
+    json_decref(row.json);
+    *data = json_pack("{s:s}", "path", path);
+    return *data != NULL ? 0 : -1;
+}
+
+typedef struct WaitUp {
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    int done;
+    int status;
+    char *body;
+} WaitUp;
+
+static void up_done(PavReq *req, void *user) {
+    WaitUp *wait = user;
+
+    pthread_mutex_lock(&wait->mu);
+    wait->status = req->status_code;
+    wait->body = req->body_out;
+    req->body_out = NULL;
+    wait->done = 1;
+    pthread_cond_signal(&wait->cv);
+    pthread_mutex_unlock(&wait->mu);
+}
+
+static int upload_one(const char *url, const char *account_id, const char *keyring, const char *username,
+                      const char *auth, const char *ca, const char *path, const char *mime, char *blob, size_t blob_n) {
+    PavReq req;
+    WaitUp wait;
+    json_t *root;
+    json_error_t jerr;
+    const char *id;
+
+    memset(&req, 0, sizeof(req));
+    memset(&wait, 0, sizeof(wait));
+    pthread_mutex_init(&wait.mu, NULL);
+    pthread_cond_init(&wait.cv, NULL);
+    req.method = "POST";
+    req.url = url;
+    req.account_id = account_id;
+    req.keyring_user = keyring;
+    req.username = username;
+    req.auth_method = auth;
+    req.ca_file = ca;
+    req.upload_path = path;
+    req.headers = json_pack("{s:s}", "Content-Type", mime != NULL && mime[0] != '\0' ? mime : "application/octet-stream");
+    req.on_done = up_done;
+    req.user = &wait;
+    req.retry_count = PAV_NET_RETRY_MAX - 1;
+    if (pav_net_request(&req) != 0) {
+        json_decref(req.headers);
+        pthread_mutex_destroy(&wait.mu);
+        pthread_cond_destroy(&wait.cv);
+        return -1;
+    }
+    pthread_mutex_lock(&wait.mu);
+    while (!wait.done) {
+        pthread_cond_wait(&wait.cv, &wait.mu);
+    }
+    pthread_mutex_unlock(&wait.mu);
+    json_decref(req.headers);
+    pthread_mutex_destroy(&wait.mu);
+    pthread_cond_destroy(&wait.cv);
+    if (wait.status < 200 || wait.status >= 300 || wait.body == NULL) {
+        pav_net_free(wait.body);
+        return -1;
+    }
+    root = json_loads(wait.body, 0, &jerr);
+    pav_net_free(wait.body);
+    id = json_string_value(json_object_get(root, "blobId"));
+    if (id == NULL || strlen(id) + 1 > blob_n) {
+        json_decref(root);
+        return -1;
+    }
+    memcpy(blob, id, strlen(id) + 1);
+    json_decref(root);
+    return 0;
+}
+
+static int expand_account(const char *templ, const char *account, char *out, size_t n) {
+    const char *hit;
+    size_t pre;
+
+    if (templ == NULL || out == NULL) {
+        return -1;
+    }
+    hit = strstr(templ, "{accountId}");
+    if (hit == NULL) {
+        snprintf(out, n, "%s", templ);
+        return 0;
+    }
+    pre = (size_t)(hit - templ);
+    if (pre + strlen(account) + strlen(hit + 11) + 1 > n) {
+        return -1;
+    }
+    memcpy(out, templ, pre);
+    memcpy(out + pre, account, strlen(account));
+    memcpy(out + pre + strlen(account), hit + 11, strlen(hit + 11) + 1);
+    return 0;
+}
+
+static int upload_draft_blobs(DraftRow *row) {
+    PavConfigLoad *load = pav_core_load();
+    PavDbRead *read = NULL;
+    sqlite3_stmt *stmt = NULL;
+    json_t *attachments;
+    json_t *session = NULL;
+    json_error_t jerr;
+    PavJmapSession sess;
+    char account_id[64];
+    char jmap_id[128];
+    char upload[2048];
+    char keyring[192];
+    char username[256];
+    char auth[32];
+    char ca[1024];
+    char *session_json = NULL;
+    const char *slash;
+    json_t *accounts;
+    size_t i;
+    int changed = 0;
+
+    attachments = json_object_get(row->json, "attachments");
+    if (!json_is_array(attachments) || json_array_size(attachments) == 0) {
+        return 0;
+    }
+    if (load == NULL || load->profile == NULL) {
+        return -1;
+    }
+    slash = strchr(row->ra_id, '/');
+    if (slash == NULL) {
+        return -1;
+    }
+    memcpy(account_id, row->ra_id, (size_t)(slash - row->ra_id));
+    account_id[slash - row->ra_id] = '\0';
+    snprintf(jmap_id, sizeof(jmap_id), "%s", slash + 1);
+    snprintf(keyring, sizeof(keyring), "%s/%s", load->profile->id, account_id);
+    username[0] = '\0';
+    snprintf(auth, sizeof(auth), "basic");
+    ca[0] = '\0';
+    accounts = json_object_get((json_t *)load->profile->doc, "accounts");
+    if (json_is_array(accounts)) {
+        for (i = 0; i < json_array_size(accounts); i++) {
+            json_t *acct = json_array_get(accounts, i);
+            const char *id = json_string_value(json_object_get(acct, "id"));
+            const char *a;
+            const char *ca_path;
+
+            if (id == NULL || strcmp(id, account_id) != 0) {
+                continue;
+            }
+            snprintf(username, sizeof(username), "%s",
+                     json_string_value(json_object_get(acct, "username")) != NULL
+                         ? json_string_value(json_object_get(acct, "username"))
+                         : "");
+            a = json_string_value(json_object_get(acct, "auth"));
+            if (a != NULL && a[0] != '\0') {
+                snprintf(auth, sizeof(auth), "%s", a);
+            }
+            ca_path = pav_account_ca_path(acct);
+            if (ca_path != NULL && ca_path[0] != '\0') {
+                snprintf(ca, sizeof(ca), "%s", ca_path);
+            }
+            break;
+        }
+    }
+    if (pav_db_read_begin(&read) != 0) {
+        return -1;
+    }
+    if (pav_db_prepare(pav_db_read_handle(read), "draft.session",
+                       "SELECT session_json FROM account_state WHERE account_id = ?", &stmt) == 0 &&
+        pav_db_bind_text(stmt, 1, account_id) == 0 && pav_db_step(stmt) == SQLITE_ROW &&
+        sqlite3_column_text(stmt, 0) != NULL) {
+        session_json = strdup((const char *)sqlite3_column_text(stmt, 0));
+    }
+    pav_db_read_end(read);
+    memset(&sess, 0, sizeof(sess));
+    if (session_json == NULL || pav_jmap_parse_session(session_json, strlen(session_json), &sess, NULL, 0) != 0) {
+        free(session_json);
+        pav_jmap_session_free(&sess);
+        return -1;
+    }
+    free(session_json);
+    if (expand_account(sess.upload_url, jmap_id, upload, sizeof(upload)) != 0) {
+        pav_jmap_session_free(&sess);
+        return -1;
+    }
+    pav_jmap_session_free(&sess);
+    (void)session;
+    (void)jerr;
+    for (i = 0; i < json_array_size(attachments); i++) {
+        json_t *one = json_array_get(attachments, i);
+        const char *have = json_string_value(json_object_get(one, "serverBlobId"));
+        const char *hash = json_string_value(json_object_get(one, "hash"));
+        const char *mime = json_string_value(json_object_get(one, "mime"));
+        char path[4096];
+        char blob[256];
+
+        if (have != NULL && have[0] != '\0') {
+            continue;
+        }
+        if (hash == NULL || pav_blob_shared_path(hash, path, sizeof(path)) != 0) {
+            return -1;
+        }
+        if (upload_one(upload, account_id, keyring, username, auth, ca[0] != '\0' ? ca : NULL, path, mime, blob,
+                       sizeof(blob)) != 0) {
+            return -1;
+        }
+        json_object_set_new(one, "serverBlobId", json_string(blob));
+        changed = 1;
+    }
+    if (changed) {
+        SaveLocal save;
+
+        memset(&save, 0, sizeof(save));
+        snprintf(save.id, sizeof(save.id), "%s", row->id);
+        snprintf(save.ra_id, sizeof(save.ra_id), "%s", row->ra_id);
+        snprintf(save.server_email_id, sizeof(save.server_email_id), "%s", row->server_email_id);
+        save.json = row->json;
+        save.updated = pav_now_ms();
+        if (pav_db_call(save_local_job, &save) != 0) {
+            return -1;
+        }
+    }
     return 0;
 }
 

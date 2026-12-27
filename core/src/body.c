@@ -2298,6 +2298,26 @@ static void mail_fetch_trust(const MailRow *row, char *ca, size_t ca_n, char *or
     pav_jmap_session_free(&session);
 }
 
+void pav_body_mail_trust(const char *wire_id, char *ca, size_t ca_n, char *origin, size_t origin_n) {
+    MailRow row;
+
+    if (ca_n > 0) {
+        ca[0] = '\0';
+    }
+    if (origin_n > 0) {
+        origin[0] = '\0';
+    }
+    if (wire_id == NULL || wire_id[0] == '\0') {
+        return;
+    }
+    if (load_row(wire_id, &row) != 0 || !row.found) {
+        mail_row_free(&row);
+        return;
+    }
+    mail_fetch_trust(&row, ca, ca_n, origin, origin_n);
+    mail_row_free(&row);
+}
+
 /* Uses the sanitized files written at store. A missing or stale file is
    written again. A failure leaves the plain-text reply usable. */
 static int prepare_html(MailRow *row, HtmlReady *ready) {
@@ -5327,7 +5347,11 @@ int pav_blob_owned(const char *ra, const char *hash) {
         "SELECT 1 FROM attachment a JOIN email e ON e.rowid = a.email_rowid "
         "WHERE e.ra_id = ? AND a.blob_id = ? "
         "UNION SELECT 1 FROM remote_image r JOIN email e ON e.rowid = r.email_rowid "
-        "WHERE e.ra_id = ? AND r.blob_id = ? LIMIT 1";
+        "WHERE e.ra_id = ? AND r.blob_id = ? "
+        "UNION SELECT 1 FROM draft_local WHERE ra_id = ? AND json LIKE '%' || ? || '%' "
+        "UNION SELECT 1 FROM signature_part p JOIN identity i ON i.signature_id = p.signature_id "
+        "WHERE i.ra_id = ? AND p.blob_id = ? "
+        "UNION SELECT 1 FROM signature_part WHERE blob_id = ? LIMIT 1";
 
     if (ra == NULL || ra[0] == '\0' || hash == NULL || hash[0] == '\0') {
         return 0;
@@ -5337,7 +5361,10 @@ int pav_blob_owned(const char *ra, const char *hash) {
     }
     if (pav_db_prepare(pav_db_read_handle(read), "body.blob.owned", k_sql, &stmt) != 0 ||
         pav_db_bind_text(stmt, 1, ra) != 0 || pav_db_bind_text(stmt, 2, hash) != 0 ||
-        pav_db_bind_text(stmt, 3, ra) != 0 || pav_db_bind_text(stmt, 4, hash) != 0) {
+        pav_db_bind_text(stmt, 3, ra) != 0 || pav_db_bind_text(stmt, 4, hash) != 0 ||
+        pav_db_bind_text(stmt, 5, ra) != 0 || pav_db_bind_text(stmt, 6, hash) != 0 ||
+        pav_db_bind_text(stmt, 7, ra) != 0 || pav_db_bind_text(stmt, 8, hash) != 0 ||
+        pav_db_bind_text(stmt, 9, hash) != 0) {
         pav_db_read_end(read);
         return 0;
     }
@@ -5358,7 +5385,8 @@ int pav_blob_read(const char *ra, const char *hash, unsigned char **out, size_t 
         "SELECT a.mime AS mime FROM attachment a JOIN email e ON e.rowid = a.email_rowid "
         "WHERE e.ra_id = ? AND a.blob_id = ? "
         "UNION ALL SELECT r.mime FROM remote_image r JOIN email e ON e.rowid = r.email_rowid "
-        "WHERE e.ra_id = ? AND r.blob_id = ?) LIMIT 1";
+        "WHERE e.ra_id = ? AND r.blob_id = ? "
+        "UNION ALL SELECT mime FROM signature_part WHERE blob_id = ?) LIMIT 1";
 
     if (out == NULL || out_n == NULL) {
         return -1;
@@ -5375,7 +5403,7 @@ int pav_blob_read(const char *ra, const char *hash, unsigned char **out, size_t 
         if (pav_db_prepare(pav_db_read_handle(read), "body.blob.mime", k_sql, &stmt) == 0 &&
             pav_db_bind_text(stmt, 1, ra) == 0 && pav_db_bind_text(stmt, 2, hash) == 0 &&
             pav_db_bind_text(stmt, 3, ra) == 0 && pav_db_bind_text(stmt, 4, hash) == 0 &&
-            pav_db_step(stmt) == SQLITE_ROW) {
+            pav_db_bind_text(stmt, 5, hash) == 0 && pav_db_step(stmt) == SQLITE_ROW) {
             type = (const char *)sqlite3_column_text(stmt, 0);
             if (type != NULL && type[0] != '\0') {
                 size_t len = strlen(type);

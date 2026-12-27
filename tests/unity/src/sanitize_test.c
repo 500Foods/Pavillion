@@ -1289,6 +1289,39 @@ void test_sanitize_compose(void) {
     TEST_ASSERT_EQUAL_INT(0, pav_sanitize(html, strlen(html), &opts, &out, &links, &n, &remote, &ver));
     TEST_ASSERT_NOT_NULL(strstr(out, "class=\"keep\""));
     TEST_ASSERT_NULL(strstr(out, "m-keep"));
+    {
+        char *styled = NULL;
+        char **styled_links = NULL;
+        size_t styled_n = 0;
+        int styled_remote = 0;
+        int styled_ver = 0;
+        const char *css_html = "<style>.keep { color: red }</style><p class=\"keep\">A</p>";
+
+        TEST_ASSERT_EQUAL_INT(0, pav_sanitize(css_html, strlen(css_html), &opts, &styled, &styled_links, &styled_n,
+                                              &styled_remote, &styled_ver));
+        TEST_ASSERT_NOT_NULL(strstr(styled, ".keep"));
+        TEST_ASSERT_NULL(strstr(styled, ".m-keep"));
+        TEST_ASSERT_NOT_NULL(strstr(styled, "class=\"keep\""));
+        pav_sanitize_result_free(styled, styled_links, styled_n);
+    }
+    {
+        char *doc = NULL;
+        char **doc_links = NULL;
+        size_t doc_n = 0;
+        int doc_remote = 0;
+        int doc_ver = 0;
+        const char *letter =
+            "<html><head><style>.keep { color: red }</style></head>"
+            "<body bgcolor=\"#ffffff\"><table cellpadding=\"8\"><tr><td class=\"keep\">A</td></tr></table></body></html>";
+
+        TEST_ASSERT_EQUAL_INT(0, pav_sanitize(letter, strlen(letter), &opts, &doc, &doc_links, &doc_n, &doc_remote, &doc_ver));
+        TEST_ASSERT_NOT_NULL(strstr(doc, ".keep"));
+        TEST_ASSERT_NULL(strstr(doc, ".m-keep"));
+        TEST_ASSERT_NOT_NULL(strstr(doc, "bgcolor=\"#ffffff\""));
+        TEST_ASSERT_NOT_NULL(strstr(doc, "cellpadding=\"8\""));
+        TEST_ASSERT_NOT_NULL(strstr(doc, "class=\"keep\""));
+        pav_sanitize_result_free(doc, doc_links, doc_n);
+    }
     TEST_ASSERT_NOT_NULL(strstr(out, "id=\"here\""));
     TEST_ASSERT_NOT_NULL(strstr(out, "href=\"https://example.test/a\""));
     TEST_ASSERT_NULL(strstr(out, "pav-link://"));

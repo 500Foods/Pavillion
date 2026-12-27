@@ -1348,3 +1348,173 @@ int pav_remote_view_load(int64_t email_rowid, const char *html, int gen, int *em
     pav_log("mail", PAV_INFO, 1, "remote images %d", *embedded);
     return 0;
 }
+
+void pav_remote_fetch_free(PavFetchedRemote *rows, size_t n) {
+    size_t i;
+
+    if (rows == NULL) {
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        free(rows[i].url);
+        free(rows[i].bytes);
+    }
+    free(rows);
+}
+
+int pav_remote_fetch_html(int64_t email_rowid, const char *html, const char *ca_file, const char *mail_origin,
+                          PavFetchedRemote **out, size_t *n) {
+    RemotePlan plan;
+    RemoteBatch *batch = NULL;
+    PavFetchedRemote *rows = NULL;
+    size_t i;
+    size_t got = 0;
+    int64_t start;
+    int gen;
+    LoadCaps caps = saved_caps();
+
+    if (out == NULL || n == NULL) {
+        return -1;
+    }
+    *out = NULL;
+    *n = 0;
+    if (html == NULL || html[0] == '\0') {
+        return 0;
+    }
+    if (plan_html(html, &plan, caps.fetch_max) != 0) {
+        return -1;
+    }
+    if (plan.nurls == 0) {
+        plan_clear(&plan);
+        return 0;
+    }
+    batch = calloc(1, sizeof(*batch));
+    rows = calloc(plan.nurls, sizeof(*rows));
+    if (batch == NULL || rows == NULL) {
+        free(batch);
+        free(rows);
+        plan_clear(&plan);
+        return -1;
+    }
+    pthread_mutex_init(&batch->mu, NULL);
+    pthread_cond_init(&batch->cv, NULL);
+    gen = pav_remote_view_generation();
+    start = pav_now_ms();
+    for (i = 0; i < plan.nurls; i++) {
+        ImgFetch *img = &batch->imgs[i];
+
+        img->batch = batch;
+        img->ca_file = ca_file;
+        img->mail_origin = mail_origin;
+        img->gen = gen;
+        img->hop = 0;
+        img->image_max = caps.image_max;
+        if (strlen(plan.urls[i]) > REMOTE_URL_MAX) {
+            continue;
+        }
+        memcpy(img->url, plan.urls[i], strlen(plan.urls[i]) + 1);
+        memcpy(img->orig, plan.urls[i], strlen(plan.urls[i]) + 1);
+        {
+            unsigned char *cached = NULL;
+            size_t cached_n = 0;
+            char mime[32];
+
+            if (pav_remote_cache_get(email_rowid, img->orig, &cached, &cached_n, mime, sizeof(mime)) == 0) {
+                const char *okmime = accept_mime(mime[0] != '\0' ? mime : NULL, cached, cached_n);
+
+                if (okmime != NULL && take_bytes(img, okmime, cached, cached_n) == 0) {
+                    free(cached);
+                    continue;
+                }
+                free(cached);
+            }
+        }
+        img->req.method = "GET";
+        img->req.url = img->url;
+        img->req.on_done = on_img;
+        img->req.user = img;
+        img->req.retry_count = PAV_NET_RETRY_MAX - 1;
+        img->req.timeout_ms = caps.timeout_ms;
+        img->req.body_max = caps.image_max;
+        if (ca_file != NULL && ca_file[0] != '\0' && same_origin(plan.urls[i], mail_origin)) {
+            img->req.ca_file = ca_file;
+        }
+        watch(&img->req, gen);
+        if (img->req.cancelled) {
+            continue;
+        }
+        pthread_mutex_lock(&batch->mu);
+        batch->left++;
+        pthread_mutex_unlock(&batch->mu);
+        if (pav_net_request(&img->req) != 0) {
+            pthread_mutex_lock(&batch->mu);
+            if (batch->left > 0) {
+                batch->left--;
+            }
+            pthread_cond_signal(&batch->cv);
+            pthread_mutex_unlock(&batch->mu);
+            unwatch(&img->req);
+            continue;
+        }
+        img->submitted = 1;
+    }
+    wait_batch(batch, gen, start, caps.budget_ms);
+    for (i = 0; i < plan.nurls; i++) {
+        ImgFetch *img = &batch->imgs[i];
+        unsigned char *got_bytes = NULL;
+        size_t got_n = 0;
+        char mime[32];
+        const char *okmime;
+
+        if (img->ok || !img->challenged) {
+            continue;
+        }
+        {
+            int attempt;
+
+            for (attempt = 0; attempt < 3 && !img->ok; attempt++) {
+                free(got_bytes);
+                got_bytes = NULL;
+                got_n = 0;
+                mime[0] = '\0';
+                if (pav_browser_fetch(img->url[0] != '\0' ? img->url : img->orig, caps.timeout_ms, &got_bytes, &got_n,
+                                      mime, sizeof(mime)) != 0) {
+                    continue;
+                }
+                okmime = accept_mime(mime[0] != '\0' ? mime : NULL, got_bytes, got_n);
+                if (okmime != NULL) {
+                    (void)take_bytes(img, okmime, got_bytes, got_n);
+                }
+            }
+        }
+        free(got_bytes);
+    }
+    for (i = 0; i < plan.nurls; i++) {
+        if (batch->imgs[i].ok && batch->imgs[i].raw != NULL && batch->imgs[i].mime[0] != '\0') {
+            (void)pav_remote_cache_put(email_rowid, batch->imgs[i].orig, batch->imgs[i].raw, batch->imgs[i].nbytes,
+                                       batch->imgs[i].mime);
+            rows[got].url = dup_text(batch->imgs[i].orig);
+            rows[got].bytes = batch->imgs[i].raw;
+            rows[got].n = batch->imgs[i].nbytes;
+            snprintf(rows[got].mime, sizeof(rows[got].mime), "%s", batch->imgs[i].mime);
+            batch->imgs[i].raw = NULL;
+            if (rows[got].url != NULL) {
+                got++;
+            } else {
+                free(rows[got].bytes);
+                rows[got].bytes = NULL;
+            }
+        }
+    }
+    for (i = 0; i < REMOTE_FETCH_MAX; i++) {
+        free(batch->imgs[i].data_url);
+        free(batch->imgs[i].raw);
+    }
+    pthread_mutex_destroy(&batch->mu);
+    pthread_cond_destroy(&batch->cv);
+    free(batch);
+    plan_clear(&plan);
+    *out = rows;
+    *n = got;
+    return 0;
+}

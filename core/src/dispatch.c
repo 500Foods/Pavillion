@@ -16,6 +16,7 @@
 #include "pav_opqueue.h"
 #include "pav_draft.h"
 #include "pav_compose.h"
+#include "pav_signature.h"
 
 #include "pav_platform.h"
 #include "pav_watchdog.h"
@@ -110,8 +111,11 @@ static const PavCommand k_commands[] = {
     {"debug.secret_smoke", pav_cmd_secret_smoke, 0},
     {"debug.seed_messages", pav_cmd_seed_messages, 0},
 #endif
+    {"draft.attach", pav_cmd_draft_attach, PAV_CMD_WORKER},
+    {"draft.detach", pav_cmd_draft_detach, 0},
     {"draft.discard", pav_cmd_draft_discard, 0},
     {"draft.get", pav_cmd_draft_get, 0},
+    {"draft.mime", pav_cmd_draft_mime, PAV_CMD_WORKER},
     {"draft.new", pav_cmd_draft_new, PAV_CMD_WORKER | PAV_CMD_NET},
     {"draft.save", pav_cmd_draft_save, 0},
     {"export.read_text", cmd_export_read_text, 0},
@@ -152,6 +156,9 @@ static const PavCommand k_commands[] = {
     {"prefs.ui.get", cmd_prefs_ui_get, 0},
     {"prefs.ui.set", cmd_prefs_ui_set, 0},
     {"search.run", pav_cmd_search_run, PAV_CMD_WORKER | PAV_CMD_NET},
+    {"signature.delete", pav_cmd_signature_delete, 0},
+    {"signature.list", pav_cmd_signature_list, 0},
+    {"signature.set", pav_cmd_signature_set, PAV_CMD_WORKER | PAV_CMD_NET},
     {"smartfolder.create", pav_cmd_smartfolder_create, 0},
     {"smartfolder.delete", pav_cmd_smartfolder_delete, 0},
     {"smartfolder.get", pav_cmd_smartfolder_get, 0},

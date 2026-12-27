@@ -14,6 +14,7 @@
 #include "pav_opqueue.h"
 #include "pav_sync.h"
 #include "pav_compose.h"
+#include "pav_signature.h"
 
 #include "account.h"
 #include "dispatch.h"
@@ -2480,6 +2481,23 @@ static int write_type_job(void *ctx, sqlite3 *db) {
         }
     }
     if (w->clear_idn || w->replace_idn) {
+        if (pav_db_prepare(db, "sync.idn_sig_keep",
+                           "CREATE TEMP TABLE IF NOT EXISTS idn_sig_keep (id TEXT PRIMARY KEY, signature_id TEXT)",
+                           &stmt) != 0 ||
+            step_done(stmt) != 0) {
+            return -1;
+        }
+        if (pav_db_prepare(db, "sync.idn_sig_clear", "DELETE FROM idn_sig_keep", &stmt) != 0 || step_done(stmt) != 0) {
+            return -1;
+        }
+        if (pav_db_prepare(db, "sync.idn_sig_save",
+                           "INSERT INTO idn_sig_keep (id, signature_id) "
+                           "SELECT id, signature_id FROM identity WHERE ra_id = ? AND signature_id IS NOT NULL "
+                           "AND signature_id != ''",
+                           &stmt) != 0 ||
+            pav_db_bind_text(stmt, 1, w->ra_id) != 0 || step_done(stmt) != 0) {
+            return -1;
+        }
         if (pav_db_prepare(db, "sync.idn_clear", "DELETE FROM identity WHERE ra_id = ?", &stmt) != 0 ||
             pav_db_bind_text(stmt, 1, w->ra_id) != 0 || step_done(stmt) != 0) {
             return -1;
@@ -2551,6 +2569,19 @@ static int write_type_job(void *ctx, sqlite3 *db) {
                 pav_db_bind_text(stmt, 5, row->reply_to) != 0 || pav_db_bind_text(stmt, 6, row->bcc) != 0 ||
                 pav_db_bind_text(stmt, 7, row->sig_html) != 0 || pav_db_bind_text(stmt, 8, row->sig_text) != 0 ||
                 pav_db_bind_int(stmt, 9, row->may_delete) != 0 || step_done(stmt) != 0) {
+                return -1;
+            }
+            if (w->replace_idn) {
+                if (pav_db_prepare(db, "sync.idn_sig_restore",
+                                   "UPDATE identity SET signature_id = (SELECT signature_id FROM idn_sig_keep WHERE id = ?) "
+                                   "WHERE ra_id = ? AND id = ?",
+                                   &stmt) != 0 ||
+                    pav_db_bind_text(stmt, 1, row->id) != 0 || pav_db_bind_text(stmt, 2, w->ra_id) != 0 ||
+                    pav_db_bind_text(stmt, 3, row->id) != 0 || step_done(stmt) != 0) {
+                    return -1;
+                }
+            }
+            if (pav_signature_import_identity(db, w->ra_id, row->id, row->sig_html, row->sig_text) != 0) {
                 return -1;
             }
         }

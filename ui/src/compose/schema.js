@@ -1,9 +1,10 @@
 /* O-2 composer message schema. The parent checks event.source and every field.
    Unknown types and a message whose source is not that frame are dropped. */
 
-export const COMPOSE_TYPES = ["init", "content", "command", "ready", "dirty", "zoom", "color", "stats", "theme", "history", "icons"];
-const PARENT_TYPES = new Set(["init", "content", "command", "zoom", "color", "stats", "theme", "icons"]);
-const FRAME_TYPES = new Set(["ready", "dirty", "zoom", "content", "command", "color", "history"]);
+export const COMPOSE_TYPES = ["init", "content", "command", "ready", "dirty", "zoom", "color", "stats", "theme", "history", "icons", "signature", "media"];
+const PARENT_TYPES = new Set(["init", "content", "command", "zoom", "color", "stats", "theme", "icons", "signature", "media"]);
+const FRAME_TYPES = new Set(["ready", "dirty", "zoom", "content", "command", "color", "history", "signature", "media"]);
+const MEDIA_KINDS = new Set(["image", "video"]);
 const COMMANDS = new Set(["save", "send", "get", "focus", "undo", "redo", "close"]);
 const FORMATS = new Set(["html", "plain"]);
 const COLOR_KINDS = new Set(["font", "back"]);
@@ -166,6 +167,46 @@ export function parseComposeMessage(data, source, expectedSource, fromFrame) {
     }
     return { type: "history", undo: data.undo, redo: data.redo };
   }
+  if (data.type === "media") {
+    if (typeof data.kind !== "string" || !MEDIA_KINDS.has(data.kind)) {
+      return null;
+    }
+    if (fromFrame) {
+      return { type: "media", kind: data.kind };
+    }
+    if (typeof data.url !== "string" || data.url === "" || data.url.length > 512 ||
+        data.url.indexOf("pav-blob:") !== 0 || /["'<>]/.test(data.url)) {
+      return null;
+    }
+    return {
+      type: "media",
+      kind: data.kind,
+      url: data.url,
+      mime: typeof data.mime === "string" ? data.mime : "",
+    };
+  }
+  if (data.type === "signature") {
+    if (fromFrame) {
+      if (typeof data.id !== "string" || data.id === "" || data.id.length > 128) {
+        return null;
+      }
+      return { type: "signature", id: data.id };
+    }
+    const signatures = Array.isArray(data.signatures) ? data.signatures : [];
+    const list = [];
+    for (const row of signatures) {
+      if (!isObject(row) || typeof row.id !== "string" || typeof row.name !== "string") {
+        return null;
+      }
+      list.push({ id: row.id, name: row.name });
+    }
+    return {
+      type: "signature",
+      signatures: list,
+      html: typeof data.html === "string" ? data.html : "",
+      text: typeof data.text === "string" ? data.text : "",
+    };
+  }
   if (data.type === "init") {
     if (!textField(data.html) || !textField(data.text)) {
       return null;
@@ -183,14 +224,35 @@ export function parseComposeMessage(data, source, expectedSource, fromFrame) {
     if (data.theme !== undefined && !theme) {
       return null;
     }
+    const signatures = [];
+    if (data.signatures !== undefined) {
+      if (!Array.isArray(data.signatures)) {
+        return null;
+      }
+      for (const row of data.signatures) {
+        if (!isObject(row) || typeof row.id !== "string" || typeof row.name !== "string") {
+          return null;
+        }
+        signatures.push({ id: row.id, name: row.name });
+      }
+    }
+    if (data.quoteHtml !== undefined && typeof data.quoteHtml !== "string") {
+      return null;
+    }
+    if (data.quoteText !== undefined && typeof data.quoteText !== "string") {
+      return null;
+    }
     return {
       type: "init",
       html: typeof data.html === "string" ? data.html : "",
       text: typeof data.text === "string" ? data.text : "",
+      quoteHtml: typeof data.quoteHtml === "string" ? data.quoteHtml : "",
+      quoteText: typeof data.quoteText === "string" ? data.quoteText : "",
       format: data.format === "plain" ? "plain" : "html",
       icons: isObject(data.icons) ? data.icons : {},
       zoom: typeof data.zoom === "number" ? data.zoom : 1,
       theme,
+      signatures,
     };
   }
   return null;

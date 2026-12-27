@@ -7,6 +7,7 @@ import { appliedIcons, iconNode, paintedKey } from "../common/icons/registry.js"
 import { SUNEDITOR_ICON_NAMES } from "../common/icons/suneditor-defaults.js";
 import { parseComposeMessage, parseComposeTheme } from "./schema.js";
 import { composeStatsText, utf8Size } from "./stats.js";
+import { fileCount, previewHtml } from "./attach.js";
 
 export function composeFrameSrc() {
   return import.meta.env.DEV ? "compose.html" : "pav-compose://localhost/compose.html";
@@ -230,9 +231,9 @@ function cssPx(value, fallback, rootPx) {
 }
 
 function footerBar(doc, wrap) {
-  const host = wrap && (wrap.closest(".mail-compose") || wrap.parentElement);
+  const host = wrap && (wrap.closest(".mail-compose") || wrap.closest(".settings-detail") || wrap.parentElement);
   if (host) {
-    const own = host.querySelector(".compose-actions.button-bar");
+    const own = host.querySelector(".compose-actions.button-bar, .pav-detail-footer.button-bar");
     if (own) {
       return own;
     }
@@ -339,8 +340,13 @@ export function createComposeHost(wrap, options = {}) {
 
   let html = "";
   let text = "";
+  let quoteHtml = "";
+  let quoteText = "";
   let format = "html";
   let zoom = 1;
+  let raId = "";
+  let attachments = [];
+  let signatures = [];
   let ready = Boolean(taken && taken.ready);
   let statsTimer = 0;
   let readingWpm = 250;
@@ -377,9 +383,12 @@ export function createComposeHost(wrap, options = {}) {
       type: "init",
       html,
       text,
+      quoteHtml,
+      quoteText,
       format,
       icons: await paintedIcons(doc),
       zoom,
+      signatures,
     };
     if (theme) {
       message.theme = theme;
@@ -472,6 +481,7 @@ export function createComposeHost(wrap, options = {}) {
           size: utf8Size(format === "plain" ? text : html),
           wordCount: safe.wordCount,
           readingGrade: safe.readingGrade,
+          files: fileCount(attachments),
         }, readingWpm),
       });
     } catch (err) {
@@ -575,6 +585,18 @@ export function createComposeHost(wrap, options = {}) {
       void takeContent(message.html, message.text).then(() => {
         noteSettled();
       });
+      return;
+    }
+    if (message.type === "media") {
+      if (typeof options.onMedia === "function") {
+        options.onMedia(message.kind);
+      }
+      return;
+    }
+    if (message.type === "signature") {
+      if (typeof options.onSignature === "function") {
+        options.onSignature(message.id);
+      }
     }
   }
 
@@ -676,14 +698,56 @@ export function createComposeHost(wrap, options = {}) {
     applyColor(kind, value) {
       post({ type: "color", kind, value: typeof value === "string" ? value : "" });
     },
+    setDraft(next) {
+      raId = next && typeof next.raId === "string" ? next.raId : raId;
+      attachments = next && Array.isArray(next.attachments) ? next.attachments : attachments;
+      signatures = next && Array.isArray(next.signatures) ? next.signatures : signatures;
+      if (ready) {
+        post({ type: "signature", signatures, html: "", text: "" });
+        armStats();
+      }
+    },
+    insertMedia(kind, url, mime) {
+      if (!ready) {
+        return;
+      }
+      post({
+        type: "media",
+        kind: kind === "video" ? "video" : "image",
+        url: typeof url === "string" ? url : "",
+        mime: typeof mime === "string" ? mime : "",
+      });
+    },
+    insertSignature(nextHtml, nextText) {
+      if (!ready) {
+        return;
+      }
+      post({
+        type: "signature",
+        signatures,
+        html: typeof nextHtml === "string" ? nextHtml : "",
+        text: typeof nextText === "string" ? nextText : "",
+      });
+    },
     async set(next) {
       format = next && next.format === "plain" ? "plain" : "html";
       text = next && typeof next.text === "string" ? next.text : "";
+      quoteText = next && typeof next.quoteText === "string" ? next.quoteText : "";
+      quoteHtml = next && typeof next.quoteHtml === "string" ? next.quoteHtml : "";
+      if (next && typeof next.raId === "string") {
+        raId = next.raId;
+      }
+      if (next && Array.isArray(next.attachments)) {
+        attachments = next.attachments;
+      }
+      if (next && Array.isArray(next.signatures)) {
+        signatures = next.signatures;
+      }
       const raw = next && typeof next.html === "string" ? next.html : "";
       if (format === "html" && raw !== "") {
         try {
           const safe = await sanitize(raw, text);
-          html = safe.html;
+          html = previewHtml(safe.html, attachments, raId);
           text = safe.text;
         } catch (err) {
           if (typeof options.onError === "function") {
@@ -693,6 +757,17 @@ export function createComposeHost(wrap, options = {}) {
         }
       } else {
         html = raw;
+      }
+      if (format === "html" && quoteHtml !== "") {
+        try {
+          const safe = await sanitize(quoteHtml, quoteText);
+          quoteHtml = previewHtml(safe.html, attachments, raId);
+        } catch (err) {
+          if (typeof options.onError === "function") {
+            options.onError(err);
+          }
+          quoteHtml = "";
+        }
       }
       if (ready) {
         sendInit();

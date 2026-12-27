@@ -236,6 +236,7 @@ test("K-Q12 resize round: the accounts split bounds come from code (0.15 to 0.85
   expect(clampUi({}).iconPane).toEqual({ split: 0.4, min: 0.2, max: 0.75 });
   expect(clampUi({}).libraryPane).toEqual({ split: 0.4, min: 0.2, max: 0.75 });
   expect(clampUi({}).assetPane).toEqual({ split: 0.4, min: 0.2, max: 0.75 });
+  expect(clampUi({}).signaturePane).toEqual({ split: 0.4, min: 0.2, max: 0.75 });
   expect(clampUi({ iconPane: { split: 0.99, min: 0.1, max: 0.5 } }).iconPane).toEqual({ split: 0.75, min: 0.2, max: 0.75 });
   expect(clampUi({
     iconLibraries: [{

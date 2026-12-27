@@ -21,6 +21,8 @@ import { createLimitsSettings } from "./settings/limits.js";
 import { createFormatsSettings } from "./settings/formats.js";
 import { createMailSettings } from "./settings/mail.js";
 import { createComposerSettings } from "./settings/composer.js";
+import { createSignaturesSettings } from "./settings/signatures.js";
+import { placeBarTitle } from "./common/module-bar.js";
 import { createShortcutsSettings } from "./settings/shortcuts.js";
 import { chordsToStored, clampKeyOverrides } from "./common/keys.js";
 import { collisionOf } from "./common/shortcut-catalog.js";
@@ -105,7 +107,7 @@ let lastIconPaintSig = "";
 /* shell is the master scale on the root; each pane multiplies on top of it.
    Tables and the mail list use setScale. Color picker, Icon Wizard, Icon results,
    Icon tools, and Icon editor do not. */
-const SPLIT_SETTINGS = new Set(["accounts", "icons", "libraries", "assets"]);
+const SPLIT_SETTINGS = new Set(["accounts", "icons", "libraries", "assets", "signatures"]);
 const zoomPanes = {
   navButtons: ".button-bar",
   navBody: ".nav-body",
@@ -408,6 +410,9 @@ function paintComposeZoom() {
   if (draftTabs && typeof draftTabs.setBodyZoom === "function") {
     draftTabs.setBodyZoom(body);
   }
+  if (signaturesSettings && typeof signaturesSettings.setBodyZoom === "function") {
+    signaturesSettings.setBodyZoom(body);
+  }
 }
 
 function applyZoomKey(key) {
@@ -455,6 +460,9 @@ function applyZoomKey(key) {
       paintNavChrome();
       if (draftTabs && typeof draftTabs.refreshChrome === "function") {
         draftTabs.refreshChrome();
+      }
+      if (signaturesSettings && typeof signaturesSettings.refreshChrome === "function") {
+        signaturesSettings.refreshChrome();
       }
     } else {
       refreshScrollbars();
@@ -517,7 +525,7 @@ function scaleTables() {
   if (accountsView && typeof accountsView.setZoom === "function") {
     accountsView.setZoom(width, font);
   }
-  for (const panel of [iconsPanel, librariesPanel, assetsPanel]) {
+  for (const panel of [iconsPanel, librariesPanel, assetsPanel, signaturesSettings]) {
     if (panel && typeof panel.setZoom === "function") {
       panel.setZoom(width, font);
     }
@@ -639,7 +647,7 @@ function zoomKeyAt(target) {
   if (target.closest(".compose-header")) {
     return "composeHeader";
   }
-  if (target.closest(".compose-body")) {
+  if (target.closest(".compose-body") || target.closest(".compose-quote")) {
     return "composeBody";
   }
   if (target.closest("#panel-mail .pane-list")) {
@@ -1324,6 +1332,9 @@ function paintTheme() {
   if (draftTabs && typeof draftTabs.refreshChrome === "function") {
     draftTabs.refreshChrome();
   }
+  if (signaturesSettings && typeof signaturesSettings.refreshChrome === "function") {
+    signaturesSettings.refreshChrome();
+  }
 }
 
 function paintThemeBody() {
@@ -1768,6 +1779,7 @@ async function loadPrefs() {
   ui.iconPane = stored.iconPane;
   ui.libraryPane = stored.libraryPane;
   ui.assetPane = stored.assetPane;
+  ui.signaturePane = stored.signaturePane;
   ui.zoom = stored.zoom;
   ui.activity = stored.activity;
   ui.log = stored.log;
@@ -2352,6 +2364,7 @@ let logSettings = null;
 let limitsSettings = null;
 let mailSettings = null;
 let composerSettings = null;
+let signaturesSettings = null;
 let shortcutsSettings = null;
 let formatsSettings = null;
 
@@ -2478,6 +2491,25 @@ function ensureComposerSettings() {
   });
 }
 
+function ensureSignaturesSettings() {
+  if (signaturesSettings || !mountRoot || !api) {
+    return;
+  }
+  signaturesSettings = createSignaturesSettings(api, mountRoot, {
+    ...iconPageCtx(),
+    host,
+    bodyZoom: () => ui.zoom.shell * ui.zoom.composeBody,
+    onZoom(delta, bar) {
+      stepZoom(bar ? "navButtons" : "composeBody", -delta);
+    },
+    onError(text) {
+      showBanner(text);
+    },
+  });
+  scaleTables();
+  paintComposeZoom();
+}
+
 function ensureShortcutsSettings() {
   if (shortcutsSettings || !mountRoot) {
     return;
@@ -2536,6 +2568,7 @@ function ensureSettingsHeading(heading) {
       if (view && typeof view.refresh === "function") {
         void view.refresh();
       }
+      placeSettingsTitle("accounts");
     });
   } else if (heading === "log") {
     ensureLogSettings();
@@ -2545,11 +2578,26 @@ function ensureSettingsHeading(heading) {
     ensureMailSettings();
   } else if (heading === "composer") {
     ensureComposerSettings();
+  } else if (heading === "signatures") {
+    ensureSignaturesSettings();
+    if (signaturesSettings) {
+      void signaturesSettings.refresh();
+    }
   } else if (heading === "shortcuts") {
     ensureShortcutsSettings();
   } else if (heading === "formats") {
     ensureFormatsSettings();
   }
+  placeSettingsTitle(heading);
+}
+
+function placeSettingsTitle(heading) {
+  if (!mountRoot || typeof heading !== "string") {
+    return;
+  }
+  const pane = mountRoot.querySelector(`[data-settings="${heading}"]`);
+  const bar = pane && pane.querySelector(":scope > .button-bar");
+  placeBarTitle(bar);
 }
 
 let unlistenFormats = null;
@@ -3135,6 +3183,9 @@ function applyHomeContext(entry) {
       if (ctx.heading === "composer" && composerSettings) {
         composerSettings.refresh();
       }
+      if (ctx.heading === "signatures" && signaturesSettings) {
+        void signaturesSettings.refresh();
+      }
       if (ctx.heading === "shortcuts" && shortcutsSettings) {
         shortcutsSettings.refresh();
       }
@@ -3142,22 +3193,36 @@ function applyHomeContext(entry) {
         formatsSettings.refresh();
       }
       if (ctx.heading === "icons") {
-        void ensureIconsPanel();
+        void ensureIconsPanel().then(() => {
+          placeSettingsTitle("icons");
+        });
         paintDraftActions();
       }
       if (ctx.heading === "libraries") {
-        void ensureLibrariesPanel();
+        void ensureLibrariesPanel().then(() => {
+          placeSettingsTitle("libraries");
+        });
       }
       if (ctx.heading === "assets") {
-        void ensureAssetsPanel();
+        void ensureAssetsPanel().then(() => {
+          placeSettingsTitle("assets");
+        });
+      }
+      if (ctx.heading === "signatures") {
+        ensureSignaturesSettings();
+        if (signaturesSettings) {
+          void signaturesSettings.refresh();
+        }
       }
       if (ctx.heading === "accounts") {
         void ensureAccountsView().then((view) => {
           if (view && typeof view.refresh === "function") {
             void view.refresh();
           }
+          placeSettingsTitle("accounts");
         });
       }
+      placeSettingsTitle(ctx.heading);
     }
   }
   if (entry.section === "mail") {
@@ -4381,6 +4446,7 @@ export function stopShell() {
   if (composerSettings) {
     composerSettings.destroy();
     composerSettings = null;
+    signaturesSettings = null;
   }
   if (shortcutsSettings) {
     shortcutsSettings.destroy();
@@ -4740,6 +4806,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
   bindSplit("iconPane");
   bindSplit("libraryPane");
   bindSplit("assetPane");
+  bindSplit("signaturePane");
   bindSettings();
   bindUpdate();
   bindDemo(result.debug === true);
@@ -5280,6 +5347,10 @@ export async function startShell(surface, nextApi, nextHost, result) {
         }
       },
       onCompose(mode) {
+        if (mode === "new") {
+          void composeNew();
+          return;
+        }
         const current = mailReader && typeof mailReader.current === "function" ? mailReader.current() : null;
         if (current && typeof current.messageId === "string") {
           void composeFromMessage(mode, current.messageId);
@@ -5504,6 +5575,10 @@ export async function startShell(surface, nextApi, nextHost, result) {
         paintMailDetailZoom();
       },
       onCompose(mode, messageId) {
+        if (mode === "new") {
+          void composeNew();
+          return;
+        }
         void composeFromMessage(mode, messageId);
       },
       mailMenu() {
@@ -5556,6 +5631,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
   if (!draftTabs) {
     draftTabs = createDraftTabs({
       api,
+      host,
       dialogs: widgets && widgets.dialogs,
       swatches: () => ui.colorSwatches,
       onPaint(el) {

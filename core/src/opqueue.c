@@ -1846,7 +1846,8 @@ static int mark_status(int64_t op_id, const char *status, const char *error, int
     return pav_db_call(status_job, &job);
 }
 
-static void flush_done(void) {
+/* Clear the in-flight flush. Returns 1 when a kick arrived meanwhile. */
+static int flush_release(void) {
     int again;
 
     pthread_mutex_lock(&g_mu);
@@ -1855,9 +1856,31 @@ static void flush_done(void) {
     again = g_kick_again;
     g_kick_again = 0;
     pthread_mutex_unlock(&g_mu);
-    if (again) {
+    return again;
+}
+
+static void flush_done(void) {
+    if (flush_release()) {
         pav_opqueue_kick();
     }
+}
+
+/* 0 claimed the flush. -1 stopped, or a flush is already running. */
+static int flush_claim(void) {
+    pthread_mutex_lock(&g_mu);
+    if (!g_alive) {
+        pthread_mutex_unlock(&g_mu);
+        return -1;
+    }
+    if (g_flushing) {
+        g_kick_again = 1;
+        pthread_mutex_unlock(&g_mu);
+        return -1;
+    }
+    g_flushing = 1;
+    g_kick_again = 0;
+    pthread_mutex_unlock(&g_mu);
+    return 0;
 }
 
 static int reapply_job(void *ctx, sqlite3 *db) {
@@ -1894,7 +1917,8 @@ static int64_t retry_delay_ms(int attempts) {
     return delay;
 }
 
-static void start_flush(void) {
+/* 1 posted and waiting, 0 finished this op without waiting, -1 idle or stopped. */
+static int flush_one(void) {
     FlushPick pick;
     NetInfo net;
     PavOpKind *kind;
@@ -1906,24 +1930,12 @@ static void start_flush(void) {
 
     memset(&pick, 0, sizeof(pick));
     pthread_mutex_lock(&g_mu);
-    if (!g_alive) {
-        pthread_mutex_unlock(&g_mu);
-        return;
-    }
-    if (g_flushing) {
-        g_kick_again = 1;
-        pthread_mutex_unlock(&g_mu);
-        return;
-    }
-    g_flushing = 1;
-    g_kick_again = 0;
     copy_fit(pick.skip_account, sizeof(pick.skip_account), g_mismatch_account);
     pthread_mutex_unlock(&g_mu);
     if (pav_db_call(pick_job, &pick) != 0 || !pick.found) {
         free(pick.payload);
         free(pick.base_state);
-        flush_done();
-        return;
+        return -1;
     }
     pthread_mutex_lock(&g_mu);
     g_flush_op = pick.op_id;
@@ -1935,26 +1947,20 @@ static void start_flush(void) {
             mark_status(pick.op_id, "dropped", "notFound", pick.attempts, 0);
             free(pick.payload);
             free(pick.base_state);
-            flush_done();
-            pav_opqueue_kick();
-            return;
+            return 0;
         }
         if (reapplied != 0) {
             mark_status(pick.op_id, "failed", "cannot reapply", pick.attempts, 0);
             free(pick.payload);
             free(pick.base_state);
-            flush_done();
-            pav_opqueue_kick();
-            return;
+            return 0;
         }
     }
     if (kind == NULL || load_net(pick.ra_id, &net) != 0) {
         mark_status(pick.op_id, "failed", "cannot reach account", pick.attempts, 0);
         free(pick.payload);
         free(pick.base_state);
-        flush_done();
-        pav_opqueue_kick();
-        return;
+        return 0;
     }
     payload = load_json(pick.payload);
     if_in_state = strcmp(pick.kind, "mailbox.set") == 0 ? net.mailbox_state : net.email_state;
@@ -1966,9 +1972,7 @@ static void start_flush(void) {
         mark_status(pick.op_id, "failed", "cannot build request", pick.attempts, 0);
         free(pick.payload);
         free(pick.base_state);
-        flush_done();
-        pav_opqueue_kick();
-        return;
+        return 0;
     }
     json_decref(payload);
     req = calloc(1, sizeof(*req));
@@ -1977,8 +1981,7 @@ static void start_flush(void) {
         mark_status(pick.op_id, "pending", "out of memory", pick.attempts, 0);
         free(pick.payload);
         free(pick.base_state);
-        flush_done();
-        return;
+        return -1;
     }
     req->op_id = pick.op_id;
     copy_fit(req->ra_id, sizeof(req->ra_id), pick.ra_id);
@@ -1996,8 +1999,7 @@ static void start_flush(void) {
         free(req->payload);
         free(req);
         mark_status(pick.op_id, "pending", "cannot build body", pick.attempts, 0);
-        flush_done();
-        return;
+        return -1;
     }
     req->req.method = "POST";
     req->req.url = req->url;
@@ -2025,7 +2027,33 @@ static void start_flush(void) {
         free(req->payload);
         free(req);
         mark_status(pick.op_id, "pending", "cannot send", pick.attempts, now_ms() + retry_delay_ms(pick.attempts + 1));
-        flush_done();
+        return -1;
+    }
+    return 1;
+}
+
+static void start_flush(void) {
+    int step;
+    int again;
+
+    for (;;) {
+        if (flush_claim() != 0) {
+            return;
+        }
+        for (;;) {
+            step = flush_one();
+            if (step == 1) {
+                return;
+            }
+            if (step == 0) {
+                continue;
+            }
+            again = flush_release();
+            break;
+        }
+        if (!again) {
+            return;
+        }
     }
 }
 

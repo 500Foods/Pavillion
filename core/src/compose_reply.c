@@ -4,14 +4,20 @@
 
 #include "pav_compose.h"
 
+#include "pav_blob.h"
 #include "pav_body.h"
 #include "pav_config.h"
 #include "pav_db.h"
+#include "pav_draft.h"
+#include "pav_icon.h"
+#include "pav_mime_build.h"
 #include "pav_platform.h"
 #include "pav_query.h"
 #include "pav_sanitize.h"
 
 #include <ctype.h>
+#include <sqlite3.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -198,7 +204,6 @@ static int html_escape(const char *in, char **out) {
 
 static int sanitize_quote_html(const char *html, char **out) {
     PavSanitizeOpts opts;
-    char *mail = NULL;
     char *compose = NULL;
     char **links = NULL;
     size_t nlinks = 0;
@@ -209,25 +214,218 @@ static int sanitize_quote_html(const char *html, char **out) {
     *out = NULL;
     n = html != NULL ? strlen(html) : 0;
     memset(&opts, 0, sizeof(opts));
-    opts.pane_id = "mail";
-    if (pav_sanitize(html, n, &opts, &mail, &links, &nlinks, &remote, &version) != 0) {
-        pav_sanitize_result_free(mail, links, nlinks);
-        return -1;
-    }
-    pav_sanitize_result_free(NULL, links, nlinks);
-    links = NULL;
-    nlinks = 0;
-    memset(&opts, 0, sizeof(opts));
     opts.compose = 1;
     opts.pane_id = "compose";
-    if (pav_sanitize(mail, strlen(mail), &opts, &compose, &links, &nlinks, &remote, &version) != 0) {
-        free(mail);
+    if (pav_sanitize(html, n, &opts, &compose, &links, &nlinks, &remote, &version) != 0) {
         pav_sanitize_result_free(compose, links, nlinks);
         return -1;
     }
-    free(mail);
     pav_sanitize_result_free(NULL, links, nlinks);
     *out = compose;
+    return 0;
+}
+
+static char *replace_all(const char *in, const char *from, const char *to) {
+    size_t from_n;
+    size_t to_n;
+    size_t n = 0;
+    const char *p;
+    char *out;
+    char *w;
+
+    if (in == NULL || from == NULL || from[0] == '\0' || to == NULL) {
+        return in != NULL ? strdup(in) : NULL;
+    }
+    from_n = strlen(from);
+    to_n = strlen(to);
+    for (p = in; (p = strstr(p, from)) != NULL; p += from_n) {
+        n++;
+    }
+    out = malloc(strlen(in) + n * (to_n > from_n ? to_n - from_n : 0) + 1);
+    if (out == NULL) {
+        return NULL;
+    }
+    w = out;
+    p = in;
+    while (*p != '\0') {
+        if (strncmp(p, from, from_n) == 0) {
+            memcpy(w, to, to_n);
+            w += to_n;
+            p += from_n;
+        } else {
+            *w++ = *p++;
+        }
+    }
+    *w = '\0';
+    return out;
+}
+
+static int html_replace(char **html, const char *from, const char *to) {
+    char *next = replace_all(*html, from, to);
+
+    if (next == NULL) {
+        return -1;
+    }
+    free(*html);
+    *html = next;
+    return 0;
+}
+
+static int copy_source_parts(sqlite3 *db, json_t *draft, int64_t rowid) {
+    sqlite3_stmt *stmt = NULL;
+
+    if (sqlite3_prepare_v2(db,
+                           "SELECT IFNULL(name, ''), IFNULL(mime, ''), size, IFNULL(cid, ''), "
+                           "IFNULL(disposition, ''), IFNULL(blob_id, ''), IFNULL(part_id, '') "
+                           "FROM attachment WHERE email_rowid = ? AND part_id != 'html:done' "
+                           "AND part_id != 'html:v2' ORDER BY part_id",
+                           -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int64(stmt, 1, rowid);
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        const char *name = (const char *)sqlite3_column_text(stmt, 0);
+        const char *mime = (const char *)sqlite3_column_text(stmt, 1);
+        int64_t size = sqlite3_column_int64(stmt, 2);
+        const char *cid = (const char *)sqlite3_column_text(stmt, 3);
+        const char *disp = (const char *)sqlite3_column_text(stmt, 4);
+        const char *hash = (const char *)sqlite3_column_text(stmt, 5);
+        const char *part = (const char *)sqlite3_column_text(stmt, 6);
+        int inline_part;
+
+        if (part != NULL && strncmp(part, "html:", 5) == 0) {
+            continue;
+        }
+        if (hash == NULL || hash[0] == '\0' || !pav_blob_shared_exists(hash)) {
+            continue;
+        }
+        inline_part = cid != NULL && cid[0] != '\0';
+        if (!inline_part && (disp == NULL || strcmp(disp, "attachment") != 0)) {
+            continue;
+        }
+        if (pav_draft_add_part(draft, hash, name, mime, size, inline_part, cid) != 0) {
+            sqlite3_finalize(stmt);
+            return -1;
+        }
+    }
+    sqlite3_finalize(stmt);
+    return 0;
+}
+
+static int html_escape_amp(const char *in, char *out, size_t n) {
+    size_t at = 0;
+    size_t i;
+
+    if (in == NULL || out == NULL || n == 0) {
+        return -1;
+    }
+    for (i = 0; in[i] != '\0'; i++) {
+        if (in[i] == '&') {
+            if (at + 5 >= n) {
+                return -1;
+            }
+            memcpy(out + at, "&amp;", 5);
+            at += 5;
+        } else {
+            if (at + 1 >= n) {
+                return -1;
+            }
+            out[at++] = in[i];
+        }
+    }
+    out[at] = '\0';
+    return 0;
+}
+
+static int carry_remote_pictures(json_t *draft, char **html, const PavFetchedRemote *rows, size_t n) {
+    size_t i;
+
+    if (html == NULL || *html == NULL || rows == NULL) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        char hash[65];
+        char cid[96];
+        char src[112];
+        char escaped[4104];
+
+        if (rows[i].url == NULL || rows[i].bytes == NULL || rows[i].n == 0) {
+            continue;
+        }
+        if (pav_icon_sha256(rows[i].bytes, rows[i].n, hash) != 0 || pav_blob_shared_write(hash, rows[i].bytes, rows[i].n) != 0) {
+            return -1;
+        }
+        snprintf(cid, sizeof(cid), "pav-%s@pavillion", hash);
+        if (pav_draft_add_part(draft, hash, "image", rows[i].mime, (int64_t)rows[i].n, 1, cid) != 0) {
+            return -1;
+        }
+        snprintf(src, sizeof(src), "cid:%s", cid);
+        if (html_replace(html, rows[i].url, src) != 0) {
+            return -1;
+        }
+        if (strchr(rows[i].url, '&') != NULL && html_escape_amp(rows[i].url, escaped, sizeof(escaped)) == 0 &&
+            html_replace(html, escaped, src) != 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int pav_compose_prefetch_remotes(const char *source, PavFetchedRemote **out, size_t *n) {
+    char ra_id[RA_MAX];
+    char email_id[ID_MAX];
+    PavDbRead *read = NULL;
+    sqlite3_stmt *stmt = NULL;
+    int64_t rowid = 0;
+    char html_path[4096];
+    char san_path[4096];
+    char *html = NULL;
+    char ca[1024];
+    char origin[2048];
+
+    if (out == NULL || n == NULL) {
+        return -1;
+    }
+    *out = NULL;
+    *n = 0;
+    if (parse_wire(source, ra_id, sizeof(ra_id), email_id, sizeof(email_id)) != 0) {
+        return 0;
+    }
+    if (pav_db_read_begin(&read) != 0) {
+        return 0;
+    }
+    if (sqlite3_prepare_v2(pav_db_read_handle(read),
+                           "SELECT e.rowid, b.html_raw_path, b.html_sanitized_path FROM email e "
+                           "LEFT JOIN body_cache b ON b.email_rowid = e.rowid WHERE e.ra_id = ? AND e.id = ?",
+                           -1, &stmt, NULL) != SQLITE_OK) {
+        pav_db_read_end(read);
+        return 0;
+    }
+    sqlite3_bind_text(stmt, 1, ra_id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, email_id, -1, SQLITE_TRANSIENT);
+    if (sqlite3_step(stmt) != SQLITE_ROW) {
+        sqlite3_finalize(stmt);
+        pav_db_read_end(read);
+        return 0;
+    }
+    rowid = sqlite3_column_int64(stmt, 0);
+    snprintf(html_path, sizeof(html_path), "%s",
+             sqlite3_column_text(stmt, 1) != NULL ? (const char *)sqlite3_column_text(stmt, 1) : "");
+    snprintf(san_path, sizeof(san_path), "%s",
+             sqlite3_column_text(stmt, 2) != NULL ? (const char *)sqlite3_column_text(stmt, 2) : "");
+    sqlite3_finalize(stmt);
+    pav_db_read_end(read);
+    html = read_file_all(html_path[0] != '\0' ? html_path : san_path);
+    if (html == NULL || rowid <= 0) {
+        free(html);
+        return 0;
+    }
+    pav_body_mail_trust(source, ca, sizeof(ca), origin, sizeof(origin));
+    if (pav_remote_fetch_html(rowid, html, ca[0] != '\0' ? ca : NULL, origin[0] != '\0' ? origin : NULL, out, n) != 0) {
+        *out = NULL;
+        *n = 0;
+    }
+    free(html);
     return 0;
 }
 
@@ -487,22 +685,138 @@ static char *plain_quote(const char *attr, const char *plain) {
     return out;
 }
 
+static const char *body_content_at(const char *html) {
+    const char *p;
+
+    if (html == NULL) {
+        return NULL;
+    }
+    for (p = html; *p != '\0'; p++) {
+        unsigned char next;
+
+        if (p[0] != '<' || strncasecmp(p + 1, "body", 4) != 0) {
+            continue;
+        }
+        next = (unsigned char)p[5];
+        if (next != '>' && next != '/' && !isspace(next)) {
+            continue;
+        }
+        p = strchr(p, '>');
+        return p != NULL ? p + 1 : NULL;
+    }
+    return NULL;
+}
+
+static char *html_lead_into(const char *lead, const char *quoted) {
+    const char *src = quoted != NULL ? quoted : "";
+    const char *at;
+    size_t lead_n;
+    size_t src_n;
+    size_t head_n;
+    char *out;
+
+    if (lead == NULL) {
+        lead = "";
+    }
+    lead_n = strlen(lead);
+    src_n = strlen(src);
+    at = body_content_at(src);
+    out = malloc(lead_n + src_n + 1);
+    if (out == NULL) {
+        return NULL;
+    }
+    if (at != NULL) {
+        head_n = (size_t)(at - src);
+        memcpy(out, src, head_n);
+        memcpy(out + head_n, lead, lead_n);
+        memcpy(out + head_n + lead_n, at, src_n - head_n + 1);
+    } else {
+        memcpy(out, lead, lead_n);
+        memcpy(out + lead_n, src, src_n + 1);
+    }
+    return out;
+}
+
+static int quote_has_picture(const char *html) {
+    const char *p;
+
+    if (html == NULL) {
+        return 0;
+    }
+    for (p = html; *p != '\0'; p++) {
+        if (p[0] == '<' && strncasecmp(p + 1, "img", 3) == 0) {
+            unsigned char next = (unsigned char)p[4];
+
+            if (next == '>' || next == '/' || isspace(next)) {
+                return 1;
+            }
+        }
+        if (strncasecmp(p, "cid:", 4) == 0 || strncasecmp(p, "data:image", 10) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static char *html_join_edit(const char *quote) {
+    const char *src = quote != NULL ? quote : "";
+    size_t n = 12 + strlen(src) + 1;
+    char *out = malloc(n);
+
+    if (out == NULL) {
+        return NULL;
+    }
+    snprintf(out, n, "<p><br></p>%s", src);
+    return out;
+}
+
 static char *html_reply_quote(const char *attr, const char *quoted_html) {
     char *esc = NULL;
+    char *lead = NULL;
     char *out;
     size_t n;
 
     if (html_escape(attr, &esc) != 0) {
         return NULL;
     }
-    n = strlen(esc) + strlen(quoted_html != NULL ? quoted_html : "") + 80;
-    out = malloc(n);
-    if (out == NULL) {
+    n = strlen(esc) + 8;
+    lead = malloc(n);
+    if (lead == NULL) {
         free(esc);
         return NULL;
     }
-    snprintf(out, n, "<p><br></p><p>%s</p><blockquote>%s</blockquote>", esc, quoted_html != NULL ? quoted_html : "");
+    snprintf(lead, n, "<p>%s</p>", esc);
     free(esc);
+    out = html_lead_into(lead, quoted_html);
+    free(lead);
+    return out;
+}
+
+static char *html_reply_blockquote(const char *attr, const char *quoted_html) {
+    char *lead = html_reply_quote(attr, "");
+    char *inner;
+    char *out;
+    size_t n;
+    const char *src = quoted_html != NULL ? quoted_html : "";
+
+    if (lead == NULL) {
+        return NULL;
+    }
+    inner = html_lead_into("", src);
+    if (inner == NULL) {
+        free(lead);
+        return NULL;
+    }
+    n = strlen(lead) + strlen(inner) + 26;
+    out = malloc(n);
+    if (out == NULL) {
+        free(lead);
+        free(inner);
+        return NULL;
+    }
+    snprintf(out, n, "%s<blockquote>%s</blockquote>", lead, inner);
+    free(lead);
+    free(inner);
     return out;
 }
 
@@ -526,8 +840,7 @@ static char *html_forward_quote(const char *from, const char *date, const char *
         free(e_cc);
         return NULL;
     }
-    n = strlen(e_from) + strlen(e_date) + strlen(e_subj) + strlen(e_to) + strlen(e_cc) +
-        strlen(quoted_html != NULL ? quoted_html : "") + 220;
+    n = strlen(e_from) + strlen(e_date) + strlen(e_subj) + strlen(e_to) + strlen(e_cc) + 220;
     out = malloc(n);
     if (out == NULL) {
         free(e_from);
@@ -539,21 +852,26 @@ static char *html_forward_quote(const char *from, const char *date, const char *
     }
     if (has_cc) {
         snprintf(out, n,
-                 "<p><br></p><p>---------- Forwarded message ----------</p>"
-                 "<p>From: %s</p><p>Date: %s</p><p>Subject: %s</p><p>To: %s</p><p>Cc: %s</p>%s",
-                 e_from, e_date, e_subj, e_to, e_cc, quoted_html != NULL ? quoted_html : "");
+                 "<p>---------- Forwarded message ----------</p>"
+                 "<p>From: %s</p><p>Date: %s</p><p>Subject: %s</p><p>To: %s</p><p>Cc: %s</p>",
+                 e_from, e_date, e_subj, e_to, e_cc);
     } else {
         snprintf(out, n,
-                 "<p><br></p><p>---------- Forwarded message ----------</p>"
-                 "<p>From: %s</p><p>Date: %s</p><p>Subject: %s</p><p>To: %s</p>%s",
-                 e_from, e_date, e_subj, e_to, quoted_html != NULL ? quoted_html : "");
+                 "<p>---------- Forwarded message ----------</p>"
+                 "<p>From: %s</p><p>Date: %s</p><p>Subject: %s</p><p>To: %s</p>",
+                 e_from, e_date, e_subj, e_to);
     }
     free(e_from);
     free(e_date);
     free(e_subj);
     free(e_to);
     free(e_cc);
-    return out;
+    {
+        char *joined = html_lead_into(out, quoted_html);
+
+        free(out);
+        return joined;
+    }
 }
 
 static char *plain_forward(const char *from, const char *date, const char *subject, const char *to, const char *cc,
@@ -576,11 +894,12 @@ static char *plain_forward(const char *from, const char *date, const char *subje
     return out;
 }
 
-int pav_compose_fill(sqlite3 *db, json_t *draft) {
+int pav_compose_fill(sqlite3 *db, json_t *draft, const PavFetchedRemote *remotes, size_t nremotes) {
     const char *mode;
     const char *source;
     char ra_id[RA_MAX];
     char email_id[ID_MAX];
+    int64_t email_rowid = 0;
     sqlite3_stmt *stmt = NULL;
     json_t *from = NULL;
     json_t *to = NULL;
@@ -629,7 +948,7 @@ int pav_compose_fill(sqlite3 *db, json_t *draft) {
                            "SELECT IFNULL(e.subject, ''), IFNULL(e.from_json, '[]'), IFNULL(e.to_json, '[]'), "
                            "IFNULL(e.cc_json, '[]'), IFNULL(e.bcc_json, '[]'), IFNULL(e.reply_to_json, '[]'), "
                            "e.sent_at, e.received_at, IFNULL(e.preview, ''), b.text_plain_path, b.html_raw_path, "
-                           "b.html_sanitized_path FROM email e LEFT JOIN body_cache b ON b.email_rowid = e.rowid "
+                           "b.html_sanitized_path, e.rowid FROM email e LEFT JOIN body_cache b ON b.email_rowid = e.rowid "
                            "WHERE e.ra_id = ? AND e.id = ?",
                            -1, &stmt, NULL) != SQLITE_OK) {
         return -1;
@@ -657,9 +976,30 @@ int pav_compose_fill(sqlite3 *db, json_t *draft) {
              sqlite3_column_text(stmt, 10) != NULL ? (const char *)sqlite3_column_text(stmt, 10) : "");
     snprintf(san_path, sizeof(san_path), "%s",
              sqlite3_column_text(stmt, 11) != NULL ? (const char *)sqlite3_column_text(stmt, 11) : "");
+    email_rowid = sqlite3_column_int64(stmt, 12);
     sqlite3_finalize(stmt);
     plain = read_file_all(text_path);
-    html = read_file_all(san_path[0] != '\0' ? san_path : html_path);
+    html = read_file_all(html_path[0] != '\0' ? html_path : san_path);
+    if (email_rowid > 0 && copy_source_parts(db, draft, email_rowid) != 0) {
+        free(plain);
+        free(html);
+        json_decref(from);
+        json_decref(to);
+        json_decref(cc);
+        json_decref(bcc);
+        json_decref(reply_to);
+        return -1;
+    }
+    if (html != NULL && carry_remote_pictures(draft, &html, remotes, nremotes) != 0) {
+        free(plain);
+        free(html);
+        json_decref(from);
+        json_decref(to);
+        json_decref(cc);
+        json_decref(bcc);
+        json_decref(reply_to);
+        return -1;
+    }
     if (plain == NULL) {
         plain = strdup(preview);
     }
@@ -705,26 +1045,55 @@ int pav_compose_fill(sqlite3 *db, json_t *draft) {
     if (reply || reply_all) {
         char *qplain;
         char *qhtml;
+        int pictures;
 
         if (fill_reply_addrs(db, draft, from, to, cc, reply_to, reply_all) != 0) {
             goto fail;
         }
         prefix_subject(subject, "Re: ", subj, sizeof(subj));
         json_object_set_new(draft, "subject", json_string(subj));
+        pictures = quote_has_picture(quoted_html);
         qplain = plain_quote(attr, plain);
-        qhtml = html_reply_quote(attr, quoted_html);
+        qhtml = pictures ? html_reply_quote(attr, quoted_html) : html_reply_blockquote(attr, quoted_html);
         if (qplain == NULL || qhtml == NULL) {
             free(qplain);
             free(qhtml);
             goto fail;
         }
-        json_object_set_new(draft, "text", json_string(qplain));
-        json_object_set_new(draft, "html", json_string(qhtml));
+        if (pictures) {
+            char *lit = NULL;
+
+            if (pav_quote_light(qhtml, &lit) != 0) {
+                free(qplain);
+                free(qhtml);
+                goto fail;
+            }
+            free(qhtml);
+            qhtml = lit;
+            json_object_set_new(draft, "text", json_string(""));
+            json_object_set_new(draft, "html", json_string("<p><br></p>"));
+            json_object_set_new(draft, "quoteText", json_string(qplain));
+            json_object_set_new(draft, "quoteHtml", json_string(qhtml));
+        } else {
+            char *edit = html_join_edit(qhtml);
+
+            if (edit == NULL) {
+                free(qplain);
+                free(qhtml);
+                goto fail;
+            }
+            json_object_set_new(draft, "text", json_string(qplain));
+            json_object_set_new(draft, "html", json_string(edit));
+            json_object_set_new(draft, "quoteText", json_string(""));
+            json_object_set_new(draft, "quoteHtml", json_string(""));
+            free(edit);
+        }
         free(qplain);
         free(qhtml);
     } else {
         char *qplain;
         char *qhtml;
+        int pictures;
 
         json_object_set_new(draft, "to", json_array());
         json_object_set_new(draft, "cc", json_array());
@@ -734,6 +1103,7 @@ int pav_compose_fill(sqlite3 *db, json_t *draft) {
         format_who(from, from_line, sizeof(from_line));
         join_addrs(to, to_line, sizeof(to_line));
         join_addrs(cc, cc_line, sizeof(cc_line));
+        pictures = quote_has_picture(quoted_html);
         qplain = plain_forward(from_line, stamp, subject, to_line, cc_line, plain);
         qhtml = html_forward_quote(from_line, stamp, subject, to_line, cc_line, quoted_html);
         if (qplain == NULL || qhtml == NULL) {
@@ -741,8 +1111,34 @@ int pav_compose_fill(sqlite3 *db, json_t *draft) {
             free(qhtml);
             goto fail;
         }
-        json_object_set_new(draft, "text", json_string(qplain));
-        json_object_set_new(draft, "html", json_string(qhtml));
+        if (pictures) {
+            char *lit = NULL;
+
+            if (pav_quote_light(qhtml, &lit) != 0) {
+                free(qplain);
+                free(qhtml);
+                goto fail;
+            }
+            free(qhtml);
+            qhtml = lit;
+            json_object_set_new(draft, "text", json_string(""));
+            json_object_set_new(draft, "html", json_string("<p><br></p>"));
+            json_object_set_new(draft, "quoteText", json_string(qplain));
+            json_object_set_new(draft, "quoteHtml", json_string(qhtml));
+        } else {
+            char *edit = html_join_edit(qhtml);
+
+            if (edit == NULL) {
+                free(qplain);
+                free(qhtml);
+                goto fail;
+            }
+            json_object_set_new(draft, "text", json_string(qplain));
+            json_object_set_new(draft, "html", json_string(edit));
+            json_object_set_new(draft, "quoteText", json_string(""));
+            json_object_set_new(draft, "quoteHtml", json_string(""));
+            free(edit);
+        }
         free(qplain);
         free(qhtml);
     }

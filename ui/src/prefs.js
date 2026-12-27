@@ -56,6 +56,7 @@ export const DEFAULT_UI = {
   iconPane: { split: 0.4, min: 0.2, max: 0.75 },
   libraryPane: { split: 0.4, min: 0.2, max: 0.75 },
   assetPane: { split: 0.4, min: 0.2, max: 0.75 },
+  signaturePane: { split: 0.4, min: 0.2, max: 0.75 },
   zoom: {
     shell: 1,
     navButtons: 1,
@@ -132,6 +133,7 @@ const KNOWN = new Set([
   "iconPane",
   "libraryPane",
   "assetPane",
+  "signaturePane",
   "zoom",
   "icons",
   "iconLabels",
@@ -170,6 +172,7 @@ const KNOWN = new Set([
   "iconsSearchHistory",
   "librariesSearchHistory",
   "assetsSearchHistory",
+  "signaturesSearchHistory",
   "activitySearchHistory",
   "logSearchHistory",
   "watchdogSearchHistory",
@@ -179,6 +182,7 @@ const KNOWN = new Set([
   "iconsSavedSearches",
   "librariesSavedSearches",
   "assetsSavedSearches",
+  "signaturesSavedSearches",
   "activitySavedSearches",
   "logSavedSearches",
   "watchdogSavedSearches",
@@ -582,6 +586,7 @@ export function clampUi(raw) {
     iconPane: paneSplit(src.iconPane, DEFAULT_UI.iconPane, true),
     libraryPane: paneSplit(src.libraryPane, DEFAULT_UI.libraryPane, true),
     assetPane: paneSplit(src.assetPane, DEFAULT_UI.assetPane, true),
+    signaturePane: paneSplit(src.signaturePane, DEFAULT_UI.signaturePane, true),
     zoom,
     icons: iconsOf(src.icons),
     iconLabels: labelsOf(src.iconLabels),
@@ -647,6 +652,7 @@ export function clampUi(raw) {
   out.iconsSearchHistory = clampSearchHistory(src.iconsSearchHistory);
   out.librariesSearchHistory = clampSearchHistory(src.librariesSearchHistory);
   out.assetsSearchHistory = clampSearchHistory(src.assetsSearchHistory);
+  out.signaturesSearchHistory = clampSearchHistory(src.signaturesSearchHistory);
   out.activitySearchHistory = clampSearchHistory(src.activitySearchHistory);
   out.logSearchHistory = clampSearchHistory(src.logSearchHistory);
   out.watchdogSearchHistory = clampSearchHistory(src.watchdogSearchHistory);
@@ -665,6 +671,7 @@ export function clampUi(raw) {
   out.iconsSavedSearches = clampSavedSearches(src.iconsSavedSearches);
   out.librariesSavedSearches = clampSavedSearches(src.librariesSavedSearches);
   out.assetsSavedSearches = clampSavedSearches(src.assetsSavedSearches);
+  out.signaturesSavedSearches = clampSavedSearches(src.signaturesSavedSearches);
   out.activitySavedSearches = clampSavedSearches(src.activitySavedSearches);
   out.logSavedSearches = clampSavedSearches(src.logSavedSearches);
   out.watchdogSavedSearches = clampSavedSearches(src.watchdogSavedSearches);
