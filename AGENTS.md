@@ -24,7 +24,7 @@ Close-out, in the owning document, before stopping: Status, Accomplished, Lesson
 
 Phase status lives in one place. The Resume and the Status column of the Implementation sequence in [PAVILLION_PLAN.md](PAVILLION_PLAN.md) say what is complete and what is next. Each phase's detail (Status, Accomplished, Lessons learned, Handoff, Working log) is in its owning `docs/<letter>-*.md`. Do not copy phase status, test counts, the phase stamp, or the build count into this file.
 
-Tasks, Notes, and Argent are icons and empty homes. GitHub is an icon. Do not build those screens, tables, event pulls, or a ledger. Do not add a Projects field or a contact link for GitHub. CalDAV and CardDAV are later and write the same tables JMAP will write. They are not a second PIM.
+Tasks, Notes, and Argent are icons and empty homes. GitHub is an icon. Do not build those screens, tables, event pulls, or a ledger. Do not add a Projects field or a contact link for GitHub. CardDAV (S-5) writes the same contact tables JMAP writes. CalDAV (T-7) writes the same calendar tables. They are not a second PIM.
 
 ## Layers
 

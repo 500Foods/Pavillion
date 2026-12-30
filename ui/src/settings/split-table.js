@@ -472,6 +472,7 @@ export function mountModuleTable(root, spec) {
         onColumnMoved,
         onWidths: () => sizePane(currentColumns()),
         scroll: openingScroll,
+        ...(Number(spec.rowHeight) > 0 ? { rowHeight: Number(spec.rowHeight) } : {}),
         onScroll(pos) {
           if (typeof spec.saveTableScroll === "function") {
             spec.saveTableScroll(spec.tableId, pos);

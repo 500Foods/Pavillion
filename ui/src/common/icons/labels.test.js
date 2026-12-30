@@ -32,6 +32,17 @@ test("a typed mark label becomes the stored mark name", () => {
   expect(queryWithMarkLabels("Project", {})).toBe("Project");
 });
 
+test("an alias keeps its own name", () => {
+  expect(iconLabel("mail.toolbar.forwardAttach", {})).toBe("Forward as attachment");
+  expect(iconLabel("mail.toolbar.forwardAttach", { "ui.attach": "Clip" })).toBe("Forward as attachment");
+  expect(iconLabel("ui.attach", { "ui.attach": "Clip" })).toBe("Clip");
+  expect(iconLabel("row.move", {})).toBe("Move");
+  expect(iconLabel("row.delete", {})).toBe("Delete");
+  expect(iconLabel("accounts.delete", {})).toBe("Delete");
+  expect(iconLabel("nav.files", {})).toBe("Files");
+  expect(iconLabel("tree.disclosure", {})).toBe("Disclosure");
+});
+
 test("an icon-only button tip follows the saved label", () => {
   const root = document.createElement("div");
   const button = document.createElement("button");

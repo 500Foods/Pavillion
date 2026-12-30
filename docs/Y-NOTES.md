@@ -35,7 +35,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 - **Path.** `.pavillion/notes/<notebook>/<note-uuid>/note.md`, plus `attachments/` beside `note.md`. The notebook name is one path segment. The note id is a UUID. YAML front matter holds `title`, `tags`, `created`, and `updated`. The body is Markdown. Exactly one notebook. Many tags.
 - **A loose file.** A PDF or other file dropped on a notebook, with no `note.md`, is a row in the list: name, preview, no body. It is not given a fake note. Preview follows the U rules (the F-4 pane for HTML, the system viewer for PDF). PDF text extraction is out. SunEditor HTML is out. The editor is CodeMirror for the Markdown source, and the preview is the F-4 sandbox.
 - **Files hides `.pavillion`.** The top-level `.pavillion` folder is not a row in the Files tree. U owns that hide. Notes is the screen for what lives under it. Ceph stays the large document store. Pavillion does not mount Ceph. The server's default max file size is 25 MB. A larger file is the server's refusal, shown as an error, not a second store.
-- **Index.** The file is the source of truth. L-3's `note` row stores notebook, title, tags, path, etag, and updated. It does not store the body as a SQL text column. `note_file` stores attachment name, mime, size, and etag. `note_fts` is contentless FTS5 (`content=''`), the same shape as `contact_fts`, over title, body, tags, and attachment names. The body tokens are read from the cached file at index time. Rebuild walks those files.
+- **Index.** The file is the source of truth. L-4's `note` row stores notebook, title, tags, path, etag, and updated. It does not store the body as a SQL text column. `note_file` stores attachment name, mime, size, and etag. `note_fts` is contentless FTS5 (`content=''`), the same shape as `contact_fts`, over title, body, tags, and attachment names. The body tokens are read from the cached file at index time. Rebuild walks those files.
 - **Conflicts.** An etag mismatch uses U-2's prompt: keep both, replace, or skip.
 - **Accounts panel.** Y-2 adds the Notes heading for the chosen account. K-3 does not.
 - **Screen.** The home tab is the notes list beside the open note. That split copies the D Lock split table footer: the database navigator under the list, and the right footer for the selected note. The how-to is [UI-FILTER.md](UI-FILTER.md).
@@ -49,7 +49,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 
 **Goal:** The chosen account's `.pavillion/notes` tree is cached and searchable on this machine.
 
-**Entry gate:** U-2 complete. L-3 has already created the note tables. Confirm Y-Q1 before editing source.
+**Entry gate:** U-2 complete. L-4 has already created the note tables. Confirm Y-Q1 before editing source.
 
 **Work items:**
 

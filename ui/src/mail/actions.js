@@ -1,6 +1,7 @@
 /* N-5 mail and mailbox actions. Commands go through api.js. Each successful
    user action is one tab-bar undo entry. Auto mark-read is not an entry. */
 
+import { openFolderPicker } from "./folder-picker.js";
 import { openSmartSettings } from "./smart-settings.js";
 
 const encoder = new TextEncoder();
@@ -77,6 +78,7 @@ export function createMailActions(options = {}) {
   const historyOf = typeof options.history === "function" ? options.history : () => options.history;
   const listOf = typeof options.list === "function" ? options.list : () => options.list;
   const treeOf = typeof options.tree === "function" ? options.tree : () => options.tree;
+  const pickerRoot = options.root instanceof Element ? options.root : null;
   let boxes = [];
   let actionScope = null;
 
@@ -226,25 +228,40 @@ export function createMailActions(options = {}) {
     }
   }
 
+  async function listedAccounts() {
+    if (!api.account || typeof api.account.list !== "function") {
+      return [];
+    }
+    try {
+      const listed = await api.account.list();
+      return listed && Array.isArray(listed.accounts) ? listed.accounts : [];
+    } catch {
+      return [];
+    }
+  }
+
   async function move() {
     const rows = selectedRows();
     if (rows.length === 0) {
       return;
     }
     await loadBoxes();
-    const dialogs = dialogsOf();
-    if (!dialogs || typeof dialogs.choose !== "function") {
-      return;
-    }
-    const items = boxes
-      .filter((node) => node && node.kind === "mailbox")
-      .map((node) => ({ id: node.id, label: textOf(node.label) || node.id }));
-    if (items.length === 0) {
+    if (!boxes.some((node) => node && node.kind === "mailbox")) {
       onError("No folder to move to");
       return;
     }
-    const mailboxId = await dialogs.choose({ title: "Move to", items, okLabel: "Move" });
+    const mailboxId = await openFolderPicker({
+      root: pickerRoot,
+      title: "Move to",
+      nodes: boxes,
+      accounts: await listedAccounts(),
+      mode: "message",
+    });
     if (typeof mailboxId !== "string" || mailboxId === "") {
+      return;
+    }
+    const chosen = boxes.find((node) => node && node.id === mailboxId);
+    if (!chosen || chosen.kind !== "mailbox") {
       return;
     }
     try {
@@ -388,7 +405,7 @@ export function createMailActions(options = {}) {
     const enabled = rows.length > 0;
     const readOn = enabled && rows.every((row) => row && row.seen === true);
     return [
-      { id: "move", label: "Move", icon: "row.move", enabled, onClick: () => void move() },
+      { id: "move", label: "Move", icon: "row.move", enabled, onClick: () => move() },
       { id: "archive", label: "Archive", icon: "mail.role.archive", enabled, onClick: () => void archive() },
       { id: "unread", label: "Unread", icon: "mail.list.unread", enabled, onClick: () => void markUnread() },
       { id: "delete", label: "Delete", icon: "row.delete", enabled, onClick: () => void remove() },
@@ -404,21 +421,6 @@ export function createMailActions(options = {}) {
     }
     const id = tree.viewState && tree.viewState.selected;
     return id ? tree.getNode(id) : null;
-  }
-
-  function descendantsOf(id) {
-    const found = new Set([id]);
-    let grew = true;
-    while (grew) {
-      grew = false;
-      for (const node of boxes) {
-        if (node && typeof node.parentId === "string" && found.has(node.parentId) && !found.has(node.id)) {
-          found.add(node.id);
-          grew = true;
-        }
-      }
-    }
-    return found;
   }
 
   let menuNode = null;
@@ -506,7 +508,7 @@ export function createMailActions(options = {}) {
     const args = { id: node.id, name: name.trim() };
     try {
       const reply = await api.mailbox.rename(args);
-      await remember("Rename", "mailbox.rename", args, [reply]);
+      await remember("Rename folder", "mailbox.rename", args, [reply]);
     } catch (err) {
       fail(err, "Could not rename the folder");
     }
@@ -514,28 +516,26 @@ export function createMailActions(options = {}) {
 
   async function moveFolder() {
     const node = activeTreeNode();
-    const dialogs = dialogsOf();
-    if (!node || node.kind !== "mailbox" || !dialogs || typeof dialogs.choose !== "function") {
+    if (!node || node.kind !== "mailbox") {
       return;
     }
     await loadBoxes();
-    const blocked = descendantsOf(node.id);
-    const raId = raOfMailbox(node.id);
-    const items = [{ id: "", label: "Account root" }];
-    for (const box of boxes) {
-      if (!box || box.kind !== "mailbox" || blocked.has(box.id)) {
-        continue;
-      }
-      if (raId !== "" && raOfMailbox(box.id) !== "" && raOfMailbox(box.id) !== raId) {
-        continue;
-      }
-      items.push({ id: box.id, label: textOf(box.label) || box.id });
-    }
-    const parentId = await dialogs.choose({ title: "Move folder", items, okLabel: "Move" });
-    if (parentId === null) {
+    const picked = await openFolderPicker({
+      root: pickerRoot,
+      title: "Move folder",
+      nodes: boxes,
+      accounts: await listedAccounts(),
+      mode: "folder",
+      movingId: node.id,
+    });
+    if (typeof picked !== "string" || picked === "") {
       return;
     }
-    const args = parentId === "" ? { id: node.id } : { id: node.id, parentId };
+    const chosen = boxes.find((item) => item && item.id === picked);
+    if (!chosen || (chosen.kind !== "account" && chosen.kind !== "mailbox")) {
+      return;
+    }
+    const args = chosen.kind === "account" ? { id: node.id } : { id: node.id, parentId: picked };
     try {
       const reply = await api.mailbox.move(args);
       await remember("Move folder", "mailbox.move", args, [reply]);
@@ -681,21 +681,22 @@ export function createMailActions(options = {}) {
     if (smart) {
       return [
         { id: "settings", label: "Settings", icon: "mail.tree.settings", enabled: true, onClick: () => void settingsSmartFolder() },
-        { id: "new-smart", label: "New smart folder", icon: "mail.role.folder", enabled: true, onClick: () => void newSmartFolder(node.id) },
-        { id: "rename", label: "Rename", icon: "row.copy", enabled: true, onClick: () => void renameSmartFolder() },
+        { id: "new-smart", label: "New smart folder", icon: "mail.nav.newSmart", enabled: true, onClick: () => void newSmartFolder(node.id) },
+        { id: "rename", label: "Rename folder", icon: "mail.tree.rename", enabled: true, onClick: () => void renameSmartFolder() },
         { id: "delete", label: "Delete", icon: "row.delete", enabled: true, onClick: () => void deleteSmartFolder() },
       ];
     }
+    const unsubscribed = mailbox && node.subscribed === false;
     return [
-      { id: "new", label: "New folder", icon: "mail.role.folder", enabled: mailbox || account, onClick: () => void newFolder() },
-      { id: "new-smart", label: "New smart folder", icon: "mail.role.folder", enabled: account, onClick: () => void newSmartFolder("") },
-      { id: "rename", label: "Rename", icon: "row.copy", enabled: mailbox, onClick: () => void renameFolder() },
-      { id: "move", label: "Move", icon: "row.move", enabled: mailbox, onClick: () => void moveFolder() },
+      { id: "new", label: "New folder", icon: "mail.nav.newFolder", enabled: mailbox || account, onClick: () => void newFolder() },
+      { id: "new-smart", label: "New smart folder", icon: "mail.nav.newSmart", enabled: account, onClick: () => void newSmartFolder("") },
+      { id: "rename", label: "Rename folder", icon: "mail.tree.rename", enabled: mailbox, onClick: () => void renameFolder() },
+      { id: "move", label: "Move", icon: "row.move", enabled: mailbox, onClick: () => moveFolder() },
       { id: "delete", label: "Delete", icon: "row.delete", enabled: mailbox, onClick: () => void deleteFolder() },
       {
         id: "subscribe",
-        label: mailbox && node.subscribed === false ? "Subscribe" : "Unsubscribe",
-        icon: "mail.role.inbox",
+        label: unsubscribed ? "Subscribe" : "Unsubscribe",
+        icon: unsubscribed ? "mail.tree.subscribe" : "mail.tree.unsubscribe",
         enabled: mailbox,
         onClick: () => void subscribeFolder(),
       },

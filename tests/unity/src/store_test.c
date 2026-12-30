@@ -179,7 +179,7 @@ void test_migrate_fresh_to_v1(void) {
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     snprintf(path, sizeof(path), "%s/mail.sqlite", g_cfg_dir);
     open_v1(path);
-    TEST_ASSERT_EQUAL_INT(14, user_version(path));
+    TEST_ASSERT_EQUAL_INT(15, user_version(path));
     TEST_ASSERT_EQUAL_INT(PAV_STORE_TABLES, user_table_count(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('icon_meta') WHERE name='family'"));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('body_cache') WHERE name='store_version'"));
@@ -225,11 +225,11 @@ void test_migrate_is_idempotent(void) {
     g_test_store = store;
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(14, user_version(path));
+    TEST_ASSERT_EQUAL_INT(15, user_version(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM activity WHERE id=7 AND title='kept'"));
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(14, user_version(path));
+    TEST_ASSERT_EQUAL_INT(15, user_version(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM activity WHERE id=7 AND title='kept'"));
     TEST_ASSERT_EQUAL_INT(PAV_STORE_TABLES, user_table_count(path));
     close_test_store();
@@ -245,15 +245,15 @@ void test_newer_db_is_error(void) {
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     snprintf(path, sizeof(path), "%s/mail.sqlite", g_cfg_dir);
     TEST_ASSERT_EQUAL_INT(SQLITE_OK, sqlite3_open_v2(path, &raw, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL));
-    TEST_ASSERT_EQUAL_INT(SQLITE_OK, sqlite3_exec(raw, "PRAGMA user_version = 15", NULL, NULL, NULL));
+    TEST_ASSERT_EQUAL_INT(SQLITE_OK, sqlite3_exec(raw, "PRAGMA user_version = 16", NULL, NULL, NULL));
     sqlite3_close(raw);
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_open(&store, "sqlite", path, err, sizeof(err)), err);
     g_test_store = store;
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT(-1, pav_store_migrate(store, err, sizeof(err)));
+    TEST_ASSERT_NOT_NULL(strstr(err, "16"));
     TEST_ASSERT_NOT_NULL(strstr(err, "15"));
-    TEST_ASSERT_NOT_NULL(strstr(err, "14"));
     TEST_ASSERT_NOT_NULL(strstr(err, "newer"));
     close_test_store();
 }
@@ -293,7 +293,7 @@ void test_migrate_v1_to_v2(void) {
     g_test_store = store;
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(14, user_version(path));
+    TEST_ASSERT_EQUAL_INT(15, user_version(path));
     TEST_ASSERT_TRUE(table_exists(path, "email"));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('email') WHERE name='list_id'"));
     TEST_ASSERT_EQUAL_INT(
@@ -307,9 +307,113 @@ void test_migrate_v1_to_v2(void) {
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM kv WHERE key='keep' AND value='yes'"));
     err[0] = '\0';
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
-    TEST_ASSERT_EQUAL_INT(14, user_version(path));
+    TEST_ASSERT_EQUAL_INT(15, user_version(path));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM activity WHERE id=4 AND title='kept-v1'"));
     close_test_store();
+}
+
+
+static void apply_sql_file(sqlite3 *raw, const char *path) {
+    char *sql = slurp(path);
+    char *errmsg = NULL;
+    int rc;
+
+    TEST_ASSERT_NOT_NULL(sql);
+    rc = sqlite3_exec(raw, sql, NULL, NULL, &errmsg);
+    free(sql);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(SQLITE_OK, rc, errmsg != NULL ? errmsg : path);
+    sqlite3_free(errmsg);
+}
+
+
+void test_migrate_v14_to_v15(void) {
+    char path[160];
+    char err[256];
+    sqlite3 *raw = NULL;
+    PavStore *store = NULL;
+    static const char *files[] = {
+        "core/src/migrations/001_accounts.sql",
+        "core/src/migrations/002_mail.sql",
+        "core/src/migrations/003_headers.sql",
+        "core/src/migrations/004_icons.sql",
+        "core/src/migrations/005_icon_family.sql",
+        "core/src/migrations/006_store_version.sql",
+        "core/src/migrations/007_marks.sql",
+        "core/src/migrations/008_activity_marks.sql",
+        "core/src/migrations/009_body_stats.sql",
+        "core/src/migrations/010_smart.sql",
+        "core/src/migrations/011_smart_icon.sql",
+        "core/src/migrations/012_remote_image.sql",
+        "core/src/migrations/013_signature.sql",
+        "core/src/migrations/014_signature_group.sql",
+    };
+    size_t i;
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    snprintf(path, sizeof(path), "%s/mail.sqlite", g_cfg_dir);
+    TEST_ASSERT_EQUAL_INT(SQLITE_OK, sqlite3_open_v2(path, &raw, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL));
+    for (i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        apply_sql_file(raw, files[i]);
+    }
+    TEST_ASSERT_EQUAL_INT(SQLITE_OK, sqlite3_exec(raw, "PRAGMA user_version = 14", NULL, NULL, NULL));
+    sqlite3_close(raw);
+    TEST_ASSERT_EQUAL_INT(14, user_version(path));
+    TEST_ASSERT_TRUE(table_exists(path, "remote_allow"));
+    TEST_ASSERT_FALSE(table_exists(path, "contact"));
+
+    err[0] = '\0';
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_open(&store, "sqlite", path, err, sizeof(err)), err);
+    g_test_store = store;
+    err[0] = '\0';
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, pav_store_migrate(store, err, sizeof(err)), err);
+    TEST_ASSERT_EQUAL_INT(15, user_version(path));
+    TEST_ASSERT_TRUE(table_exists(path, "addressbook"));
+    TEST_ASSERT_TRUE(table_exists(path, "contact"));
+    TEST_ASSERT_TRUE(table_exists(path, "contact_fts"));
+    TEST_ASSERT_TRUE(table_exists(path, "contact_smart"));
+    TEST_ASSERT_TRUE(table_exists(path, "contact_smart_member"));
+    TEST_ASSERT_FALSE(table_exists(path, "remote_allow"));
+    TEST_ASSERT_FALSE(table_exists(path, "calendar"));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('contact') WHERE name='allow_remote' AND dflt_value='0'"));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('contact') WHERE name='created'"));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM pragma_table_info('contact') WHERE name='updated'"));
+    TEST_ASSERT_EQUAL_INT(3, scalar_int(path, "SELECT count(*) FROM contact_smart WHERE kind='starter'"));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM contact_smart WHERE id='cs:all' AND name='All Contacts' AND match_kind='all' AND badge='total' AND sort=0"));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM contact_smart WHERE id='cs:recent-added' AND match_kind='recent_added' AND badge='total' AND sort=1"));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM contact_smart WHERE id='cs:recent-modified' AND match_kind='recent_modified' AND badge='total' AND sort=2"));
+    TEST_ASSERT_EQUAL_INT(PAV_STORE_TABLES, user_table_count(path));
+    close_test_store();
+}
+
+
+void test_contact_fts_contentless(void) {
+    char path[160];
+    sqlite3 *db = NULL;
+    sqlite3_stmt *stmt = NULL;
+    const char *sql = NULL;
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    snprintf(path, sizeof(path), "%s/mail.sqlite", g_cfg_dir);
+    open_v1(path);
+    TEST_ASSERT_EQUAL_INT(SQLITE_OK, sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, NULL));
+    TEST_ASSERT_EQUAL_INT(SQLITE_OK, sqlite3_prepare_v2(db, "SELECT sql FROM sqlite_master WHERE name='contact_fts'", -1, &stmt, NULL));
+    TEST_ASSERT_EQUAL_INT(SQLITE_ROW, sqlite3_step(stmt));
+    sql = (const char *)sqlite3_column_text(stmt, 0);
+    TEST_ASSERT_NOT_NULL(sql);
+    TEST_ASSERT_NOT_NULL(strstr(sql, "content=''"));
+    sqlite3_finalize(stmt);
+    sqlite3_close(db);
+    close_test_store();
+
+    TEST_ASSERT_EQUAL_INT(SQLITE_OK, sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, NULL));
+    TEST_ASSERT_EQUAL_INT(
+        SQLITE_OK,
+        sqlite3_exec(db,
+                     "INSERT INTO contact_fts(rowid, full_name, emails, org, notes) "
+                     "VALUES (1, 'Ada Lovelace', 'ada@example.com', 'Analytical', 'notes')",
+                     NULL, NULL, NULL));
+    sqlite3_close(db);
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM contact_fts WHERE contact_fts MATCH 'Lovelace'"));
 }
 
 
@@ -357,6 +461,8 @@ int main(void) {
     RUN_TEST(test_migrate_is_idempotent);
     RUN_TEST(test_newer_db_is_error);
     RUN_TEST(test_migrate_v1_to_v2);
+    RUN_TEST(test_migrate_v14_to_v15);
+    RUN_TEST(test_contact_fts_contentless);
     RUN_TEST(test_db_bind_never_concatenates);
     RUN_TEST(test_foreign_keys_on);
     return UNITY_END();

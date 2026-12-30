@@ -16,7 +16,7 @@ import {
   phosphorUrl,
   singleFontAwesome,
 } from "../src/common/iconhosts.js";
-import { REGISTRY, iconClass, registryEntry, resolveIcon } from "../src/common/icons/registry.js";
+import { REGISTRY, iconClass, iconNode, navEntries, registryEntry, resolveIcon } from "../src/common/icons/registry.js";
 import { createIconSearch } from "../src/common/icons/search.js";
 import { sanitizeIconHtml } from "../src/common/iconsan.js";
 import { PNG_RENDER, assetId, bakeSvg, dragOffset, faCatalog, faChoiceFromHtml, faFamilyList, faIconKnown, faIconPlace, faKitNames, floodClear, floodFill, iconFormat, iconFormatLabel, iconOverrideDocument, iconOverridesFromText, iconPackFromText, paintRender, scaleFromNotches, sourcePixel, stampDisc, stampSegment, toleranceFromPercent } from "../src/common/icons/snippet.js";
@@ -353,9 +353,90 @@ test("UI lists one Disclosure icon, and the older chevron keys follow it", () =>
   expect(registryEntry("help.topic.app")).toBeNull();
   const settings = REGISTRY.filter((entry) => !entry.alias && entry.key.startsWith("settings.nav.")).map((entry) => entry.label);
   expect(settings).toEqual([
-    "Accounts", "Assets", "Composer", "Features", "Fonts", "Formats", "Icons", "Libraries",
-    "Limits", "Logs", "Mail", "Shortcuts", "Signatures", "Tabs", "Themes", "Zooms",
+    "Accounts", "Assets", "Features", "Fonts", "Formats", "Icons", "Libraries",
+    "Limits", "Logs", "Shortcuts", "Signatures", "Tabs", "Themes", "Zooms",
   ]);
+});
+
+test("shared pictures hide the copies and keep the caller's key", () => {
+  const ui = REGISTRY.filter((entry) => !entry.alias && entry.section === "UI").map((entry) => entry.label);
+  for (const label of ["Attachment", "Trash", "Print", "Envelope"]) {
+    expect(ui, label).toContain(label);
+  }
+  const follow = {
+    "mail.compose.attach": "ui.attach",
+    "mail.toolbar.forwardAttach": "ui.attach",
+    "mail.list.file": "ui.attach",
+    "mail.tab.attachments": "ui.attach",
+    "activity.attachment": "ui.attach",
+    "mail.role.folder": "ui.folder",
+    "mail.nav.newFolder": "ui.folder",
+    "tree.folder": "ui.folder",
+    "row.move": "ui.folder",
+    "activity.sync.files": "ui.folder",
+    "mail.compose.save": "ui.save",
+    "mail.compose.saveClose": "ui.save",
+    "row.save": "ui.save",
+    "module.save": "ui.save",
+    "ui.search.save": "ui.save",
+    "mail.role.trash": "ui.trash",
+    "mail.compose.discard": "ui.trash",
+    "row.delete": "ui.trash",
+    "module.delete": "ui.trash",
+    "accounts.delete": "ui.trash",
+    "mail.print": "ui.print",
+    "help.print": "ui.print",
+    "row.print": "ui.print",
+    "accounts.print": "ui.print",
+    "mail.compose.to": "ui.envelope",
+    "mail.tab.message": "ui.envelope",
+    "tree.mailbox": "ui.envelope",
+    "tab.message": "ui.envelope",
+    "accounts.default": "ui.envelope",
+    "settings.nav.mail": "ui.envelope",
+    "activity.sync.mail": "ui.envelope",
+    "mail.nav.newSearch": "ui.search.glass",
+    "activity.index": "ui.search.glass",
+    "activity.search": "ui.search.glass",
+    "tree.addressbook": "nav.contacts",
+    "activity.sync.contacts": "nav.contacts",
+    "tree.calendar": "nav.calendars",
+    "activity.sync.calendar": "nav.calendars",
+    "mail.tree.settings": "nav.settings",
+    "log.settings": "nav.settings",
+    "mail.list.reply": "mail.toolbar.reply",
+    "row.reply": "mail.toolbar.reply",
+    "mail.nav.compose": "mail.toolbar.new",
+    "tab.draft": "mail.toolbar.new",
+    "settings.nav.composer": "mail.toolbar.new",
+    "accounts.export": "module.export",
+    "activity.export": "module.export",
+  };
+  for (const [key, canonical] of Object.entries(follow)) {
+    expect(registryEntry(key).key, key).toBe(canonical);
+    expect(iconClass(key), key).toBe(iconClass(canonical));
+    expect(REGISTRY.some((entry) => entry.key === key && entry.alias), key).toBe(true);
+  }
+  expect(registryEntry("settings.nav.zoom").key).toBe("settings.nav.zoom");
+  expect(registryEntry("mail.compose.replyTo").key).toBe("mail.compose.replyTo");
+  expect(registryEntry("mail.filter.date").key).toBe("mail.filter.date");
+  expect(registryEntry("mail.toolbar.replyAll").key).toBe("mail.toolbar.replyAll");
+  const files = navEntries().find((entry) => entry.key === "nav.files");
+  expect(files.section).toBe("Nav");
+  expect(files.label).toBe("Files");
+  expect(files.alias).toBeUndefined();
+  expect(files.cssVar).toBe("--pav-icon-files");
+  expect(registryEntry("nav.files").key).toBe("nav.files");
+  const filesOwn = resolveIcon("nav.files", { icons: { "ui.folder": '<i class="fa-solid fa-star"></i>' } });
+  expect(filesOwn.html).toContain("fa-folder");
+  expect(filesOwn.html).not.toContain("fa-star");
+  const saved = resolveIcon("mail.list.file", { icons: { "ui.attach": '<i class="fa-solid fa-star"></i>' } });
+  expect(saved.html).toContain("fa-star");
+  const older = resolveIcon("ui.attach", { icons: { "mail.compose.attach": '<i class="fa-solid fa-star"></i>' } });
+  expect(older.source).toBe("override");
+  const node = iconNode("mail.toolbar.forwardAttach", { documentRef: document });
+  expect(node.dataset.iconKey).toBe("mail.toolbar.forwardAttach");
+  expect(node.className).toContain("fa-paperclip");
 });
 
 test("a Material library pick stores a ligature span", async () => {
@@ -879,9 +960,9 @@ test("a Font Awesome search paints hits with the third toolbar", async () => {
   expect(hits.map((node) => node.getAttribute("aria-label"))).toEqual(["Clock", "Alarm Clock"]);
   expect(hits.map((node) => node.querySelector(".pav-icon-hit-name").textContent)).toEqual(["Clock", "Alarm Clock"]);
   const grid = dialog.querySelector(".pav-icon-grid");
-  expect(grid.style.getPropertyValue("--pav-icon-hit-size")).toBe("28px");
+  expect(grid.style.getPropertyValue("--pav-icon-hit-size")).toBe("40px");
   grid.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, ctrlKey: true, bubbles: true, cancelable: true }));
-  expect(grid.style.getPropertyValue("--pav-icon-hit-size")).toBe("29px");
+  expect(grid.style.getPropertyValue("--pav-icon-hit-size")).toBe("42px");
   expect(dialog.style.getPropertyValue("--pav-wizard-zoom")).toBe("1");
   expect(hits[0].querySelector("i").className).toContain("fa-clock");
   expect(hits[0].querySelector("i").className).toContain("fa-sharp-duotone");
@@ -1352,11 +1433,11 @@ test("the result grid zoom does not edit the icon", async () => {
   });
   const dialog = parent.querySelector("dialog");
   const grid = dialog.querySelector(".pav-icon-grid");
-  expect(grid.style.getPropertyValue("--pav-icon-hit-size")).toBe("56px");
+  expect(grid.style.getPropertyValue("--pav-icon-hit-size")).toBe("80px");
   grid.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true, cancelable: true }));
-  expect(grid.style.getPropertyValue("--pav-icon-hit-size")).toBe("56px");
+  expect(grid.style.getPropertyValue("--pav-icon-hit-size")).toBe("80px");
   grid.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, ctrlKey: true, bubbles: true, cancelable: true }));
-  expect(grid.style.getPropertyValue("--pav-icon-hit-size")).toBe("55px");
+  expect(grid.style.getPropertyValue("--pav-icon-hit-size")).toBe("78px");
   expect(seen).toBe(1.95);
   expect(dialog.style.getPropertyValue("--pav-wizard-zoom")).toBe("1");
   buttonNamed(dialog, "Cancel").click();

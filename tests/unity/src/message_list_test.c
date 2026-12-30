@@ -62,6 +62,10 @@ void test_message_list_folder(void) {
     TEST_ASSERT_TRUE(json_is_true(json_object_get(row, "flagged")));
     TEST_ASSERT_TRUE(json_is_false(json_object_get(row, "answered")));
     TEST_ASSERT_TRUE(json_is_false(json_object_get(row, "hasAttachment")));
+    TEST_ASSERT_TRUE(json_is_integer(json_object_get(row, "size")));
+    TEST_ASSERT_EQUAL_INT(0, (int)json_integer_value(json_object_get(row, "size")));
+    TEST_ASSERT_EQUAL_STRING("b", json_string_value(json_object_get(row, "fromDomain")));
+    TEST_ASSERT_EQUAL_STRING("", json_string_value(json_object_get(json_array_get(messages, 0), "fromDomain")));
     TEST_ASSERT_EQUAL_STRING("foods", json_string_value(json_object_get(row, "accountId")));
     TEST_ASSERT_EQUAL_STRING("foods/a1", json_string_value(json_object_get(row, "raId")));
     row = json_array_get(messages, 2);

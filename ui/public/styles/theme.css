@@ -1089,6 +1089,31 @@
   gap: 0.2em;
 }
 
+.pav-root .mail-flags .pav-row-mark {
+  font-size: 1em;
+  margin: 0;
+}
+
+.pav-root .pav-table .tabulator-cell[tabulator-field="size"] {
+  justify-content: flex-end;
+}
+
+/* The attachment column is 30 px. Drop the cell's side padding so the
+   paperclip, which is 1.25 em, stays inside that width. */
+.pav-root .pav-table .tabulator-cell[tabulator-field="hasAttachment"] {
+  justify-content: center;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.pav-root .pav-table .tabulator-col[tabulator-field="size"] .tabulator-col-title {
+  text-align: right;
+}
+
+.pav-root .mail-size {
+  font-variant-numeric: tabular-nums;
+}
+
 .pav-root .mail-unread {
   display: inline-block;
   width: 0.45em;
@@ -2870,7 +2895,7 @@
 }
 
 .pav-root .help-filter-panel[aria-hidden="false"] {
-  width: var(--pav-help-filter-width);
+  width: calc(var(--pav-help-filter-width) + (1px / var(--pav-filter-zoom, 1)));
   border-right-width: calc(1px / var(--pav-filter-zoom));
   opacity: 1;
 }
@@ -2946,7 +2971,7 @@
 }
 
 .pav-root .mail-filter-panel[aria-hidden="false"] {
-  width: var(--pav-help-filter-width);
+  width: calc(var(--pav-help-filter-width) + (1px / var(--pav-filter-zoom, 1)));
   border-right-width: calc(1px / var(--pav-filter-zoom));
   opacity: 1;
 }
@@ -3050,7 +3075,7 @@
 }
 
 .pav-root .pav-filter-panel[aria-hidden="false"] {
-  width: var(--pav-filter-width);
+  width: calc(var(--pav-filter-width) + (1px / var(--pav-bar-zoom, 1)));
   border-right-width: calc(1px / var(--pav-bar-zoom));
   opacity: 1;
 }
@@ -3081,6 +3106,21 @@
   cursor: pointer;
 }
 
+/* The glyph is centered in the chip. Facing padding of 0 is what brings
+   Collapse and Expand 8 px closer. All keeps an extra 4 px on each side. */
+.pav-root .pav-filter-chip[data-filter="all"] {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.pav-root .pav-filter-chip[data-filter="collapse"] {
+  padding-bottom: 0;
+}
+
+.pav-root .pav-filter-chip[data-filter="expand"] {
+  padding-top: 0;
+}
+
 .pav-root .pav-filter-chip::after {
   content: "";
   width: 1em;
@@ -3096,7 +3136,7 @@
   align-self: stretch;
   width: 100%;
   height: 0;
-  margin: 0;
+  margin: 4px 0;
   border-top: 1px solid var(--pav-filter-line);
 }
 
@@ -3150,11 +3190,18 @@
   position: absolute;
   left: 0;
   top: 0;
+  box-sizing: border-box;
+  width: calc((var(--pav-radial-radius) - 1.2rem * var(--pav-radial-zoom)) * 2);
+  max-height: calc((var(--pav-radial-radius) - 1.2rem * var(--pav-radial-zoom)) * 2);
   transform: translate(-50%, -50%);
   color: var(--pav-filter-text);
   font-size: calc((1rem - 2px) * var(--pav-radial-zoom));
+  line-height: 1.15;
+  text-align: center;
   pointer-events: none;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
+  overflow: hidden;
 }
 
 .pav-root .pav-radial-item {
@@ -4535,12 +4582,20 @@
   font-size: 1em;
   line-height: 1;
 }
-/* One-line header: the sort icon sits inline after the title. */
-.pav-root .pav-table .tabulator-col-content,
+/* One-line header. The holder fills the cell so the icon pins to the right edge. */
+.pav-root .pav-table .tabulator-col-content {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 1em;
+}
 .pav-root .pav-table .tabulator-col-title-holder {
   display: flex;
   align-items: center;
   gap: 2px;
+  flex: 1;
+  width: 100%;
   min-width: 0;
   min-height: 1em;
 }
@@ -5261,6 +5316,32 @@
   text-align: center;
 }
 
+/* Icons data rows stay one height so the virtual renderer does not measure
+   each row. Group headers are not pinned. 48px at Tables zoom 1.
+   Glyphs stay 1.25rem and sit in the vertical center. */
+.pav-root #icons-tree {
+  --pav-icons-row: 48;
+}
+.pav-root #icons-tree .tabulator-tableholder .tabulator-row:not(.tabulator-group) {
+  height: calc(var(--pav-icons-row) * 1px);
+  max-height: calc(var(--pav-icons-row) * 1px);
+}
+.pav-root #icons-tree .tabulator-tableholder .tabulator-row:not(.tabulator-group) .tabulator-cell {
+  align-items: center;
+}
+.pav-root #icons-tree .pav-icon-cell,
+.pav-root #icons-tree .pav-icon-default {
+  flex: none;
+  align-self: center;
+}
+.pav-root .pav-table .pav-icon-label-text {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .pav-root .pav-table .pav-icon-cell {
   position: relative;
   display: inline-flex;
@@ -5291,31 +5372,12 @@
   }
 }
 
-/* D-UI filter strip: All flips once per click. The wrapper owns the
-   animation, so replacing the glyph does not restart it. */
+/* The flip is stepped in filter-strip.js on the glyph inside this box.
+   Each frame moves at most 32 ms, so a long redraw cannot skip the turn. */
 .pav-root .pav-filter-chip .pav-filter-flip {
   position: absolute;
   inset: 0;
   pointer-events: none;
-}
-.pav-root .pav-filter-chip.is-flipping .pav-filter-flip {
-  animation: pav-filter-flip var(--pav-refresh-spin-duration) ease-in-out 1;
-}
-@keyframes pav-filter-flip {
-  from {
-    transform: scaleX(1);
-  }
-  50% {
-    transform: scaleX(-1);
-  }
-  to {
-    transform: scaleX(1);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .pav-root .pav-filter-chip.is-flipping .pav-filter-flip {
-    animation: none;
-  }
 }
 
 /* Mark above the version line, exactly as wide as it (D-UI.md Help mark):

@@ -2,6 +2,7 @@
 import { colorZoomOf, mountColoris, pickerZoomAfter, releasePicker } from "../coloris.js";
 import { zoomStatus } from "../status.js";
 import { paintIcon, removedText, sanitizeIconHtml } from "../iconsan.js";
+import { glyphClone, hasGlyphKit, warmGlyphs } from "./glyphs.js";
 import { SYSTEM_ICONS, iconNode, registryEntry } from "./registry.js";
 import { SUNEDITOR_ICONS } from "./suneditor.js";
 import { cleanLabel } from "./labels.js";
@@ -54,7 +55,7 @@ const MODE_LABELS = {
   png: "PNG",
 };
 
-const HIT_BASE = 28;
+const HIT_BASE = 40;
 
 function hitSize(scale) {
   return `${Math.round(HIT_BASE * scale)}px`;
@@ -381,11 +382,13 @@ export function openIconWizard(parent, options = {}) {
       sep.textContent = ">";
       title.append(sep);
     }
+    let groupEl = null;
     if (options.section) {
-      title.append(crumbPart("pav-icon-crumb-group pav-icon-label", options.section, true));
+      groupEl = crumbPart("pav-icon-crumb-group pav-icon-label", options.section, true);
+      title.append(groupEl);
       crumbSep();
     }
-    const shippedLabel = typeof options.shippedLabel === "string" && options.shippedLabel !== ""
+    let shippedLabel = typeof options.shippedLabel === "string" && options.shippedLabel !== ""
       ? options.shippedLabel
       : (options.title || "Icon");
     let startLabel = typeof options.label === "string" && options.label !== ""
@@ -406,9 +409,11 @@ export function openIconWizard(parent, options = {}) {
     } else {
       title.append(crumbPart("pav-icon-crumb-name", options.title || "Icon", false));
     }
+    let keyEl = null;
     if (options.key) {
       crumbSep();
-      title.append(crumbPart("pav-icon-crumb-key", options.key, false));
+      keyEl = crumbPart("pav-icon-crumb-key", options.key, false);
+      title.append(keyEl);
     }
     crumbSep();
     const formatCrumb = crumbPart("pav-icon-crumb-format", iconFormatLabel(shelf), false);
@@ -489,21 +494,27 @@ export function openIconWizard(parent, options = {}) {
       }
       presetScroll.append(chip);
     }
-    for (const recent of options.recent || []) {
-      if (typeof recent !== "string" || recent === "") {
-        continue;
+    function paintRecents(list) {
+      for (const old of presetScroll.querySelectorAll(".pav-icon-recent")) {
+        old.remove();
       }
-      const chip = button(doc, "Recent", "pav-icon-preset pav-icon-recent");
-      chip.dataset.snippet = recent;
-      const painted = paintIcon(recent, doc);
-      chip.replaceChildren();
-      if (painted.ok && painted.fragment.firstElementChild) {
-        chip.append(painted.fragment.firstElementChild);
-      } else {
-        chip.textContent = "Recent";
+      for (const recent of list || []) {
+        if (typeof recent !== "string" || recent === "") {
+          continue;
+        }
+        const chip = button(doc, "Recent", "pav-icon-preset pav-icon-recent");
+        chip.dataset.snippet = recent;
+        const painted = paintIcon(recent, doc);
+        chip.replaceChildren();
+        if (painted.ok && painted.fragment.firstElementChild) {
+          chip.append(painted.fragment.firstElementChild);
+        } else {
+          chip.textContent = "Recent";
+        }
+        presetScroll.append(chip);
       }
-      presetScroll.append(chip);
     }
+    paintRecents(options.recent);
     function actionIcon(key, label, className) {
       const el = doc.createElement("button");
       el.type = "button";
@@ -588,6 +599,8 @@ export function openIconWizard(parent, options = {}) {
     let grid = null;
     let syncLibrary = () => {};
     let syncSearchChrome = () => {};
+    let armLibrary = () => {};
+    let seedLibrary = () => {};
     let flagObserver = null;
     const menuObservers = [];
     let escapeClearsSearch = false;
@@ -782,6 +795,26 @@ export function openIconWizard(parent, options = {}) {
       return which === shelf;
     }
 
+    function ensurePage(id) {
+      const pageId = id === "fa" || id === "other" ? "library" : id === "custom" ? "foundry" : id;
+      if (pages[pageId]) {
+        return;
+      }
+      let page = null;
+      if (pageId === "library" && modes.includes("library")) {
+        page = libraryPage();
+      } else if (pageId === "foundry" && modes.includes("foundry")) {
+        page = foundryPage();
+      } else if ((pageId === "svg" || pageId === "png") && modes.includes(pageId)) {
+        page = imagePage(pageId);
+      }
+      if (!page) {
+        return;
+      }
+      pages[pageId] = page;
+      work.append(page);
+    }
+
     function showShelf(id) {
       const item = shelves.find((entry) => entry.id === id);
       if (!item) {
@@ -794,6 +827,7 @@ export function openIconWizard(parent, options = {}) {
       }
       closePops();
       mode = item.mode;
+      ensurePage(shelf);
       formatCrumb.textContent = item.label;
       for (const [key, tab] of shelfButtons) {
         tab.setAttribute("aria-pressed", key === shelf ? "true" : "false");
@@ -1297,11 +1331,11 @@ export function openIconWizard(parent, options = {}) {
         library.name = row.name;
         refresh();
       }
-      function paintHits(rows) {
-        grid.replaceChildren();
-        let shown = 0;
+      let hitPaint = 0;
+      function hitEntries(rows) {
+        const entries = [];
         for (const row of rows) {
-          if (shown >= 80) {
+          if (entries.length >= 80) {
             break;
           }
           if (!row || typeof row.name !== "string" || row.name === "") {
@@ -1327,41 +1361,86 @@ export function openIconWizard(parent, options = {}) {
             }
           }
           const label = row.label || row.name;
-          const hit = button(doc, "", "pav-icon-hit");
-          hit.dataset.name = row.name;
-          if (library.libraryId === "fontawesome") {
-            hit.dataset.family = drawFamily;
-            hit.dataset.style = drawStyle;
-          }
-          hit.setAttribute("aria-label", label);
-          hit.setAttribute("data-pav-tip", label);
-          const snippet = librarySnippet({
-            ...library,
-            family: drawFamily,
-            style: drawStyle,
-            system: "",
-            name: row.name,
+          entries.push({
+            row,
+            drawFamily,
+            drawStyle,
+            label,
+            snippet: librarySnippet({
+              ...library,
+              family: drawFamily,
+              style: drawStyle,
+              system: "",
+              name: row.name,
+            }),
           });
-          const painted = paintIcon(snippet, doc);
-          if (painted.ok && painted.fragment.firstElementChild) {
-            hit.append(painted.fragment.firstElementChild);
-          }
-          const caption = doc.createElement("span");
-          caption.className = "pav-icon-hit-name";
-          caption.textContent = label;
-          hit.append(caption);
-          hit.addEventListener("click", () => chooseHit(row, hit));
-          if (!embed) {
-            hit.addEventListener("dblclick", () => {
-              chooseHit(row, hit);
-              accept();
-            });
-          }
-          grid.append(hit);
-          shown += 1;
         }
-        markHits();
-        return shown;
+        return entries;
+      }
+      function hitNode(snippet) {
+        const node = glyphClone(snippet, doc);
+        if (node) {
+          node.classList.remove("icon", "fa-fw");
+        }
+        return node;
+      }
+      function appendHit(entry) {
+        const hit = button(doc, "", "pav-icon-hit");
+        hit.dataset.name = entry.row.name;
+        if (library.libraryId === "fontawesome") {
+          hit.dataset.family = entry.drawFamily;
+          hit.dataset.style = entry.drawStyle;
+        }
+        hit.setAttribute("aria-label", entry.label);
+        hit.setAttribute("data-pav-tip", entry.label);
+        const node = hitNode(entry.snippet);
+        if (node) {
+          hit.append(node);
+        }
+        const caption = doc.createElement("span");
+        caption.className = "pav-icon-hit-name";
+        caption.textContent = entry.label;
+        hit.append(caption);
+        hit.addEventListener("click", () => chooseHit(entry.row, hit));
+        if (!embed) {
+          hit.addEventListener("dblclick", () => {
+            chooseHit(entry.row, hit);
+            accept();
+          });
+        }
+        grid.append(hit);
+      }
+      /* No kit: the batch is cached before this returns, so a style change
+         still shows the new <i> on this turn. A kit converts that batch once,
+         off the grid, and a later paint drops a stale batch. */
+      function paintHits(rows) {
+        const entries = hitEntries(rows);
+        const ticket = ++hitPaint;
+        const snippets = entries.map((entry) => entry.snippet);
+        if (!hasGlyphKit(doc)) {
+          warmGlyphs(snippets, doc);
+          if (ticket !== hitPaint) {
+            return entries.length;
+          }
+          grid.replaceChildren();
+          for (const entry of entries) {
+            appendHit(entry);
+          }
+          markHits();
+          return entries.length;
+        }
+        grid.replaceChildren();
+        warmGlyphs(snippets, doc).then(() => {
+          if (ticket !== hitPaint) {
+            return;
+          }
+          grid.replaceChildren();
+          for (const entry of entries) {
+            appendHit(entry);
+          }
+          markHits();
+        });
+        return entries.length;
       }
       syncLibrary = () => {
         if (shelf === "fa") {
@@ -1419,6 +1498,7 @@ export function openIconWizard(parent, options = {}) {
       let searchBusy = false;
       let searchWait = false;
       let searchClosed = false;
+      let reseed = false;
       let chosenTimer = 0;
       let chosenGen = 0;
       dropChosen = () => {
@@ -1437,6 +1517,33 @@ export function openIconWizard(parent, options = {}) {
         }
         searchGen += 1;
       };
+      /* A row change drops the in-flight query without closing search.
+         The empty field must not start a catalog dump. */
+      function dropSearch() {
+        dropChosen();
+        if (searchTimer) {
+          clearTimeout(searchTimer);
+          searchTimer = 0;
+        }
+        searchGen += 1;
+        searchWait = false;
+        if (searchBusy) {
+          reseed = true;
+        }
+      }
+      function finishSearch() {
+        searchBusy = false;
+        if (reseed) {
+          reseed = false;
+          searchWait = false;
+          queueChosen();
+          return;
+        }
+        if (!searchClosed && searchWait) {
+          searchWait = false;
+          scheduleSearch(500);
+        }
+      }
       function scheduleSearch(delay) {
         dropChosen();
         if (searchClosed) {
@@ -1501,6 +1608,9 @@ export function openIconWizard(parent, options = {}) {
               }
             }
           }
+          if (gen !== searchGen) {
+            return;
+          }
           resultsShelf = shelf;
           if (!rows.length) {
             resultRows = [];
@@ -1512,11 +1622,7 @@ export function openIconWizard(parent, options = {}) {
           const shown = paintHits(rows);
           note.textContent = shown ? "" : noHitNote();
         } finally {
-          searchBusy = false;
-          if (!searchClosed && searchWait) {
-            searchWait = false;
-            scheduleSearch(500);
-          }
+          finishSearch();
         }
       }
       /* The icon already set is one result, so its name is visible before a
@@ -1563,6 +1669,9 @@ export function openIconWizard(parent, options = {}) {
           } catch {
             return;
           }
+          if (searchClosed || ticket !== chosenGen || gen !== searchGen || shelf !== "fa" || search.value.trim() !== "" || library.name !== wanted) {
+            return;
+          }
           const exact = rows.filter((row) => row && row.name === wanted);
           const pick = exact.find((row) => row.family === library.family) || exact[0];
           if (!pick) {
@@ -1582,13 +1691,36 @@ export function openIconWizard(parent, options = {}) {
             }
           }
         } finally {
-          searchBusy = false;
-          if (!searchClosed && searchWait) {
-            searchWait = false;
-            scheduleSearch(500);
-          }
+          finishSearch();
         }
       }
+      armLibrary = () => {
+        dropSearch();
+        resultRows = [];
+        resultsShelf = "";
+        hitPaint += 1;
+        grid.replaceChildren();
+        search.value = "";
+        if (familyRows.some((item) => item.id === library.family)) {
+          family.value = library.family;
+        }
+        style.value = "";
+        refillStyles();
+        color.value = library.color || "";
+        paintFlags();
+        syncMenus();
+      };
+      seedLibrary = () => {
+        if (!faOpened || shelf !== "fa" || !library.name) {
+          return;
+        }
+        resultsShelf = "fa";
+        resultRows = [chosenSeed()];
+        paintHits(resultRows);
+        if (!searchBusy) {
+          queueChosen();
+        }
+      };
       queueChosen();
       let resultRemainder = 0;
       grid.addEventListener("wheel", (event) => {
@@ -2897,21 +3029,139 @@ export function openIconWizard(parent, options = {}) {
       }
     };
 
-    if (modes.includes("library")) {
-      pages.library = libraryPage();
+    function blankImage() {
+      return {
+        tx: 0,
+        ty: 0,
+        scale: 1,
+        rotate: 0,
+        flipH: false,
+        flipV: false,
+        crop: true,
+        background: "none",
+        mask: "square",
+        color: "",
+        source: "",
+      };
     }
-    if (modes.includes("foundry")) {
-      pages.foundry = foundryPage();
+
+    function clearCanvases() {
+      const bitmap = dialog.querySelector(".pav-icon-bitmap");
+      if (bitmap && typeof bitmap.getContext === "function") {
+        const ctx = bitmap.getContext("2d");
+        if (ctx && typeof ctx.clearRect === "function") {
+          ctx.clearRect(0, 0, bitmap.width, bitmap.height);
+        }
+      }
+      const vector = dialog.querySelector(".pav-icon-vector");
+      if (vector) {
+        vector.replaceChildren();
+      }
     }
-    if (modes.includes("svg")) {
-      pages.svg = imagePage("svg");
+
+    function readLibrary(html, nextShelf) {
+      faOpened = false;
+      library.family = "sharp-duotone";
+      library.style = "solid";
+      library.name = "star";
+      library.color = "";
+      library.flags = [];
+      library.system = "";
+      library.query = "";
+      library.rotate = 0;
+      library.flip = "";
+      library.fixed = false;
+      library.size = "";
+      if (nextShelf !== "fa") {
+        return;
+      }
+      const opened = faChoiceFromHtml(html);
+      if (!opened) {
+        return;
+      }
+      faOpened = true;
+      library.name = opened.name;
+      library.family = opened.family;
+      if (opened.style) {
+        library.style = opened.style;
+      }
+      if (opened.color) {
+        library.color = opened.color;
+      }
+      library.flags = Array.isArray(opened.flags) ? opened.flags : [];
     }
-    if (modes.includes("png")) {
-      pages.png = imagePage("png");
+
+    /* The embedded Wizard stays mounted. Point it at the next icon. */
+    function loadIcon(next) {
+      if (settled || !next || typeof next !== "object") {
+        return;
+      }
+      for (const name of [
+        "onAccept", "title", "label", "shippedLabel", "section", "key",
+        "current", "assetKind", "defaultHtml", "recent", "kindFor", "smallChrome",
+      ]) {
+        if (Object.prototype.hasOwnProperty.call(next, name)) {
+          options[name] = next[name];
+        }
+      }
+      shippedLabel = typeof options.shippedLabel === "string" && options.shippedLabel !== ""
+        ? options.shippedLabel
+        : (options.title || "Icon");
+      startLabel = typeof options.label === "string" && options.label !== ""
+        ? options.label
+        : shippedLabel;
+      if (labelInput) {
+        labelInput.value = startLabel;
+      }
+      if (groupEl) {
+        groupEl.textContent = typeof options.section === "string" ? options.section : "";
+      }
+      if (keyEl) {
+        keyEl.textContent = typeof options.key === "string" ? options.key : "";
+      }
+      current = typeof options.current === "string" ? options.current : "";
+      let nextShelf = shelfFor(current, options.assetKind);
+      if (!shelves.some((item) => item.id === nextShelf)) {
+        nextShelf = shelves.length ? shelves[0].id : "fa";
+      }
+      readLibrary(current, nextShelf);
+      image.svg = blankImage();
+      image.png = blankImage();
+      pngBytes = null;
+      pngBitmap = null;
+      pngSurface = null;
+      pngGeneration += 1;
+      assetLoad += 1;
+      resetPngView();
+      clearCanvases();
+      foundryText = current;
+      pinned = nextShelf === "fa" || nextShelf === "other" ? current : "";
+      svgHtml = nextShelf === "svg" ? current : "";
+      pngHtml = nextShelf === "png" ? current : "";
+      edited = false;
+      const hadLibrary = Boolean(pages.library);
+      if (hadLibrary) {
+        armLibrary();
+      }
+      showShelf(nextShelf);
+      if (hadLibrary) {
+        seedLibrary();
+      }
+      if (nextShelf === "png") {
+        const openId = assetId(pngHtml);
+        if (openId) {
+          void revealPng(pngHtml, openId);
+        }
+      }
+      paintRecents(options.recent);
+      if (foundry) {
+        foundry.set(foundryText);
+      }
+      edited = false;
+      noteDraft();
     }
-    for (const page of Object.values(pages)) {
-      work.append(page);
-    }
+
+    control.load = (next) => loadIcon(next);
     for (const [name, tab] of shelfButtons) {
       tab.addEventListener("click", () => showShelf(name));
     }
@@ -3087,6 +3337,7 @@ export function openIconWizard(parent, options = {}) {
   if (embed) {
     pending.isDirty = () => control.isDirty();
     pending.abandon = () => control.abandon();
+    pending.load = (next) => control.load(next);
     pending.setLabel = (next) => control.setLabel(next);
     pending.canAccept = () => control.canAccept();
     pending.accept = () => control.accept();

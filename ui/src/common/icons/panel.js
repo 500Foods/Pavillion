@@ -2,6 +2,7 @@
    Overrides save on tab-bar Save. Cancel never writes the blob. */
 import { dropIconPaint } from "../iconsan.js";
 import { REGISTRY, appliedIcons, iconClass, iconNode, registryEntry, resolveIcon } from "./registry.js";
+import { CHECK_GLYPH, dropGlyphs, glyphClone, hasGlyphKit, warmGlyphs } from "./glyphs.js";
 import { iconLabel, putLabel, savedLabel } from "./labels.js";
 import { libraryLoadSignature } from "../iconhosts.js";
 import { postStatus } from "../status.js";
@@ -80,9 +81,35 @@ export function mountIconsPanel(root, ctx) {
     return typeof ctx.themeHtml === "function" ? ctx.themeHtml(entry) : "";
   }
 
+  function iconOptions(entry) {
+    return { icons: ui().icons, themeHtml: entry ? themeHtml(entry) : "" };
+  }
+
+  function glyphSnippets() {
+    const list = [CHECK_GLYPH];
+    for (const entry of REGISTRY) {
+      if (entry.alias) {
+        continue;
+      }
+      const resolved = resolveIcon(entry.key, iconOptions(entry));
+      if (resolved.html) {
+        list.push(resolved.html);
+      }
+      if (resolved.source === "override" && entry.default) {
+        list.push(entry.default);
+      }
+    }
+    return list;
+  }
+
+  async function refreshIcons() {
+    await warmGlyphs(glyphSnippets(), doc);
+    paintRows();
+  }
+
   function rows() {
     return REGISTRY.filter((entry) => !entry.alias).map((entry) => {
-      const resolved = resolveIcon(entry.key, { icons: ui().icons, themeHtml: themeHtml(entry) });
+      const resolved = resolveIcon(entry.key, iconOptions(entry));
       return {
         id: entry.key,
         key: entry.key,
@@ -190,18 +217,6 @@ export function mountIconsPanel(root, ctx) {
     });
   }
 
-  async function saveLabel(entry, value) {
-    ui().iconLabels = putLabel(ui().iconLabels, entry.key, value);
-    await ctx.saveNow();
-    paintRows();
-    if (typeof ctx.repaint === "function") {
-      ctx.repaint();
-    }
-    if (selectedId === entry.key && editor && typeof editor.setLabel === "function" && !(typeof editor.isDirty === "function" && editor.isDirty())) {
-      editor.setLabel(iconLabel(entry.key, ui().iconLabels));
-    }
-  }
-
   async function applyResult(entry, html, label) {
     const had = Object.prototype.hasOwnProperty.call(ui().icons || {}, entry.key);
     const previous = had ? ui().icons[entry.key] : "";
@@ -213,8 +228,10 @@ export function mountIconsPanel(root, ctx) {
     ui().iconRecent = pushRecent(ui().iconRecent, html, ui().iconRecentMax);
     dropIconPaint(previous);
     dropIconPaint(html);
+    dropGlyphs(previous);
+    dropGlyphs(html);
     await ctx.saveNow();
-    paintRows();
+    await refreshIcons();
     if (typeof ctx.repaint === "function") {
       ctx.repaint();
     }
@@ -225,36 +242,25 @@ export function mountIconsPanel(root, ctx) {
           ui().icons = had ? putOverride(ui().icons, entry.key, previous) : dropOverride(ui().icons, entry.key);
           ui().iconLabels = putLabel(ui().iconLabels, entry.key, previousLabel);
           dropIconPaint(html);
+          dropGlyphs(html);
+          dropGlyphs(previous);
           ctx.saveNow();
           if (typeof ctx.repaint === "function") {
             ctx.repaint();
           }
-          paintRows();
-          if (selectedId === entry.key) {
-            mountEditor(entry);
-          }
+          void refreshIcons().then(() => {
+            if (selectedId === entry.key) {
+              mountEditor(entry);
+            }
+          });
         },
       });
     }
   }
 
-  function mountEditor(entry) {
-    const gen = ++generation;
-    const pane = root.querySelector("#icons-form");
-    if (!pane) {
-      return;
-    }
-    pane.replaceChildren();
-    editor = null;
-    if (!entry) {
-      const empty = doc.createElement("p");
-      empty.className = "settings-empty";
-      empty.textContent = "Select an icon.";
-      pane.append(empty);
-      return;
-    }
+  function wizardOptions(entry) {
     const resolved = resolveIcon(entry.key, { icons: ui().icons, themeHtml: themeHtml(entry) });
-    const pending = openIconWizard(pane, {
+    return {
       embed: true,
       title: iconLabel(entry.key, ui().iconLabels),
       label: iconLabel(entry.key, ui().iconLabels),
@@ -301,7 +307,36 @@ export function mountIconsPanel(root, ctx) {
         : ctx.storePng,
       pickFile: ctx.pickFile,
       saveFile: ctx.saveFile,
-    });
+    };
+  }
+
+  function mountEditor(entry) {
+    const pane = root.querySelector("#icons-form");
+    if (!pane) {
+      return;
+    }
+    if (!entry) {
+      generation += 1;
+      if (editor && typeof editor.abandon === "function") {
+        editor.abandon();
+      }
+      editor = null;
+      pane.replaceChildren();
+      const empty = doc.createElement("p");
+      empty.className = "settings-empty";
+      empty.textContent = "Select an icon.";
+      pane.append(empty);
+      return;
+    }
+    if (editor && typeof editor.load === "function" && pane.querySelector(".pav-icon-wizard.is-embedded")) {
+      editor.load(wizardOptions(entry));
+      noteDraft();
+      return;
+    }
+    const gen = ++generation;
+    pane.replaceChildren();
+    editor = null;
+    const pending = openIconWizard(pane, wizardOptions(entry));
     editor = pending;
     pending.then(async (result) => {
       if (gen !== generation) {
@@ -342,9 +377,6 @@ export function mountIconsPanel(root, ctx) {
         return;
       }
     }
-    if (editor && typeof editor.abandon === "function") {
-      editor.abandon();
-    }
     selectedId = id;
     if (typeof ctx.saveTableSelected === "function") {
       ctx.saveTableSelected("icons", id);
@@ -365,11 +397,10 @@ export function mountIconsPanel(root, ctx) {
     }
     span.dataset.default = "1";
     span.setAttribute("aria-label", "Default");
-    const mark = documentRef.createElement("i");
-    mark.className = "icon fa-solid fa-check";
-    mark.setAttribute("aria-hidden", "true");
-    mark.draggable = false;
-    span.append(mark);
+    const mark = glyphClone(CHECK_GLYPH, documentRef);
+    if (mark) {
+      span.append(mark);
+    }
     return span;
   }
 
@@ -400,15 +431,12 @@ export function mountIconsPanel(root, ctx) {
         formatter: (cell) => {
           const data = cell.getRow().getData();
           const entry = entryOf(data.id);
+          const resolved = resolveIcon(data.id, iconOptions(entry));
           const wrap = documentRef.createElement("span");
           wrap.className = "pav-icon-cell";
-          const node = iconNode(data.id, {
-            icons: ui().icons,
-            themeHtml: entry ? themeHtml(entry) : "",
-            documentRef,
-          });
+          const node = glyphClone(resolved.html, documentRef)
+            || (entry && resolved.html !== entry.default ? glyphClone(entry.default, documentRef) : null);
           if (node) {
-            node.draggable = false;
             wrap.append(node);
           }
           return wrap;
@@ -435,29 +463,10 @@ export function mountIconsPanel(root, ctx) {
         minWidth: 80,
         resizable: true,
         formatter: (cell) => {
-          const data = cell.getRow().getData();
-          const input = documentRef.createElement("input");
-          input.type = "text";
-          input.className = "pav-icon-label-edit";
-          input.value = cell.getValue() || "";
-          input.maxLength = 80;
-          input.setAttribute("aria-label", `Label for ${data.name || data.key || "icon"}`);
-          input.addEventListener("pointerdown", (event) => {
-            event.stopPropagation();
-          });
-          input.addEventListener("click", (event) => {
-            event.stopPropagation();
-          });
-          input.addEventListener("keydown", (event) => {
-            event.stopPropagation();
-          });
-          input.addEventListener("change", () => {
-            const entry = entryOf(data.id);
-            if (entry) {
-              void saveLabel(entry, input.value);
-            }
-          });
-          return input;
+          const span = documentRef.createElement("span");
+          span.className = "pav-icon-label-text";
+          span.textContent = cell.getValue() || "";
+          return span;
         },
       },
       {
@@ -593,11 +602,13 @@ export function mountIconsPanel(root, ctx) {
       ui().iconLibraries = pack.libraries;
     }
     dropIconPaint();
+    dropGlyphs();
     const saved = await ctx.saveNow();
     if (saved === false) {
       ui().icons = previousIcons;
       ui().iconLabels = previousLabels;
       ui().iconLibraries = previousLibraries;
+      await refreshIcons();
       return;
     }
     const reloadLibraries = withLibraries
@@ -611,7 +622,7 @@ export function mountIconsPanel(root, ctx) {
     if (typeof ctx.repaint === "function") {
       ctx.repaint();
     }
-    paintRows();
+    await refreshIcons();
     mountEditor(entryOf(selectedId));
   }
 
@@ -632,11 +643,12 @@ export function mountIconsPanel(root, ctx) {
     ui().icons = {};
     ui().iconLabels = {};
     dropIconPaint();
+    dropGlyphs();
     await ctx.saveNow();
     if (typeof ctx.repaint === "function") {
       ctx.repaint();
     }
-    paintRows();
+    await refreshIcons();
     mountEditor(entryOf(selectedId));
   }
 
@@ -646,6 +658,7 @@ export function mountIconsPanel(root, ctx) {
     selectedId = savedId;
   }
 
+  const glyphsReady = warmGlyphs(glyphSnippets(), doc);
   view = mountModuleTable(root, {
     ids: {
       toolbar: "icons-toolbar",
@@ -679,6 +692,7 @@ export function mountIconsPanel(root, ctx) {
     columns,
     groupBy: "set",
     groupOrder: sectionOrder,
+    rowHeight: 48,
     getRows: rows,
     match(row, needle) {
       const q = needle.toLowerCase();
@@ -754,6 +768,10 @@ export function mountIconsPanel(root, ctx) {
     if (view) {
       view.paint();
     }
+  }
+
+  if (hasGlyphKit(doc)) {
+    void glyphsReady.then(() => paintRows());
   }
 
   function bindIconsStrip() {

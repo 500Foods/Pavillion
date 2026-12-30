@@ -316,7 +316,7 @@ Andrew accepted the window on 2026-12-27. `PAVILLION_API_VERSION` stays 3. `make
 - `make test` can time out a 5 s Vitest boot while a window or `pavillion-mini` is open. Isolated reruns pass. Do not raise the timeout.
 - Core dumps on this machine are `0.<pid>` in the process cwd. `coredumpctl` can be empty. jsdom serializes `flex: none` as `0 0 auto`.
 
-**Handoff:** O-4 is complete (2026-12-27, step 72). Andrew accepted the window the same day. The index names O-5 next (step 73, this file). O-5 was not started. Its entry gate is O-4 complete. Outbox, MIME upload, `EmailSubmission/set`, undo send, retry, the 20 MB warning, and the `maxSizeUpload` refuse stay O-5. The real send-to-container check of a cid signature stays O-5. O-Q1, the undo-send delay, is still open. `mailto:` stays O-6. `r`, `a`, and `f` stay N-8. The next sitting reads O-5, the O Lock sending rules, and those API headings, then asks the qualifying questions and waits before editing source. Do not start O-5, O-6, or N-8 in that sitting. `PAVILLION_API_VERSION` stays 3. The phase stamp is `0.88.0`. The newest green three-job CI is on `e12a9d3`, run [52037723966](https://github.com/500Foods/Pavillion/actions/runs/52037723966): fedora, macos-core, windows-core. The uncommitted O-4 work is not on CI. Andrew commits. The agent does not commit. Do not start O-5 in this sitting.
+**Handoff:** O-4 is complete (2026-12-27, step 72). Andrew accepted the window the same day. On 2026-12-30 Andrew paused mail. The index names L-3 next (step 88, [L-STORE.md](L-STORE.md)). O-5 was not started. Its entry gate is S-5 complete. Outbox, MIME upload, `EmailSubmission/set`, undo send, retry, the 20 MB warning, and the `maxSizeUpload` refuse stay O-5. The real send-to-container check of a cid signature stays O-5. O-Q1, the undo-send delay, is still open. `mailto:` stays O-6. `r`, `a`, and `f` stay N-8. The next sitting reads L-3, the L Lock contacts tables, and the S Lock, then asks the qualifying questions and waits before editing source. Do not start L-3, S-1, or O-5 in that sitting. `PAVILLION_API_VERSION` stays 3. The phase stamp is `0.88.0`. The newest green three-job CI is on `e12a9d3`, run [52037723966](https://github.com/500Foods/Pavillion/actions/runs/52037723966): fedora, macos-core, windows-core. The uncommitted O-4 work is not on CI. Andrew commits. The agent does not commit. Do not start O-5 in this sitting.
 
 ## O-5: Outbox and sending
 
@@ -325,7 +325,7 @@ Andrew accepted the window on 2026-12-27. `PAVILLION_API_VERSION` stays 3. `make
 
 **Goal:** Messages send reliably from any identity, with undo, retry, and visible failure.
 
-**Entry gate:** O-4 complete.
+**Entry gate:** S-5 complete.
 
 **Work items:**
 
@@ -436,3 +436,4 @@ Andrew accepted the window on 2026-12-27. `PAVILLION_API_VERSION` stays 3. `make
 - 2026-12-27 O-4 still in progress. Andrew asked why a pictured reply sat far to the right. The RingCentral letter centers a 600px column. CSS zoom on the quote host laid that iframe out wider than the pane, so the centered column showed on the right. He chose to scale the quote iframe the way the reading pane scales the Message iframe. The O Lock, the D Lock, and the F Lock were written first. Stamp stays `0.87.0`. The agent does not commit.
 - 2026-12-27 O-4 still in progress. Composer body zoom now scales the pictured quote iframe the same way the reading pane scales the Message iframe. CSS zoom stays on the editing area and on a plain-text quote. `make test`: 353 Unity, 2 Rust, 759 Vitest, exit 0. `make build` exited 0. `dist/pavillion --version` is `0.87.644` after copying the binary from `CARGO_TARGET_DIR`. Gzip -9 of every file in `ui/dist` is 3079742 bytes. Status stays in progress until Andrew accepts the window. Stamp stays `0.87.0`. The agent does not commit.
 - 2026-12-27 O-4 complete, step 72. Andrew accepted the window. Stamp `0.88.0`. `make test`: 353 Unity, 2 Rust, 759 Vitest, exit 0. Gzip -9 of every file in `ui/dist` is 3079742 bytes. O-5 was not started. The agent does not commit.
+- 2026-12-30 Lock only. Andrew paused mail. O-5's entry gate is S-5 complete. The index names L-3 next. O-5 was not started. The agent does not commit.

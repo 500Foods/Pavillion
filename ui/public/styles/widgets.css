@@ -246,14 +246,73 @@
   border-color: var(--pav-border);
 }
 
+.pav-root .pav-folder-picker {
+  width: min(36rem, calc(100vw - 2rem));
+  color: var(--pav-text);
+  background: var(--pav-surface-workspace);
+  color-scheme: inherit;
+  border-color: var(--pav-border);
+}
+
+.pav-root .pav-folder-picker .pav-dialog-actions button {
+  color: var(--pav-text);
+  background: var(--pav-surface-button);
+  border-color: var(--pav-border);
+}
+
+.pav-root .pav-folder-picker .pav-dialog-ok:disabled {
+  opacity: 0.45;
+}
+
+.pav-root .pav-folder-picker-tree {
+  max-height: min(24rem, 60vh);
+  margin: 0 0 0.75rem;
+  overflow: auto;
+}
+
 .pav-root .pav-smart-label {
   display: block;
   margin: 0 0 0.25rem;
 }
 
-.pav-root .pav-smart-table {
-  height: 16rem;
+.pav-root .pav-smart-tree {
+  max-height: min(24rem, 60vh);
   margin: 0 0 0.75rem;
+  overflow: auto;
+}
+
+.pav-root .pav-smart-dialog .tree-row-trailing {
+  margin-left: auto;
+}
+
+.pav-root .pav-smart-check {
+  box-sizing: border-box;
+  display: inline-block;
+  flex: none;
+  width: 0.95em;
+  height: 0.95em;
+  border: 1px solid var(--pav-border);
+  border-radius: 2px;
+  background: transparent;
+  position: relative;
+  pointer-events: none;
+}
+
+.pav-root .pav-smart-check.is-on {
+  border-color: var(--pav-swatch-2);
+  background: var(--pav-swatch-2);
+}
+
+.pav-root .pav-smart-check.is-on::after {
+  content: "";
+  position: absolute;
+  left: 0.28em;
+  top: 0.08em;
+  width: 0.22em;
+  height: 0.42em;
+  border: solid var(--pav-surface-canvas);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
 }
 
 .pav-root .pav-smart-icon {
@@ -383,12 +442,13 @@
 .pav-root .pav-icon-label-field {
   align-self: center;
   flex: none;
-  min-width: 6rem;
-  max-width: 14rem;
+  width: 18.2rem;
+  min-width: 7.8rem;
+  max-width: 18.2rem;
   min-height: 0;
   height: auto;
   margin: 0;
-  padding: 0 0.35rem;
+  padding: 0.3rem 0.45rem;
   border: 1px solid var(--pav-border);
   border-radius: var(--pav-dialog-button-radius);
   background: var(--pav-surface-canvas);
@@ -396,23 +456,6 @@
   font: inherit;
   line-height: 1.2;
   box-sizing: border-box;
-}
-
-.pav-root .pav-icon-label-edit {
-  box-sizing: border-box;
-  width: 100%;
-  margin: 0;
-  padding: 0.1rem 0.25rem;
-  border: 1px solid transparent;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-}
-
-.pav-root .pav-icon-label-edit:focus {
-  border-color: var(--pav-border);
-  background: var(--pav-surface-canvas);
-  outline: none;
 }
 
 .pav-root .pav-icon-close {
@@ -1005,16 +1048,16 @@
   gap: 8px;
   box-sizing: content-box;
   margin: 10px;
-  width: calc(var(--pav-icon-hit-size, 28px) * 2.6);
+  width: calc(var(--pav-icon-hit-size, 40px) * 2.6);
   height: auto;
-  min-height: calc(var(--pav-icon-hit-size, 28px) + 1.35rem);
+  min-height: calc(var(--pav-icon-hit-size, 40px) + 1.35rem);
   padding: 20px;
   overflow: visible;
   border: 0;
   border-radius: var(--pav-dialog-button-radius);
   background: transparent;
   color: inherit;
-  font-size: var(--pav-icon-hit-size, 28px);
+  font-size: var(--pav-icon-hit-size, 40px);
   cursor: pointer;
 }
 

@@ -47,9 +47,15 @@ static int read_version(sqlite3 *db, int *out) {
     }
     rc = pav_db_step(stmt);
     if (rc != SQLITE_ROW) {
+        sqlite3_reset(stmt);
         return -1;
     }
     *out = sqlite3_column_int(stmt, 0);
+    /* Leave the statement idle. An active PRAGMA holds a read lock, and
+       DROP TABLE then fails with "database table is locked". */
+    if (sqlite3_reset(stmt) != SQLITE_OK) {
+        return -1;
+    }
     return 0;
 }
 

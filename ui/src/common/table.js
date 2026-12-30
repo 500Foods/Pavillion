@@ -193,7 +193,7 @@ export function indicatorColumn(stateOf, rowId = "id", documentRef = globalThis.
 }
 
 /* rowClass(data) names one pav-row-* class (or none) for the row. */
-function markRow(row, rowClass, groupBy) {
+function markRow(row, rowClass, groupBy, paintMarks = true) {
   const el = row.getElement();
   if (!el || el.classList.contains("tabulator-calcs")) {
     return;
@@ -226,7 +226,9 @@ function markRow(row, rowClass, groupBy) {
     delete el.dataset.threadIndent;
     el.style.removeProperty("--pav-thread-indent");
   }
-  paintRowMarks(el, marksOf(row.getData()), el.ownerDocument);
+  if (paintMarks) {
+    paintRowMarks(el, marksOf(row.getData()), el.ownerDocument);
+  }
 }
 
 /* TABULATOR.md Download options: without the Download module, Tabulator
@@ -360,7 +362,10 @@ export function tabulatorOptions(options, data, gate, documentRef = globalThis.d
     ...(options.movable !== false ? { movableColumns: true } : {}),
     ...(options.download ? { downloadRowRange: "all", downloadConfig: { rowGroups: false, columnCalcs: false } } : {}),
     ...(options.footerElement ? { footerElement: options.footerElement } : {}),
-    rowFormatter: (row) => markRow(row, options.rowClass, options.groupBy),
+    ...(Number.isFinite(Number(options.rowHeight)) && Number(options.rowHeight) > 0
+      ? { rowHeight: Math.round(Number(options.rowHeight)) }
+      : {}),
+    rowFormatter: (row) => markRow(row, options.rowClass, options.groupBy, options.rowMarks !== false),
   };
 }
 
@@ -763,8 +768,25 @@ export function createTable(el, options) {
     return Number.isFinite(stated) && stated > 0 ? stated : 40;
   }
 
+  /* Base px at Tables zoom 1. The live value follows the font scale so a
+     fixed row stays the same number of text lines. */
+  function scaledRowHeight() {
+    const base = Number(options.rowHeight);
+    if (!Number.isFinite(base) || base <= 0) {
+      return 0;
+    }
+    return Math.max(1, Math.round(base * fontScale));
+  }
+
   function applyScale() {
     el.style.fontSize = fontScale === 1 ? "" : `${Math.round(fontScale * 1000) / 10}%`;
+    const rowPx = scaledRowHeight();
+    if (rowPx) {
+      el.style.setProperty("--pav-icons-row", String(rowPx));
+      if (table && table.options) {
+        table.options.rowHeight = rowPx;
+      }
+    }
     if (!built || typeof table.getColumn !== "function") {
       return;
     }
@@ -945,9 +967,16 @@ export function createTable(el, options) {
     animateGroups(center);
   }
 
+  let orderingGroups = false;
   function applyGroupOrder() {
-    if (built && typeof options.groupOrder === "function") {
+    if (orderingGroups || !built || typeof options.groupOrder !== "function" || typeof table.setGroupValues !== "function") {
+      return;
+    }
+    orderingGroups = true;
+    try {
       table.setGroupValues([options.groupOrder(data)]);
+    } finally {
+      orderingGroups = false;
     }
   }
 
@@ -969,8 +998,23 @@ export function createTable(el, options) {
     }
   }
 
-  /* Header width: title, sort icon, the 2 px gap, and the cell padding.
-     0 when the pane has no layout, so tests and hidden panes change nothing. */
+  /* The title is flex:1, so its scrollWidth is the stretched column, not the
+     text. Measure at max-content. 0 when the pane has no layout, so tests
+     and hidden panes change nothing. */
+  function titleTextWidth(title) {
+    const flex = title.style.flex;
+    const width = title.style.width;
+    title.style.flex = "none";
+    title.style.width = "max-content";
+    try {
+      return title.scrollWidth;
+    } finally {
+      title.style.flex = flex;
+      title.style.width = width;
+    }
+  }
+
+  /* Header width: title text, sort icon, the 2 px gap, and the cell padding. */
   function headerNeed(column) {
     const colEl = column && typeof column.getElement === "function" ? column.getElement() : null;
     const title = colEl && colEl.querySelector(".tabulator-col-title");
@@ -978,11 +1022,15 @@ export function createTable(el, options) {
     if (!title || !view || title.scrollWidth <= 0) {
       return 0;
     }
+    const text = titleTextWidth(title);
+    if (text <= 0) {
+      return 0;
+    }
     const sorter = colEl.querySelector(".tabulator-col-sorter");
     const style = view.getComputedStyle(colEl);
     const pad = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0)
       + (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0);
-    return Math.ceil(title.scrollWidth + (sorter ? sorter.offsetWidth + 2 : 0) + pad + 2);
+    return Math.ceil(text + (sorter ? sorter.offsetWidth + 2 : 0) + pad + 2);
   }
 
   /* The widest rendered cell. Virtual rows only have the cells on screen.
@@ -1360,7 +1408,9 @@ export function createTable(el, options) {
     }
     register(lib, modulesFor(options));
     const initial = data;
-    table = new lib.Tabulator(el, tabulatorOptions(options, initial, gate, documentRef, closedGroups));
+    const rowPx = scaledRowHeight();
+    const passed = rowPx ? { ...options, rowHeight: rowPx } : options;
+    table = new lib.Tabulator(el, tabulatorOptions(passed, initial, gate, documentRef, closedGroups));
     table.on("tableBuilt", () => {
       if (destroyed || !table) {
         return;
@@ -1403,7 +1453,10 @@ export function createTable(el, options) {
         pumpRestore();
       }
     });
-    table.on("dataSorted", () => queueMicrotask(rendered));
+    table.on("dataSorted", () => {
+      applyGroupOrder();
+      queueMicrotask(rendered);
+    });
     /* A full redraw puts the holder back at the top. Write the saved
        position again until the user moves the list. */
     table.on("renderComplete", () => {
@@ -1578,6 +1631,21 @@ export function createTable(el, options) {
         }
       });
     },
+    /* Repaint cells in place. Column widths stay where they are. */
+    reformat() {
+      if (!built || typeof table.getRows !== "function") {
+        return;
+      }
+      const rows = table.getRows();
+      if (!Array.isArray(rows)) {
+        return;
+      }
+      for (const row of rows) {
+        if (row && typeof row.reformat === "function") {
+          row.reformat();
+        }
+      }
+    },
     /* After a zoom change or a pane shown: redraw and re-measure. */
     redraw() {
       if (built) {
@@ -1606,15 +1674,21 @@ export function createTable(el, options) {
         }
       }
     },
-    /* Set one column's width (Reset restores the coded widths). */
-    setColumnWidth(field, width) {
+    /* Set one column's width (Reset restores the coded widths).
+       keepLock leaves the column out of content fitting, so a later
+       redraw cannot widen it. */
+    setColumnWidth(field, width, keepLock) {
       const column = built && typeof table.getColumn === "function" ? table.getColumn(field) : null;
       if (!Number.isFinite(width)) {
         return;
       }
       base[field] = width;
-      userSized.delete(field);
-      lockedFields.delete(field);
+      if (keepLock === true) {
+        lockedFields.add(field);
+      } else {
+        userSized.delete(field);
+        lockedFields.delete(field);
+      }
       /* Reset restores a coded width. Count it as measured so the next
          layout does not immediately shrink it back to the cells. */
       fitted.add(field);
@@ -1660,6 +1734,27 @@ export function createTable(el, options) {
         }
       }
       return out;
+    },
+    /* Turn header sorting on or off without rebuilding the table.
+       A column whose headerSort already matches is left alone, so an
+       active sort direction survives a later refresh. */
+    setHeaderSort(field, on) {
+      const column = built && typeof table.getColumn === "function" ? table.getColumn(field) : null;
+      if (!column || typeof column.updateDefinition !== "function") {
+        return;
+      }
+      const want = on !== false;
+      const def = typeof column.getDefinition === "function" ? column.getDefinition() : null;
+      const current = !def || def.headerSort !== false;
+      if (current === want) {
+        return;
+      }
+      column.updateDefinition({ headerSort: want });
+    },
+    clearSort() {
+      if (built && typeof table.clearSort === "function") {
+        table.clearSort();
+      }
     },
     /* Column chooser (TABULATOR.md): show or hide one column by field. */
     setColumnVisible(field, on) {
@@ -1794,6 +1889,22 @@ export function createTable(el, options) {
     },
     collapseAll() {
       allGroups(false);
+    },
+    /* Close every group except keep. center scrolls the current row into view. */
+    openOnly(keep, center = true) {
+      if (!built || destroyed || !options.groupBy) {
+        return;
+      }
+      stopRestore();
+      const keepKey = keep == null ? "" : String(keep);
+      closedGroups.clear();
+      for (const group of table.getGroups()) {
+        const key = groupKey(group);
+        if (key !== keepKey) {
+          closedGroups.add(key);
+        }
+      }
+      animateGroups(center !== false);
     },
     destroy() {
       destroyed = true;

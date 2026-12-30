@@ -81,6 +81,51 @@ static char *address_label(const char *raw) {
     return out;
 }
 
+/* Host of the first From address, ASCII-lowercased, or "". */
+static char *address_domain(const char *raw) {
+    json_error_t jerr;
+    json_t *arr;
+    json_t *first;
+    const char *email;
+    const char *at;
+    char *out;
+    size_t n;
+    size_t i;
+
+    if (raw == NULL || raw[0] == '\0') {
+        return dup_text("");
+    }
+    arr = json_loads(raw, 0, &jerr);
+    if (!json_is_array(arr) || json_array_size(arr) == 0) {
+        json_decref(arr);
+        return dup_text("");
+    }
+    first = json_array_get(arr, 0);
+    email = json_string_value(json_object_get(first, "email"));
+    at = email != NULL ? strrchr(email, '@') : NULL;
+    if (at == NULL || at[1] == '\0') {
+        json_decref(arr);
+        return dup_text("");
+    }
+    at += 1;
+    n = strlen(at);
+    out = malloc(n + 1);
+    if (out == NULL) {
+        json_decref(arr);
+        return NULL;
+    }
+    for (i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)at[i];
+        if (c >= 'A' && c <= 'Z') {
+            c = (unsigned char)(c - 'A' + 'a');
+        }
+        out[i] = (char)c;
+    }
+    out[n] = '\0';
+    json_decref(arr);
+    return out;
+}
+
 /* Compact JSON string length, including the quotes json_dumps will add. */
 static size_t json_string_bytes(const char *text) {
     const unsigned char *p;
@@ -117,7 +162,7 @@ static size_t dec_digits(int64_t n) {
 
 static const char k_row_skel[] =
     "{\"id\":,\"from\":,\"to\":,\"subject\":,\"preview\":,\"receivedAt\":,\"seen\":,\"flagged\":,"
-    "\"answered\":,\"forwarded\":,\"hasAttachment\":,\"accountId\":,\"raId\":,\"marks\":[],\"threadId\":},";
+    "\"answered\":,\"forwarded\":,\"hasAttachment\":,\"accountId\":,\"raId\":,\"marks\":[],\"threadId\":,\"size\":,\"fromDomain\":},";
 
 static size_t marks_bytes(json_t *marks) {
     char *dump;
@@ -138,11 +183,12 @@ static size_t marks_bytes(json_t *marks) {
 static size_t row_bytes(const char *id, const char *from, const char *to, const char *subject,
                         const char *preview, int64_t received_at, int seen, int flagged, int answered,
                         int forwarded, int has_attachment, const char *account_id, const char *ra_id,
-                        json_t *marks, const char *thread_id) {
+                        json_t *marks, const char *thread_id, int64_t size, const char *from_domain) {
     return strlen(k_row_skel) + json_string_bytes(id) + json_string_bytes(from) + json_string_bytes(to) +
            json_string_bytes(subject) + json_string_bytes(preview) + json_string_bytes(account_id) +
-           json_string_bytes(ra_id) + json_string_bytes(thread_id) + dec_digits(received_at) + (seen ? 4 : 5) +
-           (flagged ? 4 : 5) + (answered ? 4 : 5) + (forwarded ? 4 : 5) + (has_attachment ? 4 : 5) +
+           json_string_bytes(ra_id) + json_string_bytes(thread_id) + json_string_bytes(from_domain) +
+           dec_digits(received_at) + dec_digits(size) +
+           (seen ? 4 : 5) + (flagged ? 4 : 5) + (answered ? 4 : 5) + (forwarded ? 4 : 5) + (has_attachment ? 4 : 5) +
            marks_bytes(marks) - 2;
 }
 
@@ -187,8 +233,11 @@ int pav_list_append_row(json_t *messages, size_t *used, size_t max_bytes, sqlite
     const char *ra_id = col_text(stmt, 12);
     const char *keywords = col_text(stmt, 13);
     const char *thread_id = col_text(stmt, 14);
+    /* Column 15 is email.size. A caller that also needs rowid selects it as column 16. */
+    int64_t size = sqlite3_column_int64(stmt, 15);
     char *from;
     char *to;
+    char *domain;
     json_t *row;
     json_t *marks;
     size_t next;
@@ -198,23 +247,27 @@ int pav_list_append_row(json_t *messages, size_t *used, size_t max_bytes, sqlite
     }
     from = address_label(from_json);
     to = address_label(to_json);
-    if (from == NULL || to == NULL) {
+    domain = address_domain(from_json);
+    if (from == NULL || to == NULL || domain == NULL) {
         free(from);
         free(to);
+        free(domain);
         return -1;
     }
     marks = pav_marks_array(keywords);
     if (marks == NULL) {
         free(from);
         free(to);
+        free(domain);
         return -1;
     }
     next = row_bytes(id, from, to, subject, preview, received_at, seen, flagged, answered, forwarded,
-                     has_attachment, account_id, ra_id, marks, thread_id);
+                     has_attachment, account_id, ra_id, marks, thread_id, size, domain);
     if (json_array_size(messages) > 0 && *used + next > max_bytes) {
         json_decref(marks);
         free(from);
         free(to);
+        free(domain);
         return 0;
     }
     row = json_object();
@@ -235,6 +288,7 @@ int pav_list_append_row(json_t *messages, size_t *used, size_t max_bytes, sqlite
         json_decref(marks);
         free(from);
         free(to);
+        free(domain);
         return -1;
     }
     if (json_object_set_new(row, "marks", marks) != 0) {
@@ -242,13 +296,17 @@ int pav_list_append_row(json_t *messages, size_t *used, size_t max_bytes, sqlite
         json_decref(marks);
         free(from);
         free(to);
+        free(domain);
         return -1;
     }
     marks = NULL;
-    if (json_object_set_new(row, "threadId", json_string(thread_id)) != 0) {
+    if (json_object_set_new(row, "threadId", json_string(thread_id)) != 0 ||
+        json_object_set_new(row, "size", json_integer(size)) != 0 ||
+        json_object_set_new(row, "fromDomain", json_string(domain)) != 0) {
         json_decref(row);
         free(from);
         free(to);
+        free(domain);
         return -1;
     }
     if (json_object_set_new(row, "draft",
@@ -257,16 +315,19 @@ int pav_list_append_row(json_t *messages, size_t *used, size_t max_bytes, sqlite
         json_decref(row);
         free(from);
         free(to);
+        free(domain);
         return -1;
     }
     if (json_array_append_new(messages, row) != 0) {
         json_decref(row);
         free(from);
         free(to);
+        free(domain);
         return -1;
     }
     free(from);
     free(to);
+    free(domain);
     *used += next;
     return 1;
 }
@@ -551,13 +612,13 @@ static int step_rows(sqlite3_stmt *stmt, json_t *messages, size_t *used, PavErro
     "e.id, IFNULL(e.subject, ''), IFNULL(e.from_json, ''), IFNULL(e.to_json, ''), " \
     "IFNULL(e.preview, ''), IFNULL(em.received_at, 0), IFNULL(e.seen, 0), IFNULL(e.flagged, 0), " \
     "IFNULL(e.answered, 0), IFNULL(e.forwarded, 0), IFNULL(e.has_attachment, 0), IFNULL(r.account_id, ''), " \
-    "IFNULL(e.ra_id, ''), IFNULL(e.keywords, ''), IFNULL(e.thread_id, '')"
+    "IFNULL(e.ra_id, ''), IFNULL(e.keywords, ''), IFNULL(e.thread_id, ''), IFNULL(e.size, 0)"
 
 #define LIST_COLS_EMAIL \
     "e.id, IFNULL(e.subject, ''), IFNULL(e.from_json, ''), IFNULL(e.to_json, ''), " \
     "IFNULL(e.preview, ''), IFNULL(e.received_at, 0), IFNULL(e.seen, 0), IFNULL(e.flagged, 0), " \
     "IFNULL(e.answered, 0), IFNULL(e.forwarded, 0), IFNULL(e.has_attachment, 0), IFNULL(r.account_id, ''), " \
-    "IFNULL(e.ra_id, ''), IFNULL(e.keywords, ''), IFNULL(e.thread_id, '')"
+    "IFNULL(e.ra_id, ''), IFNULL(e.keywords, ''), IFNULL(e.thread_id, ''), IFNULL(e.size, 0)"
 
 static int find_mailbox(sqlite3 *db, const char *node_id, char *account_id, size_t account_n, char *ra_id,
                         size_t ra_n, char *mailbox_id, size_t mailbox_n, PavError *err) {
@@ -786,7 +847,7 @@ static int list_smart(sqlite3 *db, const char *folder_id, int cap, json_t **data
                             "IFNULL(e.preview, ''), IFNULL(e.received_at, 0), IFNULL(e.seen, 0), "
                             "IFNULL(e.flagged, 0), IFNULL(e.answered, 0), IFNULL(e.forwarded, 0), "
                             "IFNULL(e.has_attachment, 0), IFNULL(r.account_id, ''), IFNULL(e.ra_id, ''), "
-                            "IFNULL(e.keywords, ''), IFNULL(e.thread_id, '') FROM email e "
+                            "IFNULL(e.keywords, ''), IFNULL(e.thread_id, ''), IFNULL(e.size, 0) FROM email e "
                             "JOIN remote_account r ON r.id = e.ra_id "
                             "WHERE (e.rowid IN ("
                             "SELECT em.email_rowid FROM email_mailbox em, json_each(?1) "

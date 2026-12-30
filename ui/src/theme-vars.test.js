@@ -44,7 +44,7 @@ test("widgets.css only references variables", () => {
   expect(css).toMatch(/\.pav-icon-flag-menu \{[^}]*resize:\s*both/);
   expect(css).toMatch(/\.pav-icon-bar button\.help-jump \{[^}]*border-left:/);
   expect(css).toMatch(/\.pav-icon-crumb \{[\s\S]*?align-items:\s*center;/);
-  expect(css).toMatch(/\.pav-icon-label-field \{[\s\S]*?align-self:\s*center;[\s\S]*?line-height:\s*1\.2;/);
+  expect(css).toMatch(/\.pav-icon-label-field \{[\s\S]*?align-self:\s*center;[\s\S]*?width:\s*18\.2rem;[\s\S]*?padding:\s*0\.3rem 0\.45rem;[\s\S]*?line-height:\s*1\.2;/);
   expect(css).toMatch(/\.pav-icon-bar button\.help-jump \{[^}]*padding:\s*0/);
   expect(css).toMatch(/\.pav-icon-bar button\.help-jump \{[^}]*box-sizing:\s*border-box/);
   expect(css).toMatch(/\.pav-icon-bar > \.pav-search \{[^}]*flex:\s*0 0 16rem/);
@@ -121,8 +121,11 @@ test("theme.css only references variables", () => {
   expect(css).toMatch(/\.pav-filter-strip \{[\s\S]*?gap:\s*0;[\s\S]*?padding:\s*0;/);
   expect(css).toMatch(/\.pav-filter-chip \{[\s\S]*?padding:\s*8px 0;/);
   expect(css).toMatch(/\.pav-filter-chevron \{[\s\S]*?font-size:\s*calc\(\(var\(--pav-bar-icon-size\) - 4px\) \* var\(--pav-bar-zoom\)\)/);
+  expect(css).toMatch(/\.pav-filter-panel\[aria-hidden="false"\] \{[\s\S]*?width:\s*calc\(var\(--pav-filter-width\) \+ \(1px \/ var\(--pav-bar-zoom, 1\)\)\);/);
+  expect(css).toMatch(/\.help-filter-panel\[aria-hidden="false"\] \{[\s\S]*?width:\s*calc\(var\(--pav-help-filter-width\) \+ \(1px \/ var\(--pav-filter-zoom, 1\)\)\);/);
+  expect(css).toMatch(/\.mail-filter-panel\[aria-hidden="false"\] \{[\s\S]*?width:\s*calc\(var\(--pav-help-filter-width\) \+ \(1px \/ var\(--pav-filter-zoom, 1\)\)\);/);
   expect(css).toMatch(/\.pav-module-toolbar > button\.pav-filter-chevron[\s\S]*?font-size:\s*calc\(\(var\(--pav-bar-icon-size\) - 4px\) \* var\(--pav-bar-zoom\)\)/);
-  expect(css).toMatch(/\.pav-filter-line \{[\s\S]*?margin:\s*0;/);
+  expect(css).toMatch(/\.pav-filter-line \{[\s\S]*?margin:\s*4px 0;/);
   expect(css).toMatch(/\.pav-root \.button-bar \{[\s\S]*?--pav-bar-cell:\s*calc\(var\(--pav-bar-icon-size\) \* var\(--pav-bar-zoom, 1\) \+ var\(--pav-bar-pad-y\) \* 2\);/);
   expect(css).toMatch(/\.pav-root \.button-bar \{[\s\S]*?height:\s*var\(--pav-bar-cell\);/);
   expect(css).toMatch(/\.pav-root \.tabs-history \{[\s\S]*?width:\s*var\(--pav-bar-cell\);/);
@@ -149,6 +152,9 @@ test("theme.css only references variables", () => {
   expect(css).toMatch(/transition:\s*opacity var\(--pav-motion\) ease, transform var\(--pav-motion\) ease/);
   expect(css).toMatch(/\.pav-root \.pav-radial-item\[aria-checked="true"\] \{[\s\S]*?box-shadow:\s*inset 0 0 0 2px var\(--pav-filter-text\);/);
   expect(css).toMatch(/\.pav-root \.pav-radial-hint \{[\s\S]*?font-size:\s*calc\(\(1rem - 2px\) \* var\(--pav-radial-zoom\)\);/);
+  expect(css).toMatch(/\.pav-root \.pav-radial-hint \{[\s\S]*?white-space:\s*normal;/);
+  expect(css).toMatch(/\.pav-root \.pav-radial-hint \{[\s\S]*?text-align:\s*center;/);
+  expect(css).toMatch(/\.pav-root \.pav-radial-hint \{[\s\S]*?overflow-wrap:\s*break-word;/);
   expect(css).toMatch(/\.pav-root \.pav-radial-item \{[\s\S]*?font-size:\s*calc\(1rem \* var\(--pav-radial-zoom\)\);/);
   expect(css).toMatch(/\.nav-body:has\(> \[data-nav="mail"\]:not\(\[hidden\]\)\) \{\s*padding:\s*0;/);
   expect(css).toMatch(/#mail-tree-filter-panel \{\s*zoom:\s*calc\(var\(--pav-bar-zoom, 1\) \/ var\(--pav-nav-body-zoom, 1\)\);/);
@@ -162,11 +168,21 @@ test("theme.css only references variables", () => {
   expect(slot[0]).not.toContain("font-size");
 });
 
+test("a tree label keeps descenders without growing the 32px row", () => {
+  const css = readFileSync(join(styles, "tree.css"), "utf8");
+  const text = css.match(/\.pav-root \.tree-row-text \{[^}]*\}/)[0];
+  expect(text).toContain("padding-bottom: 0.2em;");
+  expect(text).toContain("margin-bottom: -0.2em;");
+  expect(text).toContain("text-overflow: ellipsis;");
+});
+
 test("K-Q14: the table never wraps its calc row, hides the horizontal bar, and pads the header by variable", () => {
   const css = readFileSync(join(styles, "theme.css"), "utf8");
   expect(css).toMatch(/\.tabulator-calcs-holder \{\n  overflow: hidden;\n  white-space: nowrap;/);
   expect(css).toMatch(/\.tabulator-tableholder \{[^}]*overflow-x: hidden;/);
   expect(css).toMatch(/\.tabulator-col \{[^}]*padding: var\(--pav-table-header-pad-y\) var\(--pav-table-header-pad-x\);/);
+  expect(css).toMatch(/#icons-tree \{[^}]*--pav-icons-row:\s*48;/);
+  expect(css).toMatch(/#icons-tree \.tabulator-tableholder \.tabulator-row:not\(\.tabulator-group\) \{[^}]*height:\s*calc\(var\(--pav-icons-row\) \* 1px\);/);
 });
 
 test("resize handles sit after their cell like Tabulator expects, and arrows pin right", () => {
@@ -176,6 +192,7 @@ test("resize handles sit after their cell like Tabulator expects, and arrows pin
   expect(handle).toContain("display: inline-block;");
   expect(handle).not.toContain("absolute");
   expect(css).toMatch(/\.tabulator-col-sorter \{[^}]*margin-left: auto;/);
+  expect(css).toMatch(/\.pav-root \.pav-table \.tabulator-col-title-holder \{\n  display: flex;\n  align-items: center;\n  gap: 2px;\n  flex: 1;\n  width: 100%;/);
   expect(css).toMatch(/\.tabulator-cell\.pav-col-center,\n\.pav-root \.pav-table \.tabulator-cell\.pav-col-check \{\n  justify-content: center;/);
   expect(css).not.toMatch(/\.tabulator-cell \{[^}]*padding: [0-9.]+rem/);
 });

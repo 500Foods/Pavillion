@@ -1,5 +1,6 @@
 /* Every icon the page paints. Account icons and profile photos are callers, not rows.
-   An entry with alias is hidden. It paints as that other icon. */
+   An entry with alias is hidden. It paints as that other icon.
+   An alias may keep its own label, and a hint uses that name. */
 import { paintIcon, warnIconOnce } from "../iconsan.js";
 import { SUNEDITOR_DEFAULTS } from "./suneditor-defaults.js";
 
@@ -29,6 +30,17 @@ function nav(key, label, cls, extra = {}) {
     cssVar: `--pav-icon-${key}`,
     ...extra,
   });
+}
+
+function alias(key, target, label, extra = {}) {
+  const entry = { key, alias: target };
+  if (typeof label === "string" && label !== "") {
+    entry.label = label;
+  }
+  if (extra.cssVar) {
+    entry.cssVar = extra.cssVar;
+  }
+  return entry;
 }
 
 export const REGISTRY = [
@@ -63,50 +75,53 @@ export const REGISTRY = [
   row("mail.role.sent", "Mail", "Sent", `${SOLID} fa-paper-plane`, { smallChrome: true, sizeHint: 16 }),
   row("mail.role.archive", "Mail", "Archive", `${SOLID} fa-box-archive`, { smallChrome: true, sizeHint: 16 }),
   row("mail.role.junk", "Mail", "Junk", `${SOLID} fa-ban`, { smallChrome: true, sizeHint: 16 }),
-  row("mail.role.trash", "Mail", "Trash", `${SOLID} fa-trash`, { smallChrome: true, sizeHint: 16 }),
+  alias("mail.role.trash", "ui.trash", "Trash"),
   row("mail.role.account", "Mail", "Account", `${SOLID} fa-user`, { smallChrome: true, sizeHint: 16 }),
-  row("mail.role.folder", "Mail", "Folder", `${SOLID} fa-folder`, { smallChrome: true, sizeHint: 16 }),
-  row("mail.tree.settings", "Mail", "Smart folder settings", `${SOLID} fa-gear`, { smallChrome: true, sizeHint: 16 }),
+  alias("mail.role.folder", "ui.folder", "Folder"),
+  alias("mail.tree.settings", "nav.settings", "Smart folder settings"),
+  row("mail.tree.rename", "Mail", "Rename folder", `${SOLID} fa-pen`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.tree.subscribe", "Mail", "Subscribe", `${SOLID} fa-square-check`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.tree.unsubscribe", "Mail", "Unsubscribe", `${SOLID} fa-xmark`, { smallChrome: true, sizeHint: 16 }),
   row("mail.nav.newSmart", "Mail", "New smart folder", `${SOLID} fa-plus`, { smallChrome: true, sizeHint: 16 }),
-  row("mail.nav.newFolder", "Mail", "New folder", `${SOLID} fa-folder`, { smallChrome: true, sizeHint: 16 }),
-  row("mail.nav.newSearch", "Mail", "New search smart folder", `${SOLID} fa-magnifying-glass`, { smallChrome: true, sizeHint: 16 }),
-  row("mail.nav.compose", "Mail", "Compose", `${SOLID} fa-pen-to-square`, { smallChrome: true, sizeHint: 16 }),
+  alias("mail.nav.newFolder", "ui.folder", "New folder"),
+  alias("mail.nav.newSearch", "ui.search.glass", "New search smart folder"),
+  alias("mail.nav.compose", "mail.toolbar.new", "Compose"),
   row("mail.compose.from", "Mail", "From", `${SOLID} fa-user`, { smallChrome: true, sizeHint: 16 }),
   row("mail.compose.replyTo", "Mail", "Reply-To", `${SOLID} fa-reply`, { smallChrome: true, sizeHint: 16 }),
-  row("mail.compose.to", "Mail", "To", `${SOLID} fa-envelope`, { smallChrome: true, sizeHint: 16 }),
+  alias("mail.compose.to", "ui.envelope", "To"),
   row("mail.compose.cc", "Mail", "Cc", `${SOLID} fa-copy`, { smallChrome: true, sizeHint: 16 }),
   row("mail.compose.bcc", "Mail", "Bcc", `${SOLID} fa-user-secret`, { smallChrome: true, sizeHint: 16 }),
   row("mail.compose.subject", "Mail", "Subject", `${SOLID} fa-heading`, { smallChrome: true, sizeHint: 16 }),
-  row("mail.compose.discard", "Mail", "Discard", `${SOLID} fa-trash`, { smallChrome: true, sizeHint: 16 }),
-  row("mail.compose.save", "Mail", "Save", `${SOLID} fa-floppy-disk`, { smallChrome: true, sizeHint: 16 }),
-  row("mail.compose.saveClose", "Mail", "Save and Close", `${SOLID} fa-floppy-disk`, { smallChrome: true, sizeHint: 16 }),
+  alias("mail.compose.discard", "ui.trash", "Discard"),
+  alias("mail.compose.save", "ui.save", "Save"),
+  alias("mail.compose.saveClose", "ui.save", "Save and Close"),
   row("mail.compose.send", "Mail", "Send", `${SOLID} fa-paper-plane`, { smallChrome: true, sizeHint: 16 }),
-  row("mail.compose.attach", "Mail", "Attach", `${SOLID} fa-paperclip`, { smallChrome: true, sizeHint: 16 }),
+  alias("mail.compose.attach", "ui.attach", "Attach"),
   row("mail.role.error", "Mail", "Error", `${SOLID} fa-circle-exclamation`, { smallChrome: true, sizeHint: 16 }),
   row("mail.list.flag", "Mail list", "Flag", `${SOLID} fa-flag`, { smallChrome: true, sizeHint: 16 }),
   row("mail.list.unread", "Mail list", "Unread", `${SOLID} fa-eye`, { smallChrome: true, sizeHint: 16 }),
-  row("mail.list.reply", "Mail list", "Reply", `${SOLID} fa-reply`, { smallChrome: true, sizeHint: 16 }),
+  alias("mail.list.reply", "mail.toolbar.reply", "Reply"),
   row("mail.toolbar.new", "Mail", "New", `${SOLID} fa-pen-to-square`, { smallChrome: true, sizeHint: 16 }),
   row("mail.toolbar.reply", "Mail", "Reply", `${SOLID} fa-reply`, { smallChrome: true, sizeHint: 16 }),
   row("mail.toolbar.replyAll", "Mail", "Reply all", `${SOLID} fa-reply-all`, { smallChrome: true, sizeHint: 16 }),
   row("mail.toolbar.forward", "Mail", "Forward", `${SOLID} fa-share`, { smallChrome: true, sizeHint: 16 }),
-  row("mail.toolbar.forwardAttach", "Mail", "Forward as attachment", `${SOLID} fa-paperclip`, { smallChrome: true, sizeHint: 16 }),
+  alias("mail.toolbar.forwardAttach", "ui.attach", "Forward as attachment"),
   row("mail.toolbar.mark", "Mail", "Mark", `${SOLID} fa-flag`, { smallChrome: true, sizeHint: 16 }),
   row("mail.toolbar.actions", "Mail", "Actions", `${SOLID} fa-ellipsis`, { smallChrome: true, sizeHint: 16 }),
   row("mail.toolbar.more", "Mail", "Search options", `${SOLID} fa-ellipsis-vertical`, { smallChrome: true, sizeHint: 16 }),
   row("mail.list.share", "Mail list", "Share", `${SOLID} fa-share`, { smallChrome: true, sizeHint: 16 }),
-  row("mail.list.file", "Mail list", "Attachment", `${SOLID} fa-paperclip`, { smallChrome: true, sizeHint: 16 }),
+  alias("mail.list.file", "ui.attach", "Attachment"),
   row("mail.reveal", "Mail", "Cc, Bcc, and Reply-To", `${SOLID} fa-chevron-right`, { smallChrome: true, sizeHint: 16 }),
   row("mail.ownTab", "Mail", "Open in a tab", `${SOLID} fa-arrow-up-right-from-square`, { smallChrome: true, sizeHint: 16 }),
   row("mail.palette", "Mail", "Actions", `${SOLID} fa-palette`, { smallChrome: true, sizeHint: 16 }),
   row("mail.trust", "Mail", "Trust this message", `${SOLID} fa-shield-halved`, { smallChrome: true, sizeHint: 16 }),
   row("mail.theme.sun", "Mail", "Light message", `${SOLID} fa-sun`, { smallChrome: true, sizeHint: 16 }),
   row("mail.theme.moon", "Mail", "Dark message", `${SOLID} fa-moon`, { smallChrome: true, sizeHint: 16 }),
-  row("mail.print", "Mail", "Print", `${SOLID} fa-print`, { smallChrome: true, sizeHint: 16 }),
-  row("mail.tab.message", "Mail", "Message", `${SOLID} fa-envelope`, { smallChrome: true, sizeHint: 16 }),
+  alias("mail.print", "ui.print", "Print"),
+  alias("mail.tab.message", "ui.envelope", "Message"),
   row("mail.tab.plain", "Mail", "Plain", `${SOLID} fa-align-left`, { smallChrome: true, sizeHint: 16 }),
   row("mail.tab.translate", "Mail", "Translate", `${SOLID} fa-language`, { smallChrome: true, sizeHint: 16 }),
-  row("mail.tab.attachments", "Mail", "Attachments", `${SOLID} fa-paperclip`, { smallChrome: true, sizeHint: 16 }),
+  alias("mail.tab.attachments", "ui.attach", "Attachments"),
   row("mail.tab.header", "Mail", "Header", `${SOLID} fa-list`, { smallChrome: true, sizeHint: 16 }),
   row("mail.tab.source", "Mail", "Source", `${SOLID} fa-code`, { smallChrome: true, sizeHint: 16 }),
   row("mail.attach.image", "Mail", "Image attachment", `${SOLID} fa-file-image`, { smallChrome: true, sizeHint: 16 }),
@@ -118,10 +133,10 @@ export const REGISTRY = [
   row("mail.attach.text", "Mail", "Text attachment", `${SOLID} fa-file-lines`, { smallChrome: true, sizeHint: 16 }),
 
   row("tree.account", "Tree", "Account", `${SOLID} fa-user`, { smallChrome: true, sizeHint: 16 }),
-  row("tree.mailbox", "Tree", "Mailbox", `${SOLID} fa-envelope`, { smallChrome: true, sizeHint: 16 }),
-  row("tree.folder", "Tree", "Folder", `${SOLID} fa-folder`, { smallChrome: true, sizeHint: 16 }),
-  row("tree.calendar", "Tree", "Calendar", `${SOLID} fa-calendar-days`, { smallChrome: true, sizeHint: 16 }),
-  row("tree.addressbook", "Tree", "Address book", `${SOLID} fa-address-book`, { smallChrome: true, sizeHint: 16 }),
+  alias("tree.mailbox", "ui.envelope", "Mailbox"),
+  alias("tree.folder", "ui.folder", "Folder"),
+  alias("tree.calendar", "nav.calendars", "Calendar"),
+  alias("tree.addressbook", "nav.contacts", "Address book"),
   row("tree.group", "Tree", "Group", `${SOLID} fa-users`, { smallChrome: true, sizeHint: 16 }),
   row("tree.error", "Tree", "Error", `${SOLID} fa-circle-exclamation`, { smallChrome: true, sizeHint: 16 }),
 
@@ -133,11 +148,11 @@ export const REGISTRY = [
   row("table.menu", "Tables", "Columns", `${SOLID} fa-ellipsis-vertical`, { smallChrome: true, sizeHint: 14 }),
   row("table.options", "Tables", "Table options", `${SOLID} fa-sliders`),
 
-  row("tab.message", "Tabs", "Message", `${SOLID} fa-envelope`, { smallChrome: true, sizeHint: 16 }),
+  alias("tab.message", "ui.envelope", "Message"),
   row("tab.contact", "Tabs", "Contact", `${SOLID} fa-address-card`, { smallChrome: true, sizeHint: 16 }),
   row("tab.event", "Tabs", "Event", `${SOLID} fa-calendar-day`, { smallChrome: true, sizeHint: 16 }),
   row("tab.file", "Tabs", "File", `${SOLID} fa-file`, { smallChrome: true, sizeHint: 16 }),
-  row("tab.draft", "Tabs", "Draft", `${SOLID} fa-pen-to-square`, { smallChrome: true, sizeHint: 16 }),
+  alias("tab.draft", "mail.toolbar.new", "Draft"),
   row("tab.browse", "Tabs", "Browse", `${SOLID} fa-globe`, { smallChrome: true, sizeHint: 16 }),
 
   row("features.grip", "Features", "Drag", `${SOLID} fa-bars`, { smallChrome: true, sizeHint: 16 }),
@@ -147,7 +162,7 @@ export const REGISTRY = [
   row("help.back", "Help", "Back", `${SOLID} fa-arrow-left`),
   row("help.copy", "Help", "Copy", `${SOLID} fa-copy`),
   row("help.save", "Help", "Save", `${SOLID} fa-save`),
-  row("help.print", "Help", "Print", `${SOLID} fa-print`),
+  alias("help.print", "ui.print", "Print"),
   row("help.filter.all", "Help", "All", `${SOLID} fa-heart`, { smallChrome: true, sizeHint: 16 }),
   row("help.filter.pages", "Help", "Pages", `${SOLID} fa-star`, { smallChrome: true, sizeHint: 16 }),
   row("help.filter.dev", "Help", "Dev", `${SOLID} fa-flag`, { smallChrome: true, sizeHint: 16 }),
@@ -158,6 +173,8 @@ export const REGISTRY = [
   row("filter.collapse", "Filters", "Collapse all", `${SOLID} fa-angles-up`, { smallChrome: true, sizeHint: 16 }),
   row("mail.filter.unthreaded", "Mail list", "Unthreaded", `${SOLID} fa-bars`, { smallChrome: true, sizeHint: 16 }),
   row("mail.filter.threaded", "Mail list", "Threaded", `${SOLID} fa-bars-staggered`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.filter.date", "Mail list", "Date", `${SOLID} fa-calendar-days`, { smallChrome: true, sizeHint: 16 }),
+  row("mail.filter.domain", "Mail list", "Domain", `${SOLID} fa-toolbox`, { smallChrome: true, sizeHint: 16 }),
   row("filter.heart", "Filters", "Heart", `${SOLID} fa-heart`, { smallChrome: true, sizeHint: 16 }),
   row("filter.star", "Filters", "Star", `${SOLID} fa-star`, { smallChrome: true, sizeHint: 16 }),
   row("filter.bookmark", "Filters", "Bookmark", `${SOLID} fa-bookmark`, { smallChrome: true, sizeHint: 16 }),
@@ -165,16 +182,16 @@ export const REGISTRY = [
   row("filter.clock", "Filters", "Clock", `${SOLID} fa-clock`, { smallChrome: true, sizeHint: 16 }),
   row("filter.briefcase", "Filters", "Briefcase", `${SOLID} fa-briefcase`, { smallChrome: true, sizeHint: 16 }),
   row("row.menu", "Rows", "Row menu", `${SOLID} fa-ellipsis`, { smallChrome: true, sizeHint: 16 }),
-  row("row.move", "Rows", "Move", `${SOLID} fa-folder`, { smallChrome: true, sizeHint: 16 }),
+  alias("row.move", "ui.folder", "Move"),
   row("row.copy", "Rows", "Copy", `${SOLID} fa-copy`, { smallChrome: true, sizeHint: 16 }),
-  row("row.reply", "Rows", "Reply", `${SOLID} fa-reply`, { smallChrome: true, sizeHint: 16 }),
+  alias("row.reply", "mail.toolbar.reply", "Reply"),
   row("row.forward", "Rows", "Forward", `${SOLID} fa-share`, { smallChrome: true, sizeHint: 16 }),
-  row("row.delete", "Rows", "Delete", `${SOLID} fa-trash`, { smallChrome: true, sizeHint: 16 }),
+  alias("row.delete", "ui.trash", "Delete"),
   row("row.reload", "Rows", "Reload", `${SOLID} fa-rotate`, { smallChrome: true, sizeHint: 16 }),
   row("row.cancel", "Rows", "Cancel", `${SOLID} fa-xmark`, { smallChrome: true, sizeHint: 16 }),
   row("row.dismiss", "Rows", "Dismiss", `${SOLID} fa-eye-slash`, { smallChrome: true, sizeHint: 16 }),
-  row("row.save", "Rows", "Save", `${SOLID} fa-floppy-disk`, { smallChrome: true, sizeHint: 16 }),
-  row("row.print", "Rows", "Print", `${SOLID} fa-print`, { smallChrome: true, sizeHint: 16 }),
+  alias("row.save", "ui.save", "Save"),
+  alias("row.print", "ui.print", "Print"),
 
   row("module.refresh", "Module bars", "Reload", `${SOLID} fa-arrows-rotate`),
   row("module.first", "Module bars", "First record", `${SOLID} fa-backward-step`),
@@ -182,10 +199,10 @@ export const REGISTRY = [
   row("module.pagePrev", "Module bars", "Previous page", `${SOLID} fa-angles-left`),
   row("module.add", "Module bars", "Add", `${SOLID} fa-plus`),
   row("module.clone", "Module bars", "Clone", `${SOLID} fa-clone`),
-  row("module.delete", "Module bars", "Delete", `${SOLID} fa-trash`),
+  alias("module.delete", "ui.trash", "Delete"),
   row("module.export", "Module bars", "Export", `${SOLID} fa-file-export`),
   row("module.settings", "Module bars", "Settings", `${SOLID} fa-sliders`),
-  row("module.save", "Module bars", "Save", `${SOLID} fa-floppy-disk`),
+  alias("module.save", "ui.save", "Save"),
   row("module.open", "Module bars", "Open", `${SOLID} fa-arrow-up-right-from-square`),
   row("module.saveAll", "Module bars", "Save all", `${SOLID} fa-download`),
   row("module.pageNext", "Module bars", "Next page", `${SOLID} fa-angles-right`),
@@ -194,11 +211,11 @@ export const REGISTRY = [
 
   { key: "accounts.add", alias: "module.add" },
   { key: "accounts.clone", alias: "module.clone" },
-  { key: "accounts.delete", alias: "module.delete" },
+  alias("accounts.delete", "ui.trash", "Delete"),
   row("accounts.import", "Accounts", "Import", `${SOLID} fa-file-import`),
-  row("accounts.export", "Accounts", "Export", `${SOLID} fa-file-export`),
-  row("accounts.print", "Accounts", "Print", `${SOLID} fa-print`),
-  row("accounts.default", "Accounts", "Default account icon", `${SOLID} fa-envelope`),
+  alias("accounts.export", "module.export", "Export"),
+  alias("accounts.print", "ui.print", "Print"),
+  alias("accounts.default", "ui.envelope", "Default account icon"),
   row("accounts.test", "Accounts", "Test", `${SOLID} fa-flask`),
   { key: "accounts.save", alias: "ui.save" },
   row("accounts.detect", "Accounts", "Autodetect", `${SOLID} fa-wand-magic-sparkles`),
@@ -211,7 +228,7 @@ export const REGISTRY = [
 
   row("settings.nav.accounts", "Settings", "Accounts", `${SOLID} fa-users`, { smallChrome: true, sizeHint: 16 }),
   row("settings.nav.assets", "Settings", "Assets", `${SOLID} fa-image`, { smallChrome: true, sizeHint: 16 }),
-  row("settings.nav.composer", "Settings", "Composer", `${SOLID} fa-pen-to-square`, { smallChrome: true, sizeHint: 16 }),
+  alias("settings.nav.composer", "mail.toolbar.new", "Composer"),
   row("settings.nav.features", "Settings", "Features", `${SOLID} fa-sliders`, { smallChrome: true, sizeHint: 16 }),
   row("settings.nav.fonts", "Settings", "Fonts", `${SOLID} fa-font`, { smallChrome: true, sizeHint: 16 }),
   row("settings.nav.formats", "Settings", "Formats", `${SOLID} fa-calendar-day`, { smallChrome: true, sizeHint: 16 }),
@@ -219,7 +236,7 @@ export const REGISTRY = [
   row("settings.nav.libraries", "Settings", "Libraries", `${SOLID} fa-book`, { smallChrome: true, sizeHint: 16 }),
   row("settings.nav.limits", "Settings", "Limits", `${SOLID} fa-gauge-high`, { smallChrome: true, sizeHint: 16 }),
   row("settings.nav.log", "Settings", "Logs", `${SOLID} fa-scroll`, { smallChrome: true, sizeHint: 16 }),
-  row("settings.nav.mail", "Settings", "Mail", `${SOLID} fa-envelope`, { smallChrome: true, sizeHint: 16 }),
+  alias("settings.nav.mail", "ui.envelope", "Mail"),
   row("settings.nav.shortcuts", "Settings", "Shortcuts", `${SOLID} fa-keyboard`, { smallChrome: true, sizeHint: 16 }),
   row("settings.nav.signatures", "Settings", "Signatures", `${SOLID} fa-signature`, { smallChrome: true, sizeHint: 16 }),
   row("settings.nav.tabs", "Settings", "Tabs", `${SOLID} fa-window-restore`, { smallChrome: true, sizeHint: 16 }),
@@ -230,6 +247,10 @@ export const REGISTRY = [
   row("ui.disclosure", "UI", "Disclosure", `${SOLID} fa-chevron-right`, { smallChrome: true, sizeHint: 16 }),
   row("ui.menu", "UI", "Menu", `${SOLID} fa-bars`, { smallChrome: true, sizeHint: 16 }),
   row("ui.folder", "UI", "Folder", `${SOLID} fa-folder`, { smallChrome: true, sizeHint: 16 }),
+  row("ui.attach", "UI", "Attachment", `${SOLID} fa-paperclip`, { smallChrome: true, sizeHint: 16 }),
+  row("ui.trash", "UI", "Trash", `${SOLID} fa-trash`, { smallChrome: true, sizeHint: 16 }),
+  row("ui.print", "UI", "Print", `${SOLID} fa-print`, { smallChrome: true, sizeHint: 16 }),
+  row("ui.envelope", "UI", "Envelope", `${SOLID} fa-envelope`, { smallChrome: true, sizeHint: 16 }),
   row("ui.page", "UI", "Page", `${SOLID} fa-file-lines`, { smallChrome: true, sizeHint: 16 }),
   row("ui.checkbox", "UI", "Checkbox", "fa-regular fa-square"),
   row("ui.check", "UI", "Check", `${SOLID} fa-check`),
@@ -251,28 +272,28 @@ export const REGISTRY = [
   row("ui.search.history", "UI", "Search history", `${SOLID} fa-angle-down`, { smallChrome: true, sizeHint: 16 }),
   row("ui.search.options", "UI", "Search options", `${SOLID} fa-sliders`, { smallChrome: true, sizeHint: 16 }),
   row("ui.search.pin", "UI", "Pin search", `${SOLID} fa-thumbtack`, { smallChrome: true, sizeHint: 16 }),
-  row("ui.search.save", "UI", "Save search", `${SOLID} fa-floppy-disk`, { smallChrome: true, sizeHint: 16 }),
+  alias("ui.search.save", "ui.save", "Save search"),
   row("ui.search.icon", "UI", "Search icon", `${SOLID} fa-icons`, { smallChrome: true, sizeHint: 16 }),
-  row("log.settings", "Logs", "Log settings", `${SOLID} fa-gear`, { smallChrome: true, sizeHint: 16 }),
+  alias("log.settings", "nav.settings", "Log settings"),
 
   row("activity.mail", "Activity", "Mail", `${SOLID} fa-paper-plane fa-rotate-270`, { smallChrome: true, sizeHint: 16 }),
   row("activity.account", "Activity", "Account", `${SOLID} fa-circle`, { smallChrome: true, sizeHint: 16 }),
-  row("activity.sync.mail", "Activity", "Mail sync", `${SOLID} fa-envelope`),
-  row("activity.sync.contacts", "Activity", "Contacts sync", `${SOLID} fa-address-book`),
-  row("activity.sync.calendar", "Activity", "Calendar sync", `${SOLID} fa-calendar-days`),
-  row("activity.sync.files", "Activity", "Files sync", `${SOLID} fa-folder`),
+  alias("activity.sync.mail", "ui.envelope", "Mail sync"),
+  alias("activity.sync.contacts", "nav.contacts", "Contacts sync"),
+  alias("activity.sync.calendar", "nav.calendars", "Calendar sync"),
+  alias("activity.sync.files", "ui.folder", "Files sync"),
   row("activity.body.fetch", "Activity", "Fetch body", `${SOLID} fa-file-lines`),
-  row("activity.attachment", "Activity", "Attachment", `${SOLID} fa-paperclip`),
+  alias("activity.attachment", "ui.attach", "Attachment"),
   row("activity.files.upload", "Activity", "Upload", `${SOLID} fa-arrow-up-from-bracket`),
   row("activity.files.download", "Activity", "Download", `${SOLID} fa-download`),
   row("activity.send", "Activity", "Send", `${SOLID} fa-paper-plane`),
-  row("activity.index", "Activity", "Index", `${SOLID} fa-magnifying-glass`),
+  alias("activity.index", "ui.search.glass", "Index"),
   row("activity.rules", "Activity", "Rules", `${SOLID} fa-filter`),
   row("activity.import", "Activity", "Import", `${SOLID} fa-file-import`),
-  row("activity.export", "Activity", "Export", `${SOLID} fa-file-export`),
+  alias("activity.export", "module.export", "Export"),
   row("activity.retention", "Activity", "Retention", `${SOLID} fa-broom`),
   row("activity.cache", "Activity", "Evict cache", `${SOLID} fa-box-archive`),
-  row("activity.search", "Activity", "Server search", `${SOLID} fa-magnifying-glass`),
+  alias("activity.search", "ui.search.glass", "Server search"),
   row("activity.queue", "Activity", "Flush queue", `${SOLID} fa-list-check`),
   row("activity.discover", "Activity", "Configure account", `${SOLID} fa-wand-magic-sparkles`),
   row("activity.test", "Activity", "Test account", `${SOLID} fa-plug`),
@@ -325,8 +346,13 @@ export function registryEntry(key) {
   return target && !target.alias ? target : null;
 }
 
+/* Rail buttons, including a nav key that paints as another icon. */
 export function navEntries() {
-  return REGISTRY.filter((entry) => entry.section === "Nav");
+  return REGISTRY.filter((entry) => entry.section === "Nav" || (entry.alias && entry.key.startsWith("nav.")));
+}
+
+export function registryRecord(key) {
+  return BY_KEY.get(key) || null;
 }
 
 /* Class string from a shipped <i>. Empty when the default is not an <i>. */
@@ -392,7 +418,8 @@ export function paintedKey(node) {
     [...node.classList].find((name) => name.startsWith(KEY_PREFIX))?.slice(KEY_PREFIX.length);
 }
 
-/* One painted node. A failed override falls back to the shipped default. */
+/* One painted node. A failed override falls back to the shipped default.
+   The node keeps the caller's key. An alias paints the shared picture. */
 export function iconNode(key, options = {}) {
   const doc = options.documentRef || globalThis.document;
   const entry = registryEntry(key);
@@ -415,10 +442,10 @@ export function iconNode(key, options = {}) {
     ? painted.fragment.firstElementChild
     : doc.createElement("i");
   addIconClass(node);
-  if (node.localName === "i") node.classList.add(`${KEY_PREFIX}${entry.key}`);
+  if (node.localName === "i") node.classList.add(`${KEY_PREFIX}${key}`);
   node.setAttribute("aria-hidden", "true");
   if (node.dataset) {
-    node.dataset.iconKey = entry.key;
+    node.dataset.iconKey = key;
     node.dataset.iconSource = source;
   }
   return node;

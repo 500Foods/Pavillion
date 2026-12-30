@@ -855,7 +855,7 @@ int pav_cmd_thread_get(json_t *args, json_t **data, PavError *err) {
                                 "IFNULL(e.preview, ''), IFNULL(e.received_at, 0), IFNULL(e.seen, 0), IFNULL(e.flagged, 0), "
                                 "IFNULL(e.answered, 0), IFNULL(e.forwarded, 0), IFNULL(e.has_attachment, 0), "
                                 "IFNULL(r.account_id, ''), IFNULL(e.ra_id, ''), IFNULL(e.keywords, ''), "
-                                "IFNULL(e.thread_id, ''), e.rowid FROM email e "
+                                "IFNULL(e.thread_id, ''), IFNULL(e.size, 0), e.rowid FROM email e "
                                 "JOIN remote_account r ON r.id = e.ra_id "
                                 "WHERE ('msg:' || e.ra_id || ':' || e.id) = ? AND " PAV_SQL_NOT_DELETED,
                                 -1, &stmt, NULL);
@@ -873,7 +873,7 @@ int pav_cmd_thread_get(json_t *args, json_t **data, PavError *err) {
                                 "IFNULL(e.preview, ''), IFNULL(e.received_at, 0), IFNULL(e.seen, 0), IFNULL(e.flagged, 0), "
                                 "IFNULL(e.answered, 0), IFNULL(e.forwarded, 0), IFNULL(e.has_attachment, 0), "
                                 "IFNULL(r.account_id, ''), IFNULL(e.ra_id, ''), IFNULL(e.keywords, ''), "
-                                "IFNULL(e.thread_id, ''), e.rowid FROM email e "
+                                "IFNULL(e.thread_id, ''), IFNULL(e.size, 0), e.rowid FROM email e "
                                 "JOIN remote_account r ON r.id = e.ra_id "
                                 "WHERE e.ra_id = ? AND e.thread_id = ? AND " PAV_SQL_NOT_DELETED " "
                                 "ORDER BY e.received_at ASC, e.rowid ASC",
@@ -888,7 +888,7 @@ int pav_cmd_thread_get(json_t *args, json_t **data, PavError *err) {
         }
     }
     while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
-        int64_t rowid = sqlite3_column_int64(stmt, 15);
+        int64_t rowid = sqlite3_column_int64(stmt, 16);
         int added;
 
         if (!keep_tj && only_trash_junk(db, rowid)) {

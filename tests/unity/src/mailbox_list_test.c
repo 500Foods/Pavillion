@@ -103,8 +103,8 @@ void test_mailbox_list_tree_shape(void) {
     TEST_ASSERT_NOT_NULL(later);
     TEST_ASSERT_EQUAL_INT(3, (int)json_integer_value(json_object_get(account, "unread")));
     TEST_ASSERT_EQUAL_INT(5, (int)json_integer_value(json_object_get(account, "total")));
-    TEST_ASSERT_EQUAL_INT(1, (int)json_integer_value(json_object_get(inbox, "unread")));
-    TEST_ASSERT_EQUAL_INT(1, (int)json_integer_value(json_object_get(inbox, "total")));
+    TEST_ASSERT_EQUAL_INT(3, (int)json_integer_value(json_object_get(inbox, "unread")));
+    TEST_ASSERT_EQUAL_INT(5, (int)json_integer_value(json_object_get(inbox, "total")));
     TEST_ASSERT_EQUAL_INT(2, (int)json_integer_value(json_object_get(later, "unread")));
     TEST_ASSERT_EQUAL_INT(4, (int)json_integer_value(json_object_get(later, "total")));
     json_decref(root);

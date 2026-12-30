@@ -1,7 +1,7 @@
 /* Saved icon labels. An empty label means the shipped name. */
 
 import { MARKS } from "../marks.js";
-import { registryEntry } from "./registry.js";
+import { registryEntry, registryRecord } from "./registry.js";
 
 export const LABEL_MAX = 80;
 
@@ -47,6 +47,10 @@ export function savedLabel(labels, key) {
 }
 
 export function shippedLabel(key) {
+  const direct = registryRecord(key);
+  if (direct && typeof direct.label === "string" && direct.label !== "") {
+    return direct.label;
+  }
   const entry = registryEntry(key);
   return entry && typeof entry.label === "string" ? entry.label : "";
 }

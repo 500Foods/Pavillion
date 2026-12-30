@@ -70,7 +70,7 @@ The following is a consolidated list of every capability mentioned in the brains
 | Multiple summary values per row | Partially present | Currently: primary `unread` badge, secondary `total`/`sizeBytes` on hover. Extending to more badges (flagged, answered, attachments) means a badge stack in the count or trailing region. |
 | Multiple flags per row | Not started | "favorited, starred, etc." Currently only `favorite` (star marker) and `state` (error/sync). A `flags: string[]` array on nodes with flag icons in a trailing region, or data attributes for CSS. |
 | Hide metadata, show on hover | Present | Hover region badges use `opacity: 0` → `opacity: 1` on `.tree-row:hover`. `prefers-reduced-motion` disables the transition. |
-| Collapsed row aggregate counts | Not started | "A parent folder does not add its children" per N-3. Could add an option to show recursive counts on collapsed parents (slower, server-reported or client-summed). |
+| Folder rollup counts | Present | `mailbox.list` adds each mailbox's own unread and total onto every ancestor mailbox (Andrew, 2026-12-29). The account row still sums each mailbox once. The tree does not add them up. |
 | Recursive size tooltip | Present | `sizeBytes` + `sizeLabel: "recursive"` → `formatSizeFull` sets an `aria-label` like "1.8 GB recursive size." |
 
 ### Expansion and visibility
@@ -147,7 +147,7 @@ The following is a consolidated list of every capability mentioned in the brains
 | Feature | Status | Notes |
 |---|---|---|
 | Calendar tree (flat groups) | Not started | T-1/T-2. Reuses row renderer; needs calendar-specific `kind` and swatch color. |
-| Contacts tree (flat lists) | Not started | S-1/S-2. Accounts and recents flat lists. |
+| Contacts tree | Not started | S-1/S-2. Smart collections, then accounts and address books. |
 | Files tree (nested) | Not started | U-1/U-2. Reuses row renderer; empty for IMAP-only accounts. |
 | Settings → Accounts tree | Deferred | Still a plain nested list per K-3/Accomplished. Andrew decided (2026-10-21) it stays Tabulator. E-7 will not move it. |
 

@@ -17,7 +17,7 @@ Do not open a Z phase. A session that is told to start Argent's books stops and 
 
 - **Icon.** Sharp Duotone Solid `fa-coins` (a stack of coins), accessible name Argent, theme key `--pav-icon-argent`. Default off, like Tasks and Notes. Ctrl+7 opens it when it is on, and does nothing when it is off. J-9 owns that button.
 - **Home.** One line: "Argent is not available yet." No list, no editor, no Settings → Accounts heading.
-- **Store.** No tables in L-3. No `sync_argent`. No command in `docs/API.md`.
+- **Store.** No tables in L-3 or L-4. No `sync_argent`. No command in `docs/API.md`.
 - **Word.** A mail account stays "account". A books row is not called an account until Z-Q1 names it.
 
 ## Open questions for Andrew

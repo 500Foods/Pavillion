@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import { expect, test } from "vitest";
+import { closeRadialMenu, openRadialMenu } from "../common/radial-menu.js";
 import { createMailActions } from "./actions.js";
 
 function setup(rows, extras = {}) {
@@ -10,7 +11,7 @@ function setup(rows, extras = {}) {
   const api = {
     account: {
       async list() {
-        return { accounts: [{ id: "foods", name: "Foods" }] };
+        return { accounts: extras.accounts || [{ id: "foods", name: "Foods" }] };
       },
     },
     smartfolder: {
@@ -106,6 +107,8 @@ function setup(rows, extras = {}) {
       prompt: async () => "Later",
       choose: async () => "mbx:foods/a1:archive",
     },
+    onError: extras.onError,
+    root: extras.root,
   });
   return { actions, calls, pushed };
 }
@@ -219,7 +222,10 @@ test("mailbox tree actions create, rename, delete, and subscribe", async () => {
   const { actions, calls, pushed } = setup([], { node, selected: node.id });
   const menu = actions.treeMenu(node);
   expect(menu.map((item) => item.label)).toEqual([
-    "New folder", "New smart folder", "Rename", "Move", "Delete", "Unsubscribe",
+    "New folder", "New smart folder", "Rename folder", "Move", "Delete", "Unsubscribe",
+  ]);
+  expect(menu.map((item) => item.icon)).toEqual([
+    "mail.nav.newFolder", "mail.nav.newSmart", "mail.tree.rename", "row.move", "row.delete", "mail.tree.unsubscribe",
   ]);
   await menu[0].onClick();
   await menu[2].onClick();
@@ -232,8 +238,26 @@ test("mailbox tree actions create, rename, delete, and subscribe", async () => {
     "mailbox.subscribe",
   ]);
   expect(pushed.map((item) => item.label)).toEqual([
-    "New folder", "Rename", "Delete folder", "Unsubscribe",
+    "New folder", "Rename folder", "Delete folder", "Unsubscribe",
   ]);
+});
+
+test("the mailbox radial center names each action", () => {
+  const node = { id: "mbx:foods/a1:in", kind: "mailbox", role: "inbox", label: "Inbox", subscribed: true };
+  const { actions } = setup([], { node, selected: node.id });
+  const root = document.createElement("div");
+  root.className = "pav-root";
+  const anchor = document.createElement("button");
+  root.append(anchor);
+  document.body.append(root);
+  openRadialMenu(anchor, node, { actions: actions.treeMenu(node) });
+  const radial = root.querySelector(".pav-radial");
+  const names = [...radial.querySelectorAll(".pav-radial-action")].map((button) => button.getAttribute("aria-label"));
+  expect(names.slice(0, 6)).toEqual([
+    "New folder", "New smart folder", "Rename folder", "Move", "Delete", "Unsubscribe",
+  ]);
+  closeRadialMenu();
+  root.remove();
 });
 
 test("the mailbox header creates a smart folder, a folder, and a search folder", async () => {
@@ -266,6 +290,170 @@ test("a smart folder radial names Settings, New, Rename, and Delete", () => {
   const node = { id: "sf:inbox", kind: "smart", role: "inbox", label: "Inbox" };
   const { actions } = setup([], { node, selected: node.id });
   expect(actions.treeMenu(node).map((item) => item.label)).toEqual([
-    "Settings", "New smart folder", "Rename", "Delete",
+    "Settings", "New smart folder", "Rename folder", "Delete",
   ]);
+});
+
+function treeRow(dialog, id) {
+  return dialog.querySelector(`[role="treeitem"][data-node-id="${id}"]`);
+}
+
+async function pickerOf(root) {
+  for (let i = 0; i < 12; i += 1) {
+    const dialog = root.querySelector(".pav-folder-picker");
+    if (dialog) {
+      return dialog;
+    }
+    await Promise.resolve();
+  }
+  return root.querySelector(".pav-folder-picker");
+}
+
+function moveNodes() {
+  return [
+    { id: "foods", parentId: null, kind: "account", label: "Foods", order: 0, hasChildren: true },
+    { id: "other", parentId: null, kind: "account", label: "Other", order: 1, hasChildren: true },
+    { id: "mbx:foods/a1:in", kind: "mailbox", label: "Inbox", role: "inbox", parentId: "foods", order: 0 },
+    { id: "mbx:foods/a1:later", kind: "mailbox", label: "Later", parentId: "foods", order: 1 },
+    { id: "mbx:foods/a1:sub", kind: "mailbox", label: "Sub", parentId: "mbx:foods/a1:later", order: 0 },
+    { id: "mbx:other/a2:in", kind: "mailbox", label: "Other Inbox", role: "inbox", parentId: "other", order: 0 },
+  ];
+}
+
+test("Move on a folder reparents inside that account", async () => {
+  const root = document.createElement("div");
+  root.className = "pav-root";
+  document.body.append(root);
+  const later = { id: "mbx:foods/a1:later", kind: "mailbox", label: "Later", parentId: "foods" };
+  const { actions, calls } = setup([], {
+    node: later,
+    selected: later.id,
+    nodes: moveNodes(),
+    accounts: [
+      { id: "foods", name: "Foods", number: "1" },
+      { id: "other", name: "Other", number: "2" },
+    ],
+    root,
+    dialogs: { choose: async () => { throw new Error("choose"); } },
+  });
+  const pending = actions.treeMenu(later).find((item) => item.id === "move").onClick();
+  try {
+    const dialog = await pickerOf(root);
+    expect(dialog).toBeTruthy();
+    expect(treeRow(dialog, "foods").querySelector(".tree-row-text").textContent).toBe("1 Foods");
+    expect(treeRow(dialog, "foods").getAttribute("aria-disabled")).toBe("true");
+    expect(treeRow(dialog, "other").getAttribute("aria-disabled")).toBe("true");
+    expect(treeRow(dialog, "mbx:other/a2:in").getAttribute("aria-disabled")).toBe("true");
+    expect(treeRow(dialog, "mbx:foods/a1:later").getAttribute("aria-disabled")).toBe("true");
+    expect(treeRow(dialog, "mbx:foods/a1:sub").getAttribute("aria-disabled")).toBe("true");
+    expect(treeRow(dialog, "mbx:foods/a1:in").getAttribute("aria-disabled")).toBeNull();
+    expect(dialog.querySelector(".pav-dialog-ok").disabled).toBe(true);
+    treeRow(dialog, "mbx:foods/a1:in").click();
+    dialog.querySelector(".pav-dialog-ok").click();
+    await pending;
+    expect(calls.at(-1)).toEqual({
+      cmd: "mailbox.move",
+      args: { id: later.id, parentId: "mbx:foods/a1:in" },
+    });
+  } finally {
+    const dialog = root.querySelector(".pav-folder-picker");
+    if (dialog) {
+      dialog.querySelector(".pav-dialog-cancel").click();
+      await pending;
+    }
+    root.remove();
+  }
+});
+
+test("Move onto the account sends the folder to that account root", async () => {
+  const root = document.createElement("div");
+  root.className = "pav-root";
+  document.body.append(root);
+  const sub = { id: "mbx:foods/a1:sub", kind: "mailbox", label: "Sub", parentId: "mbx:foods/a1:later" };
+  const { actions, calls } = setup([], {
+    node: sub,
+    nodes: moveNodes(),
+    root,
+  });
+  const pending = actions.treeMenu(sub).find((item) => item.id === "move").onClick();
+  try {
+    const dialog = await pickerOf(root);
+    expect(treeRow(dialog, "foods").getAttribute("aria-disabled")).toBeNull();
+    expect(treeRow(dialog, "mbx:foods/a1:later").getAttribute("aria-disabled")).toBe("true");
+    treeRow(dialog, "foods").click();
+    dialog.querySelector(".pav-dialog-ok").click();
+    await pending;
+    expect(calls.at(-1)).toEqual({ cmd: "mailbox.move", args: { id: sub.id } });
+  } finally {
+    const dialog = root.querySelector(".pav-folder-picker");
+    if (dialog) {
+      dialog.querySelector(".pav-dialog-cancel").click();
+      await pending;
+    }
+    root.remove();
+  }
+});
+
+test("Cancel on folder Move does not call mailbox.move", async () => {
+  const root = document.createElement("div");
+  root.className = "pav-root";
+  document.body.append(root);
+  const later = { id: "mbx:foods/a1:later", kind: "mailbox", label: "Later", parentId: "foods" };
+  const { actions, calls } = setup([], { node: later, nodes: moveNodes(), root });
+  const pending = actions.treeMenu(later).find((item) => item.id === "move").onClick();
+  const dialog = await pickerOf(root);
+  dialog.querySelector(".pav-dialog-cancel").click();
+  await pending;
+  expect(calls.map((item) => item.cmd)).not.toContain("mailbox.move");
+  expect(root.querySelector(".pav-folder-picker")).toBeNull();
+  root.remove();
+});
+
+test("Move on a message picks a folder from the account tree", async () => {
+  const root = document.createElement("div");
+  root.className = "pav-root";
+  document.body.append(root);
+  const { actions, calls } = setup(
+    [{ id: "e1", raId: "foods/a1" }],
+    { nodes: moveNodes(), root },
+  );
+  const pending = actions.move();
+  try {
+    const dialog = await pickerOf(root);
+    expect(treeRow(dialog, "foods").getAttribute("aria-disabled")).toBe("true");
+    expect(treeRow(dialog, "mbx:other/a2:in").getAttribute("aria-disabled")).toBeNull();
+    treeRow(dialog, "mbx:foods/a1:in").click();
+    dialog.querySelector(".pav-dialog-ok").click();
+    await pending;
+    expect(calls.at(-1)).toEqual({
+      cmd: "message.move",
+      args: { ids: ["msg:foods/a1:e1"], mailboxId: "mbx:foods/a1:in", raId: "foods/a1" },
+    });
+  } finally {
+    const dialog = root.querySelector(".pav-folder-picker");
+    if (dialog) {
+      dialog.querySelector(".pav-dialog-cancel").click();
+      await pending;
+    }
+    root.remove();
+  }
+});
+
+test("message Move reports when there is no folder", async () => {
+  const root = document.createElement("div");
+  root.className = "pav-root";
+  document.body.append(root);
+  const errors = [];
+  const { actions } = setup(
+    [{ id: "e1", raId: "foods/a1" }],
+    {
+      nodes: [{ id: "foods", kind: "account", label: "Foods" }],
+      root,
+      onError: (text) => errors.push(text),
+    },
+  );
+  await actions.move();
+  expect(errors).toEqual(["No folder to move to"]);
+  expect(root.querySelector(".pav-folder-picker")).toBeNull();
+  root.remove();
 });

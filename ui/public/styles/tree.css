@@ -2,7 +2,12 @@
   list-style: none;
   margin: 0;
   padding: 0;
-  --pav-tree-row-height: 1.875rem;
+  --pav-tree-row-height: 32px;
+  --pav-tree-count-width: 9ch;
+  --pav-tree-unread-width: calc(var(--pav-tree-count-width) / 2);
+  --pav-tree-count-gap: 0.35rem;
+  --pav-tree-count-fade: 0.6;
+  --pav-tree-unread-empty: 0.25;
   /* One step is the disclosure column. The icon beside it is the same width. */
   --pav-tree-icon-size: 1rem;
   --pav-tree-indent: var(--pav-tree-icon-size);
@@ -25,8 +30,7 @@
 
 /* Help rows use the bar's horizontal pad. Indent comes from the tree. */
 .pav-root .help-index .tree button {
-  padding-left: var(--pav-bar-pad-x);
-  padding-right: 0;
+  padding: 0 0 0 var(--pav-bar-pad-x);
 }
 
 .pav-root .tree li {
@@ -35,6 +39,7 @@
 }
 
 .pav-root .tree button {
+  position: relative;
   display: flex;
   align-items: center;
   width: 100%;
@@ -43,12 +48,16 @@
   border: 0;
   border-radius: var(--pav-tree-row-radius);
   background: var(--pav-tree-bg);
-  padding: 0.2rem 0.5rem;
+  padding: 0 0.5rem;
   font-size: var(--pav-tree-font-size);
+  line-height: 1;
   color: var(--pav-tree-text);
   cursor: pointer;
+  height: var(--pav-tree-row-height);
   min-height: var(--pav-tree-row-height);
+  max-height: var(--pav-tree-row-height);
   box-sizing: border-box;
+  overflow: hidden;
 }
 
 .pav-root .tree button:focus-visible {
@@ -140,6 +149,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+  /* line-height 1 clips a descender. The padding keeps that ink, and the
+     negative margin leaves the 32px row alone. */
+  padding-bottom: 0.2em;
+  margin-bottom: -0.2em;
 }
 
 .pav-root .tree-row-status {
@@ -202,6 +215,25 @@
   display: inline-flex;
   flex: none;
   align-items: center;
+  gap: var(--pav-tree-count-gap);
+  margin-left: auto;
+}
+
+.pav-root .tree-row-count-total,
+.pav-root .tree-row-badge-unread {
+  box-sizing: border-box;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.7rem;
+  line-height: 1;
+}
+
+.pav-root .tree-row-count-total {
+  width: var(--pav-tree-count-width);
+  text-align: right;
+  color: var(--pav-swatch-2);
+  opacity: var(--pav-tree-count-fade);
+  font-weight: 400;
 }
 
 .pav-root .tree-row-badge {
@@ -218,8 +250,75 @@
 }
 
 .pav-root .tree-row-badge-unread {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--pav-tree-unread-width);
+  min-width: 0;
+  height: 1rem;
+  padding: 0;
+  border: 1px solid var(--pav-swatch-2);
+  border-radius: var(--pav-tree-row-radius);
   background: var(--pav-swatch-2);
   color: var(--pav-surface-canvas);
+  text-align: center;
+  font-weight: 600;
+}
+
+.pav-root .tree-row-badge-unread-empty {
+  background: transparent;
+  border-color: var(--pav-swatch-2);
+  opacity: var(--pav-tree-unread-empty);
+}
+
+/* Marks sit in the count group, immediately left of the message count. */
+.pav-root .tree-row-count > .pav-row-marks {
+  margin-left: 0;
+  margin-right: 0.35rem;
+  flex: none;
+  justify-content: flex-end;
+}
+
+.pav-root .tree-row-count > .pav-row-marks:empty {
+  display: none;
+  margin: 0;
+}
+
+.pav-root .tree .tree-account-mark {
+  width: var(--pav-tree-icon-size);
+  height: var(--pav-tree-icon-size);
+  border-radius: var(--pav-tree-row-radius);
+  font-size: calc(var(--pav-tree-icon-size) * 0.7);
+}
+
+.pav-root .tree .tree-account-mark > .account-icon {
+  width: 1em;
+  height: 1em;
+  font-size: 1em;
+  line-height: 1;
+}
+
+.pav-root .tree > li.tree-rule {
+  box-sizing: border-box;
+  padding: 0.25rem 0;
+  pointer-events: none;
+}
+
+.pav-root .tree > li.tree-rule > span {
+  display: block;
+  height: 0;
+  border-top: 1px solid var(--pav-border);
+}
+
+/* Size stays out of the count columns. It sits just to their left. */
+.pav-root .tree button > [data-region="hover"] {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: calc(var(--pav-tree-count-width) + var(--pav-tree-unread-width) + var(--pav-tree-count-gap) + 0.35rem);
+  display: flex;
+  align-items: center;
+  pointer-events: none;
 }
 
 .pav-root .tree-row-badge-total,

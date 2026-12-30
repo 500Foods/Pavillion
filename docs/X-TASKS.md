@@ -32,7 +32,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 
 - **Protocol.** VTODO over CalDAV, RFC 5545, through T-7's shared `dav.c`. Stalwart 0.14 and later advertise `supported-calendar-component-set` (shipped in 0.14.0). Festival production is Stalwart v0.16.24. X-1 reads that set. `account.test` does not grow a JMAP tasks capability. T-Q1 (whether JMAP Calendars is advertised) does not gate this letter. Tasks wait on T-7.
 - **Which collection is which.** A collection that allows only VTODO is a task group and is hidden from Calendars. A collection that allows only VEVENT is a calendar and is hidden from Tasks. A collection that allows both is listed in both, the same `(ra_id, id)` in `calendar` and in `task_list`. Creating a group from Tasks sets VTODO only (`MKCALENDAR` at X-1, once T-7's client can do it). Creating a calendar from Calendars sets VEVENT only when the protocol allows it (T-7). If a JMAP calendar cannot name components, it stays in Calendars and also appears in Tasks when it accepts VTODO.
-- **Tables** are L-3's `task_list`, `task`, and `task_fts`. They are not the event tables. `sync_state` types `TaskList` and `Task` are written here. X adds `sync_tasks` on the account object in the B Lock. K-3 does not build a Tasks heading. X-2 adds Settings → Accounts → Tasks.
+- **Tables** are L-4's `task_list`, `task`, and `task_fts`. They are not the event tables. `sync_state` types `TaskList` and `Task` are written here. X adds `sync_tasks` on the account object in the B Lock. K-3 does not build a Tasks heading. X-2 adds Settings → Accounts → Tasks.
 - **An IMAP account** has no CalDAV VTODO. Its Tasks nav is an empty list.
 - **Home** is every open task across accounts. The nav is groups by account. Open means status is not completed and not cancelled.
 - **v1 fields.** `SUMMARY` is the title. `DESCRIPTION` is plain text. Status `NEEDS-ACTION`, `IN-PROCESS`, `COMPLETED`, and `CANCELLED` are shown as Not started, In progress, Done, and Cancelled. Priority `1`, `5`, `9`, and `0` are shown as High, Normal, Low, and None. Any other priority integer is kept as stored until the person changes it, and the editor then writes `1`, `5`, `9`, or `0`. Due is optional, a date in `America/Vancouver` unless the task names a zone. libical, already planned in T-2, reads and writes the VTODO.
@@ -48,7 +48,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 
 **Goal:** Task groups and tasks from CalDAV are in the store.
 
-**Entry gate:** T-7 complete. L-3 has already created the task tables.
+**Entry gate:** T-7 complete. L-4 has already created the task tables.
 
 **Work items:**
 

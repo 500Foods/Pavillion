@@ -144,8 +144,11 @@ export function createMailToolbar(bar, panel, options = {}) {
       modes: [
         { id: "unthreaded", label: "Unthreaded", icon: "mail.filter.unthreaded" },
         { id: "threaded", label: "Threaded", icon: "mail.filter.threaded" },
+        { id: "date", label: "Date", icon: "mail.filter.date" },
+        { id: "domain", label: "Domain", icon: "mail.filter.domain" },
       ],
       mode: "unthreaded",
+      modesAfterMarks: true,
       onChange(pressed) {
         if (typeof options.onFilter === "function") {
           options.onFilter(pressed);
@@ -153,11 +156,19 @@ export function createMailToolbar(bar, panel, options = {}) {
       },
       onMode(next) {
         if (typeof options.onMode === "function") {
-          options.onMode(next === "threaded");
+          options.onMode(next);
         }
       },
-      onExpand() {},
-      onCollapse() {},
+      onExpand() {
+        if (typeof options.onExpand === "function") {
+          options.onExpand();
+        }
+      },
+      onCollapse() {
+        if (typeof options.onCollapse === "function") {
+          options.onCollapse();
+        }
+      },
       onAll() {
         if (typeof options.onAll === "function") {
           options.onAll();
@@ -204,9 +215,10 @@ export function createMailToolbar(bar, panel, options = {}) {
       forward.disabled = !on;
       forwardAttach.disabled = !on;
     },
-    setMode(threaded) {
+    setMode(mode) {
       if (strip && typeof strip.setMode === "function") {
-        strip.setMode(threaded ? "threaded" : "unthreaded");
+        const id = mode === true ? "threaded" : mode === false ? "unthreaded" : mode;
+        strip.setMode(id);
       }
     },
     stop() {

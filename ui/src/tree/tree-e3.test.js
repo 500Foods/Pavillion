@@ -58,14 +58,15 @@ test("renderRow omits swatch when not set", () => {
   expect(row.querySelector(".tree-row-swatch")).toBeNull();
 });
 
-test("renderRow renders hover region with total badge", () => {
-  const node = { id: "inbox", kind: "mailbox", label: "Inbox", selected: false, hasChildren: false, total: 47, level: 1 };
+test("renderRow renders the message count beside the unread box", () => {
+  const node = { id: "inbox", kind: "mailbox", label: "Inbox", selected: false, hasChildren: false, total: 2481, unread: 12, level: 1 };
   const row = renderRow(node, ["leading", "label", "count", "hover"]);
-  const hoverRegion = row.querySelector("[data-region='hover']");
-  expect(hoverRegion).not.toBeNull();
-  const totalBadge = hoverRegion.querySelector(".tree-row-badge-total");
-  expect(totalBadge).not.toBeNull();
-  expect(totalBadge.textContent).toBe("47");
+  expect(row.querySelector("[data-region='hover']")).toBeNull();
+  const total = row.querySelector(".tree-row-count-total");
+  const unread = row.querySelector(".tree-row-badge-unread");
+  expect(total.textContent).toBe("2,481");
+  expect(unread.textContent).toBe("12");
+  expect(total.compareDocumentPosition(unread) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 test("renderRow renders hover region with size badge", () => {
@@ -82,15 +83,15 @@ test("renderRow omits hover region when no total or size", () => {
   expect(row.querySelector("[data-region='hover']")).toBeNull();
 });
 
-test("renderRow keeps unread badge separate from hover badge", () => {
-  const node = { id: "inbox", kind: "mailbox", label: "Inbox", selected: false, hasChildren: false, unread: 3, total: 47, level: 1 };
+test("renderRow keeps the message count out of the size hover", () => {
+  const node = { id: "inbox", kind: "mailbox", label: "Inbox", selected: false, hasChildren: false, unread: 3, total: 47, sizeBytes: 2048, level: 1 };
   const row = renderRow(node, ["count", "hover"]);
   const unreadBadge = row.querySelector(".tree-row-badge-unread");
-  const totalBadge = row.querySelector(".tree-row-badge-total");
-  expect(unreadBadge).not.toBeNull();
+  const total = row.querySelector(".tree-row-count-total");
   expect(unreadBadge.textContent).toBe("3");
-  expect(totalBadge).not.toBeNull();
-  expect(totalBadge.textContent).toBe("47");
+  expect(total.textContent).toBe("47");
+  expect(row.querySelector(".tree-row-badge-total")).toBeNull();
+  expect(row.querySelector("[data-region='hover'] .tree-row-badge-size")).not.toBeNull();
 });
 
 test("patchRow updates unread badge text content", () => {
@@ -112,6 +113,9 @@ test("patchRow removes unread class when count goes to zero", () => {
   patchRow({ id: "inbox", unread: 0 }, row);
 
   expect(row.classList.contains("tree-row-unread")).toBe(false);
+  const badge = row.querySelector(".tree-row-badge-unread");
+  expect(badge.textContent).toBe("");
+  expect(badge.classList.contains("tree-row-badge-unread-empty")).toBe(true);
 });
 
 test("patchRow updates favorite class", () => {
@@ -126,26 +130,32 @@ test("patchRow updates favorite class", () => {
   expect(row.classList.contains("tree-row-favorite")).toBe(false);
 });
 
-test("patchRow updates total badge in hover region", () => {
+test("patchRow updates the message count in place", () => {
   const node = { id: "inbox", kind: "mailbox", label: "Inbox", selected: false, hasChildren: false, total: 47, level: 1 };
   const row = renderRow(node, ["count", "hover"]);
 
-  patchRow({ id: "inbox", total: 100 }, row);
+  patchRow({ id: "inbox", total: 1200 }, row);
 
-  const totalBadge = row.querySelector(".tree-row-badge-total");
-  expect(totalBadge.textContent).toBe("100");
+  const total = row.querySelector(".tree-row-count-total");
+  expect(total.textContent).toBe("1,200");
+
+  patchRow({ id: "inbox", total: 0 }, row);
+  expect(total.textContent).toBe("");
+  expect(total.getAttribute("aria-label")).toBeNull();
+  expect(row.querySelector(".tree-row-badge-unread")).not.toBeNull();
 });
 
-test("patchRow adds hover region when total appears on a row without one", () => {
+test("patchRow adds the count region when a total appears", () => {
   const node = { id: "inbox", kind: "mailbox", label: "Inbox", selected: false, hasChildren: false, level: 1 };
   const row = renderRow(node, ["count"]);
 
   const patched = patchRow({ id: "inbox", total: 5 }, row);
   expect(patched).toBe(true);
 
-  const totalBadge = row.querySelector(".tree-row-badge-total");
-  expect(totalBadge).not.toBeNull();
-  expect(totalBadge.textContent).toBe("5");
+  const total = row.querySelector(".tree-row-count-total");
+  expect(total).not.toBeNull();
+  expect(total.textContent).toBe("5");
+  expect(row.querySelector(".tree-row-badge-unread-empty")).not.toBeNull();
 });
 
 test("patchRow does not throw on null row", () => {

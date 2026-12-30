@@ -1,6 +1,6 @@
 # L — STORE
 
-**Status:** L-1 complete (2026-10-18), step 42. The phase stamp at that close was `0.46`. `make test` was 81 Unity tests and 134 Vitest tests. L-2 is complete (2026-10-22), step 55. Andrew accepted the Limits layout the same day. CI on `abba579` (run 39797701301) is green for `fedora`, `macos-core`, and `windows-core`. The phase stamp is `0.61.0`. L-3 is not started. The index names the next phase.
+**Status:** L-1 complete (2026-10-18), step 42. The phase stamp at that close was `0.46`. `make test` was 81 Unity tests and 134 Vitest tests. L-2 is complete (2026-10-22), step 55. Andrew accepted the Limits layout the same day. CI on `abba579` (run 39797701301) is green for `fedora`, `macos-core`, and `windows-core`. The phase stamp is `0.61.0`. L-3 is in progress. Andrew split L-3 on 2026-12-30: contacts tables now, the remaining PIM tables in L-4. The index names the next phase.
 **Resume:** The index ([PAVILLION_PLAN.md](../PAVILLION_PLAN.md)) names the one phase that may be worked. If that id is not in this file, do not start here.
 
 The SQLite schema, migrations, the statement helpers, the blob and cache directories, and their eviction. The open and close are [C-CORE.md](C-CORE.md) C-4. Account configuration is the profile ([B-CONFIG.md](B-CONFIG.md)); this store holds what sync learns and what the user does with mail.
@@ -13,7 +13,8 @@ One phase is one session. Do not start the next one in the same conversation.
 | --- | --- | --- | --- |
 | L-1 | Migration runner, statement helpers, schema v1 (accounts, mailboxes, identities, sync state) | Medium | Complete |
 | L-2 | Schema v2: mail (email, threads, bodies, attachments, FTS, queue, outbox, drafts) and the blob store | Medium | Complete |
-| L-3 | PIM migration: contacts, calendars, files, tasks, notes, rules and script runs (CLI tables are V-2) | Medium | Not started |
+| L-3 | Contacts tables: address books, contacts, FTS, smart collections | Medium | In progress |
+| L-4 | Remaining PIM tables: calendars, files, tasks, notes, rules | Medium | Not started |
 
 Kind: **Easy** is one module and a test. **Medium** is the database driver or the filesystem.
 
@@ -211,13 +212,27 @@ ALTER TABLE signature ADD COLUMN grp TEXT NOT NULL DEFAULT '';
 
 `014_signature_group.sql` is `user_version` 14. Do not edit `013_signature.sql`. `grp` is the signature Group. The wire name is `group`. An empty Group is stored as `''`. A signature already stored reads as an empty Group. The O Lock owns when that value is written. Writes go through `pav_db_write`.
 
-### Schema v3 (L-3)
+### Schema v15 (L-3, Andrew, 2026-12-30)
 
 ```sql
 CREATE TABLE addressbook (ra_id TEXT, id TEXT, name TEXT, is_default INT, my_rights TEXT, PRIMARY KEY (ra_id, id));
 CREATE TABLE contact (rowid INTEGER PRIMARY KEY, ra_id TEXT, id TEXT, book_ids TEXT, uid TEXT,
-  full_name TEXT, sort_name TEXT, emails_json TEXT, card_json TEXT, allow_remote INT NOT NULL DEFAULT 0, updated INT, UNIQUE (ra_id, id));  -- allow_remote is local. It is not part of card_json and it is not synced
+  full_name TEXT, sort_name TEXT, emails_json TEXT, card_json TEXT, allow_remote INT NOT NULL DEFAULT 0,
+  created INT, updated INT, UNIQUE (ra_id, id));  -- allow_remote is local. It is not part of card_json and it is not synced
 CREATE VIRTUAL TABLE contact_fts USING fts5(full_name, emails, org, notes, content='');
+CREATE TABLE contact_smart (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
+  match_kind TEXT, query TEXT, icon TEXT, badge TEXT, sort INT NOT NULL);
+CREATE TABLE contact_smart_member (smart_id TEXT NOT NULL REFERENCES contact_smart(id) ON DELETE CASCADE,
+  ra_id TEXT NOT NULL, book_id TEXT NOT NULL, included INT NOT NULL,
+  PRIMARY KEY (smart_id, ra_id, book_id));
+DROP TABLE remote_allow;
+```
+
+`015_contacts.sql` is `user_version` 15. Do not edit `014_signature_group.sql`. Do not edit `002_mail.sql`. The store is already at 14, so this migration is 15, not the old v3 sketch. The migration seeds All Contacts (`cs:all`), Recently added (`cs:recent-added`), and Recently modified (`cs:recent-modified`). Each starter badge is `total`. `kind` is `starter`, `custom`, or `search`. A starter `match_kind` is `all`, `recent_added`, or `recent_modified`. `created` and `updated` are UTC unix milliseconds. The S Lock owns membership, the 30-day windows, and counts. Writes go through `pav_db_write`.
+
+### Schema later (L-4)
+
+```sql
 CREATE TABLE calendar (ra_id TEXT, id TEXT, name TEXT, color TEXT, tz TEXT, is_visible INT,
   is_default INT, my_rights TEXT, PRIMARY KEY (ra_id, id));
 CREATE TABLE event (rowid INTEGER PRIMARY KEY, ra_id TEXT, id TEXT, calendar_ids TEXT, uid TEXT,
@@ -245,7 +260,7 @@ CREATE VIRTUAL TABLE note_fts USING fts5(title, body, tags, content='');
 -- note_fts body tokens come from the cached file. note has no body column. Argent has no tables. GitHub has no tables.
 CREATE TABLE rule_run (id INTEGER PRIMARY KEY, rule_id TEXT, ra_id TEXT, email_id TEXT, started INT,
   dry_run INT, intents_json TEXT, op_ids TEXT, error TEXT);
--- bot_key and cli_audit are V-2's migration 003_cli.sql, which runs before this one. Do not create them here.
+-- bot_key and cli_audit are V-2. L-4 does not create them.
 ```
 
 ## L-1: Migration runner, helpers, schema v1
@@ -330,25 +345,43 @@ Startup lessons, for the next session:
 
 M-4 writes headers into `email`, `email_mailbox`, and `thread` through `pav_db_write`, one job per page. Do not edit `002_mail.sql`. Q-1 has not landed, so the header FTS call is a stub until that phase. Importing `tests/corpus/` stays in `tests/stalwart/seed.sh` and is an M-4 work item. The Check sizes walk is not the sync walk. After a finished sync, `pav_cache_evict` still drops the oldest opened message text and documents that are over the caps. Bodies refetch on open.
 
-Do not touch the quit path. `lib.rs` stays a forwarder. Only `ui/src/transport/tauri.js` may import `@tauri-apps`. Tests install `pav_platform_fake()`. The Accounts table polish stays paused in [TABULATOR.md](TABULATOR.md). L-3 waits for R-5. `PAVILLION_API_VERSION` stays 3.
+Do not touch the quit path. `lib.rs` stays a forwarder. Only `ui/src/transport/tauri.js` may import `@tauri-apps`. Tests install `pav_platform_fake()`. The Accounts table polish stays paused in [TABULATOR.md](TABULATOR.md). L-3 is next. L-4 waits for R-5. `PAVILLION_API_VERSION` stays 3.
 
-## L-3: Contacts, calendars, files, rules, CLI tables
+## L-3: Contacts tables
+
+**Kind:** Medium
+**Status:** In progress. Last finished work item: Unity `test_migrate_v14_to_v15` and `test_contact_fts_contentless`. `make test` is 355 Unity tests, 2 Rust tests, and 789 Vitest tests, exit 0. The row stays In progress until that push is green on `fedora`, `macos-core`, and `windows-core`. Do not start S-1.
+
+**Goal:** The contacts tables exist before contacts sync starts.
+
+**Entry gate:** O-4 complete.
+
+**Work items:**
+
+- [x] `015_contacts.sql`, `user_version` 15. Address books, contacts, `contact_fts`, smart collections, and their members. `contact.allow_remote` defaults to 0. `created` and `updated` are stored. `DROP TABLE remote_allow`. Seed the three starters. Do not edit `002_mail.sql` or `014_signature_group.sql`. Do not create calendar, file, task, note, or rule tables.
+- [x] Unity: `test_migrate_v14_to_v15`, `test_contact_fts_contentless`.
+
+**Done means:** A v14 database migrates, and the contacts tables are in place.
+
+**Exit gate:** `make test` exits 0. A v14 database migrates.
+
+## L-4: Calendars, files, tasks, notes, rules tables
 
 **Kind:** Medium
 **Status:** Not started.
 
-**Goal:** The remaining tables exist before their features start.
+**Goal:** The remaining PIM tables exist before their features start.
 
 **Entry gate:** R-5 complete.
 
 **Work items:**
 
-- [ ] The PIM migration, numbered after V-2's `003_cli.sql` (so `004_pim.sql` if V-2 has landed, which it has by this phase). It does not create `bot_key` or `cli_audit`. `contact.allow_remote` defaults to 0. `DROP TABLE remote_allow`. Do not edit `002_mail.sql`.
-- [ ] Unity: `test_migrate_v2_to_v3`, `test_event_instance_cascade`, `test_contact_fts_contentless`.
+- [ ] The remaining PIM migration, numbered after the highest shipped migration at that time. Calendar, event, file, task, note, and `rule_run` tables. It does not create `bot_key` or `cli_audit`. Do not edit an earlier migration.
+- [ ] Unity: `test_migrate_to_pim`, `test_event_instance_cascade`.
 
-**Done means:** The v3 schema is in place.
+**Done means:** The remaining PIM schema is in place.
 
-**Exit gate:** `make test` exits 0. A v2 database migrates.
+**Exit gate:** `make test` exits 0. The previous database migrates.
 
 ## Open questions for Andrew
 
@@ -393,3 +426,5 @@ L-2 stays Done. The next session does not need to reconstruct this sitting from 
 - 2026-12-23 Not a phase. Schema v10 adds `smart_folder` and `smart_folder_member`. `010_smart.sql` is `user_version` 10. The L Lock was written first. N-6a is in progress. Stamp stays `0.79.0`. The agent does not commit.
 - 2026-12-23 Not a phase. Schema v11 adds `smart_folder.icon` and `smart_folder.query`. `011_smart_icon.sql` is `user_version` 11. Do not edit `010_smart.sql`. The L Lock was written first. N-6a is in progress. Stamp stays `0.79.0`. The agent does not commit.
 - 2026-12-25 Not a phase. Schema v12 adds `remote_image`. `012_remote_image.sql` is `user_version` 12. Do not edit `011_smart_icon.sql`. The L Lock, the N Lock, the F Lock, the G Lock, and the API heading were written first. Stamp stays `0.85.0`. O-2 was not started. The agent does not commit.
+- 2026-12-30 Lock only. Andrew split L-3. Contacts tables are L-3, `015_contacts.sql`, `user_version` 15, next after O-4. Calendars, files, tasks, notes, and rules move to L-4, after R-5. L-3 was not started. The agent does not commit.
+- 2026-12-30 L-3 in progress, step 88. `015_contacts.sql` migrates a v14 store to `user_version` 15, seeds `cs:all`, `cs:recent-added`, and `cs:recent-modified`, and drops `remote_allow`. `read_version` now resets the `PRAGMA user_version` statement so `DROP TABLE` is not blocked. `make test` is 355 Unity tests, 2 Rust tests, and 789 Vitest tests, exit 0. The row stays In progress until CI is green. S-1 was not started. The agent does not commit.

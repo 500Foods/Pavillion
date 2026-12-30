@@ -94,6 +94,8 @@ $(LIB): core/CMakeLists.txt core/include/pavillion.h core/include/pav_config.h \
 		core/src/migrations/011_smart_icon.sql \
 		core/src/migrations/012_remote_image.sql \
 		core/src/migrations/013_signature.sql \
+		core/src/migrations/014_signature_group.sql \
+		core/src/migrations/015_contacts.sql \
 	core/include/pav_icon.h core/src/icon_hosts.c core/src/icon_asset.c \
 	core/src/icon_mark.h core/embed_bytes.cmake ui/public/mark.png \
 	core/src/account_test.c \

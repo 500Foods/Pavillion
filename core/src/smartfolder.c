@@ -807,6 +807,32 @@ static int folder_exists_db(sqlite3 *db, const char *id) {
     return found;
 }
 
+static int mailbox_node_id(char *dst, size_t n, const char *ra_id, const char *mailbox_id);
+
+/* Mailbox node ids for this folder alone. Nested smart folders are separate rows. */
+static int member_node_ids(const MemberKey *keys, int n, json_t **out, PavError *err) {
+    json_t *arr = json_array();
+    int i;
+
+    *out = NULL;
+    if (arr == NULL) {
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    for (i = 0; i < n; i++) {
+        char node_id[400];
+
+        if (!mailbox_node_id(node_id, sizeof(node_id), keys[i].ra_id, keys[i].mailbox_id) ||
+            json_array_append_new(arr, json_string(node_id)) != 0) {
+            json_decref(arr);
+            pav_error_set(err, "internal", "out of memory", 0);
+            return -1;
+        }
+    }
+    *out = arr;
+    return 0;
+}
+
 int pav_cmd_smartfolder_list(json_t *args, json_t **data, PavError *err) {
     PavDbRead *read = NULL;
     FolderRow *folders = NULL;
@@ -843,21 +869,26 @@ int pav_cmd_smartfolder_list(json_t *args, json_t **data, PavError *err) {
     }
     for (i = 0; i < n; i++) {
         MemberKey *keys = NULL;
+        MemberKey *own = NULL;
         char *members = NULL;
         char *hits = NULL;
         json_t *node;
+        json_t *member_ids = NULL;
         int64_t unread = 0;
         int64_t total = 0;
         int64_t size = 0;
         int key_n = 0;
+        int own_n = 0;
         int child = 0;
         int j;
 
         if (resolve_keys(pav_db_read_handle(read), folders[i].id, 1, &keys, &key_n, NULL, NULL, err) != 0 ||
             keys_json(keys, key_n, &members, err) != 0 ||
             pav_smart_hit_json(pav_db_read_handle(read), folders[i].id, &hits, err) != 0 ||
-            count_members(pav_db_read_handle(read), members, hits, &unread, &total, &size, err) != 0) {
+            count_members(pav_db_read_handle(read), members, hits, &unread, &total, &size, err) != 0 ||
+            resolve_keys(pav_db_read_handle(read), folders[i].id, 0, &own, &own_n, NULL, NULL, err) != 0) {
             free(keys);
+            free(own);
             free(members);
             free(hits);
             json_decref(root);
@@ -868,6 +899,14 @@ int pav_cmd_smartfolder_list(json_t *args, json_t **data, PavError *err) {
         free(keys);
         free(members);
         free(hits);
+        if (member_node_ids(own, own_n, &member_ids, err) != 0) {
+            free(own);
+            json_decref(root);
+            free_folders(folders, n);
+            pav_db_read_end(read);
+            return -1;
+        }
+        free(own);
         for (j = 0; j < n; j++) {
             if (folders[j].parent_set && strcmp(folders[j].parent, folders[i].id) == 0) {
                 child = 1;
@@ -875,7 +914,15 @@ int pav_cmd_smartfolder_list(json_t *args, json_t **data, PavError *err) {
             }
         }
         node = json_object();
-        if (node == NULL || json_object_set_new(node, "id", json_string(folders[i].id)) != 0 ||
+        if (node == NULL) {
+            json_decref(member_ids);
+            json_decref(root);
+            free_folders(folders, n);
+            pav_db_read_end(read);
+            pav_error_set(err, "internal", "out of memory", 0);
+            return -1;
+        }
+        if (json_object_set_new(node, "id", json_string(folders[i].id)) != 0 ||
             json_object_set_new(node, "parentId",
                                 folders[i].parent_set ? json_string(folders[i].parent) : json_null()) != 0 ||
             json_object_set_new(node, "kind", json_string("smart")) != 0 ||
@@ -886,14 +933,23 @@ int pav_cmd_smartfolder_list(json_t *args, json_t **data, PavError *err) {
             json_object_set_new(node, "unread", json_integer(unread)) != 0 ||
             json_object_set_new(node, "total", json_integer(total)) != 0 ||
             json_object_set_new(node, "sizeBytes", json_integer(size)) != 0 ||
-            json_object_set_new(node, "hasChildren", child ? json_true() : json_false()) != 0 ||
+            json_object_set_new(node, "hasChildren", (child || own_n > 0) ? json_true() : json_false()) != 0 ||
             json_object_set_new(node, "badge", json_string(folders[i].badge)) != 0 ||
             json_object_set_new(node, "starter", folders[i].starter ? json_true() : json_false()) != 0 ||
             json_object_set_new(node, "icon", folders[i].icon != NULL ? json_string(folders[i].icon) : json_null()) !=
                 0 ||
             json_object_set_new(node, "query", folders[i].query != NULL ? json_string(folders[i].query) : json_null()) !=
-                0 ||
-            json_array_append_new(nodes, node) != 0) {
+                0) {
+            json_decref(member_ids);
+            json_decref(node);
+            json_decref(root);
+            free_folders(folders, n);
+            pav_db_read_end(read);
+            pav_error_set(err, "internal", "out of memory", 0);
+            return -1;
+        }
+        /* set_new steals member_ids, including when it fails. */
+        if (json_object_set_new(node, "members", member_ids) != 0 || json_array_append_new(nodes, node) != 0) {
             json_decref(node);
             json_decref(root);
             free_folders(folders, n);

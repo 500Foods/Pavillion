@@ -304,8 +304,13 @@ function threadedOf(raw) {
   const src = isObject(raw) ? raw : {};
   const out = {};
   for (const key of Object.keys(src)) {
-    if (src[key] === true && key !== "") {
-      out[key] = true;
+    if (key === "") {
+      continue;
+    }
+    if (src[key] === true || src[key] === "threaded") {
+      out[key] = "threaded";
+    } else if (src[key] === "date" || src[key] === "domain") {
+      out[key] = src[key];
     }
   }
   return out;

@@ -4,6 +4,7 @@
 
 import { paintIcon } from "../common/iconsan.js";
 import { appliedIcons, iconClass as registryIcon, iconNode, registryEntry } from "../common/icons/registry.js";
+import { accountSwatch } from "../settings/account-icon.js";
 
 export const DEFAULT_REGIONS = ["leading", "label", "status", "count", "trailing"];
 
@@ -12,6 +13,7 @@ const REGION_CLASSES = {
   label: "tree-row-label",
   status: "tree-row-status",
   count: "tree-row-count",
+  hover: "tree-row-hover",
   trailing: "tree-row-trailing",
 };
 
@@ -32,6 +34,8 @@ const SWATCH_MAP = {
   1: "tree-row-swatch tree-row-swatch-1",
   2: "tree-row-swatch tree-row-swatch-2",
 };
+
+const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
 function text(node, key) {
   const value = node[key];
@@ -67,6 +71,15 @@ function keyedIcon(key) {
 }
 
 function buildLeadingIcon(node) {
+  if (node.iconOnSwatch === true) {
+    const color = typeof node.swatch === "string" && HEX_COLOR.test(node.swatch) ? node.swatch : "";
+    const mark = accountSwatch({
+      icon: typeof node.iconHtml === "string" ? node.iconHtml : "",
+      color,
+    }, document);
+    mark.classList.add("tree-account-mark");
+    return mark;
+  }
   if (typeof node.iconHtml === "string" && node.iconHtml !== "") {
     const painted = paintIcon(node.iconHtml, document);
     const paintedNode = painted.ok ? painted.fragment.firstElementChild : null;
@@ -129,10 +142,8 @@ function buildDisclosureSlot(node) {
   return slot;
 }
 
-const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
-
 function buildSwatch(node) {
-  if (!node.swatch) {
+  if (node.iconOnSwatch === true || !node.swatch) {
     return null;
   }
   const span = document.createElement("span");
@@ -227,31 +238,67 @@ function buildStatusIcon(node) {
   return icon;
 }
 
-/* Unread count badge (primary). Always visible when nonzero. */
-function buildUnreadBadge(node) {
-  const unread = node.unread;
-  if (unread === null || unread === undefined || unread === 0) {
-    return null;
+/* Group digits by three. The tree does not follow the OS locale. */
+function formatCount(value) {
+  const n = Math.trunc(Number(value));
+  if (!Number.isFinite(n)) {
+    return "";
   }
+  const sign = n < 0 ? "-" : "";
+  const body = String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return sign + body;
+}
+
+function buildTotalCount(node) {
   const span = document.createElement("span");
-  span.className = "tree-row-badge tree-row-badge-unread";
-  span.textContent = String(unread);
-  span.setAttribute("aria-label", `${unread} unread`);
+  span.className = "tree-row-count-total";
+  paintTotalCount(span, node.total);
   return span;
 }
 
-/* Total or recursive size badge (secondary). Shown on hover via data attribute
-   so CSS toggles visibility, never replacing the unread badge. */
-function buildTotalBadge(node) {
-  const total = node.total;
-  if (total === null || total === undefined || total === 0) {
-    return null;
+function paintTotalCount(span, total) {
+  const n = typeof total === "number" && Number.isFinite(total) ? Math.trunc(total) : 0;
+  if (n === 0) {
+    span.textContent = "";
+    span.removeAttribute("aria-label");
+    return;
   }
+  const text = formatCount(n);
+  span.textContent = text;
+  span.setAttribute("aria-label", `${text} messages`);
+}
+
+/* Unread box. A positive count is filled. Zero keeps the same box with a border. */
+function buildUnreadBadge(node) {
   const span = document.createElement("span");
-  span.className = "tree-row-badge tree-row-badge-total";
-  span.textContent = String(total);
-  span.setAttribute("aria-label", `${total} total`);
+  span.className = "tree-row-badge tree-row-badge-unread";
+  paintUnreadBadge(span, node.unread);
   return span;
+}
+
+function paintUnreadBadge(span, unread) {
+  const n = typeof unread === "number" && Number.isFinite(unread) ? Math.trunc(unread) : 0;
+  if (n > 0) {
+    const text = formatCount(n);
+    span.textContent = text;
+    span.classList.remove("tree-row-badge-unread-empty");
+    span.setAttribute("aria-label", `${text} unread`);
+    return;
+  }
+  span.textContent = "";
+  span.classList.add("tree-row-badge-unread-empty");
+  span.setAttribute("aria-label", "0 unread");
+}
+
+function buildCountContents(node) {
+  const fragment = document.createDocumentFragment();
+  fragment.append(buildTotalCount(node));
+  fragment.append(buildUnreadBadge(node));
+  return fragment;
+}
+
+function hasCount(node) {
+  return typeof node.unread === "number" || typeof node.total === "number";
 }
 
 function buildSizeBadge(node) {
@@ -288,24 +335,13 @@ function formatSizeFull(bytes, recursive) {
   return `${formatSize(bytes)} ${label}`;
 }
 
-/* Hover metadata region: holds total / size badges that swap in on hover.
-   These are secondary and must not replace the unread badge. */
+/* Hover metadata: recursive size only. The message count stays in the count region. */
 function buildHoverRegion(node) {
-  const total = buildTotalBadge(node);
   const size = buildSizeBadge(node);
-  if (!total && !size) {
+  if (!size) {
     return null;
   }
-  const span = document.createElement("span");
-  span.className = "tree-row-hover";
-  span.setAttribute("data-region", "hover");
-  if (total) {
-    span.append(total);
-  }
-  if (size) {
-    span.append(size);
-  }
-  return span;
+  return regionEl("hover", node, size);
 }
 
 function buildRegion(kind, node) {
@@ -327,12 +363,13 @@ function buildRegion(kind, node) {
     return icon ? regionEl("status", node, icon) : null;
   }
   if (kind === "count") {
-    const badge = buildUnreadBadge(node);
-    return badge ? regionEl("count", node, badge) : null;
+    if (!hasCount(node)) {
+      return null;
+    }
+    return regionEl("count", node, buildCountContents(node));
   }
   if (kind === "hover") {
-    const meta = buildHoverRegion(node);
-    return meta ? regionEl("hover", node, meta) : null;
+    return buildHoverRegion(node);
   }
   if (kind === "trailing") {
     return regionEl("trailing", node, null);
@@ -399,6 +436,7 @@ export function patchRow(node, row) {
   }
 
   if (
+    node.iconOnSwatch === true ||
     (typeof node.iconHtml === "string" && node.iconHtml !== "") ||
     (typeof node.iconKey === "string" && node.iconKey !== "")
   ) {
@@ -419,70 +457,52 @@ export function patchRow(node, row) {
     }
   }
 
-  /* Count badge: unread only. A patch that omits unread leaves the badge. */
+  /* Counts: a patch that omits a number leaves that column as it was. */
   const unread = node.unread;
-  if (typeof unread === "number") {
-    let countRegion = row.querySelector("[data-region='count']");
-    if (unread > 0) {
-      if (!countRegion) {
-        countRegion = regionEl("count", node, buildUnreadBadge(node));
-        placeRegion(row, "count", countRegion);
-      } else {
-        let badge = countRegion.querySelector(".tree-row-badge-unread");
-        if (!badge) {
-          badge = buildUnreadBadge(node);
-          countRegion.replaceChildren(badge);
-        } else {
-          badge.textContent = String(unread);
-          badge.setAttribute("aria-label", `${unread} unread`);
-        }
+  const total = node.total;
+  if (typeof unread === "number" || typeof total === "number") {
+    let countRegion = row.querySelector(":scope > [data-region='count']");
+    if (!countRegion) {
+      countRegion = regionEl("count", node, buildCountContents(node));
+      placeRegion(row, "count", countRegion);
+    } else {
+      let totalEl = countRegion.querySelector(".tree-row-count-total");
+      if (!totalEl) {
+        totalEl = buildTotalCount(node);
+        countRegion.prepend(totalEl);
+      } else if (typeof total === "number") {
+        paintTotalCount(totalEl, total);
       }
-    } else if (countRegion) {
-      const badge = countRegion.querySelector(".tree-row-badge-unread");
-      if (badge) {
-        badge.remove();
-      }
-      if (countRegion.childElementCount === 0) {
-        countRegion.remove();
+      let badge = countRegion.querySelector(".tree-row-badge-unread");
+      if (!badge) {
+        badge = buildUnreadBadge(node);
+        countRegion.append(badge);
+      } else if (typeof unread === "number") {
+        paintUnreadBadge(badge, unread);
       }
     }
   }
 
-  /* Hover region: total / size. */
-  const total = node.total;
+  /* Hover region: recursive size. The message count is not part of it. */
   const size = node.sizeBytes;
-  const hasMeta = (total && total > 0) || (size && size > 0);
+  const hasSize = size && size > 0;
   if (hoverRegion) {
-    if (hasMeta) {
-      let totalBadge = hoverRegion.querySelector(".tree-row-badge-total");
-      if (total && total > 0) {
-        if (!totalBadge) {
-          totalBadge = buildTotalBadge(node);
-          hoverRegion.append(totalBadge);
-        } else {
-          totalBadge.textContent = String(total);
-          totalBadge.setAttribute("aria-label", `${total} total`);
-        }
-      } else if (totalBadge) {
-        totalBadge.remove();
+    let sizeBadge = hoverRegion.querySelector(".tree-row-badge-size");
+    if (hasSize) {
+      if (!sizeBadge) {
+        sizeBadge = buildSizeBadge(node);
+        hoverRegion.append(sizeBadge);
+      } else {
+        sizeBadge.textContent = formatSize(size);
+        sizeBadge.setAttribute("aria-label", formatSizeFull(size, node.sizeLabel === "recursive"));
       }
-      let sizeBadge = hoverRegion.querySelector(".tree-row-badge-size");
-      if (size && size > 0) {
-        if (!sizeBadge) {
-          sizeBadge = buildSizeBadge(node);
-          hoverRegion.append(sizeBadge);
-        } else {
-          sizeBadge.textContent = formatSize(size);
-          sizeBadge.setAttribute("aria-label", formatSizeFull(size, node.sizeLabel === "recursive"));
-        }
-      } else if (sizeBadge) {
-        sizeBadge.remove();
-      }
+    } else if (typeof size === "number" && sizeBadge) {
+      sizeBadge.remove();
     }
-  } else if (hasMeta) {
+  } else if (hasSize) {
     const hover = buildHoverRegion(node);
     if (hover) {
-      row.append(hover);
+      placeRegion(row, "hover", hover);
     }
   }
 

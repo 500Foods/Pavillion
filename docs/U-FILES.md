@@ -33,7 +33,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 
 - Protocol: JMAP `FileNode` (the JMAP file storage draft) when the server advertises it; otherwise WebDAV on the same Stalwart host (`PROPFIND`, `GET`, `PUT`, `MKCOL`, `MOVE`, `DELETE` through libcurl on the net thread), with the WebDAV URL as an account field `files_url`. U-1 decides which with the real server. Either way it sits behind the backend table as `files_*` functions, and the UI does not know which.
 - WebDAV here shares `dav.c` with CardDAV (S-5) and CalDAV (T-7).
-- `file_node` (L-3) caches the tree: names, sizes, types, modified time, etag. Contents are fetched on demand into blobs and evicted by the L cache policy.
+- `file_node` (L-4) caches the tree: names, sizes, types, modified time, etag. Contents are fetched on demand into blobs and evicted by the L cache policy.
 - Screen (old plan §10): the nav is the folder tree; the home tab is the folder contents (the shared Tabulator from N-3: name, size, modified in 24 h, type) beside a large preview. That split copies the D Lock split table footer: the database navigator under the list, and the right footer for the selected file. The how-to is [UI-FILTER.md](UI-FILTER.md). An IMAP account shows Files with an empty tree. Cells stay text.
 - **`.pavillion` is hidden.** The top-level `.pavillion` folder is not a row in the Files tree. Notes ([Y-NOTES.md](Y-NOTES.md)) is the screen for `.pavillion/notes`. U-1 and U-2 still sync that tree for the notes account. They do not draw it here.
 - Preview: images through `pav-blob`; PDF and other types open with the system viewer (copied to the runtime open dir); text files up to 1 MB as text; HTML only in the F-4 pane. Never execute anything.

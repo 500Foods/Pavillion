@@ -58,7 +58,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 - **Protocol order:**
   1. JMAP accounts (K-2, M-1 to M-7)
   2. IMAP/SMTP (M-8, after the rpm and the mail CLI that follow daily-driver mail)
-  3. CardDAV (S-5) and CalDAV (T-7), after the JMAP contacts and calendars phases
+  3. CardDAV (S-5) after JMAP Contacts (S-1), and CalDAV (T-7) after JMAP Calendars
   4. OIDC (K-4), late
 - **v1 auth for every protocol is username and password.** That's HTTP Basic for JMAP and DAV, and SASL PLAIN (LOGIN as a fallback) for IMAP and SMTP. It always runs over verified TLS: HTTPS, implicit TLS, or STARTTLS. Nothing is ever sent in cleartext, and a server with no TLS is refused.
 - **"Plaintext passwords" means the auth method, not storage.** When Andrew said "plaintext passwords", he meant plain username/password auth instead of OAuth or OIDC. It does not mean storing passwords in plaintext. A password is never written to disk by Pavillion: it lives only in the platform secret store under the Secrets rules above, and the profile-rejection rule stands.
@@ -284,3 +284,4 @@ Andrew asked for this beside the usual URL, username, and password. It is not pa
 - 2026-12-22 Accounts pass outside the sequence. The navigator holds Add, Clone, Delete and CSV Export, with page steps. Print, JSON Import and JSON Export sit on the detail footer. `account.print` writes the same PDF slot as Mail. The fake keyring cleanup removes the two print-test secrets. `make test`: 296 Unity, 2 Rust, 640 Vitest, exit 0. The window was not opened. Stamp stays `0.74.0`. M-6 was not started. The agent does not commit.
 - 2026-12-23 Accounts pass outside the sequence. The navigator uses the new order. Export writes the filtered list as CSV, XLS, or PDF. The K Lock was written first. `make test`: 296 Unity, 2 Rust, 643 Vitest, exit 0. The window was not opened. Stamp stays `0.74.0`. M-6 was not started. The agent does not commit.
 - 2026-12-23 Lock only. Accounts already splits the footer at the pane divider. Later Tabulator splits copy that layout.
+- 2026-12-30 Lock only. CardDAV (S-5) now follows JMAP Contacts in the Contacts break. CalDAV stays after JMAP Calendars. K-3 was not reopened.

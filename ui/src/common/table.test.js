@@ -139,6 +139,7 @@ test("a plain table registers the shared modules, fills its element, and loads d
   expect(t.options.layout).toBe("fitColumns");
   expect(t.options.height).toBe("100%");
   expect(t.options.renderVertical).toBe("virtual");
+  expect(t.options.rowHeight).toBeUndefined();
   expect(t.options.autoResize).toBe(true);
   expect(t.options.data).toBe(data);
   t.handlers.tableBuilt();
@@ -502,6 +503,30 @@ test("K-Q14: full-height dividers on the holder, onWidths after relayout, redraw
   expect(widthsCalls).toBe(n + 1);
   expect(handle.scrollbarWidth()).toBe(15);
   handle.destroy();
+});
+
+test("rowHeight is passed only when asked, and it follows the font scale", async () => {
+  const plain = tabulatorOptions({ columns: [{ field: "a", headerSort: false }] }, [], { open: false });
+  expect(plain.rowHeight).toBeUndefined();
+  expect(plain.renderVertical).toBe("virtual");
+  const fixed = tabulatorOptions({ rowHeight: 32.4, columns: [{ field: "a", headerSort: false }] }, [], { open: false });
+  expect(fixed.rowHeight).toBe(32);
+  const el = document.createElement("div");
+  document.body.append(el);
+  const before = made.length;
+  const handle = createTable(el, { rowHeight: 32, columns: [{ field: "a", headerSort: false }], data: [{ id: "x" }] });
+  handle.setScale(1, 1.5);
+  await vi.waitFor(() => expect(made.length).toBe(before + 1));
+  const t = made.at(-1);
+  t.redraw = () => {};
+  t.handlers.tableBuilt();
+  expect(t.options.rowHeight).toBe(48);
+  expect(el.style.getPropertyValue("--pav-icons-row")).toBe("48");
+  handle.setScale(1, 1);
+  expect(t.options.rowHeight).toBe(32);
+  expect(el.style.getPropertyValue("--pav-icons-row")).toBe("32");
+  handle.destroy();
+  el.remove();
 });
 
 test("zoom in place: setScale sets the font, scales fixed columns from base widths, reports base widths", async () => {
@@ -877,6 +902,50 @@ test("fixed columns fit their contents once, then only widen, and the grow colum
     sizeHeader.remove();
     wideDate.el.remove();
     narrowDate.el.remove();
+    if (view) {
+      view.handle.destroy();
+      view.el.remove();
+    }
+  }
+});
+
+test("a stretched header is measured as its text, so another redraw does not widen the column", async () => {
+  const colEl = document.createElement("div");
+  colEl.style.paddingLeft = "4px";
+  colEl.style.paddingRight = "4px";
+  const title = document.createElement("span");
+  title.className = "tabulator-col-title";
+  Object.defineProperty(title, "scrollWidth", {
+    get() {
+      return title.style.width === "max-content" ? 40 : 180;
+    },
+  });
+  const sorter = document.createElement("span");
+  sorter.className = "tabulator-col-sorter";
+  Object.defineProperty(sorter, "offsetWidth", { value: 10 });
+  colEl.append(title, sorter);
+  document.body.append(colEl);
+  let view;
+  try {
+    view = await mountFilled(
+      [
+        { field: "size", title: "Size", width: 80, minWidth: 40, headerSort: false },
+        { field: "subject", title: "Subject", widthGrow: 1, minWidth: 40, headerSort: false },
+      ],
+      {
+        size: { width: 80, getElement: () => colEl },
+        subject: { width: 50 },
+      },
+      400,
+    );
+    /* 40 text + 10 sorter + 2 gap + 8 padding + 2. The stretched 180 is not used. */
+    expect(view.cols.size.width).toBe(62);
+    view.t.handlers.renderComplete();
+    expect(view.cols.size.width).toBe(62);
+    view.t.handlers.renderComplete();
+    expect(view.cols.size.width).toBe(62);
+  } finally {
+    colEl.remove();
     if (view) {
       view.handle.destroy();
       view.el.remove();

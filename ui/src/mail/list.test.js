@@ -49,6 +49,10 @@ vi.mock("tabulator-tables", () => {
     scrollToRow() {
       return Promise.resolve();
     }
+    setGroupValues() {}
+    getGroups() {
+      return [];
+    }
   }
   const mod = (name) => name;
   return {
@@ -71,8 +75,10 @@ vi.mock("tabulator-tables", () => {
 });
 
 import { createKeys } from "../common/keys.js";
-import { formatInstant } from "../formats.js";
-import { createMailList, formatListCount } from "./list.js";
+import { setAppliedIcons } from "../common/icons/registry.js";
+import { configureFormats, formatInstant } from "../formats.js";
+import { dateGroupLabel } from "./groups.js";
+import { createMailList, flagsColumnWidth, formatCompactSize, formatListCount } from "./list.js";
 
 function fakeApi(replies) {
   const calls = [];
@@ -135,6 +141,18 @@ test("formatListCount groups digits and says how many of the total are listed", 
   expect(formatListCount(1.5, 2)).toBe("");
 });
 
+test("formatCompactSize uses a whole number and a unit under 1000", () => {
+  expect(formatCompactSize(0)).toBe("0 B");
+  expect(formatCompactSize(999)).toBe("999 B");
+  expect(formatCompactSize(1000)).toBe("1 KB");
+  expect(formatCompactSize(1536)).toBe("2 KB");
+  expect(formatCompactSize(999500)).toBe("1 MB");
+  expect(formatCompactSize(1500 + 2400)).toBe("4 KB");
+  expect(formatCompactSize(-1)).toBe("");
+  expect(flagsColumnWidth(0)).toBe(flagsColumnWidth(3));
+  expect(flagsColumnWidth(5)).toBeGreaterThan(flagsColumnWidth(3));
+});
+
 function column(table, field) {
   return table.options.columns.find((item) => item.field === field);
 }
@@ -175,11 +193,12 @@ test("the mail list shows the folder columns as text and reloads for that accoun
   expect(table.options.columns.map((item) => item.field)).toEqual([
     "__pav_indicator",
     "swatch",
+    "flags",
     "from",
     "subject",
     "preview",
     "receivedAt",
-    "flags",
+    "size",
     "hasAttachment",
   ]);
   expect(column(table, "from").title).toBe("From");
@@ -187,20 +206,30 @@ test("the mail list shows the folder columns as text and reloads for that accoun
   expect(column(table, "from").bottomCalc([], [{ id: "a" }, { id: "b" }])).toBe(2);
   expect(column(table, "from").bottomCalcFormatter({ getValue: () => 1200 }).textContent).toBe("1,200");
   expect(column(table, "swatch")).toMatchObject({ width: 10, minWidth: 10, resizable: false });
-  expect(column(table, "from")).toMatchObject({ widthGrow: 2, minWidth: 96 });
-  expect(column(table, "subject")).toMatchObject({ widthGrow: 3, minWidth: 120 });
-  expect(column(table, "preview")).toMatchObject({ widthGrow: 2, minWidth: 80 });
-  expect(column(table, "from").width).toBeUndefined();
+  expect(column(table, "from")).toMatchObject({ width: 180, minWidth: 96 });
+  expect(column(table, "from").widthGrow).toBeUndefined();
+  expect(column(table, "subject")).toMatchObject({ widthGrow: 1, minWidth: 120 });
   expect(column(table, "subject").width).toBeUndefined();
-  expect(column(table, "preview").width).toBeUndefined();
+  expect(column(table, "preview")).toMatchObject({ width: 160, minWidth: 80 });
+  expect(column(table, "preview").widthGrow).toBeUndefined();
+  expect(column(table, "subject").width).toBeUndefined();
   expect(column(table, "receivedAt")).toMatchObject({ width: 108, minWidth: 72 });
-  expect(column(table, "flags")).toMatchObject({ width: 84, minWidth: 72 });
-  expect(column(table, "hasAttachment")).toMatchObject({ width: 36, minWidth: 36 });
+  expect(column(table, "flags")).toMatchObject({ width: flagsColumnWidth(3), minWidth: flagsColumnWidth(3) });
+  expect(column(table, "size")).toMatchObject({ width: 72, minWidth: 64, hozAlign: "right" });
+  expect(column(table, "size").bottomCalc([1000, 500])).toBe(1500);
+  expect(column(table, "size").bottomCalcFormatter({ getValue: () => 1500 }).textContent).toBe("2 KB");
+  expect(column(table, "hasAttachment")).toMatchObject({ width: 30, minWidth: 30, resizable: false });
   expect(table.options.layout).toBe("fitColumns");
   expect(table.options.movableColumns).toBe(true);
   expect(table.options.columnDefaults.resizable).toBe("header");
-  expect(table.options.columns.every((item) => item.headerSort === false)).toBe(true);
-  expect(table.options.data).toEqual(first.messages);
+  expect(["from", "subject", "receivedAt", "size"].map((field) => column(table, field).headerSort)).not.toContain(false);
+  expect(column(table, "from").sorter).toBe("string");
+  expect(column(table, "subject").sorter).toBe("string");
+  expect(column(table, "receivedAt").sorter).toBe("number");
+  expect(column(table, "size").sorter).toBe("number");
+  expect(["swatch", "flags", "preview", "hasAttachment"].every((field) => column(table, field).headerSort === false)).toBe(true);
+  expect(table.options.columnDefaults.headerSortTristate).toBe(true);
+  expect(table.options.data.map((row) => row.id)).toEqual(["b", "a"]);
   expect(pane.querySelector(".mail-list-count")).toBeNull();
 
   const sample = {
@@ -215,6 +244,8 @@ test("the mail list shows the folder columns as text and reloads for that accoun
     answered: true,
     forwarded: true,
     hasAttachment: true,
+    size: 1536,
+    marks: ["heart", "star"],
   };
   const from = column(table, "from").formatter(cell(sample, "from"));
   const subject = column(table, "subject").formatter(cell(sample, "subject"));
@@ -234,11 +265,24 @@ test("the mail list shows the folder columns as text and reloads for that accoun
   expect(when.textContent).toBe("2020-01-15");
   expect(when.textContent).toBe(formatInstant(sample.receivedAt, "dateShort"));
   expect(flags.querySelector(".mail-unread")).not.toBeNull();
-  expect(flags.querySelector(".mail-flag")).not.toBeNull();
+  expect(flags.querySelector(".mail-flag").dataset.iconKey).toBe("mail.list.flag");
   expect(flags.querySelector(".mail-answered")).not.toBeNull();
   expect(flags.querySelector(".mail-forwarded")).not.toBeNull();
+  expect(flags.querySelectorAll(".pav-row-mark")).toHaveLength(2);
   expect(flags.querySelector("img, b, script")).toBeNull();
+  expect(column(table, "size").formatter(cell(sample, "size")).textContent).toBe("2 KB");
   expect(file.classList.contains("mail-file")).toBe(true);
+  expect(file.dataset.iconKey).toBe("mail.list.file");
+  expect(file.classList.contains("fa-paperclip")).toBe(true);
+  setAppliedIcons({ "mail.list.file": "<i class=\"fa-solid fa-star\"></i>" });
+  try {
+    const changed = column(table, "hasAttachment").formatter(cell(sample, "hasAttachment"));
+    expect(changed.dataset.iconKey).toBe("mail.list.file");
+    expect(changed.classList.contains("fa-star")).toBe(true);
+    expect(changed.classList.contains("mail-file")).toBe(true);
+  } finally {
+    setAppliedIcons({});
+  }
   expect(bar.style.background).toBe("");
 
   pane.querySelector(".mail-list-table").click();
@@ -246,17 +290,17 @@ test("the mail list shows the folder columns as text and reloads for that accoun
   expect(api.calls[0]).toEqual({ view: { kind: "mailbox", id: "mbx:foods/a1:in" } });
 
   table.handlers.tableBuilt();
-  table.handlers.rowClick(null, { getData: () => first.messages[0] });
-  expect(table.picked).toBe("a");
+  table.handlers.rowClick(null, { getData: () => first.messages[1] });
+  expect(table.picked).toBe("b");
 
   const host = pane.querySelector(".mail-list-table");
   host.focus();
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }));
-  expect(table.picked).toBe("b");
+  expect(table.picked).toBe("a");
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true }));
-  expect(table.picked).toBe("a");
+  expect(table.picked).toBe("b");
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  expect(table.picked).toBe("a");
+  expect(table.picked).toBe("b");
   expect(api.calls).toHaveLength(1);
 
   api.emit("mail.messages_changed", { accountId: "courses", created: ["x"], updated: [], destroyed: [] });
@@ -265,7 +309,7 @@ test("the mail list shows the folder columns as text and reloads for that accoun
 
   api.emit("mail.messages_changed", { accountId: "foods", created: ["c"], updated: [], destroyed: [] });
   await vi.waitFor(() => expect(api.calls).toHaveLength(2));
-  expect(table.replaced.at(-1)).toEqual(second.messages);
+  expect(table.replaced.at(-1).map((row) => row.id)).toEqual(["c", "a"]);
   expect(pane.querySelector(".mail-list-count")).toBeNull();
   expect(table.picked).toBe("a");
 
@@ -316,11 +360,11 @@ function sizedColumn(field, width, grow) {
   };
 }
 
-test("saved From, Subject, and preview widths come back as grow weights", async () => {
+test("saved From and preview widths stay fixed and Subject fills the pane", async () => {
   const pane = document.createElement("div");
   document.body.append(pane);
   const saved = [];
-  let stored = { from: 200, subject: 300, preview: 100, receivedAt: 140 };
+  let stored = { from: 200, subject: 300, preview: 100, receivedAt: 140, hasAttachment: 90 };
   const list = createMailList(fakeApi([first]), pane, {
     tableWidths: () => stored,
     saveTableWidths(id, widths) {
@@ -335,11 +379,15 @@ test("saved From, Subject, and preview widths come back as grow weights", async 
   await list.open("mbx:foods/a1:in");
   await vi.waitFor(() => expect(made.length).toBe(before + 1));
   const table = made[before];
-  expect(column(table, "from").widthGrow).toBe(200);
-  expect(column(table, "subject").widthGrow).toBe(300);
-  expect(column(table, "preview").widthGrow).toBe(100);
-  expect(column(table, "from").width).toBeUndefined();
+  expect(column(table, "from")).toMatchObject({ width: 200, minWidth: 96 });
+  expect(column(table, "from").widthGrow).toBeUndefined();
+  expect(column(table, "subject")).toMatchObject({ widthGrow: 1, minWidth: 120 });
+  expect(column(table, "subject").width).toBeUndefined();
+  expect(column(table, "preview")).toMatchObject({ width: 100, minWidth: 80 });
+  expect(column(table, "preview").widthGrow).toBeUndefined();
   expect(column(table, "receivedAt")).toMatchObject({ width: 140, minWidth: 72 });
+  expect(column(table, "hasAttachment")).toMatchObject({ width: 30, minWidth: 30, resizable: false });
+  expect(column(table, "hasAttachment").lockWidth).toBeUndefined();
   table.liveColumns = [
     sizedColumn("from", 180, 200),
     sizedColumn("subject", 340, 300),
@@ -347,15 +395,17 @@ test("saved From, Subject, and preview widths come back as grow weights", async 
   ];
   table.handlers.tableBuilt();
   table.handlers.columnResized(sizedColumn("subject", 340, 300));
-  expect(saved.at(-1)).toEqual(["mail", { receivedAt: 140, from: 180, subject: 340, preview: 90 }]);
+  expect(saved.at(-1)).toEqual(["mail", { receivedAt: 140, from: 180, preview: 90 }]);
 
   table.handlers.columnResized(sizedColumn("receivedAt", 150, 0));
-  expect(saved.at(-1)).toEqual(["mail", { from: 180, subject: 340, preview: 90, receivedAt: 150 }]);
+  expect(saved.at(-1)).toEqual(["mail", { from: 180, preview: 90, receivedAt: 150 }]);
+  table.handlers.columnResized(sizedColumn("hasAttachment", 80, 0));
+  expect(saved.at(-1)).toEqual(["mail", { from: 180, preview: 90, receivedAt: 150 }]);
 
   await list.open("mbx:foods/a1:out");
   await vi.waitFor(() => expect(made.length).toBe(before + 2));
-  expect(column(made[before + 1], "to").widthGrow).toBe(180);
-  expect(column(made[before + 1], "to").width).toBeUndefined();
+  expect(column(made[before + 1], "to")).toMatchObject({ width: 180, minWidth: 96 });
+  expect(column(made[before + 1], "to").widthGrow).toBeUndefined();
   made[before + 1].liveColumns = [
     sizedColumn("to", 160, 180),
     sizedColumn("subject", 300, 340),
@@ -363,12 +413,12 @@ test("saved From, Subject, and preview widths come back as grow weights", async 
   ];
   made[before + 1].handlers.tableBuilt();
   made[before + 1].handlers.columnResized(sizedColumn("to", 160, 180));
-  expect(saved.at(-1)).toEqual(["mail", { receivedAt: 150, from: 160, subject: 300, preview: 110 }]);
+  expect(saved.at(-1)).toEqual(["mail", { receivedAt: 150, from: 160, preview: 90 }]);
   list.stop();
   pane.remove();
 });
 
-test("a partial grow width keeps the coded From, Subject, and preview weights", async () => {
+test("a saved Subject width is ignored and an out-of-range From width uses 180", async () => {
   const pane = document.createElement("div");
   document.body.append(pane);
   const list = createMailList(fakeApi([first]), pane, {
@@ -378,9 +428,9 @@ test("a partial grow width keeps the coded From, Subject, and preview weights", 
   await list.open("mbx:foods/a1:in");
   await vi.waitFor(() => expect(made.length).toBe(before + 1));
   const table = made.at(-1);
-  expect(column(table, "from").widthGrow).toBe(2);
-  expect(column(table, "subject").widthGrow).toBe(3);
-  expect(column(table, "preview").widthGrow).toBe(2);
+  expect(column(table, "from")).toMatchObject({ width: 180, minWidth: 96 });
+  expect(column(table, "subject")).toMatchObject({ widthGrow: 1, minWidth: 120 });
+  expect(column(table, "preview")).toMatchObject({ width: 160, minWidth: 80 });
   list.stop();
   pane.remove();
 });
@@ -464,19 +514,19 @@ test("page, home, and end move the selected message", async () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
   };
   press("End");
-  expect(table.picked).toBe("d");
+  expect(table.picked).toBe("a");
   press("Home");
-  expect(table.picked).toBe("a");
+  expect(table.picked).toBe("d");
   press("PageDown");
-  expect(table.picked).toBe("c");
+  expect(table.picked).toBe("b");
   press("PageUp");
-  expect(table.picked).toBe("a");
+  expect(table.picked).toBe("d");
   list.stop();
   keys.destroy();
   root.remove();
 });
 
-test("a click, j, and Enter tell the reader which message is selected", async () => {
+test("a click, k, and Enter tell the reader which message is selected", async () => {
   const root = document.createElement("div");
   const pane = document.createElement("div");
   root.append(pane);
@@ -505,7 +555,7 @@ test("a click, j, and Enter tell the reader which message is selected", async ()
   const host = pane.querySelector(".mail-list-table");
   host.tabIndex = 0;
   host.focus();
-  document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }));
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true }));
   expect(picked.at(-1)).toBe("b");
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   expect(picked.at(-1)).toBe("b");
@@ -547,7 +597,7 @@ test("opening a folder selects a row without choosing it", async () => {
   const host = pane.querySelector(".mail-list-table");
   host.tabIndex = 0;
   host.focus();
-  document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }));
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true }));
   expect(picked.at(-1)).toBe("b");
   expect(chosen).toEqual(["a"]);
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -629,7 +679,7 @@ test("a row with raId opens as msg:<raId>:<id>", async () => {
   const host = pane.querySelector(".mail-list-table");
   host.tabIndex = 0;
   host.focus();
-  document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }));
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true }));
   expect(picked.at(-1)).toBe("msg:foods/a1:e:2");
   expect(table.picked).toBe("e:2");
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -696,7 +746,7 @@ test("indicator and Ctrl toggle the selection, Shift ranges, and a plain click o
   table.handlers.rowClick({ target: pane, ctrlKey: true, metaKey: false, shiftKey: false }, { getData: () => rows.messages[2] });
   expect(list.selectedRows().map((row) => row.id)).toEqual(["a", "b", "c"]);
   table.handlers.rowClick({ target: pane, ctrlKey: false, metaKey: false, shiftKey: true }, { getData: () => rows.messages[2] });
-  expect(list.selectedRows().map((row) => row.id)).toEqual(["a", "b", "c"]);
+  expect(list.selectedRows().map((row) => row.id)).toEqual(["c", "b", "a"]);
   table.handlers.rowClick({ target: pane, ctrlKey: false, metaKey: false, shiftKey: false }, { getData: () => rows.messages[1] });
   expect(list.selectedRows().map((row) => row.id)).toEqual(["b"]);
   expect(opened.at(-1)).toBe("msg:foods/a1:b");
@@ -832,7 +882,7 @@ test("a smart folder opens as a smart view", async () => {
   pane.remove();
 });
 
-test("Threaded groups the list, newest thread first, and indents later rows", async () => {
+test("Threaded groups the list, oldest thread first, and indents later rows", async () => {
   const pane = document.createElement("div");
   document.body.append(pane);
   const saved = [];
@@ -865,12 +915,60 @@ test("Threaded groups the list, newest thread first, and indents later rows", as
   await vi.waitFor(() => expect(made.length).toBeGreaterThan(0));
   const table = made.at(-1);
   table.handlers.tableBuilt();
-  expect(table.options.data.map((row) => row.id)).toEqual(["b2", "a1", "solo", "a2", "a3"]);
+  expect(table.options.data.map((row) => row.id)).toEqual(["a3", "a2", "solo", "a1", "b2"]);
   await list.setThreaded(true);
   expect(saved).toEqual([["mbx:foods/a1:in", true]]);
-  expect(table.options.data.map((row) => row.id)).toEqual(["b2", "solo", "a1", "a2", "a3"]);
-  expect(table.options.data.map((row) => row.threadIndent)).toEqual([0, 0, 0, 1, 2]);
+  expect(table.options.data.map((row) => row.id)).toEqual(["a1", "a2", "a3", "solo", "b2"]);
+  expect(table.options.data.map((row) => row.threadIndent)).toEqual([0, 1, 2, 0, 0]);
   expect(typeof table.options.rowFormatter).toBe("function");
+  list.stop();
+  pane.remove();
+});
+
+test("Date grouping keeps each message in one group and leaves the current group open", async () => {
+  configureFormats({ timezone: "America/Vancouver", timeFormat: "24h", formats: { locale: "en" }, systemZone: "America/Vancouver" });
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const now = Date.now();
+  const oldAt = now - 400 * 24 * 60 * 60 * 1000;
+  const reply = {
+    accountId: "foods",
+    total: 2,
+    messages: [
+      { id: "new", receivedAt: now, from: "Ann", fromDomain: "Ann.Example", subject: "New" },
+      { id: "old", receivedAt: oldAt, from: "Bea", fromDomain: "old.example", subject: "Old" },
+    ],
+  };
+  const map = { "mbx:foods/a1:in": "date" };
+  const saved = [];
+  const list = createMailList(fakeApi([reply]), pane, {
+    threadedMap() {
+      return map;
+    },
+    saveListMode(key, mode) {
+      saved.push([key, mode]);
+      map[key] = mode;
+    },
+  });
+  const before = made.length;
+  await list.open("mbx:foods/a1:in");
+  await vi.waitFor(() => expect(made.length).toBe(before + 1));
+  const table = made[before];
+  table.handlers.tableBuilt();
+  const data = table.options.data;
+  expect(data.map((row) => row.id)).toEqual(["old", "new"]);
+  expect(data.map((row) => row.listGroup)).toEqual([dateGroupLabel(oldAt, now), "Today"]);
+  expect(new Set(data.map((row) => row.listGroup)).size).toBe(2);
+  expect(table.options.groupBy).toBe("listGroup");
+  expect(table.options.groupStartOpen(data[1].listGroup)).toBe(true);
+  expect(table.options.groupStartOpen(data[0].listGroup)).toBe(false);
+  expect(list.listMode()).toBe("date");
+  await list.setListMode("domain");
+  expect(saved).toEqual([["mbx:foods/a1:in", "domain"]]);
+  expect(table.options.data.map((row) => row.listGroup)).toEqual(["old.example", "ann.example"]);
+  expect(made.length).toBe(before + 1);
+  await list.setListMode("domain");
+  expect(saved).toEqual([["mbx:foods/a1:in", "domain"]]);
   list.stop();
   pane.remove();
 });

@@ -1,6 +1,8 @@
 #include "harness.h"
 #include "unity.h"
 
+#include <string.h>
+
 
 void test_smartfolder_starters_and_inbox(void) {
     char sql[2048];
@@ -40,6 +42,34 @@ void test_smartfolder_starters_and_inbox(void) {
     TEST_ASSERT_EQUAL_INT(2, (int)json_integer_value(json_object_get(json_array_get(nodes, 0), "total")));
     TEST_ASSERT_EQUAL_STRING("sf:templates", json_string_value(json_object_get(json_array_get(nodes, 6), "id")));
     TEST_ASSERT_EQUAL_INT(1, (int)json_integer_value(json_object_get(json_array_get(nodes, 6), "total")));
+    TEST_ASSERT_TRUE(json_is_true(json_object_get(json_array_get(nodes, 0), "hasChildren")));
+    TEST_ASSERT_EQUAL_STRING("sf:drafts", json_string_value(json_object_get(json_array_get(nodes, 1), "id")));
+    TEST_ASSERT_TRUE(json_is_false(json_object_get(json_array_get(nodes, 1), "hasChildren")));
+    TEST_ASSERT_EQUAL_INT(0, (int)json_array_size(json_object_get(json_array_get(nodes, 1), "members")));
+    {
+        json_t *member_ids = json_object_get(json_array_get(nodes, 0), "members");
+        int mi;
+        int saw_foods = 0;
+        int saw_courses = 0;
+
+        TEST_ASSERT_TRUE(json_is_array(member_ids));
+        TEST_ASSERT_EQUAL_INT(2, (int)json_array_size(member_ids));
+        for (mi = 0; mi < (int)json_array_size(member_ids); mi++) {
+            const char *mid = json_string_value(json_array_get(member_ids, mi));
+
+            if (mid != NULL && strcmp(mid, "mbx:foods/a1:in") == 0) {
+                saw_foods = 1;
+            }
+            if (mid != NULL && strcmp(mid, "mbx:courses/b1:in") == 0) {
+                saw_courses = 1;
+            }
+        }
+        TEST_ASSERT_TRUE(saw_foods);
+        TEST_ASSERT_TRUE(saw_courses);
+        member_ids = json_object_get(json_array_get(nodes, 6), "members");
+        TEST_ASSERT_EQUAL_INT(1, (int)json_array_size(member_ids));
+        TEST_ASSERT_EQUAL_STRING("mbx:foods/a1:tpl", json_string_value(json_array_get(member_ids, 0)));
+    }
     json_decref(root);
 
     root = call_reply("message.list", "{\"view\":{\"kind\":\"smart\",\"id\":\"sf:inbox\"}}");
@@ -61,6 +91,13 @@ void test_smartfolder_starters_and_inbox(void) {
                       "{\"id\":\"sf:inbox\",\"members\":[\"mbx:foods/a1:in\"]}");
     assert_ok(root);
     json_decref(root);
+    root = call_reply("smartfolder.list", "{}");
+    assert_ok(root);
+    nodes = json_object_get(json_object_get(root, "data"), "nodes");
+    TEST_ASSERT_EQUAL_INT(1, (int)json_array_size(json_object_get(json_array_get(nodes, 0), "members")));
+    TEST_ASSERT_EQUAL_STRING("mbx:foods/a1:in",
+                             json_string_value(json_array_get(json_object_get(json_array_get(nodes, 0), "members"), 0)));
+    json_decref(root);
     root = call_reply("message.list", "{\"view\":{\"kind\":\"smart\",\"id\":\"sf:inbox\"}}");
     assert_ok(root);
     TEST_ASSERT_EQUAL_INT(1, (int)json_integer_value(json_object_get(json_object_get(root, "data"), "total")));
@@ -76,6 +113,29 @@ void test_smartfolder_starters_and_inbox(void) {
     root = call_reply("message.list", "{\"view\":{\"kind\":\"smart\",\"id\":\"sf:inbox\"}}");
     assert_ok(root);
     TEST_ASSERT_EQUAL_INT(2, (int)json_integer_value(json_object_get(json_object_get(root, "data"), "total")));
+    json_decref(root);
+    root = call_reply("smartfolder.list", "{}");
+    assert_ok(root);
+    nodes = json_object_get(json_object_get(root, "data"), "nodes");
+    TEST_ASSERT_EQUAL_INT(1, (int)json_array_size(json_object_get(json_array_get(nodes, 0), "members")));
+    TEST_ASSERT_EQUAL_STRING("mbx:foods/a1:in",
+                             json_string_value(json_array_get(json_object_get(json_array_get(nodes, 0), "members"), 0)));
+    {
+        int ni;
+        json_t *child = NULL;
+
+        for (ni = 0; ni < (int)json_array_size(nodes); ni++) {
+            json_t *item = json_array_get(nodes, ni);
+
+            if (strcmp(json_string_value(json_object_get(item, "id")), "sf:u1") == 0) {
+                child = item;
+            }
+        }
+        TEST_ASSERT_NOT_NULL(child);
+        TEST_ASSERT_EQUAL_INT(1, (int)json_array_size(json_object_get(child, "members")));
+        TEST_ASSERT_EQUAL_STRING("mbx:foods/a1:later",
+                                 json_string_value(json_array_get(json_object_get(child, "members"), 0)));
+    }
     json_decref(root);
 
     root = call_reply("smartfolder.rename", "{\"id\":\"sf:u1\",\"name\":\"Desk\"}");
@@ -111,6 +171,8 @@ void test_smartfolder_starters_and_inbox(void) {
     TEST_ASSERT_EQUAL_STRING("sf:u1", json_string_value(json_object_get(json_array_get(nodes, 7), "id")));
     TEST_ASSERT_EQUAL_INT(3, (int)json_integer_value(json_object_get(json_array_get(nodes, 7), "total")));
     TEST_ASSERT_EQUAL_INT(3, (int)json_integer_value(json_object_get(json_array_get(nodes, 7), "unread")));
+    TEST_ASSERT_TRUE(json_is_false(json_object_get(json_array_get(nodes, 7), "hasChildren")));
+    TEST_ASSERT_EQUAL_INT(0, (int)json_array_size(json_object_get(json_array_get(nodes, 7), "members")));
     json_decref(root);
     root = call_reply("message.list", "{\"view\":{\"kind\":\"smart\",\"id\":\"sf:u1\"}}");
     assert_ok(root);

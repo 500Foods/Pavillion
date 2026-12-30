@@ -116,10 +116,26 @@ test("renderRow renders regions in the configured order", () => {
   expect(regionOrder).toEqual(["count", "label", "leading"]);
 });
 
-test("renderRow skips count region when unread is zero", () => {
-  const node = { id: "drafts", kind: "mailbox", label: "Drafts", selected: false, hasChildren: false, unread: 0, level: 1 };
+test("renderRow leaves the message count blank when the total is zero", () => {
+  const node = { id: "archive", kind: "mailbox", label: "Archive", selected: false, hasChildren: false, unread: 0, total: 0, level: 1 };
   const row = renderRow(node, ["leading", "label", "count"]);
-  expect(row.querySelector("[data-region='count']")).toBeNull();
+  const total = row.querySelector(".tree-row-count-total");
+  const unread = row.querySelector(".tree-row-badge-unread");
+  expect(total).not.toBeNull();
+  expect(total.textContent).toBe("");
+  expect(total.getAttribute("aria-label")).toBeNull();
+  expect(unread.classList.contains("tree-row-badge-unread-empty")).toBe(true);
+});
+
+test("renderRow keeps an empty unread box when the count is zero", () => {
+  const node = { id: "drafts", kind: "mailbox", label: "Drafts", selected: false, hasChildren: false, unread: 0, total: 12, level: 1 };
+  const row = renderRow(node, ["leading", "label", "count"]);
+  const unread = row.querySelector(".tree-row-badge-unread");
+  const total = row.querySelector(".tree-row-count-total");
+  expect(unread).not.toBeNull();
+  expect(unread.textContent).toBe("");
+  expect(unread.classList.contains("tree-row-badge-unread-empty")).toBe(true);
+  expect(total.textContent).toBe("12");
 });
 
 test("renderRow skips status region when state is idle", () => {

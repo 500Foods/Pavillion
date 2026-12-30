@@ -4230,6 +4230,42 @@ static int order_siblings(TreeNode *nodes, int n) {
     return 0;
 }
 
+/* Each mailbox keeps its own recount. Ancestors add those own numbers.
+   The account root already summed each mailbox once, so this walk stops
+   at an account and does not add the rollup a second time. */
+static void rollup_mailbox_counts(TreeNode *nodes, int n) {
+    int i;
+
+    for (i = 0; i < n; i++) {
+        int hops;
+        int cur;
+
+        if (strcmp(nodes[i].kind, "mailbox") != 0) {
+            continue;
+        }
+        hops = 0;
+        cur = i;
+        while (hops < n && nodes[cur].parent_id[0] != '\0') {
+            int j;
+            int parent = -1;
+
+            for (j = 0; j < n; j++) {
+                if (strcmp(nodes[j].id, nodes[cur].parent_id) == 0) {
+                    parent = j;
+                    break;
+                }
+            }
+            if (parent < 0 || strcmp(nodes[parent].kind, "mailbox") != 0) {
+                break;
+            }
+            nodes[parent].unread += nodes[i].unread;
+            nodes[parent].total += nodes[i].total;
+            cur = parent;
+            hops++;
+        }
+    }
+}
+
 static int account_listed(const TreeNode *nodes, int n, const char *account_id) {
     int i;
 
@@ -4466,6 +4502,7 @@ int pav_cmd_mailbox_list(json_t *args, json_t **data, PavError *err) {
             }
         }
     }
+    rollup_mailbox_counts(nodes, node_n);
     for (i = 0; i < node_n; i++) {
         if (nodes[i].parent_id[0] == '\0') {
             continue;

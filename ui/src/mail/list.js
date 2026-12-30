@@ -7,9 +7,9 @@
    is syncing, that reload waits until every account in the update is idle,
    then 200 ms. Rows past the cap are not fetched. */
 
-import { clampWidth, growWeights } from "../common/column-widths.js";
+import { clampWidth } from "../common/column-widths.js";
 import { cleanPlace } from "../common/table-place.js";
-import { iconClass } from "../common/icons/registry.js";
+import { appliedIcons, iconNode } from "../common/icons/registry.js";
 import { keepSelected, shownIds } from "../common/row-select.js";
 import { hasMarks, marksOf, toggleMark } from "../common/marks.js";
 import { queryWithMarkLabels } from "../common/icons/labels.js";
@@ -19,22 +19,80 @@ import { openColumnChooser } from "../common/column-chooser.js";
 import { dbNavigator, mountBar, navTarget, paintFooterNav } from "../common/module-bar.js";
 import { saveListExport } from "../common/list-export.js";
 import { formatInstant } from "../formats.js";
-import { groupThreaded, threadedOn, viewKeyOf } from "./thread.js";
+import { closedExcept, dateGroupOrder, domainGroupOrder, mailGroupHeader, withListGroup } from "./groups.js";
+import { groupThreaded, listModeOn, threadedOn, viewKeyOf } from "./thread.js";
 import { createSyncHold } from "./sync-hold.js";
 
 const SWATCH = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
-/* Fixed columns remember a user width. From, Subject, and the preview share
-   the spare width. A drag of one of them saves all three live widths, and
-   the next open uses those as widthGrow weights. The address column is
-   stored as "from" (To in Sent and Drafts uses the same slot). */
-const FIXED_FIELDS = ["receivedAt", "flags", "hasAttachment"];
-const GROW_FIELDS = ["from", "subject", "preview"];
-const GROW_FALLBACK = { from: 2, subject: 3, preview: 2 };
-const MAIL_HIDEABLE = ["from", "subject", "preview", "receivedAt", "flags", "hasAttachment"];
+/* Fixed columns remember a user width. The attachment column is 30 px and
+   is not one of them: a saved width does not apply and it does not resize.
+   Subject is the only column that grows with the pane. From and the preview
+   stay at a fixed width. The address column is stored as "from" (To in Sent
+   and Drafts uses the same slot). A saved Subject width is ignored. */
+const FIXED_FIELDS = ["receivedAt", "flags", "size", "from", "preview"];
+export const FROM_COLUMN_WIDTH = 180;
+export const PREVIEW_COLUMN_WIDTH = 160;
+const MAIL_HIDEABLE = ["from", "subject", "preview", "receivedAt", "flags", "size", "hasAttachment"];
+const SIZE_UNITS = ["B", "KB", "MB", "GB", "TB"];
+/* One flag glyph, the gap between glyphs, and the cell's horizontal padding,
+   at the list's unscaled font. Three glyphs is the floor. */
+const FLAG_SLOT = 16;
+const FLAG_GAP = 3;
+const FLAG_PAD = 12;
 
 /* Groups of three digits. Locale-independent, so 10000 is always 10,000. */
 function groupDigits(n) {
   return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+/* Whole number, a space, then a unit. The unit steps at 1,000 so the number
+   stays under 1,000. A sum can pass MB, so GB and TB are in the same steps. */
+export function formatCompactSize(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n < 0) {
+    return "";
+  }
+  let value = n;
+  let unit = 0;
+  while (unit < SIZE_UNITS.length - 1 && value >= 1000) {
+    value /= 1000;
+    unit += 1;
+  }
+  let rounded = Math.round(value);
+  if (rounded >= 1000 && unit < SIZE_UNITS.length - 1) {
+    rounded = Math.round(rounded / 1000);
+    unit += 1;
+  }
+  return `${rounded} ${SIZE_UNITS[unit]}`;
+}
+
+/* Width for `slots` flag glyphs, and at least three. */
+export function flagsColumnWidth(slots) {
+  const count = Number.isFinite(slots) ? Math.floor(slots) : 0;
+  const n = Math.max(3, count);
+  return FLAG_PAD + n * FLAG_SLOT + (n - 1) * FLAG_GAP;
+}
+
+function flagSlots(row) {
+  if (!row || typeof row !== "object") {
+    return 0;
+  }
+  let n = 0;
+  if (row.seen === false) n += 1;
+  if (row.flagged === true) n += 1;
+  if (row.answered === true) n += 1;
+  if (row.forwarded === true) n += 1;
+  if (row.serverOnly === true) n += 3;
+  n += marksOf(row).length;
+  return n;
+}
+
+function widestFlags(rows) {
+  let n = 0;
+  for (const row of rows || []) {
+    n = Math.max(n, flagSlots(row));
+  }
+  return n;
 }
 
 /* Plain number when the folder fits. Otherwise how many of total are listed. */
@@ -67,22 +125,29 @@ function rowData(cell) {
   return data && typeof data === "object" ? data : {};
 }
 
-const LIST_ICONS = {
-  "fa-flag": iconClass("mail.list.flag"),
-  "fa-reply": iconClass("mail.list.reply"),
-  "fa-share": iconClass("mail.list.share"),
-  "fa-paperclip": iconClass("mail.list.file"),
+const LIST_ICON_KEYS = {
+  "fa-flag": "mail.list.flag",
+  "fa-reply": "mail.list.reply",
+  "fa-share": "mail.list.share",
+  "fa-paperclip": "mail.list.file",
 };
 
+/* Settings → Icons wins. The shipped class is only the fallback. */
 function icon(doc, name, mark) {
-  const node = doc.createElement("i");
-  const base = LIST_ICONS[name] || `fa-solid ${name}`;
-  node.className = mark ? `${base} ${mark}` : base;
-  node.setAttribute("aria-hidden", "true");
-  node.draggable = false;
-  node.style.pointerEvents = "none";
-  node.style.setProperty("-webkit-user-drag", "none");
-  return node;
+  const key = LIST_ICON_KEYS[name];
+  const node = key ? iconNode(key, { icons: appliedIcons(), documentRef: doc }) : null;
+  const el = node || doc.createElement("i");
+  if (!node) {
+    el.className = `fa-solid ${name}`;
+  }
+  if (mark) {
+    el.classList.add(mark);
+  }
+  el.setAttribute("aria-hidden", "true");
+  el.draggable = false;
+  el.style.pointerEvents = "none";
+  el.style.setProperty("-webkit-user-drag", "none");
+  return el;
 }
 
 export function createMailList(api, pane, options = {}) {
@@ -94,6 +159,7 @@ export function createMailList(api, pane, options = {}) {
   pane.replaceChildren(host);
 
   let table = null;
+  let pinchOnShow = false;
   let listScale = { width: 1, font: 1 };
   let tableAddress = "";
   let generation = 0;
@@ -137,8 +203,42 @@ export function createMailList(api, pane, options = {}) {
     return readWidths(FIXED_FIELDS);
   }
 
-  function savedGrow() {
-    return readWidths(GROW_FIELDS);
+  function sameOrder(left, right) {
+    return left.length === right.length && left.every((name, index) => name === right[index]);
+  }
+
+  /* A saved order from before Flags moved and Size arrived keeps a custom
+     drag. The old default is rewritten so Flags is first and Size sits
+     before the attachment. */
+  function migrateMailOrder(raw) {
+    const names = [];
+    for (const field of raw) {
+      if (typeof field !== "string" || field === "") {
+        continue;
+      }
+      const name = field === "from" || field === "to" ? addressField : field;
+      if (!names.includes(name)) {
+        names.push(name);
+      }
+    }
+    const old = ["swatch", addressField, "subject", "preview", "receivedAt", "flags", "hasAttachment"];
+    const bare = [addressField, "subject", "preview", "receivedAt", "flags", "hasAttachment"];
+    if (sameOrder(names, old) || sameOrder(names, bare)) {
+      return ["swatch", "flags", addressField, "subject", "preview", "receivedAt", "size", "hasAttachment"];
+    }
+    if (!names.includes("size")) {
+      const at = names.indexOf("hasAttachment");
+      if (at >= 0) {
+        names.splice(at, 0, "size");
+      } else {
+        names.push("size");
+      }
+    }
+    if (!names.includes("flags")) {
+      const swatch = names.indexOf("swatch");
+      names.splice(swatch >= 0 ? swatch + 1 : 0, 0, "flags");
+    }
+    return names;
   }
 
   function applyOrder(cols) {
@@ -147,8 +247,7 @@ export function createMailList(api, pane, options = {}) {
       return cols;
     }
     const rank = new Map();
-    raw.forEach((field, index) => {
-      const name = field === "from" || field === "to" ? addressField : field;
+    migrateMailOrder(raw).forEach((name, index) => {
       if (!rank.has(name)) {
         rank.set(name, index);
       }
@@ -170,11 +269,12 @@ export function createMailList(api, pane, options = {}) {
 
   function mailChooser() {
     return [
+      { field: "flags", title: "Flags" },
       { field: addressField, title: addressTitle },
       { field: "subject", title: "Subject" },
       { field: "preview", title: "Preview" },
       { field: "receivedAt", title: "Time" },
-      { field: "flags", title: "Flags" },
+      { field: "size", title: "Size" },
       { field: "hasAttachment", title: "Attachment" },
     ];
   }
@@ -208,17 +308,16 @@ export function createMailList(api, pane, options = {}) {
   }
 
   function columns() {
+    const rows = shown;
     const saved = savedWidths();
-    const share = growWeights(savedGrow(), GROW_FIELDS, GROW_FALLBACK);
     const hidden = new Set(hiddenColumns());
-    const shown = (field) => !hidden.has(storedMailField(field));
+    const columnShown = (field) => !hidden.has(storedMailField(field));
     const fixed = (field, width, minWidth, extra) => ({
-      headerSort: false,
       field,
       width: saved[field] || width,
       minWidth,
       ...(saved[field] ? { lockWidth: true } : {}),
-      visible: shown(field),
+      visible: columnShown(field),
       ...extra,
     });
     return applyOrder([
@@ -241,43 +340,14 @@ export function createMailList(api, pane, options = {}) {
         },
       },
       {
-        title: addressTitle,
-        field: addressField,
-        headerSort: false,
-        widthGrow: share.from,
-        minWidth: 96,
-        visible: shown(addressField),
-        formatter: (cell) => textCell(cell, doc),
-      },
-      {
-        title: "Subject",
-        field: "subject",
-        headerSort: false,
-        widthGrow: share.subject,
-        minWidth: 120,
-        visible: shown("subject"),
-        formatter: (cell) => textCell(cell, doc),
-      },
-      {
-        title: "Preview",
-        field: "preview",
-        headerSort: false,
-        widthGrow: share.preview,
-        minWidth: 80,
-        visible: shown("preview"),
-        formatter: (cell) => textCell(cell, doc),
-      },
-      fixed("receivedAt", 108, 72, {
-        title: "Time",
-        formatter: (cell) => {
-          const span = doc.createElement("span");
-          span.textContent = formatInstant(cell.getValue(), "dateShort");
-          return span;
-        },
-      }),
-      fixed("flags", 84, 72, {
         title: "Flags",
+        field: "flags",
+        headerSort: false,
         hozAlign: "center",
+        width: Math.max(flagsColumnWidth(widestFlags(rows)), saved.flags || 0),
+        minWidth: flagsColumnWidth(3),
+        lockWidth: true,
+        visible: columnShown("flags"),
         formatter: (cell) => {
           const data = rowData(cell);
           const wrap = doc.createElement("span");
@@ -302,19 +372,115 @@ export function createMailList(api, pane, options = {}) {
             mark.textContent = "server";
             wrap.append(mark);
           }
+          for (const name of marksOf(data)) {
+            const node = iconNode(`filter.${name}`, { icons: appliedIcons(), documentRef: doc });
+            if (!node) {
+              continue;
+            }
+            node.classList.add("pav-row-mark");
+            node.draggable = false;
+            node.style.pointerEvents = "none";
+            node.style.setProperty("-webkit-user-drag", "none");
+            wrap.append(node);
+          }
           return wrap;
         },
+      },
+      {
+        title: addressTitle,
+        field: addressField,
+        sorter: "string",
+        width: saved.from || FROM_COLUMN_WIDTH,
+        minWidth: 96,
+        ...(saved.from ? { lockWidth: true } : {}),
+        visible: columnShown(addressField),
+        formatter: (cell) => textCell(cell, doc),
+        bottomCalc(_values, data) {
+          return Array.isArray(data) ? data.length : 0;
+        },
+        bottomCalcFormatter(cell) {
+          const span = doc.createElement("span");
+          const n = Number(cell.getValue());
+          span.textContent = Number.isFinite(n) ? groupDigits(n) : "";
+          return span;
+        },
+      },
+      {
+        title: "Subject",
+        field: "subject",
+        sorter: "string",
+        widthGrow: 1,
+        minWidth: 120,
+        visible: columnShown("subject"),
+        formatter: (cell) => textCell(cell, doc),
+      },
+      {
+        title: "Preview",
+        field: "preview",
+        headerSort: false,
+        width: saved.preview || PREVIEW_COLUMN_WIDTH,
+        minWidth: 80,
+        ...(saved.preview ? { lockWidth: true } : {}),
+        visible: columnShown("preview"),
+        formatter: (cell) => textCell(cell, doc),
+      },
+      fixed("receivedAt", 108, 72, {
+        title: "Time",
+        sorter: "number",
+        formatter: (cell) => {
+          const span = doc.createElement("span");
+          span.textContent = formatInstant(cell.getValue(), "dateShort");
+          return span;
+        },
       }),
-      fixed("hasAttachment", 36, 36, {
+      {
+        field: "size",
+        title: "Size",
+        sorter: "number",
+        width: Math.max(saved.size || 0, 72),
+        minWidth: 64,
+        lockWidth: true,
+        visible: columnShown("size"),
+        hozAlign: "right",
+        formatter: (cell) => {
+          const span = doc.createElement("span");
+          span.className = "mail-size";
+          span.textContent = formatCompactSize(cell.getValue());
+          return span;
+        },
+        bottomCalc(values) {
+          let sum = 0;
+          for (const value of Array.isArray(values) ? values : []) {
+            const n = Number(value);
+            if (Number.isFinite(n) && n > 0) {
+              sum += n;
+            }
+          }
+          return sum;
+        },
+        bottomCalcFormatter(cell) {
+          const span = doc.createElement("span");
+          span.className = "mail-size";
+          span.textContent = formatCompactSize(cell.getValue());
+          return span;
+        },
+      },
+      {
+        field: "hasAttachment",
         title: "",
+        headerSort: false,
+        width: 30,
+        minWidth: 30,
+        resizable: false,
         hozAlign: "center",
+        visible: columnShown("hasAttachment"),
         formatter: (cell) => {
           if (cell.getValue() !== true) {
             return textCell({ getValue: () => "" }, doc);
           }
           return icon(doc, "fa-paperclip", "mail-file");
         },
-      }),
+      },
     ]);
   }
 
@@ -364,14 +530,88 @@ export function createMailList(api, pane, options = {}) {
     return viewKeyOf(mailboxId, searchQuery !== "");
   }
 
+  function modeMap() {
+    return typeof options.threadedMap === "function" ? options.threadedMap() : {};
+  }
+
+  function listModeNow() {
+    return listModeOn(modeMap(), currentViewKey());
+  }
+
   function threadedNow() {
-    const map = typeof options.threadedMap === "function" ? options.threadedMap() : {};
-    return threadedOn(map, currentViewKey());
+    return threadedOn(modeMap(), currentViewKey());
+  }
+
+  function groupedNow() {
+    const mode = listModeNow();
+    return mode === "date" || mode === "domain";
   }
 
   function ordered(rows) {
     const list = Array.isArray(rows) ? rows : [];
-    return threadedNow() ? groupThreaded(list) : list;
+    if (threadedNow()) {
+      return groupThreaded(list);
+    }
+    /* The command returns newest first. The list shows oldest at the top.
+       Unthreaded search stays in relevance order. */
+    const flat = searchQuery !== "" ? list.slice() : list.slice().reverse();
+    if (groupedNow()) {
+      return withListGroup(flat, listModeNow());
+    }
+    return flat;
+  }
+
+  function keptGroup(rows) {
+    const ids = (Array.isArray(rows) ? rows : []).map((row) => row && row.id).filter((id) => typeof id === "string" && id !== "");
+    const id = selected !== "" && ids.includes(selected) ? selected : defaultShownId(ids);
+    const row = (Array.isArray(rows) ? rows : []).find((item) => item && item.id === id);
+    return row && row.listGroup != null ? String(row.listGroup) : "";
+  }
+
+  function groupOrderFor(rows) {
+    const labels = [];
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const key = row && row.listGroup != null ? String(row.listGroup) : "";
+      if (key !== "" && !labels.includes(key)) {
+        labels.push(key);
+      }
+    }
+    return listModeNow() === "domain" ? domainGroupOrder(labels) : dateGroupOrder(labels);
+  }
+
+  function defaultShownId(nextIds) {
+    if (nextIds.length === 0) {
+      return "";
+    }
+    if (searchQuery !== "" && !threadedNow()) {
+      return nextIds[0];
+    }
+    return nextIds[nextIds.length - 1];
+  }
+
+  /* Threaded keeps conversation order. The four sortable columns turn
+     off while that view is on, and an active sort is cleared. */
+  function syncHeaderSort() {
+    if (!table || typeof table.setHeaderSort !== "function") {
+      return;
+    }
+    const on = !threadedNow();
+    for (const field of [addressField, "subject", "receivedAt", "size"]) {
+      table.setHeaderSort(field, on);
+    }
+    if (!on && typeof table.clearSort === "function") {
+      table.clearSort();
+    }
+  }
+
+  /* Width follows the marks on the listed rows. The header is not measured:
+     its title stretches to the column, so that measure grew on every redraw. */
+  function fitFlagColumn() {
+    if (!table || typeof table.setColumnWidth !== "function") {
+      return;
+    }
+    const saved = savedWidths().flags || 0;
+    table.setColumnWidth("flags", Math.max(flagsColumnWidth(widestFlags(shown)), saved), true);
   }
 
   function show(rows) {
@@ -385,6 +625,10 @@ export function createMailList(api, pane, options = {}) {
       }
       noted = true;
       markList(`wait stop: mail list ${rowCount} (ready)`);
+      if (pinchOnShow && table && typeof table.openOnly === "function") {
+        pinchOnShow = false;
+        table.openOnly(keptGroup(shown), true);
+      }
     };
     markList(`wait start: mail list ${rowCount}`);
     const switching = scrollMailbox !== mailboxId;
@@ -399,13 +643,21 @@ export function createMailList(api, pane, options = {}) {
       table = null;
     }
     tableAddress = addressField;
+    const grouped = groupedNow();
     if (!table) {
       table = createTable(host, {
         id: "mail",
         columns: columns(),
         data: shown,
+        rowMarks: false,
         rowId: "id",
         select: "many",
+        ...(grouped ? {
+          groupBy: "listGroup",
+          groupHeader: (value, count) => mailGroupHeader(value, count, doc),
+          groupOrder: (rows) => groupOrderFor(rows),
+          closedGroups: closedExcept(shown, keptGroup(shown)),
+        } : {}),
         filter: true,
         indicator: true,
         onIndicatorHeader: chooseColumns,
@@ -433,34 +685,37 @@ export function createMailList(api, pane, options = {}) {
           if (typeof options.saveTableWidths !== "function") {
             return;
           }
-          const growKey = field === addressField ? "from" : field;
-          if (GROW_FIELDS.includes(growKey)) {
+          const stored = field === "from" || field === "to" ? "from" : field;
+          /* Dragging Subject, the only grow column, moves the fixed column
+             beside it. Save that neighbor. Subject itself is not saved. */
+          if (stored === "subject") {
             if (!table || typeof table.widths !== "function") {
               return;
             }
             const live = table.widths();
+            const next = { ...savedWidths() };
             const address = clampWidth(live[addressField]);
-            const subject = clampWidth(live.subject);
             const preview = clampWidth(live.preview);
-            if (address === null || subject === null || preview === null) {
-              return;
+            if (address !== null) {
+              next.from = address;
             }
-            options.saveTableWidths("mail", {
-              ...savedWidths(),
-              from: address,
-              subject,
-              preview,
-            });
+            if (preview !== null) {
+              next.preview = preview;
+            }
+            delete next.subject;
+            options.saveTableWidths("mail", next);
             return;
           }
-          if (!FIXED_FIELDS.includes(field)) {
+          if (!FIXED_FIELDS.includes(stored)) {
             return;
           }
           const kept = clampWidth(width);
           if (kept === null) {
             return;
           }
-          options.saveTableWidths("mail", { ...savedGrow(), ...savedWidths(), [field]: kept });
+          const next = { ...savedWidths(), [stored]: kept };
+          delete next.subject;
+          options.saveTableWidths("mail", next);
         },
         onColumnMoved(order) {
           if (typeof options.saveTableOrder !== "function") {
@@ -475,6 +730,8 @@ export function createMailList(api, pane, options = {}) {
       }
       applyMarkFilter();
       bindListMenu();
+      fitFlagColumn();
+      syncHeaderSort();
       scrollMailbox = mailboxId;
       return Promise.resolve(selectShown(shown, switching, scroll));
     }
@@ -486,10 +743,18 @@ export function createMailList(api, pane, options = {}) {
       if (!table || mailboxId !== stamp) {
         return;
       }
+      /* replaceData keeps the previous folder's scroll. A saved place
+         comes back. Anything else starts at the top, then the newest
+         row is revealed. */
       if (switching && typeof table.setScroll === "function") {
         table.setScroll(placeMatches && scroll ? scroll : { top: 0, left: 0 });
       }
+      fitFlagColumn();
       applyMarkFilter();
+      syncHeaderSort();
+      if (switching && groupedNow() && typeof table.openOnly === "function") {
+        table.openOnly(keptGroup(shown), false);
+      }
       return selectShown(shown, switching, scroll);
     });
   }
@@ -703,7 +968,7 @@ export function createMailList(api, pane, options = {}) {
       }
     }
     if (table && typeof table.setData === "function") {
-      void table.setData(shown);
+      void Promise.resolve(table.setData(shown)).then(() => fitFlagColumn());
     }
     applyMarkFilter();
   }
@@ -713,7 +978,12 @@ export function createMailList(api, pane, options = {}) {
       return;
     }
     const nextIds = typeof table.ids === "function" ? shownIds(table.ids()) : rowIds(rows);
-    const next = keepSelected(nextIds, selected, lastShown.length > 0 ? lastShown : nextIds);
+    const opening = selected === "";
+    let next = keepSelected(nextIds, selected, lastShown.length > 0 ? lastShown : nextIds);
+    if (opening && nextIds.length > 0) {
+      next = defaultShownId(nextIds);
+    }
+    const jumpToNewest = opening && next !== "" && next === nextIds[nextIds.length - 1];
     lastShown = nextIds;
     if (next !== "") {
       const changed = selected !== next;
@@ -726,7 +996,7 @@ export function createMailList(api, pane, options = {}) {
         picked = [selected];
       }
       table.selectMany(picked);
-      table.select(selected, { reveal: switching ? !pinnedScroll(scroll) : false });
+      table.select(selected, { reveal: jumpToNewest || (switching && !pinnedScroll(scroll)) });
       if (changed) {
         savePlace({ selected });
       }
@@ -805,7 +1075,7 @@ export function createMailList(api, pane, options = {}) {
   function choose() {
     const rows = ids();
     if (selected === "" && rows.length > 0) {
-      selected = rows[0];
+      selected = defaultShownId(rows);
       picked = [selected];
       paintPicked();
       savePlace({ selected });
@@ -999,12 +1269,13 @@ export function createMailList(api, pane, options = {}) {
       receivedAt: row.receivedAt,
       seen: row.seen === true,
       flagged: row.flagged === true,
+      size: formatCompactSize(row.size),
       hasAttachment: row.hasAttachment === true,
     }));
     try {
       await saveListExport(api, options.host, "messages", format, rows,
-        ["from", "to", "subject", "preview", "receivedAt", "seen", "flagged", "hasAttachment"],
-        ["From", "To", "Subject", "Preview", "Time", "Read", "Flagged", "Attachment"]);
+        ["from", "to", "subject", "preview", "receivedAt", "seen", "flagged", "size", "hasAttachment"],
+        ["From", "To", "Subject", "Preview", "Time", "Read", "Flagged", "Size", "Attachment"]);
     } catch (err) {
       if (typeof options.onError === "function") options.onError(err instanceof Error ? err.message : String(err ?? ""));
     }
@@ -1091,7 +1362,7 @@ export function createMailList(api, pane, options = {}) {
       if (options.actions && typeof options.actions.markRead === "function") {
         void Promise.resolve(options.actions.markRead(row)).then(() => {
           if (table && typeof table.setData === "function") {
-            void table.setData(shown);
+            void Promise.resolve(table.setData(shown)).then(() => fitFlagColumn());
           }
         });
       }
@@ -1144,21 +1415,56 @@ export function createMailList(api, pane, options = {}) {
     threaded() {
       return threadedNow();
     },
+    listMode() {
+      return listModeNow();
+    },
     viewKey() {
       return currentViewKey();
     },
     setThreaded(on) {
+      return this.setListMode(on === true ? "threaded" : "unthreaded");
+    },
+    setListMode(mode) {
+      const next = mode === "threaded" || mode === "date" || mode === "domain" ? mode : "unthreaded";
       const key = currentViewKey();
-      if (key === "" || typeof options.saveThreaded !== "function") {
+      if (key === "" || listModeNow() === next) {
         return Promise.resolve();
       }
-      return Promise.resolve(options.saveThreaded(key, on === true)).then(() => {
-        shown = ordered(rawRows);
-        if (table && typeof table.setData === "function") {
-          return table.setData(shown).then(() => selectShown(shown, false, null));
+      const wasGrouped = groupedNow();
+      const save = typeof options.saveListMode === "function"
+        ? options.saveListMode(key, next)
+        : (typeof options.saveThreaded === "function" ? options.saveThreaded(key, next === "threaded") : undefined);
+      return Promise.resolve(save).then(() => {
+        const willGroup = next === "date" || next === "domain";
+        if (table && wasGrouped !== willGroup) {
+          table.destroy();
+          table = null;
         }
-        return undefined;
+        pinchOnShow = willGroup;
+        if (!table) {
+          return show(rawRows);
+        }
+        shown = ordered(rawRows);
+        return Promise.resolve(table.setData(shown)).then(() => {
+          fitFlagColumn();
+          syncHeaderSort();
+          if (pinchOnShow && typeof table.openOnly === "function") {
+            pinchOnShow = false;
+            table.openOnly(keptGroup(shown), true);
+          }
+          return selectShown(shown, false, null);
+        });
       });
+    },
+    expandGroups() {
+      if (groupedNow() && table && typeof table.expandAll === "function") {
+        table.expandAll();
+      }
+    },
+    collapseGroups() {
+      if (groupedNow() && table && typeof table.collapseAll === "function") {
+        table.collapseAll();
+      }
     },
     hasId(id) {
       return typeof id === "string" && id !== "" && shown.some((row) => row && row.id === id);
@@ -1179,6 +1485,11 @@ export function createMailList(api, pane, options = {}) {
         return;
       }
       armMarkReadRow(row, row.id, false);
+    },
+    refreshIcons() {
+      if (table && typeof table.reformat === "function") {
+        table.reformat();
+      }
     },
     setZoom(widthScale, fontScale) {
       listScale = { width: widthScale, font: fontScale };

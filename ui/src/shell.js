@@ -42,7 +42,7 @@ import {
 } from "./mail/msg-tab.js";
 import { createDraftTabs, draftTitle } from "./mail/compose.js";
 import { dropPaintedIcons, startComposeWarm, stopComposeWarm } from "./compose/host.js";
-import { createMailNav } from "./mail/nav.js";
+import { createMailNav, mailOpenId } from "./mail/nav.js";
 import { createMailSearch } from "./mail/search.js";
 import { createMailToolbar, mailboxPath } from "./mail/toolbar.js";
 import { createMailActions } from "./mail/actions.js";
@@ -267,12 +267,14 @@ function paintMailPath(mailboxId) {
 }
 
 function paintThreadedMode() {
-  const on = mailList && typeof mailList.threaded === "function" ? mailList.threaded() : false;
+  const mode = mailList && typeof mailList.listMode === "function"
+    ? mailList.listMode()
+    : (mailList && typeof mailList.threaded === "function" && mailList.threaded() ? "threaded" : "unthreaded");
   if (mailToolbar && typeof mailToolbar.setMode === "function") {
-    mailToolbar.setMode(on);
+    mailToolbar.setMode(mode);
   }
   if (mailReader && typeof mailReader.setThreaded === "function") {
-    mailReader.setThreaded(on);
+    mailReader.setThreaded(mode === "threaded");
   }
 }
 
@@ -1077,6 +1079,9 @@ function applyIcons() {
   }
   if (draftTabs && typeof draftTabs.refreshIcons === "function") {
     draftTabs.refreshIcons();
+  }
+  if (mailList && typeof mailList.refreshIcons === "function") {
+    mailList.refreshIcons();
   }
   if (iconsPanel && typeof iconsPanel.paintRows === "function") {
     iconsPanel.paintRows();
@@ -4858,19 +4863,26 @@ export async function startShell(surface, nextApi, nextHost, result) {
     }
     const node = mailTree.getNode(data.id);
     const next = on ? [...new Set([...marksOf(node || data), name])] : marksOf(node || data).filter((item) => item !== name);
+    function paintMarks(marks) {
+      for (const item of mailTree.model.toArray()) {
+        if (item && (item.id === data.id || item.sourceId === data.id)) {
+          mailTree.patchNode(item.id, { marks });
+        }
+      }
+    }
     if (node) {
-      mailTree.patchNode(data.id, { marks: next });
+      paintMarks(next);
     }
     const kind = data.kind === "account" || (node && node.kind === "account") ? "account" : "mailbox";
     if (api.mark && typeof api.mark.set === "function") {
       try {
         const reply = await api.mark.set({ kind, id: data.id, mark: name, on });
         if (reply && Array.isArray(reply.marks) && node) {
-          mailTree.patchNode(data.id, { marks: marksOf(reply) });
+          paintMarks(marksOf(reply));
         }
       } catch {
         if (node) {
-          mailTree.patchNode(data.id, { marks: toggleMark(next, name) });
+          paintMarks(toggleMark(next, name));
         }
       }
     }
@@ -4941,7 +4953,8 @@ export async function startShell(surface, nextApi, nextHost, result) {
         return;
       }
       showNav("mail");
-      openHome("mail", { mailboxId: nodeId });
+      const openId = mailOpenId(node);
+      openHome("mail", { mailboxId: openId !== "" ? openId : nodeId });
     });
 
     function rememberHiddenRoots() {
@@ -5080,6 +5093,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
       history: () => historyCtl,
       list: () => mailList,
       tree: () => mailTree,
+      root: mountRoot,
       mailboxOf(id) {
         if (!mailTree || typeof mailTree.getNode !== "function") {
           return { role: "", swatch: "" };
@@ -5109,7 +5123,16 @@ export async function startShell(surface, nextApi, nextHost, result) {
       bindRowMenu(mailTree.container, {
         rowData(row) {
           const node = mailTree.getNode(row.dataset.nodeId || "");
-          return node ? { id: node.id, kind: node.kind, marks: marksOf(node) } : null;
+          if (!node) {
+            return null;
+          }
+          if (typeof node.sourceId === "string" && node.sourceId !== "") {
+            const source = mailTree.getNode(node.sourceId);
+            if (source) {
+              return { id: source.id, kind: source.kind, marks: marksOf(source) };
+            }
+          }
+          return { id: node.id, kind: node.kind, marks: marksOf(node) };
         },
         onSelect(row) {
           const nodeId = row.dataset.nodeId || "";
@@ -5338,12 +5361,23 @@ export async function startShell(surface, nextApi, nextHost, result) {
           void mailSearch.clear();
         }
       },
-      onMode(threaded) {
-        if (mailList && typeof mailList.setThreaded === "function") {
-          void mailList.setThreaded(threaded === true);
+      onMode(mode) {
+        const next = mode === true ? "threaded" : mode === false ? "unthreaded" : mode;
+        if (mailList && typeof mailList.setListMode === "function") {
+          void mailList.setListMode(next);
         }
         if (mailReader && typeof mailReader.setThreaded === "function") {
-          mailReader.setThreaded(threaded === true);
+          mailReader.setThreaded(next === "threaded");
+        }
+      },
+      onExpand() {
+        if (mailList && typeof mailList.expandGroups === "function") {
+          mailList.expandGroups();
+        }
+      },
+      onCollapse() {
+        if (mailList && typeof mailList.collapseGroups === "function") {
+          mailList.collapseGroups();
         }
       },
       onCompose(mode) {
@@ -5423,6 +5457,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
         history: () => historyCtl,
         list: () => mailList,
         tree: () => mailTree,
+        root: mountRoot,
         onError: showBanner,
         openIconWizard: wizardForCaller,
         iconLibraries: () => ui.iconLibraries,
@@ -5458,15 +5493,15 @@ export async function startShell(surface, nextApi, nextHost, result) {
       threadedMap() {
         return ui.mail && ui.mail.threaded ? ui.mail.threaded : {};
       },
-      saveThreaded(key, on) {
+      saveListMode(key, mode) {
         if (!ui.mail) {
           ui.mail = { threaded: {} };
         }
         if (!ui.mail.threaded || typeof ui.mail.threaded !== "object") {
           ui.mail.threaded = {};
         }
-        if (on === true) {
-          ui.mail.threaded[key] = true;
+        if (mode === "threaded" || mode === "date" || mode === "domain") {
+          ui.mail.threaded[key] = mode;
         } else {
           delete ui.mail.threaded[key];
         }

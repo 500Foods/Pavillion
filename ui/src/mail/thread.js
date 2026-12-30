@@ -1,4 +1,5 @@
-/* N-6c. Threaded list order: newest thread first, oldest to newest inside. */
+/* Threaded list order: oldest thread first, oldest to newest inside.
+   The newest conversation is at the bottom. */
 
 export function viewKeyOf(mailboxId, searching) {
   if (searching) {
@@ -7,8 +8,23 @@ export function viewKeyOf(mailboxId, searching) {
   return typeof mailboxId === "string" ? mailboxId : "";
 }
 
+/* A stored true is Threaded. Date and Domain share this map. */
+export function listModeOn(map, viewKey) {
+  if (!map || typeof viewKey !== "string" || viewKey === "") {
+    return "unthreaded";
+  }
+  const value = map[viewKey];
+  if (value === true || value === "threaded") {
+    return "threaded";
+  }
+  if (value === "date" || value === "domain") {
+    return value;
+  }
+  return "unthreaded";
+}
+
 export function threadedOn(map, viewKey) {
-  return Boolean(map && typeof viewKey === "string" && viewKey !== "" && map[viewKey] === true);
+  return listModeOn(map, viewKey) === "threaded";
 }
 
 export function groupThreaded(rows) {
@@ -42,9 +58,9 @@ export function groupThreaded(rows) {
   });
   ordered.sort((a, b) => {
     if (a.newest !== b.newest) {
-      return b.newest - a.newest;
+      return a.newest - b.newest;
     }
-    return String(b.newestId).localeCompare(String(a.newestId));
+    return String(a.newestId).localeCompare(String(b.newestId));
   });
   const out = [];
   for (const group of ordered) {

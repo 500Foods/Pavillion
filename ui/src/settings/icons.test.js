@@ -159,7 +159,11 @@ test("Icons groups the registry, checks defaults, and searches by name", () => {
   expect(host.querySelector('[data-group="Nav"]')).not.toBeNull();
   expect(host.querySelector('[data-group="Mail list"]')).not.toBeNull();
   expect(host.querySelector('[data-row-id="nav.mail"] .pav-icon-default').dataset.default).toBe("1");
+  expect(host.querySelector('[data-row-id="nav.mail"] .pav-icon-default .fa-check')).not.toBeNull();
+  expect(host.querySelector('[data-row-id="nav.update"] .pav-icon-cell .fa-star')).not.toBeNull();
   expect(host.querySelector('[data-row-id="nav.update"] .pav-icon-default').dataset.default).toBeUndefined();
+  expect(host.querySelector(".pav-icon-label-edit")).toBeNull();
+  expect(host.querySelector("#icons-tree").pavTableOptions.rowHeight).toBe(48);
   expect(host.querySelector('[data-row-id="nav.mail"] .pav-icon-format').textContent).toBe("PNG");
   expect(host.querySelector('[data-row-id="nav.update"] .pav-icon-format').textContent).toBe("Font Awesome");
   expect(host.querySelector('.pav-icon-wizard .pav-icon-mode[aria-pressed="true"]').textContent).toBe("PNG");
@@ -224,7 +228,7 @@ test("Icons has a search field and the Accounts filter strip", async () => {
   host.remove();
 });
 
-test("a table label saves, an empty label uses the name, and Revert all clears it", async () => {
+test("a saved label shows in the column, the caption field saves it, and Revert all clears it", async () => {
   const ui = {
     icons: {},
     iconLabels: {},
@@ -234,18 +238,23 @@ test("a table label saves, an empty label uses the name, and Revert all clears i
   };
   const host = document.createElement("div");
   document.body.append(host);
-  mountIconsPanel(host, iconCtx(ui));
+  const panel = mountIconsPanel(host, iconCtx(ui));
   host.querySelector('[data-row-id="filter.briefcase"]').click();
   await flush();
-  const input = host.querySelector('[data-row-id="filter.briefcase"] .pav-icon-label-edit');
-  expect(input).not.toBeNull();
-  expect(input.value).toBe("");
+  const shown = host.querySelector('[data-row-id="filter.briefcase"] .pav-icon-label-text');
+  expect(shown).not.toBeNull();
+  expect(shown.textContent).toBe("");
+  expect(host.querySelector(".pav-icon-label-edit")).toBeNull();
   expect(host.querySelector('[data-row-id="filter.briefcase"] .pav-icon-default').dataset.default).toBe("1");
-  input.value = "Project";
-  input.dispatchEvent(new Event("change", { bubbles: true }));
+  const field = host.querySelector(".pav-icon-label-field");
+  expect(field.value).toBe("Briefcase");
+  field.value = "Project";
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(panel.draftState().save).toBe(true);
+  await panel.save();
   await flush();
   expect(ui.iconLabels["filter.briefcase"]).toBe("Project");
-  expect(host.querySelector('[data-row-id="filter.briefcase"] .pav-icon-label-edit').value).toBe("Project");
+  expect(host.querySelector('[data-row-id="filter.briefcase"] .pav-icon-label-text').textContent).toBe("Project");
   expect(host.querySelector('[data-row-id="filter.briefcase"] .pav-icon-default').dataset.default).toBeUndefined();
   expect(host.querySelector(".pav-icon-crumb-name").value).toBe("Project");
   host.querySelector("#icons-search").value = "Project";
@@ -254,6 +263,10 @@ test("a table label saves, an empty label uses the name, and Revert all clears i
   buttonNamed(host, "Revert all").click();
   await flush();
   expect(ui.iconLabels["filter.briefcase"]).toBeUndefined();
+  const search = host.querySelector("#icons-search");
+  search.value = "";
+  search.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(host.querySelector('[data-row-id="filter.briefcase"] .pav-icon-label-text').textContent).toBe("");
   host.remove();
 });
 

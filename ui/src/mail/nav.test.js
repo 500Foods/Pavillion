@@ -4,7 +4,7 @@
 import { expect, test, vi } from "vitest";
 import { createApi } from "../api.js";
 import { setAppliedIcons } from "../common/icons/registry.js";
-import { createMailNav } from "./nav.js";
+import { createMailNav, mailOpenId } from "./nav.js";
 
 function transport() {
   const listeners = new Set();
@@ -103,8 +103,18 @@ test("smart folders sit above the accounts", async () => {
   const nav = createMailNav(api, el);
   await settled();
 
-  const roots = [...el.querySelectorAll("[role='treeitem']")].filter((row) => row.getAttribute("aria-level") === "1");
+  const roots = [...el.querySelectorAll("[role='treeitem']")].filter((item) => item.getAttribute("aria-level") === "1");
   expect(roots[0].dataset.nodeId).toBe("sf:inbox");
+  const children = [...el.querySelector(".tree").children];
+  const smartAt = children.findIndex((item) => item.getAttribute("data-node-id") === "sf:inbox");
+  const ruleAt = children.findIndex((item) => item.classList.contains("tree-rule"));
+  const foodsAt = children.findIndex((item) => item.getAttribute("data-node-id") === "foods");
+  const coursesAt = children.findIndex((item) => item.getAttribute("data-node-id") === "courses");
+  expect(ruleAt).toBeGreaterThan(smartAt);
+  expect(foodsAt).toBeGreaterThan(ruleAt);
+  expect(children[coursesAt + 1].classList.contains("tree-rule")).toBe(true);
+  expect(children[coursesAt - 1].classList.contains("tree-rule")).toBe(false);
+  expect(children.filter((item) => item.classList.contains("tree-rule"))).toHaveLength(2);
   expect(row(el, "sf:inbox").querySelector(".tree-row-text").textContent).toBe("Inbox");
   expect(row(el, "foods")).not.toBeNull();
 
@@ -115,6 +125,119 @@ test("smart folders sit above the accounts", async () => {
   await vi.waitFor(() => expect(row(el, "sf:u1")).not.toBeNull());
   expect(row(el, "sf:u1").querySelector(".tree-row-leading i.fa-star")).not.toBeNull();
   expect(row(el, "sf:u1").querySelector(".tree-row-leading i.fa-star").getAttribute("data-icon-key")).toBeNull();
+
+  nav.stop();
+});
+
+test("a smart folder opens onto each member folder and its own counts", async () => {
+  const el = document.createElement("div");
+  const raw = transport();
+  raw.setSmart([
+    {
+      id: "sf:inbox",
+      parentId: null,
+      kind: "smart",
+      label: "Inbox",
+      role: "inbox",
+      order: 0,
+      unread: 4,
+      total: 9,
+      sizeBytes: 100,
+      hasChildren: true,
+      badge: "unread",
+      starter: true,
+      members: ["mbx:courses:in", "mbx:foods:later", "mbx:foods:in"],
+    },
+    {
+      id: "sf:u2",
+      parentId: null,
+      kind: "smart",
+      label: "Unread",
+      role: null,
+      order: 8,
+      unread: 1,
+      total: 1,
+      sizeBytes: 10,
+      hasChildren: false,
+      badge: "unread",
+      starter: false,
+      icon: null,
+      query: "is:unread",
+      members: [],
+    },
+  ]);
+  raw.setAccounts([
+    { id: "foods", number: "001", name: "Foods", icon: "<i class=\"fa-solid fa-leaf\"></i>" },
+    { id: "courses", number: "002", name: "Courses" },
+  ]);
+  const api = createApi(raw);
+  const nav = createMailNav(api, el);
+  await settled();
+
+  const inbox = row(el, "sf:inbox");
+  expect(inbox.getAttribute("aria-expanded")).toBe("false");
+  expect(row(el, "sf:u2").hasAttribute("aria-expanded")).toBe(false);
+  expect(row(el, "mbx:foods:in").closest("li").parentElement.parentElement.getAttribute("data-node-id")).toBe("foods");
+
+  nav.tree.expand("sf:inbox");
+  const foodsIn = row(el, "sfl:sf:inbox:mbx:foods:in");
+  const foodsLater = row(el, "sfl:sf:inbox:mbx:foods:later");
+  const coursesIn = row(el, "sfl:sf:inbox:mbx:courses:in");
+  expect(foodsIn.closest("li").parentElement.parentElement.getAttribute("data-node-id")).toBe("sf:inbox");
+  expect(foodsIn.querySelector(".tree-row-text").textContent).toBe("Inbox");
+  expect(foodsIn.querySelector(".tree-account-mark .fa-leaf")).not.toBeNull();
+  expect(foodsIn.querySelector("[data-icon-key='mail.role.inbox']")).toBeNull();
+  expect(foodsIn.querySelector(".tree-row-count-total").textContent).toBe("8");
+  expect(foodsIn.querySelector(".tree-row-badge-unread").textContent).toBe("3");
+  expect(foodsLater.querySelector(".tree-row-text").textContent).toBe("Later");
+  expect(foodsLater.querySelector(".tree-account-mark")).not.toBeNull();
+  expect(foodsLater.querySelector(".tree-row-badge-unread").textContent).toBe("1");
+  expect(coursesIn.querySelector(".tree-row-text").textContent).toBe("Inbox");
+  expect(coursesIn.querySelector(".tree-account-mark [data-icon-key='accounts.default']")).not.toBeNull();
+  expect(mailOpenId(nav.tree.getNode("sfl:sf:inbox:mbx:foods:in"))).toBe("mbx:foods:in");
+  expect(mailOpenId(nav.tree.getNode("sf:inbox"))).toBe("sf:inbox");
+  const memberRows = [...inbox.closest("li").querySelectorAll("ul > li > [role='treeitem']")];
+  const memberAt = (id) => memberRows.findIndex((item) => item.dataset.nodeId === id);
+  expect(memberAt("sfl:sf:inbox:mbx:foods:in")).toBeLessThan(memberAt("sfl:sf:inbox:mbx:foods:later"));
+  expect(memberAt("sfl:sf:inbox:mbx:foods:later")).toBeLessThan(memberAt("sfl:sf:inbox:mbx:courses:in"));
+
+  const lists = () => raw.calls.filter((call) => call.cmd === "mailbox.list");
+  const before = lists().length;
+  raw.emit("mail.mailboxes_changed", { accountId: "courses" });
+  await vi.waitFor(() => expect(lists().length).toBeGreaterThan(before));
+  await settled();
+  expect(row(el, "sfl:sf:inbox:mbx:foods:in").querySelector(".tree-row-badge-unread").textContent).toBe("3");
+  expect(row(el, "sfl:sf:inbox:mbx:courses:in").querySelector(".tree-row-text").textContent).toBe("Inbox");
+
+  nav.stop();
+});
+
+test("a refresh of the last account keeps the closing line after it", async () => {
+  const el = document.createElement("div");
+  const raw = transport();
+  raw.setSmart([
+    { id: "sf:inbox", parentId: null, kind: "smart", label: "Inbox", role: "inbox", order: 0, unread: 4, total: 9, sizeBytes: 100, hasChildren: false, badge: "unread", starter: true },
+  ]);
+  const api = createApi(raw);
+  const nav = createMailNav(api, el);
+  await settled();
+
+  function ruleSlots() {
+    const children = [...el.querySelector(".tree").children];
+    return children.map((item) => (item.classList.contains("tree-rule") ? "rule" : item.getAttribute("data-node-id")));
+  }
+
+  expect(ruleSlots()).toEqual(["sf:inbox", "rule", "foods", "courses", "rule"]);
+
+  const lists = () => raw.calls.filter((call) => call.cmd === "mailbox.list");
+  const before = lists().length;
+  raw.emit("mail.mailboxes_changed", { accountId: "courses" });
+  await vi.waitFor(() => {
+    expect(lists().length).toBeGreaterThan(before);
+    expect(lists()[lists().length - 1].args.accountId).toBe("courses");
+  });
+  await settled();
+  expect(ruleSlots()).toEqual(["sf:inbox", "rule", "foods", "courses", "rule"]);
 
   nav.stop();
 });
@@ -151,14 +274,50 @@ test("loads account roots with numbers and role icons", async () => {
   const later = row(el, "mbx:foods:later");
   expect(foods.querySelector(".tree-row-text").textContent).toBe("001 Foods");
   expect(foods.querySelector(".tree-row-badge-unread").textContent).toBe("4");
-  expect(foods.querySelector(".tree-row-swatch-color").style.backgroundColor).not.toBe("");
+  expect(foods.querySelector(".tree-row-swatch-color")).toBeNull();
+  const mark = foods.querySelector(".tree-account-mark");
+  expect(mark).not.toBeNull();
+  expect(mark.style.backgroundColor).not.toBe("");
+  expect(mark.querySelector("[data-icon-key='accounts.default']")).not.toBeNull();
+  expect(foods.querySelector("[data-icon-key='mail.role.account']")).toBeNull();
   expect(inbox.querySelector("i:not(.tree-row-disclosure)").className).toContain("fa-inbox");
   expect(inbox.querySelector("[data-icon-key='mail.role.inbox']")).not.toBeNull();
   expect(later.querySelector("i:not(.tree-row-disclosure)").className).toContain("fa-folder");
   expect(later.querySelector("[data-icon-key='mail.role.folder']")).not.toBeNull();
-  expect(foods.querySelector("[data-icon-key='mail.role.account']")).not.toBeNull();
   expect(inbox.closest("li").parentElement.parentElement.getAttribute("data-node-id")).toBe("foods");
   expect(raw.calls.some((call) => call.cmd === "mailbox.list" && Object.keys(call.args).length === 0)).toBe(true);
+  expect(el.querySelector(".tree-rule")).toBeNull();
+
+  nav.stop();
+});
+
+test("an account icon sits on its color, and marks sit left of the count", async () => {
+  const el = document.createElement("div");
+  const raw = transport();
+  raw.setAccounts([
+    { id: "foods", number: "001", name: "Foods", icon: "<i class=\"fa-solid fa-rocket\"></i>" },
+    { id: "courses", number: "002", name: "Courses" },
+  ]);
+  raw.setNodes([
+    { id: "foods", parentId: null, kind: "account", label: "Foods", role: null, order: 0, unread: 4, total: 10, hasChildren: true, swatch: "#2a6", marks: ["heart"] },
+    { id: "mbx:foods:in", parentId: "foods", kind: "mailbox", label: "Inbox", role: "inbox", order: 0, unread: 3, total: 8, hasChildren: false, swatch: null, marks: ["star", "bookmark"] },
+    { id: "courses", parentId: null, kind: "account", label: "Courses", role: null, order: 1, unread: 0, total: 0, hasChildren: false, swatch: "#48c" },
+  ]);
+  const api = createApi(raw);
+  const nav = createMailNav(api, el);
+  await settled();
+
+  const foods = row(el, "foods");
+  const mark = foods.querySelector(".tree-account-mark");
+  expect(mark.querySelector(".fa-rocket")).not.toBeNull();
+  expect(mark.style.backgroundColor).not.toBe("");
+  expect(foods.querySelector(".tree-row-swatch-color")).toBeNull();
+  const count = row(el, "mbx:foods:in").querySelector("[data-region='count']");
+  const marks = count.querySelector(":scope > .pav-row-marks");
+  const total = count.querySelector(":scope > .tree-row-count-total");
+  expect(marks.querySelectorAll(".pav-row-mark")).toHaveLength(2);
+  expect(marks.compareDocumentPosition(total) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(row(el, "courses").querySelector("[data-icon-key='accounts.default']")).not.toBeNull();
 
   nav.stop();
 });
@@ -181,7 +340,9 @@ test("a count change patches the row in place and leaves the other account", asy
   await settled();
 
   expect(row(el, "mbx:foods:in")).toBe(inbox);
-  expect(inbox.querySelector(".tree-row-badge-unread")).toBeNull();
+  expect(inbox.querySelector(".tree-row-badge-unread").textContent).toBe("");
+  expect(inbox.querySelector(".tree-row-badge-unread").classList.contains("tree-row-badge-unread-empty")).toBe(true);
+  expect(inbox.querySelector(".tree-row-count-total").textContent).toBe("8");
   expect(inbox.classList.contains("tree-row-unread")).toBe(false);
   expect(row(el, "courses")).toBe(courses);
   expect(courses.querySelector(".tree-row-text").textContent).toBe("002 Courses");

@@ -119,11 +119,39 @@ function animateGroup(group, open) {
   group.addEventListener("transitionend", onEnd);
 }
 
+function placeTreeMarks(row) {
+  const host = row.querySelector(".pav-row-marks");
+  const count = row.querySelector(":scope > [data-region='count']");
+  if (!host || !count) {
+    return;
+  }
+  const total = count.querySelector(":scope > .tree-row-count-total");
+  if (total) {
+    if (host.nextElementSibling !== total) {
+      total.before(host);
+    }
+    return;
+  }
+  if (host.parentElement !== count) {
+    count.prepend(host);
+  }
+}
+
 function paintTreeMarks(root, model) {
   for (const row of root.querySelectorAll('[role="treeitem"]')) {
     const node = model.get(row.dataset.nodeId || "");
     paintRowMarks(row, node ? marksOf(node) : [], row.ownerDocument);
+    placeTreeMarks(row);
   }
+}
+
+function appendRule(root) {
+  const rule = document.createElement("li");
+  rule.className = "tree-rule";
+  rule.setAttribute("role", "none");
+  rule.setAttribute("aria-hidden", "true");
+  rule.append(document.createElement("span"));
+  root.append(rule);
 }
 
 function renderTree(root, viewState, model, regions, pressed = []) {
@@ -137,7 +165,13 @@ function renderTree(root, viewState, model, regions, pressed = []) {
     if (!rootVisible(node, viewState)) {
       continue;
     }
+    if (node.ruleBefore === true && root.childElementCount > 0) {
+      appendRule(root);
+    }
     root.append(renderGroup(node, regions, viewState, model, pressed));
+    if (node.ruleAfter === true) {
+      appendRule(root);
+    }
   }
   paintTreeMarks(root, model);
 }
@@ -474,6 +508,7 @@ export function createTreeController(container, options = {}) {
     computed.selected = viewState.selected === id;
     const patched = patchRow(computed, row);
     paintRowMarks(row, marksOf(model.get(id)), row.ownerDocument);
+    placeTreeMarks(row);
     return patched;
   }
 

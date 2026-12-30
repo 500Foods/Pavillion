@@ -131,15 +131,16 @@ The model follows: an expansion-state set independent of visibility. A descendan
 
 Separate each row's primary information from its secondary information:
 
-| Folder | Primary | Secondary |
+| Folder | Message count | Unread |
 | --- | --- | --- |
-| Inbox | 12 unread | Total messages, on hover |
-| Receipts | 2,481 messages | Recursive size, on hover |
-| Archive | — | 1.8 GB recursive, on hover |
+| Inbox | 1,234 | 12, filled |
+| Receipts | 2,481 | empty box |
+| Archive | 80 | empty box, 1.8 GB recursive on hover |
 
 Illustrative data, not live mailbox statistics.
 
-- Hover replaces the badge's secondary text, not the unread badge. A stable unread count stays visible; the hover shows total messages or recursive size as a secondary region or tooltip. Useful information should not disappear exactly when the pointer arrives.
+- The message count sits to the left of the unread box. It has a fixed width and its digits are right-aligned. A count of zero is left blank, and the column stays so the unread boxes still line up. The unread box is half that width, and its digits are centered. The pair is inset from the row's right edge. Thousands are grouped by three. The message count uses the unread swatch at 0.6 opacity. The unread box is filled when the count is above zero, in that same swatch with canvas text. At zero it keeps the half-width box, with a border and no fill and no digits, and that empty border is the same swatch at 0.25 opacity (Andrew, 2026-12-29). Marks on a row sit in one list immediately to the left of the message count, right-aligned with it, and they do not cover the numbers. An account root draws that account's icon on the account color in the icon slot. That tile replaces the role icon and the vertical color bar. A tree may draw one full-width rule before a root (`ruleBefore`) and one after a root (`ruleAfter`). The mailbox list draws the first between the smart folders and the accounts, and the second after the last account, with a little padding above and below each line. A refresh of one account does not move either line.
+- Hover shows recursive size in a secondary region. It does not replace either count.
 - Color by state: unread, selected, error, syncing, and favorite each get their own treatment, through CSS variables so a theme changes them centrally.
 - Recursive size covers the whole subtree, and the tooltip says so. It is not the selected folder's own size.
 - Row regions are configurable: leading icon, label, status, count, trailing actions. Their order is not hard-coded into the engine.
@@ -165,11 +166,11 @@ The affordances: a dedicated drag handle, so clicking a row still selects it; an
 
 The renderer is ordinary HTML with CSS Grid or Flexbox. No component framework, and no CSS library, per the lock in [D-UI.md](D-UI.md).
 
-Layout tokens. They are `rem`, so the shell zoom (50–200%, the master scale in the B Lock) scales rows with everything else; at 100% they hold the pixel values below.
+Layout tokens. Indent, icon, type, and radius are `rem`, so the shell zoom (50–200%, the master scale in the B Lock) scales them with the root font. The row height is `32px`. Shell zoom changes the root font size, and that pass does not change the row. The pane's CSS zoom still scales the box. At 100% the other tokens hold the pixel values below.
 
 ```css
 :root {
-  --tree-row-height: 1.875rem;
+  --tree-row-height: 32px;
   --tree-indent: 1rem;
   --tree-icon-size: 1rem;
   --tree-font-size: 0.8125rem;
@@ -184,7 +185,7 @@ Layout tokens. They are `rem`, so the shell zoom (50–200%, the master scale in
 }
 ```
 
-30px, 16px, 16px, 13px, and 4px at the default 16px root.
+The row is 32px. The other tokens are 16px, 16px, 13px, and 4px at the default 16px root. A row's height, min-height, and max-height are all that row-height token. A label keeps its descenders. The text stays `line-height: 1` with the ellipsis, and a little padding under the glyphs is cancelled by a negative margin, so the 32px row does not grow (Andrew, 2026-12-29).
 
 Every row uses the same tokens, so density, scale, and typography change without touching the renderer. The names follow the theme layer's semantic custom properties; `theme.css` holds the rules and only references variables. Two scales apply to the nav body: `preferences.ui.zoom.shell` on the root, and `preferences.ui.zoom.navBody` multiplying the pane. A pane scale never resizes the nav itself, only what is inside it.
 
@@ -206,8 +207,8 @@ This section holds ideas users expect or would find delightful. None are locked,
 
 ### What is visible vs visible-on-hover
 
-- **Always visible:** disclosure arrow, icon, label, unread badge, selection state, sync state (dot/spinner), favorite marker.
-- **On hover:** secondary metadata (total messages, recursive size), trailing actions (favorite toggle, collapse this branch, settings for this folder), and the drag handle if it is not always visible.
+- **Always visible:** disclosure arrow, icon, label, message count, unread box, selection state, sync state (dot/spinner), favorite marker.
+- **On hover:** recursive size, trailing actions (favorite toggle, collapse this branch, settings for this folder), and the drag handle if it is not always visible.
 - **Sticky visible:** a selected row keeps its badge and background when hovered — hover never hides the unread count.
 
 ### Top row of buttons (preset toolbar)
@@ -630,3 +631,10 @@ Settings → Accounts stays the Tabulator table. The mail tree uses the `mailbox
 - 2026-12-21 Not a phase. Right-click, Shift-click, or the Menu key opens the radial menu on the mailbox tree. Hide account, favorite, and infrequent wait for a later slot. E-5 was not started.
 - 2026-12-22 Not a phase. Right-click, double-click, and Shift-click select the mailbox row, then open the radial menu. E-5 was not started.
 - 2026-12-23 Not a phase. A tree row that names an `iconKey` paints that Settings → Icons key. The E Lock was written first. N-6a is in progress. Stamp stays `0.79.0`. The agent does not commit.
+- 2026-12-28 Not a phase. A tree row's min-height and max-height are `--pav-tree-row-height`, now `2rem` (32px at the default 16px root). Shell zoom and nav-body zoom still scale it. E-5 was not started.
+- 2026-12-29 Not a phase. `--pav-tree-row-height` is `32px`. Shell zoom at 160% was turning `2rem` into 51px before the nav zoom. The pane's CSS zoom still scales the 32px box. E-5 was not started.
+- 2026-12-29 Not a phase. A mailbox row shows the message count, dim and right-aligned, to the left of the unread box. Both columns share one fixed width. Zero unread is an empty border in the unread color. E-5 was not started.
+- 2026-12-29 Not a phase. A message count of zero is blank, and the column stays. The unread box is half that width with the digits centered. The message count and the empty unread border share the unread swatch at 0.6 opacity. E-5 was not started.
+- 2026-12-29 Not a phase. The empty unread border is the unread swatch at 0.25 opacity. The message count stays at 0.6. An account root draws its icon on the account color. Marks sit just left of the message count. A root may carry a full-width rule before it. E-5 was not started.
+- 2026-12-29 Not a phase. The mailbox list also draws a full-width rule after the last account. The counts on a parent folder come from the mail backend and include its subfolders. The tree still does not add them up. E-5 was not started.
+- 2026-12-29 Not a phase. A tree label keeps its descenders. Padding under the glyphs is cancelled by a negative margin, so the 32px row does not grow. The E Lock was written first. E-5 was not started.

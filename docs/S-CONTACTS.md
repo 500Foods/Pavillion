@@ -1,9 +1,9 @@
 # S — CONTACTS
 
-**Status:** Not started (scoped 2026-10-16 from old plan §8, §10).
+**Status:** Not started (scoped 2026-10-16 from old plan §8, §10). Lock rewritten 2026-12-30: mail-like nav, in-place editor, CardDAV in this break. L-3 is next.
 **Resume:** The index ([PAVILLION_PLAN.md](../PAVILLION_PLAN.md)) names the one phase that may be worked. If that id is not in this file, do not start here.
 
-Address books and contacts over JMAP for Contacts (RFC 9610, `urn:ietf:params:jmap:contacts`), replacing CardBook. The sync pattern is [M-SYNC.md](M-SYNC.md); the tables are L-3 in [L-STORE.md](L-STORE.md).
+Address books and contacts over JMAP for Contacts (RFC 9610, `urn:ietf:params:jmap:contacts`), then CardDAV into the same tables, replacing CardBook. The sync pattern is [M-SYNC.md](M-SYNC.md); the tables are L-3 in [L-STORE.md](L-STORE.md).
 
 ## Phases
 
@@ -12,8 +12,8 @@ One phase is one session. Do not start the next one in the same conversation.
 | Phase | What | Kind | Status |
 | --- | --- | --- | --- |
 | S-1 | Verify Stalwart's JMAP Contacts; sync AddressBook and ContactCard | Medium | Not started |
-| S-2 | Contacts screen: rolodex nav, list, contact view | Medium | Not started |
-| S-3 | Contact editor: create, edit, delete; address books | Medium | Not started |
+| S-2 | Contacts screen: smart collections, list, letter bar, contact pane | Medium | Not started |
+| S-3 | In-place contact editor: create, edit, delete; address books | Medium | Not started |
 | S-4 | vCard and JSContact import and export; compose autocomplete from contacts | Medium | Not started |
 | S-5 | CardDAV adapter and the shared DAV client (username/password over TLS) | Hard | Not started |
 
@@ -32,15 +32,16 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 
 ## Lock
 
-- Requires `urn:ietf:params:jmap:contacts`. S-1 verifies that the running Stalwart advertises it and which JSContact properties round-trip. If it's absent, contacts are local-only (stored with `ra_id` `local`) until S-5's CardDAV adapter can sync them.
+- Requires `urn:ietf:params:jmap:contacts`. Andrew confirmed on 2026-12-30 that the running Stalwart advertises it (S-Q1). S-1 still records the version and which JSContact properties round-trip. If a later check finds it absent, contacts are local-only (stored with `ra_id` `local`) until S-5's CardDAV adapter can sync them.
 - The full JSContact card is stored in `contact.card_json`. The editor edits known fields and preserves unknown ones byte for byte. Known fields: name components, nicknames, emails (typed), phones, addresses, organizations and titles, notes, anniversaries (birthday), photo (blob), online services.
 - Address books: list, create, rename, delete, default book per account (`AddressBook/set`). Contacts can be in several books (`addressBookIds`). A book has no trust flag. The user files people into whatever books they want, including ones they treat as trusted or not. Membership does not allow remote images.
 - Remote images for a sender who is already a contact (Andrew, 2026-10-30, N Lock): `contact.allow_remote` is a local integer, default 0. It is not a JSContact field, it is not stored in `card_json`, and sync does not send it. `contact.save` leaves it unchanged. The contact view has a switch. The mail banner's Remember, added here, calls `contact.allow_remote` for every contact whose email matches the message's first From address. N-4 builds Load only.
 - Remember and later letters (Andrew, 2026-12-25). With `contact.allow_remote` on, opening a later letter from that contact loads the remote pictures as part of that open, without the Load click. Idle prefetch stores the letter itself: the HTML, the MIME parts, and pictures that arrived inside the message. Website pictures wait until that viewing. After the first successful load, the saved copies in `remote_image` are ready the next time that same letter is opened. Arrival-time fetch of those website pictures is S-Q3.
-- Search: `contact_fts` over full name, emails, org, notes; `contact.list {bookId?, query?, offset, limit}`.
+- Search: `contact_fts` over full name, emails, org, notes. `contact.list {bookId?, smartId?, letter?, query?, offset, limit}`. `letter` is `A`–`Z` or `0-9`. A missing letter lists every letter.
 - Compose autocomplete merges contacts and `recent_address`, ranked by frequency × recency, each showing the account color.
 - Import: `.vcf` (vCard 3 and 4, multi-card files) and JSContact JSON; export the same. vCard mapping in `core/src/vcard.c` (libical's vCard support where it helps, else a small parser in that module). Migration: CardBook and Betterbird vCard exports import into a chosen book.
-- Screen (old plan §10): the nav is a letter rolodex, a search field, then accounts (books) and recents, flat rows on the tree's renderer. The home tab is the list beside the open contact (split `ui.contacts`). That split copies the D Lock split table footer: the database navigator under the list, and the right footer for the selected contact. The how-to is [UI-FILTER.md](UI-FILTER.md). Notes are text; HTML notes go through the F-4 pane.
+- Screen (Andrew, 2026-12-30). Contacts mirrors Mail. The nav is smart collections, then accounts and their address books, on the tree renderer. There is no letter rolodex in the nav. Starters, in order: All Contacts, Recently added, Recently modified. All Contacts lists every stored contact, one row per card. Recently added lists contacts whose `created` is within the last 30 days; a missing `created` uses `updated`. Recently modified lists contacts whose `updated` is within the last 30 days. A starter stays live. A custom collection has no live match. Membership overrides are include and exclude rows on address books, the same include and exclude as a Mail smart folder. A search collection stores a contact query and lists the local hits. The Contacts nav header holds New contact, then new smart collection, new address book, and new search collection. New address book asks which account. A custom or search collection may store an Icon Wizard snippet. Starters keep their shipped icons. A line separates the smart collections from the accounts. The home tab is the list beside the open contact (split `ui.contacts`). That split copies the D Lock split table footer: the database navigator under the list, and the right footer for the selected contact. The how-to is [UI-FILTER.md](UI-FILTER.md). The list is the shared Tabulator. Columns start as name, email, organization, and phone. The column chooser can show more. Cells stay text. The list header holds a horizontal A–Z and 0–9 bar. The bar fits the list width and scales with Contacts list zoom. A letter filters the current collection. 0–9 holds a sort name whose first character is not A–Z. A second click on the pressed letter clears it. Search uses the shared search control. History is `preferences.ui.contactsSearchHistory`. Saved searches are `preferences.ui.contactsSavedSearches`. The right pane shows the selected contact. Empty fields stay hidden. A click on an email starts a draft. A click on a phone copies it. Notes are text; HTML notes go through the F-4 pane. Timeline, Mail, Calendar, Tasks, Notes, Files, linked identities, and organization profiles stay later. One store row stays one remote card.
+- In-place editor (Andrew, 2026-12-30). The same right pane is the viewer and the editor. S-2 shows the card. S-3 makes that pane editable, including New contact. There is no separate composer tab. Known fields can be added and removed as typed rows. Photo pick crops to 512 px. Save writes `contact.save`. Unknown JSContact fields stay byte for byte.
 - Photos are blobs served through `pav-blob`.
 - CardDAV (S-5): a `dav` account kind (or a DAV endpoint on an existing account) syncs address books into the same tables. vCards are converted to JSContact with S-4's `vcard.c`, so screens and commands don't know which protocol an account uses.
 - The shared DAV client in `core/src/dav.c` serves both CardDAV and CalDAV (T-7). Discovery tries `/.well-known/carddav`, then `current-user-principal`, then `addressbook-home-set`. Delta uses `sync-collection` (RFC 6578), falling back to ctag/ETag comparison. Writes use `If-Match` ETags.
@@ -53,11 +54,11 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 
 **Goal:** Contacts from the server are in the store and stay current.
 
-**Entry gate:** L-3 complete.
+**Entry gate:** L-3 complete. L-3 is the contacts tables only.
 
 **Work items:**
 
-- [ ] Check the capability on Andrew's Stalwart and the container; record the version and properties in Accomplished. If absent, record that and switch the phase to local-only storage.
+- [ ] Check the capability on Andrew's Stalwart and the container; record the version and properties in Accomplished. Andrew confirmed on 2026-12-30 that Stalwart advertises JMAP Contacts. If a check finds it absent, record that and switch the phase to local-only storage.
 - [ ] `AddressBook/get|changes`, `ContactCard/get|changes|query` in `core/src/contacts_sync.c` on the M engine; `addressbook.list`, `contact.list`, `contact.get`; `contacts.changed`; activity `sync.contacts`.
 - [ ] Unity on fixtures: `test_contacts_initial`, `test_contacts_delta`, `test_card_unknown_fields_preserved`.
 
@@ -76,14 +77,14 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 
 **Work items:**
 
-- [ ] Rolodex letters, search, books and recents in the nav (tree renderer flat rows).
-- [ ] List on the shared Tabulator (`ui/src/common/table.js`, N-3) with name, email, org; contact view (text) with photo; open a contact in a sub-tab (J-2). Cells stay text. The split copies the D Lock split table footer ([UI-FILTER.md](UI-FILTER.md)).
+- [ ] Smart collections, search, and address books in the nav (tree renderer). Starters: All Contacts, Recently added, Recently modified. Header: new smart collection, new address book, and new search collection. New contact stays disabled until S-3.
+- [ ] List on the shared Tabulator (`ui/src/common/table.js`, N-3) with name, email, organization, and phone; A–Z and 0–9 bar in the list header; contact pane (text) with photo. Cells stay text. The split copies the D Lock split table footer ([UI-FILTER.md](UI-FILTER.md)).
 - [ ] Click an email to compose; click a phone to copy.
-- [ ] The Grok composer from V-8 reports the open contact's id (`context.type` `contact`). No open contact, no context.
+- [ ] Grok contact context waits for V-8. V-8 is later in the sequence. S-2 does not add it.
 
-**Done means:** Andrew's contacts browse by letter and search.
+**Done means:** Andrew's contacts browse by collection, letter, and search.
 
-**Exit gate:** `make test` exits 0; in `make build` letters, search, and the contact view work on real data.
+**Exit gate:** `make test` exits 0; in `make build` collections, the letter bar, search, and the contact pane work on real data.
 
 ## S-3: Contact editor
 
@@ -96,7 +97,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 
 **Work items:**
 
-- [ ] Editor for the known fields with add and remove of typed rows; photo pick and crop to 512 px.
+- [ ] The S-2 contact pane becomes the editor for the known fields, with add and remove of typed rows; photo pick and crop to 512 px. New contact uses that same pane. Empty fields stay hidden until edit.
 - [ ] Remote images switch on the contact. `contact.allow_remote {id, allow}` sets the local flag and does not write `card_json`. The mail banner offers Remember when the first From address matches a contact and that flag is off, and choosing it sets the flag on every match. No match, no Remember. With the flag on, opening a later letter from that contact loads remote pictures without asking. Prefetch does not fetch those website pictures. Ask S-Q3 before fetching them when the mail arrives.
 - [ ] `contact.save`, `contact.delete`, `addressbook.create|rename|delete` through the op queue (`ContactCard/set`, `AddressBook/set`).
 - [ ] Unity: `test_contact_save_preserves_unknown`, `test_contact_save_conflict_reapplies`.
@@ -151,7 +152,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 
 ## Open questions for Andrew
 
-- S-Q1. Which Stalwart version runs, and does it advertise `urn:ietf:params:jmap:contacts`? (plan Q3)
+- S-Q1. Answered 2026-12-30 by Andrew: the running Stalwart advertises `urn:ietf:params:jmap:contacts`. S-1 still records the version and the properties that round-trip.
 - S-Q2. Is a CardBook/Betterbird vCard export available to test with? (plan Q6)
 - S-Q3. When a sender is approved for remote images, should those website pictures download when the mail arrives, so the letter is ready before it is opened? The Lock today loads them on open.
 
@@ -162,3 +163,4 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 - 2026-10-30 Lock only. Remote images are a local flag on the contact, default off. Remember on the mail banner is this phase, and only when the sender is already in a book. A book does not grant the flag. The flag is not synced. S-1 was not started.
 - 2026-12-23 Lock only. S-2 copies the D Lock split table footer. S-1 was not started.
 - 2026-12-25 Lock only. Andrew asked that Remember be written down for S-3. With the flag on, opening a later letter from that contact loads remote pictures without asking. Prefetch stores the letter. Website pictures wait until that viewing. After the first load, the saved copies are ready for the next open of that letter. Whether those pictures should download when the mail arrives is S-Q3. S-1 was not started. O-2 was not started.
+- 2026-12-30 Lock only. Andrew paused mail after O-4 and asked Contacts to mirror Mail: smart collections, a contact list, and an in-place editor. Starters are All Contacts, Recently added, and Recently modified. The letter bar sits in the list header, A–Z and 0–9, fitted to the width. This break runs through CardDAV. S-Q1 is answered: Stalwart advertises JMAP Contacts. Timeline and the CRM tabs stay later. L-3 is next. S-1 was not started. The agent does not commit.

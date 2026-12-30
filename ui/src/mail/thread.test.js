@@ -15,7 +15,7 @@ test("threadedOn is true only for a stored true", () => {
   expect(threadedOn({ "mbx:a": true }, "")).toBe(false);
 });
 
-test("groupThreaded puts the newest thread first and stacks indent down the thread", () => {
+test("groupThreaded puts the oldest thread first and stacks indent down the thread", () => {
   const rows = [
     { id: "new-b", threadId: "tb", receivedAt: 40 },
     { id: "old-a", threadId: "ta", receivedAt: 10 },
@@ -25,6 +25,6 @@ test("groupThreaded puts the newest thread first and stacks indent down the thre
     { id: "old-b", threadId: "tb", receivedAt: 5 },
   ];
   const grouped = groupThreaded(rows);
-  expect(grouped.map((row) => row.id)).toEqual(["old-b", "new-b", "solo", "old-a", "mid-a", "new-a"]);
-  expect(grouped.map((row) => row.threadIndent)).toEqual([0, 1, 0, 0, 1, 2]);
+  expect(grouped.map((row) => row.id)).toEqual(["old-a", "mid-a", "new-a", "solo", "old-b", "new-b"]);
+  expect(grouped.map((row) => row.threadIndent)).toEqual([0, 1, 2, 0, 0, 1]);
 });

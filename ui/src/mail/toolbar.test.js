@@ -31,9 +31,15 @@ test("the mail toolbar opens the shared filter strip and paints the path", () =>
   expect(bar.querySelector("#mail-filter-toggle")).not.toBeNull();
   expect(bar.querySelector("#mail-filter-toggle").dataset.pavTipSide).toBe("left");
   expect(panel.querySelector('[data-filter="collapse"]').nextElementSibling.dataset.filter).toBe("expand");
-  expect(panel.querySelector('[data-filter="expand"]').nextElementSibling.dataset.filter).toBe("unthreaded");
+  const ids = [...panel.querySelectorAll(".pav-filter-chip")].map((button) => button.dataset.filter);
+  const briefcase = ids.indexOf("briefcase");
+  expect(ids.slice(briefcase + 1, briefcase + 5)).toEqual(["unthreaded", "threaded", "date", "domain"]);
+  expect(panel.querySelector('[data-filter="briefcase"]').nextElementSibling.classList.contains("pav-filter-line")).toBe(true);
+  expect(panel.querySelectorAll(".pav-filter-line")).toHaveLength(3);
   expect(panel.querySelector('[data-filter="unthreaded"]').getAttribute("aria-pressed")).toBe("true");
   expect(panel.querySelector('[data-filter="threaded"]').getAttribute("aria-pressed")).toBe("false");
+  expect(panel.querySelector('[data-filter="date"]').getAttribute("aria-pressed")).toBe("false");
+  expect(panel.querySelector('[data-filter="domain"]').getAttribute("aria-pressed")).toBe("false");
   expect(bar.querySelector("#mail-new")).not.toBeNull();
   expect(bar.querySelector("#mail-reply")).not.toBeNull();
   expect(bar.querySelector("#mail-reply-all")).not.toBeNull();
@@ -108,16 +114,23 @@ test("Threaded on the mail strip calls onMode and All leaves it", () => {
   const panel = document.createElement("div");
   const modes = [];
   const toolbar = createMailToolbar(bar, panel, {
-    onMode(threaded) {
-      modes.push(threaded);
+    onMode(mode) {
+      modes.push(mode);
     },
   });
   panel.querySelector('[data-filter="threaded"]').click();
-  expect(modes).toEqual([true]);
+  expect(modes).toEqual(["threaded"]);
   expect(panel.querySelector('[data-filter="threaded"]').getAttribute("aria-pressed")).toBe("true");
   expect(panel.querySelector('[data-filter="unthreaded"]').getAttribute("aria-pressed")).toBe("false");
+  panel.querySelector('[data-filter="date"]').click();
+  expect(modes).toEqual(["threaded", "date"]);
+  expect(panel.querySelector('[data-filter="date"]').getAttribute("aria-pressed")).toBe("true");
+  expect(panel.querySelector('[data-filter="threaded"]').getAttribute("aria-pressed")).toBe("false");
+  expect(panel.querySelector('[data-filter="domain"]').getAttribute("aria-pressed")).toBe("false");
+  panel.querySelector('[data-filter="date"]').click();
+  expect(modes).toEqual(["threaded", "date"]);
   panel.querySelector('[data-filter="all"]').click();
-  expect(panel.querySelector('[data-filter="threaded"]').getAttribute("aria-pressed")).toBe("true");
+  expect(panel.querySelector('[data-filter="date"]').getAttribute("aria-pressed")).toBe("true");
   toolbar.setMode(false);
   expect(panel.querySelector('[data-filter="unthreaded"]').getAttribute("aria-pressed")).toBe("true");
   toolbar.stop();

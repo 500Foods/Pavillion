@@ -97,34 +97,129 @@ test("the strip combines pressed marks and All clears them", () => {
   panel.remove();
 });
 
-test("All flips once per click, restarts mid-flip, and stops on animationend", () => {
+test("All flips the glyph, a stalled frame cannot finish it, and a replacement keeps the scale", () => {
   window.matchMedia = vi.fn(() => ({ matches: false }));
+  let now = 0;
+  const queued = [];
+  const previousFrame = window.requestAnimationFrame;
+  const previousCancel = window.cancelAnimationFrame;
+  const previousPerformance = window.performance;
+  window.requestAnimationFrame = (fn) => {
+    queued.push(fn);
+    return queued.length;
+  };
+  window.cancelAnimationFrame = (id) => {
+    queued[id - 1] = null;
+  };
+  window.performance = { now: () => now };
+  function frames(ms) {
+    now += ms;
+    const batch = queued.splice(0, queued.length);
+    for (const fn of batch) {
+      if (fn) {
+        fn(now);
+      }
+    }
+  }
   const panel = document.createElement("div");
   document.body.append(panel);
-  const strip = createFilterStrip(panel);
-  const all = panel.querySelector('[data-filter="all"]');
-  all.click();
-  expect(all.classList.contains("is-flipping")).toBe(true);
-  all.click();
-  expect(all.classList.contains("is-flipping")).toBe(true);
-  const other = new Event("animationend", { bubbles: true });
-  Object.defineProperty(other, "animationName", { value: "pav-refresh-spin" });
-  all.querySelector(".pav-filter-flip").dispatchEvent(other);
-  expect(all.classList.contains("is-flipping")).toBe(true);
-  const icon = all.querySelector(".icon, svg, i");
-  const replacement = icon.cloneNode(true);
-  icon.replaceWith(replacement);
-  expect(all.classList.contains("is-flipping")).toBe(true);
-  expect(all.querySelector(".pav-filter-flip").contains(replacement)).toBe(true);
-  const end = new Event("animationend", { bubbles: true });
-  Object.defineProperty(end, "animationName", { value: "pav-filter-flip" });
-  replacement.dispatchEvent(end);
-  expect(all.classList.contains("is-flipping")).toBe(true);
-  all.querySelector(".pav-filter-flip").dispatchEvent(end);
-  expect(all.classList.contains("is-flipping")).toBe(false);
-  strip.stop();
-  panel.remove();
-  delete window.matchMedia;
+  try {
+    const strip = createFilterStrip(panel);
+    const all = panel.querySelector('[data-filter="all"]');
+    const wrap = () => all.querySelector(".pav-filter-flip");
+    const glyphOf = () => wrap().querySelector(":scope > .icon, :scope > svg, :scope > img")
+      || all.querySelector(":scope > .icon, :scope > svg, :scope > img");
+    all.click();
+    expect(all.classList.contains("is-flipping")).toBe(true);
+    expect(glyphOf().style.scale).toBe("");
+    frames(800);
+    expect(all.classList.contains("is-flipping")).toBe(true);
+    const early = glyphOf().style.scale;
+    expect(early).not.toBe("");
+    expect(wrap().style.scale).toBe("");
+    all.click();
+    frames(800);
+    expect(all.classList.contains("is-flipping")).toBe(true);
+    expect(glyphOf().style.scale).toBe(early);
+    const icon = glyphOf();
+    const replacement = icon.cloneNode(true);
+    icon.replaceWith(replacement);
+    frames(16);
+    expect(all.classList.contains("is-flipping")).toBe(true);
+    expect(wrap().contains(replacement)).toBe(true);
+    expect(replacement.style.scale).not.toBe("");
+    expect(replacement.style.scale).not.toBe(early);
+    expect(icon.style.scale).toBe("");
+    expect(wrap().style.scale).toBe("");
+    const scales = [];
+    let guard = 0;
+    while (all.classList.contains("is-flipping") && guard < 40) {
+      frames(16);
+      scales.push((glyphOf() && glyphOf().style.scale) || "");
+      guard += 1;
+    }
+    expect(scales.some((value) => value.startsWith("-"))).toBe(true);
+    expect(all.classList.contains("is-flipping")).toBe(false);
+    expect(replacement.style.scale).toBe("");
+    expect(wrap().style.scale).toBe("");
+    frames(16);
+    expect(all.classList.contains("is-flipping")).toBe(false);
+    strip.stop();
+  } finally {
+    panel.remove();
+    window.requestAnimationFrame = previousFrame;
+    window.cancelAnimationFrame = previousCancel;
+    window.performance = previousPerformance;
+    delete window.matchMedia;
+  }
+});
+
+test("All still flips a glyph that landed beside the wrapper", () => {
+  window.matchMedia = vi.fn(() => ({ matches: false }));
+  let now = 0;
+  const queued = [];
+  const previousFrame = window.requestAnimationFrame;
+  const previousCancel = window.cancelAnimationFrame;
+  const previousPerformance = window.performance;
+  window.requestAnimationFrame = (fn) => {
+    queued.push(fn);
+    return queued.length;
+  };
+  window.cancelAnimationFrame = (id) => {
+    queued[id - 1] = null;
+  };
+  window.performance = { now: () => now };
+  function frames(ms) {
+    now += ms;
+    const batch = queued.splice(0, queued.length);
+    for (const fn of batch) {
+      if (fn) {
+        fn(now);
+      }
+    }
+  }
+  const panel = document.createElement("div");
+  document.body.append(panel);
+  try {
+    const strip = createFilterStrip(panel);
+    const all = panel.querySelector('[data-filter="all"]');
+    const icon = all.querySelector(".pav-filter-flip .icon, .pav-filter-flip svg, .pav-filter-flip img");
+    all.append(icon);
+    all.click();
+    frames(800);
+    expect(all.classList.contains("is-flipping")).toBe(true);
+    expect(icon.parentElement).toBe(all);
+    expect(icon.style.scale).not.toBe("");
+    expect(all.querySelector(".pav-filter-flip").style.scale).toBe("");
+    expect(all.querySelector(".pav-filter-flip").contains(icon)).toBe(false);
+    strip.stop();
+  } finally {
+    panel.remove();
+    window.requestAnimationFrame = previousFrame;
+    window.cancelAnimationFrame = previousCancel;
+    window.performance = previousPerformance;
+    delete window.matchMedia;
+  }
 });
 
 test("All starts the flip after clearing marks and refreshing search results", () => {

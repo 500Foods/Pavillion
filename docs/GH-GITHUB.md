@@ -19,7 +19,7 @@ Do not open a phase from this file. A session that is told to pull GitHub events
 
 - **Icon.** The GitHub mark, `fa-brands fa-github` (brands are not Sharp Duotone), accessible name GitHub, theme key `--pav-icon-github`. Second footer cell, immediately after Grok Bots. Default off. No Ctrl number. `nav` is false, the same as Grok and Help: the home tab comes forward and the nav body stays. J-9 owns that button.
 - **Home.** One line: "GitHub is not available yet." No event list, no editor, no Settings → Accounts heading. No nav body.
-- **Store.** No tables in L-3. No `sync_github`. No command in `docs/API.md`. Projects are not a v1 task field. X does not grow for this placeholder.
+- **Store.** No tables in L-3 or L-4. No `sync_github`. No command in `docs/API.md`. Projects are not a v1 task field. X does not grow for this placeholder.
 - **Later.** Pull GitHub events, associate them with Projects in Tasks lists, and those Projects with contacts. Not this file's work, and not J-9.
 
 ## Open questions for Andrew

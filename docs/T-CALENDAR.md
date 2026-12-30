@@ -55,7 +55,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 
 **Goal:** Go/no-go on JMAP Calendars, then events in the store.
 
-**Entry gate:** S-5 complete.
+**Entry gate:** L-4 complete. S-5 is already earlier in the sequence.
 
 **Work items:**
 

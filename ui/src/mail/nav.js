@@ -6,7 +6,6 @@ import { iconClass } from "../common/icons/registry.js";
 import { createTreeController } from "../tree/tree.js";
 import { createSyncHold } from "./sync-hold.js";
 
-const ACCOUNT_ICON = iconClass("mail.role.account");
 const FOLDER_ICON = iconClass("mail.role.folder");
 const SEARCH_ICON = iconClass("ui.search.glass");
 const ERROR_ICON = iconClass("mail.role.error");
@@ -36,6 +35,14 @@ function roleKey(role) {
 
 const DEFAULT_REGIONS = ["leading", "label", "status", "count", "hover"];
 
+/* The mailbox a row opens. A smart-folder member row carries sourceId. */
+export function mailOpenId(node) {
+  if (node && typeof node.sourceId === "string" && node.sourceId !== "") {
+    return node.sourceId;
+  }
+  return node && typeof node.id === "string" ? node.id : "";
+}
+
 export function mapSyncState(state) {
   if (state === "syncing") {
     return { state: "syncing", stateIcon: "" };
@@ -58,8 +65,56 @@ function parentKey(node) {
   return node.parentId;
 }
 
+function earlierAccount(a, b) {
+  const ao = typeof a.order === "number" ? a.order : 0;
+  const bo = typeof b.order === "number" ? b.order : 0;
+  if (ao !== bo) {
+    return ao < bo;
+  }
+  return a.id < b.id;
+}
+
+/* One line before the first account root and one after the last, when a
+   smart-folder root is in the same set. Call this with every root that will
+   still be on screen, not only the accounts in this refresh. */
+function markAccountRule(nodes) {
+  let smart = false;
+  let first = null;
+  let last = null;
+  for (const node of nodes) {
+    node.ruleBefore = false;
+    node.ruleAfter = false;
+    if (node.kind === "smart" && parentKey(node) === null) {
+      smart = true;
+    }
+  }
+  if (!smart) {
+    return;
+  }
+  for (const node of nodes) {
+    if (node.kind !== "account" || parentKey(node) !== null) {
+      continue;
+    }
+    if (!first || earlierAccount(node, first)) {
+      first = node;
+    }
+    if (!last || earlierAccount(last, node)) {
+      last = node;
+    }
+  }
+  if (first) {
+    first.ruleBefore = true;
+  }
+  if (last) {
+    last.ruleAfter = true;
+  }
+}
+
 function accountIdOf(id, byId) {
   let current = byId.get(id);
+  if (current && typeof current.accountId === "string" && current.accountId !== "") {
+    return current.accountId;
+  }
   const seen = new Set();
   while (current && !seen.has(current.id)) {
     seen.add(current.id);
@@ -86,6 +141,7 @@ export function createMailNav(api, container, options = {}) {
   });
 
   let numbers = new Map();
+  let accountIcons = new Map();
   let syncByAccount = new Map();
   let progressByAccount = new Map();
   let stopped = false;
@@ -153,8 +209,10 @@ export function createMailNav(api, container, options = {}) {
       const name = typeof next.label === "string" && next.label !== "" ? next.label : next.id;
       const number = numbers.get(next.id);
       next.label = typeof number === "string" && number !== "" ? `${number} ${name}` : name;
-      next.icon = ACCOUNT_ICON;
-      next.iconKey = "mail.role.account";
+      next.icon = "";
+      next.iconKey = "";
+      next.iconHtml = accountIcons.get(next.id) || "";
+      next.iconOnSwatch = true;
       const prev = tree.getNode(next.id);
       const pending = syncByAccount.get(next.id);
       if (prev && typeof prev.state === "string") {
@@ -172,6 +230,11 @@ export function createMailNav(api, container, options = {}) {
         next.syncTurn = pending.syncTurn;
         next.syncTip = pending.syncTip;
       }
+    } else if (next.kind === "mailbox" && typeof next.sourceId === "string" && next.sourceId !== "") {
+      next.icon = "";
+      next.iconKey = "";
+      next.iconHtml = accountIcons.get(next.accountId) || "";
+      next.iconOnSwatch = true;
     } else if (next.kind === "mailbox") {
       next.icon = ROLE_ICONS[next.role] || FOLDER_ICON;
       next.iconKey = roleKey(next.role);
@@ -210,12 +273,15 @@ export function createMailNav(api, container, options = {}) {
       old.icon !== node.icon ||
       old.iconHtml !== node.iconHtml ||
       old.iconKey !== node.iconKey ||
+      old.iconOnSwatch !== node.iconOnSwatch ||
       old.query !== node.query ||
       old.swatch !== node.swatch ||
       old.state !== node.state ||
       old.stateIcon !== node.stateIcon ||
       old.syncTurn !== node.syncTurn ||
       old.syncTip !== node.syncTip ||
+      old.sourceId !== node.sourceId ||
+      old.accountId !== node.accountId ||
       JSON.stringify(old.marks || []) !== JSON.stringify(node.marks || [])
     );
   }
@@ -238,16 +304,38 @@ export function createMailNav(api, container, options = {}) {
         remove.push(old.id);
       }
     }
+    const dropping = new Set(remove);
+    const kept = [];
+    const prior = new Map();
+    for (const old of byId.values()) {
+      prior.set(old.id, { before: Boolean(old.ruleBefore), after: Boolean(old.ruleAfter) });
+      if (!ids.has(old.id) && !dropping.has(old.id)) {
+        kept.push(old);
+      }
+    }
+    markAccountRule(kept.concat(decorated));
     let structure = remove.length > 0;
     if (!structure) {
       for (const node of decorated) {
         const old = byId.get(node.id);
+        const was = prior.get(node.id);
         if (
           !old ||
           parentKey(old) !== parentKey(node) ||
           Boolean(old.hasChildren) !== node.hasChildren ||
-          (typeof old.order === "number" ? old.order : 0) !== node.order
+          (typeof old.order === "number" ? old.order : 0) !== node.order ||
+          Boolean(node.ruleBefore) !== (was ? was.before : false) ||
+          Boolean(node.ruleAfter) !== (was ? was.after : false)
         ) {
+          structure = true;
+          break;
+        }
+      }
+    }
+    if (!structure) {
+      for (const old of kept) {
+        const was = prior.get(old.id);
+        if (!was || Boolean(old.ruleBefore) !== was.before || Boolean(old.ruleAfter) !== was.after) {
           structure = true;
           break;
         }
@@ -265,6 +353,76 @@ export function createMailNav(api, container, options = {}) {
         tree.patchNode(node.id, node);
       }
     }
+  }
+
+  /* A member row under a smart folder. The id is not the mailbox id, so the
+     account tree keeps its own row. sourceId is the mailbox a click opens. */
+  function memberRows(folders, boxes) {
+    const byId = new Map();
+    for (const node of boxes) {
+      if (node && typeof node.id === "string" && node.id !== "") {
+        byId.set(node.id, node);
+      }
+    }
+    const rows = [];
+    for (const folder of folders) {
+      if (!folder || folder.kind !== "smart" || !Array.isArray(folder.members)) {
+        continue;
+      }
+      const ids = folder.members.filter((id) => {
+        const box = byId.get(id);
+        return typeof id === "string" && box && box.kind === "mailbox";
+      });
+      if (folder.members.some((id) => typeof id === "string" && id !== "")) {
+        folder.hasChildren = true;
+      }
+      ids.sort((a, b) => {
+        const aa = accountIdOf(a, byId) || "";
+        const bb = accountIdOf(b, byId) || "";
+        const aAccount = aa !== "" ? byId.get(aa) : null;
+        const bAccount = bb !== "" ? byId.get(bb) : null;
+        const ao = aAccount && typeof aAccount.order === "number" ? aAccount.order : 0;
+        const bo = bAccount && typeof bAccount.order === "number" ? bAccount.order : 0;
+        if (ao !== bo) {
+          return ao - bo;
+        }
+        if (aa !== bb) {
+          return aa < bb ? -1 : 1;
+        }
+        const aBox = byId.get(a);
+        const bBox = byId.get(b);
+        const am = aBox && typeof aBox.order === "number" ? aBox.order : 0;
+        const bm = bBox && typeof bBox.order === "number" ? bBox.order : 0;
+        if (am !== bm) {
+          return am - bm;
+        }
+        return a < b ? -1 : a > b ? 1 : 0;
+      });
+      ids.forEach((mailboxId, index) => {
+        const box = byId.get(mailboxId);
+        const accountId = accountIdOf(mailboxId, byId) || "";
+        const account = accountId !== "" ? byId.get(accountId) : null;
+        const folderName = typeof box.label === "string" && box.label !== "" ? box.label : mailboxId;
+        rows.push({
+          id: `sfl:${folder.id}:${mailboxId}`,
+          parentId: folder.id,
+          kind: "mailbox",
+          sourceId: mailboxId,
+          accountId,
+          swatch: account && typeof account.swatch === "string" ? account.swatch : "",
+          label: folderName,
+          role: box.role,
+          order: index - ids.length,
+          unread: box.unread,
+          total: box.total,
+          sizeBytes: box.sizeBytes,
+          hasChildren: false,
+          marks: box.marks,
+          subscribed: box.subscribed,
+        });
+      });
+    }
+    return rows;
   }
 
   function scopeOf(accountId) {
@@ -311,13 +469,19 @@ export function createMailNav(api, container, options = {}) {
         return;
       }
       const nextNumbers = new Map();
+      const nextIcons = new Map();
       const accounts = listed && Array.isArray(listed.accounts) ? listed.accounts : [];
       for (const account of accounts) {
-        if (account && typeof account.id === "string" && typeof account.number === "string") {
+        if (!account || typeof account.id !== "string") {
+          continue;
+        }
+        if (typeof account.number === "string") {
           nextNumbers.set(account.id, account.number);
         }
+        nextIcons.set(account.id, typeof account.icon === "string" ? account.icon : "");
       }
       numbers = nextNumbers;
+      accountIcons = nextIcons;
       phase = "boxes";
       mark(`reload ${gen} mailbox.list sent ${listedLabel}`);
       const result = await api.mailbox.list(listedScope ? { accountId: listedScope } : {});
@@ -337,7 +501,7 @@ export function createMailNav(api, container, options = {}) {
       }
       const boxes = result && Array.isArray(result.nodes) ? result.nodes : [];
       const folders = smart && Array.isArray(smart.nodes) ? smart.nodes : [];
-      const nodes = folders.concat(boxes);
+      const nodes = folders.concat(boxes, memberRows(folders, boxes));
       mark(`reload ${gen} render started ${nodes.length}`);
       apply(nodes, listedScope);
       mark(`reload ${gen} render finished ${nodes.length}`);

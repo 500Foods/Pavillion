@@ -1,10 +1,12 @@
-/* Smart folder settings (N-6a). Name, badge, query, icon, and a Tabulator of
-   mailboxes grouped by account. Outside data is textContent. The window uses
-   the app theme. */
+/* Smart folder settings (N-6a). Name, badge, query, icon, and the same
+   account-and-folder tree as Move. A check on a mailbox includes it.
+   The row is a button, so the check is a span. Outside data is textContent.
+   The window uses the app theme. */
 
 import { paintIcon } from "../common/iconsan.js";
 import { appliedIcons, iconNode, resolveIcon } from "../common/icons/registry.js";
-import { createTable } from "../common/table.js";
+import { createTreeController } from "../tree/tree.js";
+import { destinationNodes, expandIds } from "./folder-picker.js";
 
 function textOf(value) {
   return typeof value === "string" ? value : "";
@@ -39,6 +41,32 @@ function paintPreview(host, html, doc) {
   host.append(fallback);
 }
 
+/* Accounts are open. A checked folder also opens the folders above it. */
+function openIds(nodes, memberIds) {
+  const ids = new Set(expandIds(nodes, ""));
+  for (const id of memberIds) {
+    for (const ancestor of expandIds(nodes, id)) {
+      ids.add(ancestor);
+    }
+  }
+  return [...ids];
+}
+
+function shownRows(tree) {
+  return [...tree.container.querySelectorAll('[role="treeitem"]')].filter((row) => !row.closest(".tree-group-collapsed"));
+}
+
+function onDisclosure(row, event) {
+  const disclosure = row.querySelector(".tree-row-disclosure");
+  if (!disclosure) {
+    return false;
+  }
+  const box = disclosure.getBoundingClientRect();
+  return box.width > 0 && box.height > 0
+    && event.clientX >= box.left && event.clientX <= box.right
+    && event.clientY >= box.top && event.clientY <= box.bottom;
+}
+
 export function openSmartSettings(api, folderId, options = {}) {
   const doc = options.document || globalThis.document;
   const root = options.root || doc.querySelector(".pav-root") || doc.body;
@@ -55,39 +83,11 @@ export function openSmartSettings(api, folderId, options = {}) {
         resolve(false);
         return;
       }
-      const names = new Map();
-      for (const account of (accounts && accounts.accounts) || []) {
-        if (account && typeof account.id === "string") {
-          names.set(account.id, textOf(account.name) || account.id);
-        }
-      }
       const checked = new Set(Array.isArray(folder.members) ? folder.members : []);
-      const rows = [];
-      for (const node of (boxes && boxes.nodes) || []) {
-        if (!node || node.kind !== "mailbox" || typeof node.id !== "string") {
-          continue;
-        }
-        const accountId = typeof node.parentId === "string" ? node.parentId.split("/")[0] : "";
-        let walk = node.parentId;
-        const byId = new Map(((boxes && boxes.nodes) || []).map((item) => [item.id, item]));
-        while (typeof walk === "string" && walk !== "") {
-          const parent = byId.get(walk);
-          if (!parent) {
-            break;
-          }
-          if (parent.kind === "account") {
-            break;
-          }
-          walk = parent.parentId;
-        }
-        const owner = typeof walk === "string" && walk !== "" ? walk : accountId;
-        rows.push({
-          id: node.id,
-          name: textOf(node.label) || node.id,
-          account: names.get(owner) || owner || "Account",
-          on: checked.has(node.id),
-        });
-      }
+      const nodes = destinationNodes((boxes && boxes.nodes) || [], {
+        mode: "tree",
+        accounts: (accounts && accounts.accounts) || [],
+      });
 
       const dialog = doc.createElement("dialog");
       dialog.className = "pav-dialog pav-smart-dialog";
@@ -181,9 +181,9 @@ export function openSmartSettings(api, folderId, options = {}) {
         dialog.append(iconRow);
       }
 
-      const tableHost = doc.createElement("div");
-      tableHost.className = "pav-smart-table";
-      dialog.append(tableHost);
+      const treeHost = doc.createElement("div");
+      treeHost.className = "pav-smart-tree";
+      dialog.append(treeHost);
 
       const form = doc.createElement("form");
       form.className = "pav-dialog-actions";
@@ -199,48 +199,59 @@ export function openSmartSettings(api, folderId, options = {}) {
       dialog.append(form);
       root.append(dialog);
 
-      let table = null;
-      try {
-        table = await createTable(tableHost, {
-          id: "smart",
-          rowId: "id",
-          groupBy: "account",
-          columns: [
-            {
-              title: "",
-              field: "on",
-              width: 36,
-              headerSort: false,
-              formatter(cell) {
-                const box = doc.createElement("input");
-                box.type = "checkbox";
-                box.checked = cell.getValue() === true;
-                box.setAttribute("aria-label", "Include folder");
-                box.addEventListener("click", (event) => event.stopPropagation());
-                box.addEventListener("change", () => {
-                  const data = cell.getRow().getData();
-                  data.on = box.checked;
-                });
-                return box;
-              },
-            },
-            {
-              title: "Folder",
-              field: "name",
-              widthGrow: 1,
-              headerSort: false,
-              formatter(cell) {
-                const span = doc.createElement("span");
-                span.textContent = textOf(cell.getValue());
-                return span;
-              },
-            },
-          ],
-          data: rows,
-        });
-      } catch {
-        table = null;
+      let tree = null;
+
+      function paintChecks() {
+        const scope = treeHost.querySelector('[role="tree"]');
+        if (!scope) {
+          return;
+        }
+        for (const row of scope.querySelectorAll('[role="treeitem"]')) {
+          const trailing = row.querySelector("[data-region='trailing']");
+          if (!trailing) {
+            continue;
+          }
+          if (row.dataset.nodeKind !== "mailbox") {
+            trailing.replaceChildren();
+            row.removeAttribute("aria-checked");
+            continue;
+          }
+          let mark = trailing.querySelector(".pav-smart-check");
+          if (!mark) {
+            mark = doc.createElement("span");
+            mark.className = "pav-smart-check";
+            mark.setAttribute("aria-hidden", "true");
+            trailing.replaceChildren(mark);
+          }
+          const on = checked.has(row.dataset.nodeId || "");
+          mark.classList.toggle("is-on", on);
+          row.setAttribute("aria-checked", on ? "true" : "false");
+        }
       }
+
+      function syncTab() {
+        if (!tree) {
+          return;
+        }
+        const selected = tree.viewState.selected;
+        for (const row of tree.container.querySelectorAll('[role="treeitem"]')) {
+          row.tabIndex = row.dataset.nodeId === selected ? 0 : -1;
+        }
+      }
+
+      tree = createTreeController(treeHost, {
+        id: "smart-folders",
+        label: "Folders",
+        nodes,
+        state: { expanded: openIds(nodes, checked) },
+        regions: ["leading", "label", "trailing"],
+        onRender() {
+          paintChecks();
+          syncTab();
+        },
+      });
+      paintChecks();
+      syncTab();
 
       let settled = false;
       function finish(value) {
@@ -248,8 +259,12 @@ export function openSmartSettings(api, folderId, options = {}) {
           return;
         }
         settled = true;
-        if (table && typeof table.destroy === "function") {
-          table.destroy();
+        dialog.removeEventListener("cancel", onCancel);
+        dialog.removeEventListener("keydown", onKey);
+        treeHost.removeEventListener("click", onClick);
+        if (tree) {
+          tree.destroy();
+          tree = null;
         }
         try {
           if (typeof dialog.close === "function") {
@@ -262,23 +277,132 @@ export function openSmartSettings(api, folderId, options = {}) {
         resolve(value);
       }
 
-      cancel.addEventListener("click", () => finish(false));
-      dialog.addEventListener("cancel", (event) => {
+      function moveBy(delta) {
+        const rows = shownRows(tree);
+        if (rows.length === 0) {
+          return;
+        }
+        const current = tree.viewState.selected;
+        let index = rows.findIndex((row) => row.dataset.nodeId === current);
+        if (index < 0) {
+          index = delta > 0 ? -1 : 0;
+        }
+        const next = rows[index + delta];
+        if (!next || !next.dataset.nodeId) {
+          return;
+        }
+        tree.select(next.dataset.nodeId);
+        next.focus();
+      }
+
+      function onKey(event) {
+        const target = event.target;
+        if (!(target instanceof Element) || !target.closest('[role="treeitem"]') || !tree) {
+          return;
+        }
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          moveBy(event.key === "ArrowDown" ? 1 : -1);
+          return;
+        }
+        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") {
+          return;
+        }
+        const id = tree.viewState.selected;
+        if (!id) {
+          return;
+        }
+        event.preventDefault();
+        const node = tree.getNode(id);
+        if (event.key === "ArrowRight") {
+          if (node && node.hasChildren && !tree.isExpanded(id)) {
+            tree.expand(id);
+          } else if (node && node.hasChildren) {
+            const child = tree.model.children(id)[0];
+            if (child) {
+              tree.select(child.id);
+              const row = tree.getRow(child.id);
+              if (row) {
+                row.focus();
+              }
+            }
+          }
+          return;
+        }
+        if (node && node.hasChildren && tree.isExpanded(id)) {
+          tree.collapse(id);
+          return;
+        }
+        const parentId = node && node.parentId;
+        if (parentId) {
+          tree.select(parentId);
+          const row = tree.getRow(parentId);
+          if (row) {
+            row.focus();
+          }
+        }
+      }
+
+      function onClick(event) {
+        const button = event.target instanceof Element ? event.target.closest('[role="treeitem"]') : null;
+        if (!button || !tree || !treeHost.contains(button)) {
+          return;
+        }
+        const nodeId = button.dataset.nodeId;
+        if (!nodeId) {
+          return;
+        }
+        if (onDisclosure(button, event)) {
+          tree.toggleExpand(nodeId);
+          return;
+        }
+        tree.select(nodeId);
+        button.focus();
+        if (button.dataset.nodeKind !== "mailbox") {
+          return;
+        }
+        if (checked.has(nodeId)) {
+          checked.delete(nodeId);
+        } else {
+          checked.add(nodeId);
+        }
+        paintChecks();
+      }
+
+      function onCancel(event) {
         event.preventDefault();
         finish(false);
-      });
+      }
+
+      function memberIds() {
+        const members = [];
+        for (const node of (boxes && boxes.nodes) || []) {
+          if (!node || node.kind !== "mailbox" || typeof node.id !== "string") {
+            continue;
+          }
+          if (checked.has(node.id)) {
+            members.push(node.id);
+          }
+        }
+        return members;
+      }
+
+      cancel.addEventListener("click", () => finish(false));
+      treeHost.addEventListener("click", onClick);
+      dialog.addEventListener("cancel", onCancel);
+      dialog.addEventListener("keydown", onKey);
+      tree.onSelect(() => syncTab());
       form.addEventListener("submit", (event) => {
         event.preventDefault();
         const name = nameInput.value.trim();
         if (name === "") {
           return;
         }
-        const members = rows.filter((row) => row.on).map((row) => row.id);
         const args = {
           id: folderId,
           name,
           badge: badge.value,
-          members,
+          members: memberIds(),
         };
         if (queryInput) {
           const query = queryInput.value.trim();
