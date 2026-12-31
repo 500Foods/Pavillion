@@ -89,7 +89,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 - `ui/src/common/menu.js` (context and dropdown menus, ARIA `menu`/`menuitem`, arrow keys, `Escape`, Shift+F10 and the Menu key open it for the focused element).
 - `ui/src/common/tooltip.js` (above).
 - `ui/src/common/toast.js`: `toast(text, { action: "Undo", onAction, timeoutMs: 5000 })`; a stack in the bottom right; `aria-live="polite"`.
-- `ui/src/common/dialog.js`: `confirm({ title, text, okLabel, danger })`, `prompt(...)`, and `actions({ title, text, buttons })`, built on `<dialog>`, focus trapped, `Escape` cancels. `actions` returns the chosen button id, or null. All text with `textContent`.
+- `ui/src/common/dialog.js`: `confirm({ title, text, okLabel, danger })`, `prompt(...)`, and `actions({ title, text, buttons })`, built on `<dialog>`, focus trapped, `Escape` cancels. `actions` returns the chosen button id, or null. All text with `textContent`. A `prompt` dialog is `min(36rem, calc(100vw - 2rem))` wide, so the edit field is about three times the earlier content-sized field (Andrew, 2026-12-30). Confirm and actions dialogs keep the content-sized sheet.
 - Every widget scopes under `.pav-root` and uses `--pav-*` variables (G-4).
 
 ### Help corpus (Andrew, 2026-12-22)
@@ -418,6 +418,7 @@ J-9 stays Done. The next session does not need to reconstruct this sitting from 
 - 2026-12-23 Not a phase. Andrew closed this cleanup round. Lessons learned for Icons Save and Cancel are in this file. Next session is M-6. Stamp stays `0.76.0`. The agent does not commit.
 - 2026-12-26 Not a phase. While a composer tab is active, Undo and Redo run that composer's history first. The J Lock was written first. O-2 stays in progress. Stamp stays `0.85.0`. The agent does not commit.
 - 2026-12-30 Lock only. Contacts nav is smart collections, then accounts and address books. The home tab is the contact list beside the open contact. J-9 stays Done. The agent does not commit.
+- 2026-12-30 S-2 still in progress. A prompt dialog is `min(36rem, calc(100vw - 2rem))` wide, so the edit field is about three times the earlier content-sized field. The J Lock was written first. S-2 stays in progress. The agent does not commit.
 
 ## Help shaping (2026-12-10)
 

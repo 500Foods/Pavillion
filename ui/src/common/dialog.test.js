@@ -103,6 +103,7 @@ test("prompt resolves the typed value or null", async () => {
   const { root, dialogs } = setup();
   const named = dialogs.prompt({ title: "Name", text: "Who", value: "Ada" });
   const input = root.querySelector(".pav-dialog-input");
+  expect(root.querySelector("dialog").classList.contains("pav-dialog-prompt")).toBe(true);
   expect(input.value).toBe("Ada");
   expect(document.activeElement).toBe(input);
   input.value = "Bea";

@@ -275,6 +275,33 @@ static int live_book(const CollRow *row) {
     return strcmp(row->kind, "starter") == 0;
 }
 
+static int book_named_trusted(sqlite3 *db, const char *ra_id, const char *book_id) {
+    sqlite3_stmt *stmt = NULL;
+    int hit = 0;
+
+    if (sqlite3_prepare_v2(db, "SELECT 1 FROM addressbook WHERE ra_id = ? AND id = ? AND name = 'Trusted Senders'", -1,
+                           &stmt, NULL) != SQLITE_OK) {
+        return 0;
+    }
+    sqlite3_bind_text(stmt, 1, ra_id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, book_id, -1, SQLITE_TRANSIENT);
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        hit = 1;
+    }
+    sqlite3_finalize(stmt);
+    return hit;
+}
+
+static int live_match(sqlite3 *db, const CollRow *row, const char *ra_id, const char *book_id) {
+    if (!live_book(row)) {
+        return 0;
+    }
+    if (strcmp(row->match_kind, "trusted") == 0) {
+        return book_named_trusted(db, ra_id, book_id);
+    }
+    return 1;
+}
+
 static int contact_in_coll(sqlite3 *db, const CollRow *row, const char *ra_id, const char *contact_id, const char *books,
                            int64_t created, int64_t updated, int64_t cutoff) {
     json_t *arr;
@@ -304,7 +331,6 @@ static int contact_in_coll(sqlite3 *db, const CollRow *row, const char *ra_id, c
         const char *book_id = json_string_value(json_array_get(arr, i));
         int found = 0;
         int included = 0;
-        int live = live_book(row);
 
         if (book_id == NULL || ra_id == NULL) {
             continue;
@@ -320,7 +346,7 @@ static int contact_in_coll(sqlite3 *db, const CollRow *row, const char *ra_id, c
             }
             continue;
         }
-        if (live) {
+        if (live_match(db, row, ra_id, book_id)) {
             hit = 1;
             break;
         }
@@ -468,12 +494,69 @@ static int count_coll(sqlite3 *db, const char *smart_id, int *total, PavError *e
 static int members_json(sqlite3 *db, const char *smart_id, json_t **out, PavError *err) {
     sqlite3_stmt *stmt = NULL;
     json_t *arr = json_array();
+    CollRow *rows = NULL;
+    int n = 0;
+    int at;
+    int starter = 0;
 
     *out = NULL;
     if (arr == NULL) {
         pav_error_set(err, "internal", "out of memory", 0);
         return -1;
     }
+    if (load_colls(db, &rows, &n, err) != 0) {
+        json_decref(arr);
+        return -1;
+    }
+    at = coll_index(rows, n, smart_id);
+    starter = at >= 0 && live_book(&rows[at]);
+    if (starter) {
+        if (sqlite3_prepare_v2(db, "SELECT ra_id, id, name FROM addressbook ORDER BY ra_id, id", -1, &stmt, NULL) !=
+            SQLITE_OK) {
+            free_colls(rows, n);
+            json_decref(arr);
+            pav_error_set(err, "internal", "cannot read collections", 0);
+            return -1;
+        }
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            char composite[384];
+            const char *ra = (const char *)sqlite3_column_text(stmt, 0);
+            const char *book = (const char *)sqlite3_column_text(stmt, 1);
+            int found = 0;
+            int included = 0;
+            int wrote;
+            int on;
+
+            if (ra == NULL || book == NULL) {
+                continue;
+            }
+            if (override_of(db, smart_id, ra, book, &included, &found) != 0) {
+                sqlite3_finalize(stmt);
+                free_colls(rows, n);
+                json_decref(arr);
+                pav_error_set(err, "internal", "cannot read collections", 0);
+                return -1;
+            }
+            on = found ? included : live_match(db, &rows[at], ra, book);
+            if (!on) {
+                continue;
+            }
+            wrote = snprintf(composite, sizeof(composite), "%s/%s", ra, book);
+            if (wrote < 0 || (size_t)wrote >= sizeof(composite) ||
+                json_array_append_new(arr, json_string(composite)) != 0) {
+                sqlite3_finalize(stmt);
+                free_colls(rows, n);
+                json_decref(arr);
+                pav_error_set(err, "internal", "out of memory", 0);
+                return -1;
+            }
+        }
+        sqlite3_finalize(stmt);
+        free_colls(rows, n);
+        *out = arr;
+        return 0;
+    }
+    free_colls(rows, n);
     if (sqlite3_prepare_v2(db,
                            "SELECT ra_id, book_id FROM contact_smart_member WHERE smart_id = ? AND included = 1 "
                            "ORDER BY ra_id, book_id",
@@ -587,8 +670,7 @@ int pav_cmd_contactsmart_list(json_t *args, json_t **data, PavError *err) {
             json_object_set_new(node, "label", json_string(rows[i].name)) != 0 ||
             json_object_set_new(node, "order", json_integer(rows[i].sort)) != 0 ||
             json_object_set_new(node, "total", json_integer(total)) != 0 ||
-            json_object_set_new(node, "hasChildren", child || json_array_size(members) > 0 ? json_true() : json_false()) !=
-                0 ||
+            json_object_set_new(node, "hasChildren", child ? json_true() : json_false()) != 0 ||
             json_object_set_new(node, "badge", json_string(rows[i].badge[0] != '\0' ? rows[i].badge : "total")) != 0 ||
             json_object_set_new(node, "starter", strcmp(rows[i].kind, "starter") == 0 ? json_true() : json_false()) != 0 ||
             json_object_set_new(node, "icon", rows[i].icon != NULL ? json_string(rows[i].icon) : json_null()) != 0 ||

@@ -292,8 +292,15 @@ function paintUnreadBadge(span, unread) {
 
 function buildCountContents(node) {
   const fragment = document.createDocumentFragment();
-  fragment.append(buildTotalCount(node));
-  fragment.append(buildUnreadBadge(node));
+  /* Mail keeps the message-count column even when the total is zero.
+     A node with unread and no total, such as a Contacts row, draws
+     only the count badge. */
+  if (typeof node.total === "number") {
+    fragment.append(buildTotalCount(node));
+    fragment.append(buildUnreadBadge(node));
+  } else if (typeof node.unread === "number") {
+    fragment.append(buildUnreadBadge(node));
+  }
   return fragment;
 }
 
@@ -467,17 +474,19 @@ export function patchRow(node, row) {
       placeRegion(row, "count", countRegion);
     } else {
       let totalEl = countRegion.querySelector(".tree-row-count-total");
-      if (!totalEl) {
-        totalEl = buildTotalCount(node);
-        countRegion.prepend(totalEl);
-      } else if (typeof total === "number") {
-        paintTotalCount(totalEl, total);
+      if (typeof total === "number") {
+        if (!totalEl) {
+          totalEl = buildTotalCount(node);
+          countRegion.prepend(totalEl);
+        } else {
+          paintTotalCount(totalEl, total);
+        }
       }
       let badge = countRegion.querySelector(".tree-row-badge-unread");
-      if (!badge) {
+      if (!badge && (typeof unread === "number" || typeof total === "number")) {
         badge = buildUnreadBadge(node);
         countRegion.append(badge);
-      } else if (typeof unread === "number") {
+      } else if (badge && typeof unread === "number") {
         paintUnreadBadge(badge, unread);
       }
     }

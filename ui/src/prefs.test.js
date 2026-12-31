@@ -391,6 +391,10 @@ test("search history and saved searches clamp", () => {
   expect(clampUi({
     iconLabels: { "filter.briefcase": "  Project  ", "nav.mail": "", bad: 3 },
   }).iconLabels).toEqual({ "filter.briefcase": "Project" });
+  expect(clampUi({}).contacts.domain).toEqual({});
+  expect(clampUi({
+    contacts: { split: 0.5, domain: { "cs:all": true, "andrew/c": true, skip: false, "": true } },
+  }).contacts.domain).toEqual({ "cs:all": true, "andrew/c": true });
   expect(clampUi({}).mail.threaded).toEqual({});
   expect(clampUi({
     mail: { split: 0.5, threaded: { "mbx:a": true, "sf:inbox": true, search: true, skip: false, "": true } },

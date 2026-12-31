@@ -5,6 +5,7 @@ import { bindRowMenu } from "../common/radial-menu.js";
 import { createTable } from "../common/table.js";
 import { openColumnChooser } from "../common/column-chooser.js";
 import { dbNavigator, mountBar, paintFooterNav } from "../common/module-bar.js";
+import { closedExcept, domainGroupOrder, mailGroupHeader } from "../mail/groups.js";
 
 const HIDEABLE = ["fullName", "email", "organization", "phone"];
 const LETTERS = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0-9"];
@@ -19,6 +20,15 @@ function firstEmail(row) {
   }
   const first = row.emails[0];
   return typeof first === "string" ? first : "";
+}
+
+function contactDomain(row) {
+  const email = firstEmail(row).trim();
+  const at = email.lastIndexOf("@");
+  if (at > 0 && at < email.length - 1 && !/\s/.test(email)) {
+    return email.slice(at + 1).toLowerCase();
+  }
+  return "Unknown";
 }
 
 function textCell(cell, doc) {
@@ -58,6 +68,8 @@ export function createContactsList(api, host, options = {}) {
   let query = "";
   let view = {};
   let markPressed = [];
+  let domainOn = false;
+  let tableGrouped = false;
   let generation = 0;
   let listScale = { width: 1, font: 1 };
   let footerEl = null;
@@ -71,8 +83,26 @@ export function createContactsList(api, host, options = {}) {
     paintFooterNav(footerEl, shown.map((row) => row.id), selected);
   }
 
+  function groupedRows(list) {
+    if (!domainOn) {
+      return list;
+    }
+    return list.map((row) => ({ ...row, listGroup: contactDomain(row) }));
+  }
+
+  function keptGroup(list) {
+    const row = list.find((item) => item && item.id === selected) || list[0];
+    return row && row.listGroup != null ? String(row.listGroup) : "";
+  }
+
   function applyShown() {
     shown = markPressed.length === 0 ? rows.slice() : rows.filter((row) => hasMarks(row, markPressed));
+    shown = groupedRows(shown);
+    if (table && tableGrouped !== domainOn) {
+      table.destroy();
+      table = null;
+    }
+    ensureTable();
     if (table) {
       void Promise.resolve(table.setData(shown)).then(() => {
         if (selected && shown.some((row) => row.id === selected)) {
@@ -89,6 +119,9 @@ export function createContactsList(api, host, options = {}) {
           }
         }
         paintNav();
+        if (domainOn && typeof table.openOnly === "function") {
+          table.openOnly(keptGroup(shown), true);
+        }
         if (typeof table.refit === "function") {
           return table.refit();
         }
@@ -184,12 +217,28 @@ export function createContactsList(api, host, options = {}) {
       rowId: "id",
       select: true,
       filter: true,
+      ...(domainOn ? {
+        groupBy: "listGroup",
+        groupHeader: (value, count) => mailGroupHeader(value, count, doc),
+        groupOrder: (groupRows) => {
+          const labels = [];
+          for (const row of Array.isArray(groupRows) ? groupRows : []) {
+            const key = row && row.listGroup != null ? String(row.listGroup) : "";
+            if (key !== "" && !labels.includes(key)) {
+              labels.push(key);
+            }
+          }
+          return domainGroupOrder(labels);
+        },
+        closedGroups: closedExcept(shown, keptGroup(shown)),
+      } : {}),
       onRowClick(row) {
         if (row && typeof row.id === "string") {
           choose(row.id);
         }
       },
     });
+    tableGrouped = domainOn;
     table.setScale(listScale.width, listScale.font);
     bindListMenu();
   }
@@ -324,7 +373,10 @@ export function createContactsList(api, host, options = {}) {
         return;
       }
       const list = Array.isArray(reply && reply.contacts) ? reply.contacts : [];
-      rows = list.map((row) => ({
+      const scoped = typeof view.accountId === "string" && view.accountId !== ""
+        ? list.filter((row) => row && row.accountId === view.accountId)
+        : list;
+      rows = scoped.map((row) => ({
         ...row,
         email: firstEmail(row),
         fullName: textOf(row.fullName),
@@ -416,6 +468,29 @@ export function createContactsList(api, host, options = {}) {
     setMarkFilter(pressed) {
       markPressed = Array.isArray(pressed) ? pressed.filter((name) => typeof name === "string") : [];
       applyShown();
+    },
+    setDomain(on) {
+      domainOn = on === true;
+      applyShown();
+    },
+    domain() {
+      return domainOn;
+    },
+    expandGroups() {
+      if (table && typeof table.expandAll === "function") {
+        table.expandAll();
+      }
+    },
+    collapseGroups() {
+      if (table && typeof table.collapseAll === "function") {
+        table.collapseAll();
+      }
+    },
+    clearBrowse() {
+      query = "";
+      letter = "";
+      paintLetters();
+      return refresh();
     },
     selectedId() {
       return selected;

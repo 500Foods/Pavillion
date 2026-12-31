@@ -4,6 +4,7 @@
 
 import { appliedIcons, iconNode } from "../common/icons/registry.js";
 import { createFilterStrip, wrapFilterCaret } from "../common/filter-strip.js";
+import { paintToolbarPath } from "../common/toolbar-path.js";
 
 function paintIcon(button, key, documentRef) {
   const icon = iconNode(key, { icons: appliedIcons(), documentRef });
@@ -51,7 +52,13 @@ export function mailboxPath(tree, mailboxId) {
     : null;
   while (node) {
     const label = typeof node.label === "string" && node.label !== "" ? node.label : node.id;
-    parts.unshift(label);
+    parts.unshift({
+      label,
+      iconKey: typeof node.iconKey === "string" ? node.iconKey : "",
+      iconHtml: typeof node.iconHtml === "string" ? node.iconHtml : "",
+      iconOnSwatch: node.iconOnSwatch === true,
+      swatch: typeof node.swatch === "string" ? node.swatch : "",
+    });
     const parentId = typeof node.parentId === "string" ? node.parentId : "";
     node = parentId !== "" ? tree.getNode(parentId) : null;
   }
@@ -193,20 +200,7 @@ export function createMailToolbar(bar, panel, options = {}) {
   return {
     searchHost,
     setPath(parts) {
-      path.replaceChildren();
-      const list = Array.isArray(parts) ? parts : [];
-      list.forEach((part, index) => {
-        if (index > 0) {
-          const sep = doc.createElement("span");
-          sep.className = "mail-toolbar-path-sep";
-          sep.textContent = ">";
-          path.append(sep);
-        }
-        const bit = doc.createElement("span");
-        bit.className = "mail-toolbar-path-bit";
-        bit.textContent = typeof part === "string" ? part : "";
-        path.append(bit);
-      });
+      paintToolbarPath(path, parts, doc);
     },
     setCompose(enabled) {
       const on = enabled === true;

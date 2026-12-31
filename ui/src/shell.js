@@ -5614,6 +5614,23 @@ export async function startShell(surface, nextApi, nextHost, result) {
       history: ui.contactsSearchHistory,
       saved: ui.contactsSavedSearches,
       treeState: ui.trees && ui.trees.contacts,
+      domainMap() {
+        return ui.contacts && ui.contacts.domain ? ui.contacts.domain : {};
+      },
+      saveDomain(key, on) {
+        if (!ui.contacts) {
+          ui.contacts = { domain: {} };
+        }
+        if (!ui.contacts.domain || typeof ui.contacts.domain !== "object") {
+          ui.contacts.domain = {};
+        }
+        if (on === true) {
+          ui.contacts.domain[key] = true;
+        } else {
+          delete ui.contacts.domain[key];
+        }
+        scheduleUiSave();
+      },
       onHistory(rows) {
         ui.contactsSearchHistory = rows;
         scheduleUiSave();

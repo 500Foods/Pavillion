@@ -436,7 +436,7 @@ Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 State: real (S-2)
 
-Args: `{}`. Result: `{nodes:[{id, parentId, kind, label, order, total, hasChildren, members, badge, starter, icon, query, marks}]}`. `kind` is `smart`. Counts are live from the store. A parent includes every descendant. A search collection counts the local hits of its query. `members` is the address book ids in that collection alone. `hasChildren` is true when a nested collection or one of those member books is present. `badge` is `total`. `icon` and `query` are null when unset. Adding this command does not bump `PAVILLION_API_VERSION`.
+Args: `{}`. Result: `{nodes:[{id, parentId, kind, label, order, total, hasChildren, members, badge, starter, icon, query, marks}]}`. `kind` is `smart`. Counts are live from the store. A parent includes every descendant. A search collection counts the local hits of its query. `members` is the address book ids in that collection. A starter lists its live match, after include and exclude. A custom collection lists only the books that were included. `hasChildren` is true when a nested collection is present. `badge` is `total`. `icon` and `query` are null when unset. Adding this command does not bump `PAVILLION_API_VERSION`.
 
 Errors: `bad_args`, `not_ready`, `internal`.
 

@@ -241,6 +241,16 @@ ALTER TABLE contact_smart ADD COLUMN parent_id TEXT REFERENCES contact_smart(id)
 
 `016_contact_marks.sql` is `user_version` 16. Do not edit `015_contacts.sql`. A contact, address book, or collection already stored reads as `{}`. The six mark names are `heart`, `star`, `bookmark`, `tag`, `clock`, and `briefcase`. Marks stay local. They are not written into `card_json` and they are not sent to the server. `parent_id` nests a collection, the same as a Mail smart folder. A starter stays at the top. The S Lock owns membership and counts. Writes go through `pav_db_write`.
 
+### Schema v17 (S-2, Andrew, 2026-12-30)
+
+```sql
+INSERT INTO contact_smart (id, name, kind, match_kind, query, icon, badge, sort, keywords, parent_id)
+SELECT 'cs:trusted', 'Trusted Senders', 'starter', 'trusted', NULL, NULL, 'total', 3, '{}', NULL
+WHERE NOT EXISTS (SELECT 1 FROM contact_smart WHERE id = 'cs:trusted');
+```
+
+`017_contact_trusted.sql` is `user_version` 17. Do not edit `015_contacts.sql` or `016_contact_marks.sql`. The migration seeds Trusted Senders (`cs:trusted`) when that id is missing. `match_kind` `trusted` stays live: a contact is in when any of its address books is named exactly `Trusted Senders`. The S Lock owns membership and counts. Writes go through `pav_db_write`.
+
 ### Schema later (L-4)
 
 ```sql

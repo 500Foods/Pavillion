@@ -145,6 +145,8 @@
 }
 
 .pav-root .tree-row-text {
+  flex: 1 1 auto;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -271,11 +273,13 @@
   opacity: var(--pav-tree-unread-empty);
 }
 
-/* Marks sit in the count group, immediately left of the message count. */
+/* Marks sit in the count group, immediately left of the count, only as
+   wide as the marks that are on. */
 .pav-root .tree-row-count > .pav-row-marks {
   margin-left: 0;
   margin-right: 0.35rem;
   flex: none;
+  width: max-content;
   justify-content: flex-end;
 }
 

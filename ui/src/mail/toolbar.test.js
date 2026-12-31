@@ -19,7 +19,7 @@ test("mailboxPath walks the account and the folder hierarchy", () => {
     { id: "mbx:foods:work", parentId: "foods", label: "Work" },
     { id: "mbx:foods:later", parentId: "mbx:foods:work", label: "Later" },
   ]);
-  expect(mailboxPath(tree, "mbx:foods:later")).toEqual(["Foods", "Work", "Later"]);
+  expect(mailboxPath(tree, "mbx:foods:later").map((part) => part.label)).toEqual(["Foods", "Work", "Later"]);
   expect(mailboxPath(tree, "")).toEqual([]);
 });
 
@@ -79,6 +79,13 @@ test("the mail toolbar opens the shared filter strip and paints the path", () =>
   expect(panel.querySelector('[data-filter="all"]').getAttribute("aria-pressed")).toBe("false");
   toolbar.setPath(["Foods", "Inbox"]);
   expect(bar.querySelector("#mail-toolbar-path").textContent).toBe("Foods>Inbox");
+  toolbar.setPath([
+    { label: "Foods", iconOnSwatch: true, swatch: "#355e3b", iconHtml: "" },
+    { label: "Inbox", iconKey: "mail.role.inbox" },
+  ]);
+  expect(bar.querySelector("#mail-toolbar-path").textContent).toBe("Foods>Inbox");
+  expect(bar.querySelector("#mail-toolbar-path .account-swatch")).not.toBeNull();
+  expect(bar.querySelector("#mail-toolbar-path [data-icon-key='mail.role.inbox']")).not.toBeNull();
   toolbar.stop();
   bar.remove();
   panel.remove();

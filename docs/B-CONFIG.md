@@ -203,6 +203,8 @@ An account object in `accounts`:
 
 `preferences.ui.mail.threaded` is the per-view Threaded map (N-6c, Andrew, 2026-12-24): view key to `true`. A view key is a mailbox id, a smart folder id, or `search`. A missing key, or any value other than `true`, is Unthreaded. The core does not read it. The page clamps it. Adding the key does not bump `PAVILLION_API_VERSION`. The sample above is not extended.
 
+`preferences.ui.contacts.domain` is the per-view Domain map (Andrew, 2026-12-30): view key to `true`. A view key is a collection id or an address book id. A missing key, or any value other than `true`, is the flat list. The core does not read it. The page clamps it. Adding the key does not bump `PAVILLION_API_VERSION`. The sample above is not extended.
+
 `preferences.default_identity` is `{accountId, raId, id}` (O-1, Andrew, 2026-12-25). Settings → Composer writes it. A missing key uses the first identity of the first account. The core reads it when `draft.new` omits `identityId`. Adding the key does not bump `PAVILLION_API_VERSION`. The sample above is not extended.
 
 `preferences.mail.composeFormat` is `html` or `plain` (O-2, Andrew, 2026-12-25). Default `html`. A missing key is filled on load. Settings → Composer edits it. The core copies it onto a new draft's `format`. Changing it does not rewrite an open draft. Adding the key does not bump `PAVILLION_API_VERSION`.

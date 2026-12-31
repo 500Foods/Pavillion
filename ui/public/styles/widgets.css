@@ -185,6 +185,10 @@
   box-shadow: var(--pav-dialog-shadow);
 }
 
+.pav-root .pav-dialog-prompt {
+  width: min(36rem, calc(100vw - 2rem));
+}
+
 .pav-root .pav-dialog::backdrop {
   background: var(--pav-surface-scrim);
 }

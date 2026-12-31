@@ -35,7 +35,7 @@ export function createDialogs(root) {
     finishCurrent();
     const previous = root.ownerDocument.activeElement;
     const dialog = document.createElement("dialog");
-    dialog.className = "pav-dialog";
+    dialog.className = field ? "pav-dialog pav-dialog-prompt" : "pav-dialog";
     const heading = document.createElement("h2");
     heading.className = "pav-dialog-title";
     heading.id = "pav-dialog-title";

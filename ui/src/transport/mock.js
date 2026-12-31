@@ -238,6 +238,7 @@ export function mockTransport() {
     { id: "cs:all", parentId: null, kind: "smart", label: "All Contacts", order: 0, total: 2, hasChildren: false, members: [], badge: "total", starter: true, icon: null, query: null, marks: [] },
     { id: "cs:recent-added", parentId: null, kind: "smart", label: "Recently added", order: 1, total: 2, hasChildren: false, members: [], badge: "total", starter: true, icon: null, query: null, marks: [] },
     { id: "cs:recent-modified", parentId: null, kind: "smart", label: "Recently modified", order: 2, total: 2, hasChildren: false, members: [], badge: "total", starter: true, icon: null, query: null, marks: [] },
+    { id: "cs:trusted", parentId: null, kind: "smart", label: "Trusted Senders", order: 3, total: 0, hasChildren: false, members: [], badge: "total", starter: true, icon: null, query: null, marks: [] },
   ];
   const mockBooks = [];
   const mockContacts = [

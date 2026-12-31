@@ -2,10 +2,12 @@
 
 import { createSearch, mountSearchOnBar } from "../common/search.js";
 import { clampSavedSearches, paintSavedSearchOptions, promptSavedName, putSavedSearch } from "../common/saved-searches.js";
-import { createFilterStrip } from "../common/filter-strip.js";
+import { createFilterStrip, wrapFilterCaret } from "../common/filter-strip.js";
+import { appliedIcons, iconNode } from "../common/icons/registry.js";
 import { bindRowMenu } from "../common/radial-menu.js";
 import { marksOf } from "../common/marks.js";
 import { moduleToolbar, mountBar, placeBarTitle } from "../common/module-bar.js";
+import { paintToolbarPath } from "../common/toolbar-path.js";
 import { createContactsNav } from "./nav.js";
 import { createContactsList } from "./list.js";
 import { createContactsPane } from "./pane.js";
@@ -32,6 +34,8 @@ export function createContactsView(api, root, options = {}) {
   let search = null;
   let navStrip = null;
   let listStrip = null;
+  let pathEl = null;
+  let viewKey = "cs:all";
   let saved = clampSavedSearches(options.saved);
   let started = false;
   const stops = [];
@@ -69,9 +73,66 @@ export function createContactsView(api, root, options = {}) {
     }
   }
 
+  function keyOf(node) {
+    if (!node) {
+      return "cs:all";
+    }
+    if (node.kind === "addressbook" || node.kind === "smart") {
+      return typeof node.id === "string" && node.id !== "" ? node.id : "cs:all";
+    }
+    if (node.kind === "account") {
+      const accountId = typeof node.accountId === "string" && node.accountId !== ""
+        ? node.accountId
+        : String(node.id || "").replace(/^acct:/, "");
+      return accountId !== "" ? `acct:${accountId}` : "cs:all";
+    }
+    return "cs:all";
+  }
+
+  function domainOn(key) {
+    const map = typeof options.domainMap === "function" ? options.domainMap() : {};
+    return !!(map && map[key] === true);
+  }
+
+  function pathPart(node) {
+    return {
+      label: typeof node.label === "string" && node.label !== "" ? node.label : node.id,
+      iconKey: typeof node.iconKey === "string" ? node.iconKey : "",
+      iconHtml: typeof node.iconHtml === "string" ? node.iconHtml : "",
+      iconOnSwatch: node.iconOnSwatch === true,
+      swatch: typeof node.swatch === "string" ? node.swatch : "",
+    };
+  }
+
+  function paintPath(node) {
+    if (!pathEl) {
+      return;
+    }
+    const parts = [];
+    let current = node;
+    while (current) {
+      parts.unshift(pathPart(current));
+      const parentId = typeof current.parentId === "string" ? current.parentId : "";
+      current = parentId !== "" && nav && nav.tree ? nav.tree.getNode(parentId) : null;
+    }
+    if (parts.length === 0) {
+      parts.push({ label: "Contacts", iconKey: "nav.contacts" });
+    }
+    paintToolbarPath(pathEl, parts, root.ownerDocument);
+  }
+
   function openView(node) {
     if (!list || !node) {
       return Promise.resolve();
+    }
+    viewKey = keyOf(node);
+    paintPath(node);
+    const on = domainOn(viewKey);
+    if (listStrip && typeof listStrip.setMode === "function") {
+      listStrip.setMode(on ? "domain" : "");
+    }
+    if (typeof list.setDomain === "function") {
+      list.setDomain(on);
     }
     if (node.kind === "addressbook") {
       return list.open({ bookId: node.id });
@@ -80,7 +141,10 @@ export function createContactsView(api, root, options = {}) {
       return list.open({ smartId: node.id });
     }
     if (node.kind === "account") {
-      return list.open({});
+      const accountId = typeof node.accountId === "string" && node.accountId !== ""
+        ? node.accountId
+        : String(node.id || "").replace(/^acct:/, "");
+      return list.open({ accountId });
     }
     return list.open({ smartId: "cs:all" });
   }
@@ -301,6 +365,16 @@ export function createContactsView(api, root, options = {}) {
       iconKey: "nav.contacts",
       label: "Contacts",
     }, root.ownerDocument);
+    const title = bar.querySelector(".pav-module-title");
+    pathEl = root.ownerDocument.createElement("span");
+    pathEl.className = "mail-toolbar-path";
+    pathEl.id = "contacts-toolbar-path";
+    if (title) {
+      title.replaceWith(pathEl);
+    } else {
+      bar.prepend(pathEl);
+    }
+    paintToolbarPath(pathEl, [{ label: "Contacts", iconKey: "nav.contacts" }], root.ownerDocument);
     const chevron = root.ownerDocument.createElement("button");
     chevron.type = "button";
     chevron.id = "contacts-list-filter-toggle";
@@ -308,15 +382,18 @@ export function createContactsView(api, root, options = {}) {
     chevron.setAttribute("aria-label", "Toggle filter panel");
     chevron.setAttribute("aria-pressed", "false");
     chevron.dataset.pavTip = "Toggle filter panel";
-    const caret = root.ownerDocument.createElement("span");
-    caret.className = "pav-filter-caret";
-    caret.setAttribute("aria-hidden", "true");
-    const caretIcon = root.ownerDocument.createElement("i");
-    caretIcon.className = "icon fa-solid fa-chevron-right";
-    caretIcon.setAttribute("aria-hidden", "true");
-    caret.append(caretIcon);
-    chevron.append(caret);
+    chevron.dataset.pavTipSide = "left";
+    const caretIcon = iconNode("ui.disclosure", { icons: appliedIcons(), documentRef: root.ownerDocument });
+    if (caretIcon) {
+      caretIcon.setAttribute("aria-hidden", "true");
+      caretIcon.draggable = false;
+    }
+    wrapFilterCaret(chevron, caretIcon);
     bar.prepend(chevron);
+    const separator = root.ownerDocument.createElement("div");
+    separator.className = "help-filter-separator";
+    separator.setAttribute("aria-hidden", "true");
+    chevron.after(separator);
     const jump = root.ownerDocument.createElement("button");
     jump.type = "button";
     jump.className = "help-jump";
@@ -444,7 +521,30 @@ export function createContactsView(api, root, options = {}) {
             search.setValue("");
           }
           if (list) {
-            void list.setQuery("");
+            void list.clearBrowse();
+          }
+        },
+        modes: [{ id: "domain", label: "Domain", icon: "mail.filter.domain" }],
+        modesAfterMarks: true,
+        toggleModes: true,
+        mode: "",
+        onMode(next) {
+          const on = next === "domain";
+          if (typeof options.saveDomain === "function") {
+            options.saveDomain(viewKey, on);
+          }
+          if (list && typeof list.setDomain === "function") {
+            list.setDomain(on);
+          }
+        },
+        onExpand() {
+          if (list && typeof list.expandGroups === "function") {
+            list.expandGroups();
+          }
+        },
+        onCollapse() {
+          if (list && typeof list.collapseGroups === "function") {
+            list.collapseGroups();
           }
         },
       });
@@ -469,6 +569,39 @@ export function createContactsView(api, root, options = {}) {
       nav.tree.onSelect((id) => {
         const node = nav.tree.getNode(id);
         void openView(node);
+      });
+      nav.tree.container.addEventListener("click", (event) => {
+        const button = event.target instanceof Element ? event.target.closest('[role="treeitem"]') : null;
+        if (!button || !nav.tree.container.contains(button)) {
+          return;
+        }
+        const nodeId = button.dataset.nodeId;
+        if (!nodeId) {
+          return;
+        }
+        const disclosure = button.querySelector(".tree-row-disclosure");
+        if (disclosure) {
+          const box = disclosure.getBoundingClientRect();
+          const onArrow = event.clientX >= box.left && event.clientX <= box.right
+            && event.clientY >= box.top && event.clientY <= box.bottom;
+          if (onArrow) {
+            if (nav.tree.isExpanded(nodeId)) {
+              nav.tree.collapse(nodeId);
+            } else {
+              nav.tree.expand(nodeId);
+            }
+            return;
+          }
+        }
+        const node = nav.tree.getNode(nodeId);
+        nav.tree.select(nodeId);
+        if (node && node.kind === "account") {
+          if (nav.tree.isExpanded(nodeId)) {
+            nav.tree.collapse(nodeId);
+          } else {
+            nav.tree.expand(nodeId);
+          }
+        }
       });
       bindRowMenu(nav.tree.container, {
         rowData(row) {
@@ -546,6 +679,7 @@ export function createContactsView(api, root, options = {}) {
       if (nav && nav.tree && typeof nav.tree.render === "function") {
         nav.tree.render();
       }
+      paintPath(nav && nav.selected ? nav.selected() : null);
     },
     stop() {
       while (stops.length > 0) {

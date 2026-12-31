@@ -14,7 +14,7 @@ second search field, a second filter strip, or a second footer layout.
 
 ## Status
 
-The shared strip and the radial menu are on the Mail list, the mailbox tree, Help, Accounts, and Icons. From I-3 they are also on Activities, Logs, and Watchdogs. From S-2 they are also on the Contacts nav and the Contacts list. Mail, Help, Accounts, Icons, Libraries, Assets, and from I-3 Activities, Logs, and Watchdogs use the shared search control, with history and options. Libraries and Assets have that search and do not yet have the filter strip. Files will pick up both when it gets a search field. The Icon Wizard catalog search uses the field alone, with the same glass, placeholder size, and clear icon as the shared search.
+The shared strip and the radial menu are on the Mail list, the mailbox tree, Help, Accounts, and Icons. From I-3 they are also on Activities, Logs, and Watchdogs. From S-2 they are also on the Contacts nav and the Contacts list. The Contacts list strip has Domain, which groups by the first email address domain. Mail, Help, Accounts, Icons, Libraries, Assets, and from I-3 Activities, Logs, and Watchdogs use the shared search control, with history and options. Libraries and Assets have that search and do not yet have the filter strip. Files will pick up both when it gets a search field. The Icon Wizard catalog search uses the field alone, with the same glass, placeholder size, and clear icon as the shared search.
 
 ## The pattern
 

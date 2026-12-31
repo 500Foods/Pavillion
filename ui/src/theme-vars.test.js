@@ -156,8 +156,8 @@ test("theme.css only references variables", () => {
   expect(css).toMatch(/\.pav-root \.pav-radial-hint \{[\s\S]*?text-align:\s*center;/);
   expect(css).toMatch(/\.pav-root \.pav-radial-hint \{[\s\S]*?overflow-wrap:\s*break-word;/);
   expect(css).toMatch(/\.pav-root \.pav-radial-item \{[\s\S]*?font-size:\s*calc\(1rem \* var\(--pav-radial-zoom\)\);/);
-  expect(css).toMatch(/\.nav-body:has\(> \[data-nav="mail"\]:not\(\[hidden\]\)\) \{\s*padding:\s*0;/);
-  expect(css).toMatch(/#mail-tree-filter-panel \{\s*zoom:\s*calc\(var\(--pav-bar-zoom, 1\) \/ var\(--pav-nav-body-zoom, 1\)\);/);
+  expect(css).toMatch(/\.nav-body:has\(> \[data-nav="mail"\]:not\(\[hidden\]\)\),[\s\S]*?\.nav-body:has\(> \[data-nav="contacts"\]:not\(\[hidden\]\)\) \{\s*padding:\s*0;/);
+  expect(css).toMatch(/#mail-tree-filter-panel,[\s\S]*?#contacts-tree-filter-panel \{\s*zoom:\s*calc\(var\(--pav-bar-zoom, 1\) \/ var\(--pav-nav-body-zoom, 1\)\);/);
   expect(css).toMatch(/\.pav-root \.pav-radial-hint \{[\s\S]*?pointer-events:\s*none;/);
   expect(css).toMatch(/\.pav-root \.pav-radial-disc \{[\s\S]*?width:\s*calc\(var\(--pav-radial-radius\) \* 2\);/);
   expect(css).toMatch(/\.pav-root \.pav-radial-disc \{[\s\S]*?background:\s*var\(--pav-radial-bg\);/);
@@ -166,6 +166,29 @@ test("theme.css only references variables", () => {
   expect(slot[0]).toContain("height: 1em");
   expect(slot[0]).toContain(".pav-filter-chip :is(.icon, svg)");
   expect(slot[0]).not.toContain("font-size");
+});
+
+test("the list toolbar path uses bar sizes and does not ellipsize names", () => {
+  const css = readFileSync(join(styles, "theme.css"), "utf8");
+  const path = css.match(/\.pav-root \.mail-toolbar-path \{[^}]*\}/)[0];
+  const icon = css.match(/\.pav-root \.mail-toolbar-path-bit :is\(\.icon, svg, i\) \{[^}]*\}/)[0];
+  const label = css.match(/\.pav-root \.mail-toolbar-path-label \{[^}]*\}/)[0];
+  expect(path).toContain("font-size: var(--pav-bar-font-size);");
+  expect(path).not.toContain("max-width: 18rem;");
+  expect(icon).toContain("var(--pav-bar-icon-size)");
+  expect(label).not.toContain("text-overflow: ellipsis;");
+});
+
+test("a pressed Contacts letter inverts", () => {
+  const css = readFileSync(join(styles, "theme.css"), "utf8");
+  const pressed = css.match(/\.pav-root \.letters\.contacts-letters button\[aria-pressed="true"\] \{[^}]*\}/)[0];
+  expect(pressed).toContain("background: var(--pav-text);");
+  expect(pressed).toContain("color: var(--pav-surface-canvas);");
+});
+
+test("a prompt dialog is wide enough for a long name", () => {
+  const css = readFileSync(join(styles, "widgets.css"), "utf8");
+  expect(css).toMatch(/\.pav-root \.pav-dialog-prompt \{\n  width: min\(36rem, calc\(100vw - 2rem\)\);/);
 });
 
 test("a tree label keeps descenders without growing the 32px row", () => {

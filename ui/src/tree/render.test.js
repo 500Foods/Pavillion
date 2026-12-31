@@ -127,6 +127,13 @@ test("renderRow leaves the message count blank when the total is zero", () => {
   expect(unread.classList.contains("tree-row-badge-unread-empty")).toBe(true);
 });
 
+test("renderRow draws one count badge when the node has unread and no total", () => {
+  const node = { id: "cs:all", kind: "smart", label: "All Contacts", selected: false, hasChildren: false, unread: 64, level: 1 };
+  const row = renderRow(node, ["leading", "label", "count"]);
+  expect(row.querySelector(".tree-row-count-total")).toBeNull();
+  expect(row.querySelector(".tree-row-badge-unread").textContent).toBe("64");
+});
+
 test("renderRow keeps an empty unread box when the count is zero", () => {
   const node = { id: "drafts", kind: "mailbox", label: "Drafts", selected: false, hasChildren: false, unread: 0, total: 12, level: 1 };
   const row = renderRow(node, ["leading", "label", "count"]);

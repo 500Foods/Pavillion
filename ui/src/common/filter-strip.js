@@ -208,9 +208,9 @@ export function createFilterStrip(panel, options = {}) {
   const tipSide = options.tipSide === "right" ? "right" : "left";
   const pressed = new Set();
   const modes = Array.isArray(options.modes) ? options.modes.filter((item) => item && typeof item.id === "string") : [];
-  let mode = typeof options.mode === "string" && modes.some((item) => item.id === options.mode)
+  let mode = typeof options.mode === "string" && (options.mode === "" || modes.some((item) => item.id === options.mode))
     ? options.mode
-    : (modes[0] && modes[0].id) || "";
+    : (options.toggleModes === true ? "" : ((modes[0] && modes[0].id) || ""));
   let savedRows = clampSavedSearches(typeof options.savedSearches === "function"
     ? options.savedSearches()
     : options.savedSearches);
@@ -365,6 +365,14 @@ export function createFilterStrip(panel, options = {}) {
       return;
     }
     if (modes.some((item) => item.id === id)) {
+      if (options.toggleModes === true) {
+        mode = mode === id ? "" : id;
+        paintPressed();
+        if (typeof options.onMode === "function") {
+          options.onMode(mode);
+        }
+        return;
+      }
       if (mode !== id) {
         mode = id;
         paintPressed();
@@ -403,6 +411,11 @@ export function createFilterStrip(panel, options = {}) {
       paintSaved();
     },
     setMode(next) {
+      if (next === "" || next == null) {
+        mode = "";
+        paintPressed();
+        return;
+      }
       if (typeof next === "string" && modes.some((item) => item.id === next)) {
         mode = next;
         paintPressed();

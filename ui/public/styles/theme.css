@@ -277,19 +277,22 @@
   padding: 0.75rem;
 }
 
-.pav-root .nav-body:has(> [data-nav="mail"]:not([hidden])) {
+.pav-root .nav-body:has(> [data-nav="mail"]:not([hidden])),
+.pav-root .nav-body:has(> [data-nav="contacts"]:not([hidden])) {
   padding: 0;
   overflow: hidden;
 }
 
-.pav-root [data-nav="mail"] {
+.pav-root [data-nav="mail"],
+.pav-root [data-nav="contacts"] {
   display: flex;
   flex-direction: column;
   min-height: 0;
   height: 100%;
 }
 
-.pav-root .mail-nav-head {
+.pav-root .mail-nav-head,
+.pav-root .contacts-nav-head {
   flex: none;
   border-bottom: calc(1px / var(--pav-bar-zoom)) solid var(--pav-border);
 }
@@ -297,11 +300,14 @@
 /* The mailbox header and strip sit in the zoomed nav body. Cancel that
    zoom, then use Button bars, so they match Help and the Mail list. */
 .pav-root .nav-body .mail-nav-head.button-bar,
-.pav-root .nav-body #mail-tree-filter-panel {
+.pav-root .nav-body #mail-tree-filter-panel,
+.pav-root .nav-body .contacts-nav-head.button-bar,
+.pav-root .nav-body #contacts-tree-filter-panel {
   zoom: calc(var(--pav-bar-zoom, 1) / var(--pav-nav-body-zoom, 1));
 }
 
-.pav-root .mail-nav-head .pav-filter-chevron {
+.pav-root .mail-nav-head .pav-filter-chevron,
+.pav-root .contacts-nav-head .pav-filter-chevron {
   position: relative;
   box-sizing: border-box;
   flex: none;
@@ -730,7 +736,7 @@
   overflow: hidden;
 }
 
-.pav-root .contacts-letters {
+.pav-root .letters.contacts-letters {
   display: flex;
   flex: none;
   flex-wrap: nowrap;
@@ -740,12 +746,13 @@
   border-bottom: 1px solid var(--pav-border);
 }
 
-.pav-root .contacts-letters button {
+.pav-root .letters.contacts-letters button {
   flex: 1 1 0;
   width: auto;
   min-width: 0;
   height: 1.7rem;
   padding: 0;
+  white-space: nowrap;
 }
 
 .pav-root #contacts-list,
@@ -822,17 +829,38 @@
   display: flex;
   align-items: center;
   gap: 0.35rem;
-  min-width: 0;
-  max-width: 18rem;
+  flex: none;
   padding: 0 0.7rem;
-  overflow: hidden;
   font-size: var(--pav-bar-font-size);
+  font-weight: 600;
   white-space: nowrap;
 }
 
 .pav-root .mail-toolbar-path-bit {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: none;
+}
+
+.pav-root .mail-toolbar-path-bit :is(.icon, svg, i) {
+  flex: none;
+  width: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+  height: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+  font-size: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+  --fa-width: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+  line-height: 1;
+}
+
+.pav-root .mail-toolbar-path-bit .account-swatch {
+  flex: none;
+  width: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+  height: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom));
+  font-size: calc(var(--pav-bar-icon-size) * var(--pav-bar-zoom) * 0.7);
+}
+
+.pav-root .mail-toolbar-path-label {
+  white-space: nowrap;
 }
 
 .pav-root .mail-toolbar-path-sep {
@@ -1752,6 +1780,11 @@
 
 .pav-root .letters button[aria-pressed="true"] {
   background: var(--pav-surface-button-active);
+}
+
+.pav-root .letters.contacts-letters button[aria-pressed="true"] {
+  background: var(--pav-text);
+  color: var(--pav-surface-canvas);
 }
 
 .pav-root .search {

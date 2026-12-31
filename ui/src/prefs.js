@@ -326,6 +326,23 @@ function mailOf(src) {
   return out;
 }
 
+function domainMapOf(raw) {
+  const src = isObject(raw) ? raw : {};
+  const out = {};
+  for (const key of Object.keys(src)) {
+    if (key !== "" && src[key] === true) {
+      out[key] = true;
+    }
+  }
+  return out;
+}
+
+function contactsOf(src) {
+  const out = paneSplit(src, DEFAULT_UI.contacts);
+  out.domain = domainMapOf(isObject(src) ? src.domain : {});
+  return out;
+}
+
 function fontStack(value, fallback) {
   if (typeof value !== "string" || value.trim() === "") {
     return fallback;
@@ -588,7 +605,7 @@ export function clampUi(raw) {
     nav: navOf(src.nav, DEFAULT_UI.nav),
     trees: treesOf(src.trees),
     mail: mailOf(src.mail),
-    contacts: paneSplit(src.contacts, DEFAULT_UI.contacts),
+    contacts: contactsOf(src.contacts),
     files: paneSplit(src.files, DEFAULT_UI.files),
     help: paneSplit(src.help, DEFAULT_UI.help),
     accounts: paneSplit(src.accounts, DEFAULT_UI.accounts, true),
