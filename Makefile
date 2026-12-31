@@ -78,7 +78,7 @@ $(LIB): core/CMakeLists.txt core/include/pavillion.h core/include/pav_config.h \
 	core/src/fts.c core/include/pav_fts.h \
 	core/src/query.c core/include/pav_query.h \
 	core/src/search.c core/src/search_server.c core/include/pav_search.h \
-	core/src/sync.c core/src/sync_email.c core/src/sync_delta.c core/src/sync_push.c core/include/pav_sync.h \
+	core/src/sync.c core/src/sync_email.c core/src/sync_delta.c core/src/sync_push.c core/src/contacts_sync.c core/include/pav_sync.h \
 	core/src/opqueue.c core/include/pav_opqueue.h \
 	core/src/message_list.c core/src/thread.c core/src/smartfolder.c core/src/smartfolder.h \
 	core/src/mime.c core/include/pav_mime.h core/src/mime_build.c core/include/pav_mime_build.h \

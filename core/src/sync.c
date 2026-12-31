@@ -57,11 +57,15 @@
 #define SYNC_KIND_EMAIL PAV_SYNC_KIND_EMAIL
 #define SYNC_KIND_BODY_RESUME PAV_SYNC_KIND_BODY_RESUME
 #define SYNC_KIND_PUSH PAV_SYNC_KIND_PUSH
+#define SYNC_KIND_CONTACTS PAV_SYNC_KIND_CONTACTS
+#define SYNC_KIND_CONTACT_BLOB PAV_SYNC_KIND_CONTACT_BLOB
 _Static_assert(PAV_BODY_CORE_KIND != PAV_SYNC_KIND_PUSH, "body core kind must not match push");
 _Static_assert(PAV_BODY_KICK_KIND != PAV_SYNC_KIND_PUSH, "body kick kind must not match push");
 _Static_assert(PAV_BODY_CORE_KIND != PAV_BODY_KICK_KIND, "body core kind must not match kick");
 _Static_assert(PAV_OP_RESULT_KIND != PAV_SYNC_KIND_PUSH, "op result kind must not match push");
 _Static_assert(PAV_OP_RESULT_KIND != PAV_BODY_CORE_KIND, "op result kind must not match body core");
+_Static_assert(PAV_SYNC_KIND_CONTACTS != PAV_SYNC_KIND_PUSH, "contacts kind must not match push");
+_Static_assert(PAV_SYNC_KIND_CONTACT_BLOB != PAV_BODY_CORE_KIND, "contact blob kind must not match body core");
 #define PAV_SYNC_EMAIL_SLOTS 16
 #define PAV_SYNC_EMAIL_REQ_MAX 10000
 #define PAV_SYNC_EMAIL_PARSE_MAX 4000
@@ -79,6 +83,7 @@ _Static_assert(PAV_OP_RESULT_KIND != PAV_BODY_CORE_KIND, "op result kind must no
 
 typedef struct SyncReq SyncReq;
 typedef struct EmailWalk EmailWalk;
+typedef struct ContactWalk ContactWalk;
 
 typedef struct EmailSlot {
     char mailbox_id[128];
@@ -124,6 +129,11 @@ typedef struct SupRemote {
     int mbx_seen_n;
     int mbx_seen_lost;
     EmailWalk *email;
+    int has_mail;
+    int has_contacts;
+    int force_ab_get;
+    int force_card_get;
+    ContactWalk *contacts;
 } SupRemote;
 
 typedef struct PavSup {
@@ -133,6 +143,7 @@ typedef struct PavSup {
     char session_url[2048];
     char current_url[2048];
     char api_url[2048];
+    char download_url[2048];
     /* K-Q15: the account's saved API URL. Empty means use the session's. */
     char saved_api[2048];
     char username[256];
@@ -146,11 +157,13 @@ typedef struct PavSup {
     int attempts;
     int saw_mailbox;
     int saw_email;
+    int saw_contacts;
     int email_delta;
     int email_done;
     int email_total;
     uint64_t generation;
     int64_t activity_id;
+    int64_t contacts_activity_id;
     SyncReq *inflight;
     SupRemote *remotes;
     /* User message.get calls in flight, and an email page waiting on them. */
@@ -194,6 +207,7 @@ typedef struct SyncResult {
     uint64_t generation;
     char url[2048];
     char api_url[2048];
+    char download_url[2048];
     char location[2048];
     char detail[160];
     char session_state[128];
@@ -274,6 +288,7 @@ struct SyncReq {
     char auth_method[32];
     char ra_id[256];
     char jmap_id[128];
+    char photo_blob[128];
     int mbx_mode;
     int idn_mode;
     int email_mode;
@@ -916,10 +931,15 @@ static int write_state_job(void *ctx, sqlite3 *db) {
 
 static void end_activity(PavSup *s, int how, const char *error) {
     int64_t id = s->activity_id;
+    int64_t contacts = s->contacts_activity_id;
 
     s->activity_id = 0;
+    s->contacts_activity_id = 0;
     if (id > 0) {
         pav_activity_end(id, how, error);
+    }
+    if (contacts > 0) {
+        pav_activity_end(contacts, how, error);
     }
 }
 
@@ -1045,6 +1065,7 @@ static void fail_submit(PavSup *s, SyncReq *req) {
 static void start_connect(PavSup *s, int follow) {
     SyncReq *req;
     int64_t replaced = 0;
+    int64_t contacts_replaced = 0;
     int wake = 0;
 
     if (s == NULL) {
@@ -1063,6 +1084,7 @@ static void start_connect(PavSup *s, int follow) {
         s->redirects = 0;
         s->saw_mailbox = 0;
         s->saw_email = 0;
+        s->saw_contacts = 0;
         s->email_delta = 0;
         s->email_done = 0;
         s->email_total = 0;
@@ -1070,12 +1092,17 @@ static void start_connect(PavSup *s, int follow) {
         wake = drop_inflight(s);
         replaced = s->activity_id;
         s->activity_id = 0;
+        contacts_replaced = s->contacts_activity_id;
+        s->contacts_activity_id = 0;
     }
     if (s->current_url[0] == '\0' || strncmp(s->current_url, "https://", 8) != 0) {
         pthread_mutex_unlock(&g_sync_mu);
         wake_cancelled(wake);
         if (replaced > 0) {
             pav_activity_end(replaced, PAV_ACT_CANCELLED, NULL);
+        }
+        if (contacts_replaced > 0) {
+            pav_activity_end(contacts_replaced, PAV_ACT_CANCELLED, NULL);
         }
         publish_state(s, "error:server", "sessionUrl must be https", 0, PAV_ACT_FAILED);
         return;
@@ -1088,6 +1115,9 @@ static void start_connect(PavSup *s, int follow) {
         if (replaced > 0) {
             pav_activity_end(replaced, PAV_ACT_CANCELLED, NULL);
         }
+        if (contacts_replaced > 0) {
+            pav_activity_end(contacts_replaced, PAV_ACT_CANCELLED, NULL);
+        }
         publish_state(s, "offline", "offline", 1, PAV_ACT_FAILED);
         return;
     }
@@ -1097,6 +1127,9 @@ static void start_connect(PavSup *s, int follow) {
 
     if (replaced > 0) {
         pav_activity_end(replaced, PAV_ACT_CANCELLED, NULL);
+    }
+    if (contacts_replaced > 0) {
+        pav_activity_end(contacts_replaced, PAV_ACT_CANCELLED, NULL);
     }
     if (ensure_net() != 0) {
         fail_submit(s, req);
@@ -1192,10 +1225,18 @@ static int looks_like_html(const char *body, size_t len) {
     return i < len && body[i] == '<';
 }
 
-static int account_has_mail(const json_t *entry) {
+static int account_has_urn(const json_t *entry, const char *urn) {
     const json_t *caps = json_object_get((json_t *)entry, "capabilities");
 
-    return json_is_object(caps) && json_object_get((json_t *)caps, PAV_MAIL_URN) != NULL;
+    return json_is_object(caps) && json_object_get((json_t *)caps, urn) != NULL;
+}
+
+static int account_has_mail(const json_t *entry) {
+    return account_has_urn(entry, PAV_MAIL_URN);
+}
+
+static int account_has_contacts(const json_t *entry) {
+    return account_has_urn(entry, "urn:ietf:params:jmap:contacts");
 }
 
 static char *caps_json(const json_t *entry) {
@@ -1248,7 +1289,8 @@ static int collect_remotes(const char *account_id, const PavJmapSession *sess, S
         SyncRemote *row;
         int wrote;
 
-        if (!json_is_object(entry) || id == NULL || id[0] == '\0' || !account_has_mail(entry)) {
+        if (!json_is_object(entry) || id == NULL || id[0] == '\0' ||
+            (!account_has_mail(entry) && !account_has_contacts(entry))) {
             continue;
         }
         row = &rows[count];
@@ -1643,6 +1685,12 @@ static void email_result_ids(const void *result, const char **account_id, uint64
 static void clear_email_walk(SupRemote *remote);
 static void begin_email(PavSup *s, SupRemote *remote);
 static void start_email_query(PavSup *s, SupRemote *remote);
+static void begin_contacts(PavSup *s, SupRemote *remote);
+static void contacts_on_done(SyncReq *owned, int stopped);
+static void apply_contacts(PavSup *s, void *result);
+static void free_contacts_result(void *result);
+static void clear_contact_walk(SupRemote *remote);
+static void contacts_result_ids(const void *result, const char **account_id, uint64_t *generation);
 
 void pav_sync_result_free(void *result) {
     SyncResult *r = result;
@@ -1668,6 +1716,10 @@ void pav_sync_result_free(void *result) {
     }
     if (r->kind == SYNC_KIND_PUSH) {
         push_result_free(result);
+        return;
+    }
+    if (r->kind == SYNC_KIND_CONTACTS || r->kind == SYNC_KIND_CONTACT_BLOB) {
+        free_contacts_result(result);
         return;
     }
     free(r->session_json);
@@ -1740,6 +1792,10 @@ static void sync_on_done(PavReq *req, void *user) {
         type_on_done(owned, stopped);
         return;
     }
+    if (owned->kind == SYNC_KIND_CONTACTS || owned->kind == SYNC_KIND_CONTACT_BLOB) {
+        contacts_on_done(owned, stopped);
+        return;
+    }
     if (stopped) {
         release_outputs(&owned->req);
         sync_req_release(owned);
@@ -1774,6 +1830,7 @@ static void sync_on_done(PavReq *req, void *user) {
                 result->session_json[owned->req.body_out_len] = '\0';
                 copy_fit(result->session_state, sizeof(result->session_state), sess.session_state);
                 copy_fit(result->api_url, sizeof(result->api_url), sess.api_url);
+                copy_fit(result->download_url, sizeof(result->download_url), sess.download_url);
                 if (collect_remotes(owned->account_id, &sess, &result->remotes, &result->remote_count) == 0) {
                     result->parsed = 1;
                 } else {
@@ -1986,6 +2043,8 @@ void pav_sync_on_result(void *result) {
         generation = t->generation;
     } else if (kind == SYNC_KIND_EMAIL) {
         email_result_ids(result, &account_id, &generation);
+    } else if (kind == SYNC_KIND_CONTACTS || kind == SYNC_KIND_CONTACT_BLOB) {
+        contacts_result_ids(result, &account_id, &generation);
     } else {
         SyncResult *r = result;
 
@@ -2010,6 +2069,8 @@ void pav_sync_on_result(void *result) {
         apply_types(s, result);
     } else if (kind == SYNC_KIND_EMAIL) {
         apply_email(s, result);
+    } else if (kind == SYNC_KIND_CONTACTS || kind == SYNC_KIND_CONTACT_BLOB) {
+        apply_contacts(s, result);
     } else {
         apply_result(s, result);
     }
@@ -2018,6 +2079,12 @@ void pav_sync_on_result(void *result) {
 
 static void finish_sync_ok(PavSup *s);
 static void begin_remote(PavSup *s, SupRemote *remote);
+static void begin_contacts(PavSup *s, SupRemote *remote);
+static void contacts_on_done(SyncReq *owned, int stopped);
+static void apply_contacts(PavSup *s, void *result);
+static void free_contacts_result(void *result);
+static void clear_contact_walk(SupRemote *remote);
+static void contacts_result_ids(const void *result, const char **account_id, uint64_t *generation);
 static void start_type_request(PavSup *s, SupRemote *remote, int mbx_mode, int idn_mode, const SyncId *mbx_ids,
                                int mbx_n, const SyncId *idn_ids, int idn_n);
 
@@ -2026,6 +2093,7 @@ static void free_sup_remote_list(SupRemote *list) {
         SupRemote *next = list->next;
 
         clear_email_walk(list);
+        clear_contact_walk(list);
         free(list->mbx_seen);
         free(list);
         list = next;
@@ -2034,6 +2102,7 @@ static void free_sup_remote_list(SupRemote *list) {
 
 static void reset_sup_remote(SupRemote *remote) {
     clear_email_walk(remote);
+    clear_contact_walk(remote);
     remote->mbx_pages = 0;
     remote->idn_pages = 0;
     remote->mbx_resyncs = 0;
@@ -2148,6 +2217,8 @@ static void merge_sup_remotes(PavSup *s, const SyncResult *r) {
         copy_fit(node->ra_id, sizeof(node->ra_id), r->remotes[i].ra_id);
         reset_sup_remote(node);
         node->has_submission = caps_has_urn(r->remotes[i].caps, PAV_SUBMISSION_URN);
+        node->has_mail = caps_has_urn(r->remotes[i].caps, PAV_MAIL_URN);
+        node->has_contacts = caps_has_urn(r->remotes[i].caps, "urn:ietf:params:jmap:contacts");
         if (keep == NULL) {
             keep = node;
         } else {
@@ -2195,6 +2266,10 @@ static void finish_idle(PavSup *s) {
 }
 
 static void finish_sync_ok(PavSup *s) {
+    if (s->contacts_activity_id > 0) {
+        pav_activity_end(s->contacts_activity_id, PAV_ACT_DONE, NULL);
+        s->contacts_activity_id = 0;
+    }
     if (pav_body_begin_wave(s->account_id, s->api_url, s->activity_id) == 0) {
         return;
     }
@@ -2925,7 +3000,7 @@ static void start_type_request(PavSup *s, SupRemote *remote, int mbx_mode, int i
         }
     }
     if (mbx_mode == TYPE_SKIP && idn_mode == TYPE_SKIP) {
-        begin_remote(s, remote->next);
+        begin_contacts(s, remote);
         return;
     }
     if (mbx_mode == TYPE_QUERY && remote->mbx_limit <= 0) {
@@ -2986,6 +3061,10 @@ static void begin_remote(PavSup *s, SupRemote *remote) {
 
     if (remote == NULL) {
         finish_sync_ok(s);
+        return;
+    }
+    if (!remote->has_mail) {
+        begin_contacts(s, remote);
         return;
     }
     load_states(remote->ra_id, mbx_state, sizeof(mbx_state), idn_state, sizeof(idn_state));
@@ -3055,11 +3134,13 @@ static void apply_session_ok(PavSup *s, SyncResult *r) {
     s->auto_retry = 0;
     s->saw_mailbox = 0;
     s->saw_email = 0;
+    s->saw_contacts = 0;
     s->email_delta = 0;
     s->email_done = 0;
     s->email_total = 0;
     if (https) {
         copy_fit(s->api_url, sizeof(s->api_url), r->api_url);
+        copy_fit(s->download_url, sizeof(s->download_url), r->download_url);
     }
     pthread_mutex_unlock(&g_sync_mu);
     if (store_session(s, r, "syncing") != 0) {
@@ -3378,6 +3459,7 @@ static void apply_types(PavSup *s, TypeResult *t) {
 
 static void start_delta(PavSup *s) {
     int64_t replaced = 0;
+    int64_t contacts_replaced = 0;
     SupRemote *remote;
     SupRemote *cur;
     int wake = 0;
@@ -3394,8 +3476,11 @@ static void start_delta(PavSup *s) {
     wake = drop_inflight(s);
     replaced = s->activity_id;
     s->activity_id = 0;
+    contacts_replaced = s->contacts_activity_id;
+    s->contacts_activity_id = 0;
     s->saw_mailbox = 0;
     s->saw_email = 0;
+    s->saw_contacts = 0;
     s->email_delta = 0;
     s->email_done = 0;
     s->email_total = 0;
@@ -3409,6 +3494,9 @@ static void start_delta(PavSup *s) {
     wake_cancelled(wake);
     if (replaced > 0) {
         pav_activity_end(replaced, PAV_ACT_CANCELLED, NULL);
+    }
+    if (contacts_replaced > 0) {
+        pav_activity_end(contacts_replaced, PAV_ACT_CANCELLED, NULL);
     }
     begin_activity(s);
     if (s->activity_id > 0) {
@@ -4544,4 +4632,5 @@ int pav_cmd_mailbox_list(json_t *args, json_t **data, PavError *err) {
     return 0;
 }
 
+#include "contacts_sync.c"
 #include "sync_push.c"

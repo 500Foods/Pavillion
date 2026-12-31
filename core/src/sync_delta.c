@@ -1134,7 +1134,7 @@ static void finish_delta(PavSup *s, SupRemote *remote) {
         return;
     }
     clear_email_walk(remote);
-    begin_remote(s, remote->next);
+    begin_contacts(s, remote);
 }
 
 static void delta_continue(PavSup *s, SupRemote *remote) {

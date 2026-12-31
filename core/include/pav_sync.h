@@ -14,6 +14,8 @@
 #define PAV_SYNC_KIND_EMAIL 2
 #define PAV_SYNC_KIND_BODY_RESUME 3
 #define PAV_SYNC_KIND_PUSH 4
+#define PAV_SYNC_KIND_CONTACTS 8
+#define PAV_SYNC_KIND_CONTACT_BLOB 9
 
 /* Register supervisors for the profile's enabled JMAP accounts and start the
    sync thread. Does not open a Session. The page calls pav_sync_now after the

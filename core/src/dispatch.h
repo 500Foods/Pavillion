@@ -56,6 +56,9 @@ int pav_cmd_account_print(json_t *args, json_t **data, PavError *err);
 /* Render one borrowed profile account into the shared print slot. */
 int pav_print_account_sheet(json_t *account, json_t **data, PavError *err);
 int pav_cmd_identity_list(json_t *args, json_t **data, PavError *err);
+int pav_cmd_addressbook_list(json_t *args, json_t **data, PavError *err);
+int pav_cmd_contact_list(json_t *args, json_t **data, PavError *err);
+int pav_cmd_contact_get(json_t *args, json_t **data, PavError *err);
 int pav_cmd_mailbox_list(json_t *args, json_t **data, PavError *err);
 int pav_cmd_message_get(json_t *args, json_t **data, PavError *err);
 int pav_cmd_message_list(json_t *args, json_t **data, PavError *err);

@@ -194,6 +194,16 @@ Result: `{activities:[activity]}`. Each activity is:
 
 Errors: `bad_args`.
 
+### addressbook.list
+
+State: real (S-1)
+
+Args: `{accountId?}`. Omitted lists every account. An unknown id returns an empty list.
+
+Result: `{books:[{id, raId, accountId, name, isDefault, myRights}]}`. `id` is `<raId>/<bookId>`. `isDefault` is a boolean. `myRights` is the stored JSON or null. Rows are ordered by `raId`, then `name`, then book id.
+
+Errors: `bad_args`, `not_ready`, `internal`.
+
 ### asset.delete
 
 State: real (D-9)
@@ -265,12 +275,6 @@ Args: `{id, offset, len}`. `offset` is 0-based. `len` is from 1 to 1048576.
 Result: `{mime, offset, base64}`. The base64 is the slice that starts at `offset`. An `offset` equal to the size returns an empty slice. An `offset` past the size is `bad_args`.
 
 Errors: `bad_args`, `not_found`, `internal`.
-
-### addressbook.list
-
-State: planned (S-1)
-
-Lists address books for the signed-in accounts.
 
 ### attachment.open
 
@@ -350,9 +354,13 @@ State: planned (S-4)
 
 ### contact.get
 
-State: planned (S-1)
+State: real (S-1)
 
-Returns one contact card, preserving unknown JSContact fields. `allowRemote` is the local flag and is not part of the card.
+Args: `{id}`. `id` is `<raId>/<contactId>`.
+
+Result: `{id, raId, accountId, card, allowRemote, created, updated}`. `card` is the stored JSContact object, including unknown fields. `allowRemote` is the local flag and is not part of the card. `created` and `updated` are unix milliseconds.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### contact.import
 
@@ -362,9 +370,13 @@ Imports vCard or JSContact.
 
 ### contact.list
 
-State: planned (S-1)
+State: real (S-1)
 
-Lists contacts for the current address-book view.
+Args: `{bookId?, smartId?, letter?, query?, offset, limit}`. `bookId` is `<raId>/<bookId>`. `smartId` is a stored collection id. `letter` is `A`–`Z` or `0-9`. A missing letter lists every letter. `query` is a contact search. `offset` is an integer `>= 0`. `limit` is an integer from 1 to 10000. `offset` and `limit` are required.
+
+Result: `{contacts:[{id, raId, accountId, fullName, sortName, emails, bookIds, organization, phone, allowRemote, created, updated}], total}`. `id` is `<raId>/<contactId>`. `emails` and `bookIds` are arrays. Rows are ordered by `sortName`, then `fullName`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### contact.save
 
@@ -1489,9 +1501,9 @@ State: planned (T-5)
 ### contacts.changed
 
 Kind: event
-State: planned (S-1)
+State: real (S-1)
 
-Address books or contacts changed.
+`{accountId}`. Address books or contacts changed for that account.
 
 ### core.state
 

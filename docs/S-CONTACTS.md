@@ -1,6 +1,6 @@
 # S — CONTACTS
 
-**Status:** Not started (scoped 2026-10-16 from old plan §8, §10). Lock rewritten 2026-12-30: mail-like nav, in-place editor, CardDAV in this break. L-3 is next.
+**Status:** S-1 in progress. L-3 is complete (2026-12-30). Lock rewritten 2026-12-30: mail-like nav, in-place editor, CardDAV in this break.
 **Resume:** The index ([PAVILLION_PLAN.md](../PAVILLION_PLAN.md)) names the one phase that may be worked. If that id is not in this file, do not start here.
 
 Address books and contacts over JMAP for Contacts (RFC 9610, `urn:ietf:params:jmap:contacts`), then CardDAV into the same tables, replacing CardBook. The sync pattern is [M-SYNC.md](M-SYNC.md); the tables are L-3 in [L-STORE.md](L-STORE.md).
@@ -11,7 +11,7 @@ One phase is one session. Do not start the next one in the same conversation.
 
 | Phase | What | Kind | Status |
 | --- | --- | --- | --- |
-| S-1 | Verify Stalwart's JMAP Contacts; sync AddressBook and ContactCard | Medium | Not started |
+| S-1 | Verify Stalwart's JMAP Contacts; sync AddressBook and ContactCard | Medium | In progress |
 | S-2 | Contacts screen: smart collections, list, letter bar, contact pane | Medium | Not started |
 | S-3 | In-place contact editor: create, edit, delete; address books | Medium | Not started |
 | S-4 | vCard and JSContact import and export; compose autocomplete from contacts | Medium | Not started |
@@ -50,17 +50,17 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 ## S-1: Verify and sync
 
 **Kind:** Medium
-**Status:** Not started.
+**Status:** In progress. Last finished work item: container contacts appear and a server change arrives within one cycle. `make test` is 358 Unity tests, 2 Rust tests, and 789 Vitest tests, exit 0. The row stays In progress until CI is green and Andrew accepts.
 
 **Goal:** Contacts from the server are in the store and stay current.
 
-**Entry gate:** L-3 complete. L-3 is the contacts tables only.
+**Entry gate:** L-3 complete. L-3 is the contacts tables only. L-3 closed on 2026-12-30 after CI on `cea1ec5` went green.
 
 **Work items:**
 
-- [ ] Check the capability on Andrew's Stalwart and the container; record the version and properties in Accomplished. Andrew confirmed on 2026-12-30 that Stalwart advertises JMAP Contacts. If a check finds it absent, record that and switch the phase to local-only storage.
-- [ ] `AddressBook/get|changes`, `ContactCard/get|changes|query` in `core/src/contacts_sync.c` on the M engine; `addressbook.list`, `contact.list`, `contact.get`; `contacts.changed`; activity `sync.contacts`.
-- [ ] Unity on fixtures: `test_contacts_initial`, `test_contacts_delta`, `test_card_unknown_fields_preserved`.
+- [x] Check the capability on Andrew's Stalwart and the container; record the version and properties in Accomplished. Andrew confirmed on 2026-12-30 that Stalwart advertises JMAP Contacts. If a check finds it absent, record that and switch the phase to local-only storage. Andrew asked on 2026-12-30 to check the container and the fixture in this sitting; he confirms the live Stalwart separately. Container Stalwart 0.16.26 advertises `urn:ietf:params:jmap:contacts` with an empty capability object. AddressBook/get returns id, name, description, sortOrder, isDefault, isSubscribed, shareWith, and myRights. ContactCard/get returns `@type`, `version`, `uid`, `addressBookIds`, `name`, `emails`, `phones`, `organizations`, and `notes`. An unknown property is rejected on ContactCard/set. The fixture Session advertises the same contacts capability.
+- [x] `AddressBook/get|changes`, `ContactCard/get|changes|query` in `core/src/contacts_sync.c` on the M engine; `addressbook.list`, `contact.list`, `contact.get`; `contacts.changed`; activity `sync.contacts`.
+- [x] Unity on fixtures: `test_contacts_initial`, `test_contacts_delta`, `test_card_unknown_fields_preserved`.
 
 **Done means:** Contacts and books mirror the server.
 
@@ -164,3 +164,5 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 - 2026-12-23 Lock only. S-2 copies the D Lock split table footer. S-1 was not started.
 - 2026-12-25 Lock only. Andrew asked that Remember be written down for S-3. With the flag on, opening a later letter from that contact loads remote pictures without asking. Prefetch stores the letter. Website pictures wait until that viewing. After the first load, the saved copies are ready for the next open of that letter. Whether those pictures should download when the mail arrives is S-Q3. S-1 was not started. O-2 was not started.
 - 2026-12-30 Lock only. Andrew paused mail after O-4 and asked Contacts to mirror Mail: smart collections, a contact list, and an in-place editor. Starters are All Contacts, Recently added, and Recently modified. The letter bar sits in the list header, A–Z and 0–9, fitted to the width. This break runs through CardDAV. S-Q1 is answered: Stalwart advertises JMAP Contacts. Timeline and the CRM tabs stay later. L-3 is next. S-1 was not started. The agent does not commit.
+- 2026-12-30 S-1 in progress. Andrew started S-1 without waiting for L-3 CI. Container and fixture advertise JMAP Contacts. Stalwart 0.16.26. Sync, commands, and fixture work are underway. S-2 was not started. The agent does not commit.
+- 2026-12-30 S-1 still in progress. Address books and contacts sync after each remote mail walk. `addressbook.list`, `contact.list`, and `contact.get` are real. Fixture Unity covers the first walk, a ContactCard/set delta, and unknown JSContact fields. `make test` is 358 Unity tests, 2 Rust tests, and 789 Vitest tests, exit 0. Against the container, `andrew@test-a.local` as `s1gate` in a temporary workdir stored Ada Lovelace, then stored Ada Byron after ContactCard/set. The probe card was restored, `account.remove` deleted the keyring entry, and the live profile was not opened. The row stays In progress until CI is green and Andrew accepts. S-2 was not started. The agent does not commit.

@@ -38,6 +38,34 @@ def py: py0 | asc;
         {list:[ $items[] | select(.id as $id | $ids | index($id)) ],
          notFound:[ $ids[] | select(. as $id | [$items[].id] | index($id) | not) ]}
       end;
+    def apply_card_set($acct; $a):
+      ($a.create // {}) as $crt
+      | ($a.update // {}) as $upd
+      | ($a.destroy // []) as $des
+      | reduce ($crt | keys_unsorted[]) as $cid
+          ({acct:$acct, created:{}, notCreated:{}};
+           ($crt[$cid] + {id: ("c-" + $cid)}) as $obj
+           | .acct.cards += [$obj]
+           | .created[$cid] = {id: $obj.id})
+      | . as $mid
+      | reduce ($upd | keys_unsorted[]) as $id
+          ({acct:$mid.acct, created:$mid.created, updated:[], notFound:[], notUpdated:{}};
+           if (.acct.cards | map(.id) | index($id)) == null then .notFound += [$id]
+           else .acct.cards |= map(if .id == $id then . + ($upd[$id] | del(.id)) else . end)
+                | .updated += [$id]
+           end)
+      | . as $u
+      | reduce $des[] as $id ($u;
+          if (.acct.cards | map(.id) | index($id)) == null then .notFound += [$id]
+          else .acct.cards |= map(select(.id != $id)) | .destroyed = ((.destroyed // []) + [$id])
+          end)
+      | if ((.created | length) > 0) or ((.updated | length) > 0) or ((.destroyed // []) | length) > 0 then
+          .acct.cardSeq += 1
+          | .acct.cardState = ("card-" + (.acct.cardSeq | tostring))
+          | .acct.cardRevs += [{state:.acct.cardState,
+                                created:[$crt | keys_unsorted[] | "c-" + .],
+                                updated:.updated, destroyed:(.destroyed // [])}]
+        else . end;
     def apply_mbx_set($acct; $a):
       ($a.update // {}) as $upd
       | ($a.destroy // []) as $des
@@ -574,6 +602,55 @@ def py: py0 | asc;
               | [note($state; "Thread/get"),
                  [$m, {accountId:$aid, state:"th-1", list:$p.list, notFound:$p.notFound}]]
             end
+        elif $m == "AddressBook/get" or $m == "AddressBook/changes" or $m == "ContactCard/get"
+             or $m == "ContactCard/query" or $m == "ContactCard/changes" or $m == "ContactCard/set" then
+          if $acct == null then
+            [$state, ["error", {type:"accountNotFound", description:"unknown account"}]]
+          elif $m == "AddressBook/get" then
+            (pick(($acct.books // []); (if $a | has("ids") then $a.ids else null end))) as $p
+            | [note($state; "AddressBook/get"),
+               [$m, {accountId:$aid, state:($acct.abState // "ab-1"), list:$p.list, notFound:$p.notFound}]]
+          elif $m == "AddressBook/changes" then
+            changes_since(($acct.abRevs // [{state:"ab-1", created:[], updated:[], destroyed:[]}]); ($a.sinceState // "")) as $ch
+            | if $ch == null then
+                [note($state; "AddressBook/changes"),
+                 ["error", {type: "cannotCalculateChanges", description: "server cannot calculate changes"}]]
+              else
+                [note($state; "AddressBook/changes"),
+                 [$m, {accountId:$aid, oldState:($a.sinceState // ""), newState:($acct.abState // "ab-1"),
+                       hasMoreChanges:false, created:$ch.created, updated:$ch.updated, destroyed:$ch.destroyed}]]
+              end
+          elif $m == "ContactCard/query" then
+            (($a.position // 0) | if . < 0 then 0 else . end) as $pos
+            | (($a.limit // 500) | if . < 1 then 1 else . end) as $lim
+            | (($acct.cards // []) | map(.id)) as $ids
+            | [note($state; "ContactCard/query"),
+               [$m, {accountId:$aid, queryState:($acct.cardState // "card-1"), canCalculateChanges:true,
+                     position:$pos, ids:$ids[$pos:$pos+$lim],
+                     total:(if $a.calculateTotal == true then ($ids | length) else null end)}]]
+          elif $m == "ContactCard/get" then
+            (pick(($acct.cards // []); (if $a | has("ids") then $a.ids else null end))) as $p
+            | [note($state; "ContactCard/get"),
+               [$m, {accountId:$aid, state:($acct.cardState // "card-1"), list:$p.list, notFound:$p.notFound}]]
+          elif $m == "ContactCard/changes" then
+            changes_since(($acct.cardRevs // [{state:"card-1", created:[], updated:[], destroyed:[]}]); ($a.sinceState // "")) as $ch
+            | if $ch == null then
+                [note($state; "ContactCard/changes"),
+                 ["error", {type: "cannotCalculateChanges", description: "server cannot calculate changes"}]]
+              else
+                [note($state; "ContactCard/changes"),
+                 [$m, {accountId:$aid, oldState:($a.sinceState // ""), newState:($acct.cardState // "card-1"),
+                       hasMoreChanges:false, created:$ch.created, updated:$ch.updated, destroyed:$ch.destroyed}]]
+              end
+          else
+            apply_card_set($acct; $a) as $done
+            | ($state | .[$domain][$aid] = $done.acct) as $next
+            | [note($next; "ContactCard/set"),
+               [$m, {accountId:$aid, oldState:($acct.cardState // "card-1"), newState:($done.acct.cardState // "card-1"),
+                     created:($done.created // {}), updated:(reduce ($done.updated // [])[] as $id ({}; .[$id] = null)),
+                     destroyed:($done.destroyed // []), notCreated:($done.notCreated // {}),
+                     notUpdated:($done.notUpdated // {}), notDestroyed:{}}]]
+          end
         else
           [$state, canned($m; $a)]
         end;
@@ -612,6 +689,9 @@ def py: py0 | asc;
               .res += [["error", {code:"invalidRequest"}, null]]
             elif (($call[0] == "Identity/get") or ($call[0] == "Identity/changes"))
                  and ((($req.using // []) | index("urn:ietf:params:jmap:submission")) == null) then
+              .res += [["error", {type: "unknownMethod"}, $call[2]]]
+            elif (($call[0] | startswith("AddressBook/")) or ($call[0] | startswith("ContactCard/")))
+                 and ((($req.using // []) | index("urn:ietf:params:jmap:contacts")) == null) then
               .res += [["error", {type: "unknownMethod"}, $call[2]]]
             elif ($qerr == "cannotCalculateChanges" or $qerr == "stateMismatch") then
               .res += [["error", {error: errbody($qerr)}, $call[2]]]

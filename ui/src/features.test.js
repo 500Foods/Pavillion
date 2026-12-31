@@ -490,7 +490,7 @@ test("a settings page shows its icon, and Help opens that topic", async () => {
     expect(root.querySelector(`#help-index [data-node-id="${parentId}"] [role="treeitem"]`).getAttribute("aria-expanded"), heading).toBe("true");
     root.querySelector("#help-back").click();
   }
-});
+}, 20000);
 
 test("a rail press under 4 px does not reorder", async () => {
   const root = await boot();

@@ -26,6 +26,8 @@ void test_sync_queue_kinds_are_unique(void) {
         PAV_BODY_KICK_KIND,
         PAV_OP_RESULT_KIND,
         PAV_BODY_CORE_KIND,
+        PAV_SYNC_KIND_CONTACTS,
+        PAV_SYNC_KIND_CONTACT_BLOB,
     };
 
     TEST_ASSERT_EQUAL_INT(4, PAV_SYNC_KIND_PUSH);

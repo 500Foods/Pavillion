@@ -83,9 +83,11 @@
 #   GET  /jmap/session         -> Session for the Host's domain (test-a.local
 #                                 when the Host is not a fixture domain)
 #   POST /jmap/api             -> Identity/Mailbox get, changes, and set,
-#                                 and Email/set. Email/get and Email/changes
-#                                 merge those Email/set patches. Other methods
-#                                 stay canned unless an overlay is saved.
+#                                 Email/set, and AddressBook/ContactCard get,
+#                                 query, changes, and ContactCard/set.
+#                                 Email/get and Email/changes merge those
+#                                 Email/set patches. Other methods stay canned
+#                                 unless an overlay is saved.
 #                                 The jq program is tests/support/jmap-api.jq,
 #                                 read with jq -f. Windows cannot take that
 #                                 program on the command line.
@@ -280,6 +282,7 @@ serve() {
   rm -rf "$run"
   rm -f "$build/fixture-access.log"
   mkdir -p "$run/blobs"
+  seed_contact_photo "$run/blobs/photo1"
   seed_mailstate > "$run/mailstate.json" || { echo "jmapfix: mail state failed" >&2; exit 1; }
   for d in $DOMAINS; do
     session_json "$d" > "$run/session-$d.json" || { echo "jmapfix: session JSON failed" >&2; exit 1; }
@@ -546,6 +549,13 @@ unlock_mailstate() {
   rm -rf "$run/mailstate.lockd"
 }
 
+seed_contact_photo() {
+  local dest=$1 tmp
+  tmp="$dest.tmp.$$"
+  printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' | openssl base64 -d -A > "$tmp"
+  mv "$tmp" "$dest"
+}
+
 seed_mailstate() {
   jq -n -c '
     def box($id; $name; $parent; $role; $order; $total; $unread):
@@ -555,12 +565,27 @@ seed_mailstate() {
     def ident($id; $name; $email):
       {id:$id, name:$name, email:$email, replyTo:null, bcc:null,
        textSignature:"", htmlSignature:"", mayDelete:false};
-    def acct($boxes; $idents):
+    def book($id; $name; $def):
+      {id:$id, name:$name, description:null, sortOrder:0, isDefault:$def,
+       isSubscribed:true, shareWith:{},
+       myRights:{mayRead:true, mayWrite:true, mayDelete:true, mayShare:true}};
+    def card($id; $book; $full; $given; $surname; $email; $org; $phone; $extra):
+      ({id:$id, "@type":"Card", version:"1.0", uid:("uid-" + $id),
+        addressBookIds:{($book):true},
+        name:{full:$full, components:[{kind:"given", value:$given},{kind:"surname", value:$surname}]},
+        emails:{e1:{address:$email}},
+        organizations:{o1:{name:$org}},
+        phones:{p1:{number:$phone}}} + $extra);
+    def acct($boxes; $idents; $books; $cards):
       {mbxState:"mbx-1", idnState:"idn-1", mbxSeq:1,
        emailState:"em-1", emailSeq:1, emails:{},
        emailRevs:[{state:"em-1", created:[], updated:[], destroyed:[]}],
        mailboxes:$boxes, identities:$idents,
-       mbxRevs:[{state:"mbx-1", created:[], updated:[], destroyed:[]}]};
+       mbxRevs:[{state:"mbx-1", created:[], updated:[], destroyed:[]}],
+       abState:"ab-1", abSeq:1, books:$books,
+       abRevs:[{state:"ab-1", created:[], updated:[], destroyed:[]}],
+       cardState:"card-1", cardSeq:1, cards:$cards,
+       cardRevs:[{state:"card-1", created:[], updated:[], destroyed:[]}]};
     {
       trace: [],
       "test-a.local": {
@@ -569,19 +594,29 @@ seed_mailstate() {
            box("later";"Later";"in";null;20;3;1),
            box("sent";"Sent";null;"sent";30;0;0),
            box("drafts";"Drafts";null;"drafts";40;0;0)];
-          [ident("idn-andrew";"Andrew";"andrew@test-a.local")]),
+          [ident("idn-andrew";"Andrew";"andrew@test-a.local")];
+          [book("ab1";"Andrew";true)];
+          [card("c-ada";"ab1";"Ada Lovelace";"Ada";"Lovelace";"ada@example.com";"Analytical Engine";"+1 604 555 0100";
+                {"photos":{"p1":{"blobId":"photo1","mediaType":"image/png"}},
+                 "x-pavillion-unknown":"keep-me"}),
+           card("c-alan";"ab1";"Alan Turing";"Alan";"Turing";"alan@example.com";"Bletchley Park";"+1 604 555 0101"; {})]),
         a2: acct(
           [box("in";"Inbox";null;"inbox";10;0;0),
            box("sent";"Sent";null;"sent";20;0;0)];
-          [ident("idn-alice";"Alice";"alice@test-a.local")])
+          [ident("idn-alice";"Alice";"alice@test-a.local")];
+          [book("ab2";"Alice";true)];
+          [card("c-alice";"ab2";"Alice Example";"Alice";"Example";"alice@test-a.local";"Fixture";"+1 604 555 0102"; {})])
       },
       "test-b.local": {
         b1: acct([box("in";"Inbox";null;"inbox";10;0;0)];
-                 [ident("idn-bob";"Bob";"bob@test-b.local")]),
+                 [ident("idn-bob";"Bob";"bob@test-b.local")];
+                 [book("bb1";"Bob";true)]; []),
         b2: acct([box("in";"Inbox";null;"inbox";10;0;0)];
-                 [ident("idn-carol";"Carol";"carol@test-b.local")]),
+                 [ident("idn-carol";"Carol";"carol@test-b.local")];
+                 [book("cb1";"Carol";true)]; []),
         b3: acct([box("in";"Inbox";null;"inbox";10;0;0)];
-                 [ident("idn-dave";"Dave";"dave@test-b.local")])
+                 [ident("idn-dave";"Dave";"dave@test-b.local")];
+                 [book("db1";"Dave";true)]; [])
       }
     }'
 }
@@ -961,6 +996,7 @@ seed_worker_run() {
     if mkdir "$run/seed.lockd" 2>/dev/null; then
       echo $$ > "$run/seed.lockd/pid"
       mkdir -p "$run/blobs"
+      seed_contact_photo "$run/blobs/photo1"
       for d in $DOMAINS; do
         session_json "$d" > "$run/session-$d.json" || { rm -rf "$run/seed.lockd"; return 1; }
       done

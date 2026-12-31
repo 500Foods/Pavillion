@@ -1,6 +1,6 @@
 # L — STORE
 
-**Status:** L-1 complete (2026-10-18), step 42. The phase stamp at that close was `0.46`. `make test` was 81 Unity tests and 134 Vitest tests. L-2 is complete (2026-10-22), step 55. Andrew accepted the Limits layout the same day. CI on `abba579` (run 39797701301) is green for `fedora`, `macos-core`, and `windows-core`. The phase stamp is `0.61.0`. L-3 is in progress. Andrew split L-3 on 2026-12-30: contacts tables now, the remaining PIM tables in L-4. The index names the next phase.
+**Status:** L-1 complete (2026-10-18), step 42. The phase stamp at that close was `0.46`. `make test` was 81 Unity tests and 134 Vitest tests. L-2 is complete (2026-10-22), step 55. Andrew accepted the Limits layout the same day. CI on `abba579` (run 39797701301) is green for `fedora`, `macos-core`, and `windows-core`. The phase stamp is `0.61.0`. L-3 is complete (2026-12-30), step 88. CI on `cea1ec5` (run 52863812831) is green for `fedora`, `macos-core`, and `windows-core`. The phase stamp is `0.89.0`. Andrew split L-3 on 2026-12-30: contacts tables now, the remaining PIM tables in L-4. The index names the next phase.
 **Resume:** The index ([PAVILLION_PLAN.md](../PAVILLION_PLAN.md)) names the one phase that may be worked. If that id is not in this file, do not start here.
 
 The SQLite schema, migrations, the statement helpers, the blob and cache directories, and their eviction. The open and close are [C-CORE.md](C-CORE.md) C-4. Account configuration is the profile ([B-CONFIG.md](B-CONFIG.md)); this store holds what sync learns and what the user does with mail.
@@ -13,7 +13,7 @@ One phase is one session. Do not start the next one in the same conversation.
 | --- | --- | --- | --- |
 | L-1 | Migration runner, statement helpers, schema v1 (accounts, mailboxes, identities, sync state) | Medium | Complete |
 | L-2 | Schema v2: mail (email, threads, bodies, attachments, FTS, queue, outbox, drafts) and the blob store | Medium | Complete |
-| L-3 | Contacts tables: address books, contacts, FTS, smart collections | Medium | In progress |
+| L-3 | Contacts tables: address books, contacts, FTS, smart collections | Medium | Complete |
 | L-4 | Remaining PIM tables: calendars, files, tasks, notes, rules | Medium | Not started |
 
 Kind: **Easy** is one module and a test. **Medium** is the database driver or the filesystem.
@@ -350,7 +350,7 @@ Do not touch the quit path. `lib.rs` stays a forwarder. Only `ui/src/transport/t
 ## L-3: Contacts tables
 
 **Kind:** Medium
-**Status:** In progress. Last finished work item: Unity `test_migrate_v14_to_v15` and `test_contact_fts_contentless`. `make test` is 355 Unity tests, 2 Rust tests, and 789 Vitest tests, exit 0. The row stays In progress until that push is green on `fedora`, `macos-core`, and `windows-core`. Do not start S-1.
+**Status:** Complete (2026-12-30). The exit gate passed. This is not a window phase. `make test` is 355 Unity tests, 2 Rust tests, and 789 Vitest tests, exit 0. CI on `cea1ec5` (run 52863812831) is green for `fedora`, `macos-core`, and `windows-core`. The phase stamp is `0.89.0`. Andrew started S-1 before this close. S-1 stays in progress.
 
 **Goal:** The contacts tables exist before contacts sync starts.
 
@@ -364,6 +364,12 @@ Do not touch the quit path. `lib.rs` stays a forwarder. Only `ui/src/transport/t
 **Done means:** A v14 database migrates, and the contacts tables are in place.
 
 **Exit gate:** `make test` exits 0. A v14 database migrates.
+
+**Accomplished:** `015_contacts.sql` is `user_version` 15. It creates `addressbook`, `contact`, contentless `contact_fts`, `contact_smart`, and `contact_smart_member`, drops `remote_allow`, and seeds All Contacts (`cs:all`), Recently added (`cs:recent-added`), and Recently modified (`cs:recent-modified`) with badge `total`. `contact.allow_remote` defaults to 0. `read_version` resets the `PRAGMA user_version` statement so a later `DROP TABLE` is not blocked. `PAV_STORE_TABLES` is 39. Unity `test_migrate_v14_to_v15` and `test_contact_fts_contentless` pass. `make test` at that sitting was 355 Unity tests, 2 Rust tests, and 789 Vitest tests, exit 0. CI on `cea1ec5`, run [52863812831](https://github.com/500Foods/Pavillion/actions/runs/52863812831), is green for `fedora`, `macos-core`, and `windows-core`. No new command. `PAVILLION_API_VERSION` stays 3. The phase stamp is `0.89.0`. The release date in `build.rs` is 2026-12-30.
+
+**Lessons learned:** `PRAGMA user_version` left in `SQLITE_ROW` holds a read lock, and `DROP TABLE remote_allow` then fails with "database table is locked". Reset that statement after the read. `make build/unity/store_test` is not a Makefile target, so a stale Unity binary can keep failing after the library is rebuilt. Rebuild with `make lib` and `bash scripts/build-unity.sh`. Do not edit `002_mail.sql` or `014_signature_group.sql`. A file-scoped Unity rebuild is not `make test`.
+
+**Handoff:** S-1 is in progress, step 89, in [S-CONTACTS.md](S-CONTACTS.md). Andrew started it on 2026-12-30 without waiting for this CI. Do not start S-2 in that sitting. L-4 waits for R-5. Do not edit `015_contacts.sql`. Contacts sync writes the tables this phase created. `PAVILLION_API_VERSION` stays 3. The phase stamp is `0.89.0`. The newest green three-job CI is on `cea1ec5`, run [52863812831](https://github.com/500Foods/Pavillion/actions/runs/52863812831). The uncommitted S-1 work is not on CI. Andrew commits. The agent does not commit.
 
 ## L-4: Calendars, files, tasks, notes, rules tables
 
@@ -428,3 +434,4 @@ L-2 stays Done. The next session does not need to reconstruct this sitting from 
 - 2026-12-25 Not a phase. Schema v12 adds `remote_image`. `012_remote_image.sql` is `user_version` 12. Do not edit `011_smart_icon.sql`. The L Lock, the N Lock, the F Lock, the G Lock, and the API heading were written first. Stamp stays `0.85.0`. O-2 was not started. The agent does not commit.
 - 2026-12-30 Lock only. Andrew split L-3. Contacts tables are L-3, `015_contacts.sql`, `user_version` 15, next after O-4. Calendars, files, tasks, notes, and rules move to L-4, after R-5. L-3 was not started. The agent does not commit.
 - 2026-12-30 L-3 in progress, step 88. `015_contacts.sql` migrates a v14 store to `user_version` 15, seeds `cs:all`, `cs:recent-added`, and `cs:recent-modified`, and drops `remote_allow`. `read_version` now resets the `PRAGMA user_version` statement so `DROP TABLE` is not blocked. `make test` is 355 Unity tests, 2 Rust tests, and 789 Vitest tests, exit 0. The row stays In progress until CI is green. S-1 was not started. The agent does not commit.
+- 2026-12-30 L-3 complete, step 88. CI on `cea1ec5` (run 52863812831) is green for `fedora`, `macos-core`, and `windows-core`. The phase stamp is `0.89.0`. Andrew had already started S-1. S-1 stays in progress. S-2 was not started. The agent does not commit.

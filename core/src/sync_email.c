@@ -1287,7 +1287,7 @@ static void start_email_query(PavSup *s, SupRemote *remote) {
         if (w->box_n == 0) {
             pav_log("sync", PAV_INFO, 1, "no mailboxes visible for %s", s->account_id);
             clear_email_walk(remote);
-            begin_remote(s, remote->next);
+            begin_contacts(s, remote);
             return;
         }
         finish_email_state(s, remote);
@@ -1801,7 +1801,7 @@ static void finish_email_state(PavSup *s, SupRemote *remote) {
         return;
     }
     clear_email_walk(remote);
-    begin_remote(s, remote->next);
+    begin_contacts(s, remote);
 }
 
 static void add_email_total(PavSup *s, int add) {

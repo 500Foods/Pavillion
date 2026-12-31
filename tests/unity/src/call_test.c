@@ -335,7 +335,7 @@ void test_api_md_lists_every_command(void) {
 void test_api_md_lists_every_event(void) {
     static const char *const emitted[] = {
         "accounts.changed", "activity.changed", "cache.change", "link.clicked", "log.lines",
-        "mail.mailboxes_changed", "mail.messages_changed", "queue.conflict", "sync.state",
+        "contacts.changed", "mail.mailboxes_changed", "mail.messages_changed", "queue.conflict", "sync.state",
         "watchdog.change"};
     FILE *f = fopen("docs/API.md", "rb");
     char line[2048];
