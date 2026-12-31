@@ -92,8 +92,12 @@
 #                                 Email/set patches. Other methods stay canned
 #                                 unless an overlay is saved.
 #                                 The jq program is tests/support/jmap-api.jq,
-#                                 read with jq -f. Windows cannot take that
-#                                 program on the command line.
+#                                 read with jq -f. A body that names no
+#                                 AddressBook/ or ContactCard/ method uses
+#                                 tests/support/jmap-api-mail.jq. Windows
+#                                 cannot take either program on the command
+#                                 line. Recorded fixtures load once into
+#                                 build/fixture-recorded.json.
 #   GET  /jmap/events          -> held EventSource; StateChange on demand; drops
 #   POST /jmap/upload          -> store the body, return a blobId
 #   GET  /img/pixel.png        -> a 1x1 PNG
@@ -277,6 +281,7 @@ serve() {
     command -v "$tool" >/dev/null 2>&1 || { echo "jmapfix: $tool is required" >&2; exit 1; }
   done
   [ -f "$self_dir/jmap-api.jq" ] || { echo "jmapfix: jmap-api.jq is required" >&2; exit 1; }
+  [ -f "$self_dir/jmap-api-mail.jq" ] || { echo "jmapfix: jmap-api-mail.jq is required" >&2; exit 1; }
 
   bash "$self_dir/testca.sh" "$ca_dir" || exit 1
 
@@ -285,6 +290,7 @@ serve() {
   mkdir -p "$run/blobs"
   seed_contact_photo "$run/blobs/photo1"
   seed_mailstate > "$run/mailstate.json" || { echo "jmapfix: mail state failed" >&2; exit 1; }
+  load_recorded "$root/tests/support/fixtures" "$build/fixture-recorded.json"
   for d in $DOMAINS; do
     session_json "$d" > "$run/session-$d.json" || { echo "jmapfix: session JSON failed" >&2; exit 1; }
   done
@@ -642,6 +648,7 @@ EOF
 
 serve_api() {
   local tmp out qerr domain d statef rec mbxcap emailn mailkind mailhost
+  local api_prog state_line body_line rec_tmp
   tmp=$(mktemp "$run/api.XXXXXX")
   read_body "$tmp"
   qerr=$(qget error || true)
@@ -672,8 +679,13 @@ serve_api() {
   if [ ! -f "$statef" ]; then
     seed_mailstate > "$statef" || { unlock_mailstate; rm -f "$tmp"; send_json 500 '{"error":{"code":"serverFail"}}'; return; }
   fi
-  rec=$(mktemp "$run/rec.XXXXXX")
-  load_recorded "$root/tests/support/fixtures" "$rec"
+  rec="$build/fixture-recorded.json"
+  rec_tmp=""
+  if [ ! -f "$rec" ]; then
+    rec=$(mktemp "$run/rec.XXXXXX")
+    rec_tmp=$rec
+    load_recorded "$root/tests/support/fixtures" "$rec"
+  fi
   # ids:null is capped at the Session's maxObjectsInGet. The session handler
   # writes that number. Explicit ids are not capped.
   mbxcap=500
@@ -703,20 +715,27 @@ serve_api() {
   if [ -f "$run/mail-kind" ]; then mailkind=$(cat "$run/mail-kind"); fi
   if [ -f "$run/mail-host" ]; then mailhost=$(cat "$run/mail-host"); fi
   if [ -f "$run/mail-http" ]; then mailhttp=$(cat "$run/mail-http"); fi
-  out=$(jq -c -s --arg qerr "$qerr" --arg domain "$d" --argjson mbxcap "$mbxcap" --argjson emailn "$emailn" --arg mailkind "$mailkind" --arg mailhost "$mailhost" --arg mailhttp "$mailhttp" --slurpfile st "$statef" --slurpfile recorded "$rec" --slurpfile delta "$deltaf" -f "$self_dir/jmap-api.jq" < "$tmp" 2>"$run/api.err") || out=""
-  rm -f "$tmp" "$rec" "$rec.next"
-  if [ -z "$out" ] || [ "$(printf '%s' "$out" | jq -r '.fail // empty' 2>/dev/null)" = "400" ]; then
+  api_prog="$self_dir/jmap-api-mail.jq"
+  case "$(cat "$tmp")" in
+    *AddressBook/*|*ContactCard/*) api_prog="$self_dir/jmap-api.jq" ;;
+  esac
+  out=$(jq -c -s --arg qerr "$qerr" --arg domain "$d" --argjson mbxcap "$mbxcap" --argjson emailn "$emailn" --arg mailkind "$mailkind" --arg mailhost "$mailhost" --arg mailhttp "$mailhttp" --slurpfile st "$statef" --slurpfile recorded "$rec" --slurpfile delta "$deltaf" -f "$api_prog" < "$tmp" 2>"$run/api.err") || out=""
+  rm -f "$tmp" "$rec.next"
+  if [ -n "$rec_tmp" ]; then rm -f "$rec_tmp"; fi
+  state_line=${out%%$'\n'*}
+  body_line=${out#*$'\n'}
+  if [ "$state_line" = '{"fail":"DROP"}' ]; then
+    unlock_mailstate
+    exit 0
+  fi
+  if [ -z "$out" ] || [ "$state_line" = '{"fail":"400"}' ] || [ "$body_line" = "$out" ]; then
     unlock_mailstate
     send_json 400 '{"error": {"code": "invalidRequest", "description": "invalid JSON"}}'
     return
   fi
-  if [ "$(printf '%s' "$out" | jq -r '.fail // empty' 2>/dev/null)" = "DROP" ]; then
-    unlock_mailstate
-    exit 0
-  fi
-  printf '%s' "$out" | jq -c '.state' > "$statef.tmp" && mv "$statef.tmp" "$statef"
+  printf '%s\n' "$state_line" > "$statef.tmp" && mv "$statef.tmp" "$statef"
   unlock_mailstate
-  send_json 200 "$(printf '%s' "$out" | jq -c '.body')"
+  send_json 200 "$body_line"
 }
 
 # Shared by GET and POST: cut, slow, scripted HTTP errors. Returns 0 when the

@@ -712,6 +712,6 @@ def py: py0 | asc;
                   | .done[$call[2]] = {name: $got[1][0], args: $got[1][1]}
                 end
             end)
-          | {state:.st, body:{methodResponses:.res, sessionState:"state-1"}}
+          | .st, {methodResponses:.res, sessionState:"state-1"}
         end
     end
