@@ -2,6 +2,23 @@
 #include "unity.h"
 
 
+static void start_contacts_account(const char *id, char *path, size_t path_n) {
+    const char *url = getenv("PAV_FIXTURE_URL");
+    const char *ca = getenv("PAV_FIXTURE_CA");
+    char session_url[512];
+    int n;
+
+    TEST_ASSERT_NOT_NULL_MESSAGE(url, "PAV_FIXTURE_URL must be set by make test");
+    TEST_ASSERT_NOT_NULL_MESSAGE(ca, "PAV_FIXTURE_CA must be set by make test");
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    pav_sync_set_poll_ms(3600000);
+    n = snprintf(session_url, sizeof(session_url), "%s/jmap/session?contacts=1", url);
+    TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(session_url));
+    add_fixture_account(id, session_url, ca);
+    db_path_for_cfg(path, path_n);
+}
+
 static void wait_contacts_idle(const char *id, const char *path, char *got, size_t got_n) {
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
         "SELECT count(*) FROM contact WHERE ra_id='init/a1' AND id='c-ada' AND full_name='Ada Lovelace'",
@@ -20,7 +37,7 @@ void test_contacts_initial(void) {
     json_t *rows;
     json_t *item;
 
-    sync_slot("init", 0, path, sizeof(path));
+    start_contacts_account("init", path, sizeof(path));
     wait_contacts_idle("init", path, got, sizeof(got));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM addressbook WHERE ra_id='init/a1' AND id='ab1'"));
     TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM addressbook WHERE ra_id='init/a2' AND id='ab2'"));
@@ -78,7 +95,7 @@ void test_contacts_delta(void) {
     json_t *root;
     int n;
 
-    sync_slot("delta", 0, path, sizeof(path));
+    start_contacts_account("delta", path, sizeof(path));
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
         "SELECT count(*) FROM contact WHERE ra_id='delta/a1' AND id='c-ada' AND full_name='Ada Lovelace'",
         1, "delta", got, sizeof(got)), got);
@@ -112,7 +129,7 @@ void test_card_unknown_fields_preserved(void) {
     json_t *root;
     json_t *card;
 
-    sync_slot("unk", 0, path, sizeof(path));
+    start_contacts_account("unk", path, sizeof(path));
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
         "SELECT count(*) FROM contact WHERE ra_id='unk/a1' AND id='c-ada'", 1, "unk", got, sizeof(got)), got);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,

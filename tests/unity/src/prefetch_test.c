@@ -24,7 +24,7 @@ void test_prefetch_ends_body_fetch(void) {
     make_slot(g_cfg_dir, sizeof(g_cfg_dir));
     TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
     pav_sync_set_poll_ms(3600000);
-    n = snprintf(session_url, sizeof(session_url), "%s/jmap/session?emails=1", url);
+    n = snprintf(session_url, sizeof(session_url), "%s/jmap/session?emails=1&contacts=1", url);
     TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(session_url));
     n = snprintf(body, sizeof(body),
                  "{\"kind\":\"jmap\",\"sessionUrl\":\"%s\",\"username\":\"u\",\"secret\":\"Zq9-sync-pw\","

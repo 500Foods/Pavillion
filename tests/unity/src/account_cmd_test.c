@@ -16,7 +16,7 @@ void test_account_test_reports_caps(void) {
 
     {
         char session_url[512];
-        snprintf(session_url, sizeof(session_url), "%s/jmap/session", url);
+        snprintf(session_url, sizeof(session_url), "%s/jmap/session?contacts=1", url);
         args = json_object();
         TEST_ASSERT_NOT_NULL(args);
         json_object_set_new(args, "sessionUrl", json_string(session_url));

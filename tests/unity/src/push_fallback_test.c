@@ -29,7 +29,13 @@ void test_push_fallback_to_poll(void) {
         }
         usleep(100000);
     }
-    TEST_ASSERT_TRUE_MESSAGE(pav_sync_push_fallback("pfall"), "push did not fall back after three failures");
+    if (!pav_sync_push_fallback("pfall")) {
+        char why[192];
+
+        snprintf(why, sizeof(why), "push did not fall back after three failures live=%d events=%d",
+                 pav_sync_push_live("pfall"), events_count());
+        TEST_FAIL_MESSAGE(why);
+    }
     TEST_ASSERT_FALSE(pav_sync_push_live("pfall"));
     write_email_delta( overlay);
     pav_sync_set_poll_ms(1000);

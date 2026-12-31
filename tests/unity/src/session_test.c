@@ -228,7 +228,7 @@ void test_session_parse_stalwart(void) {
     TEST_ASSERT_NOT_NULL_MESSAGE(url, "PAV_FIXTURE_URL must be set by make test");
     TEST_ASSERT_NOT_NULL_MESSAGE(ca, "PAV_FIXTURE_CA must be set by make test");
 
-    snprintf(session_url, sizeof(session_url), "%s/jmap/session", url);
+    snprintf(session_url, sizeof(session_url), "%s/jmap/session?contacts=1", url);
     rc = net_get_once(session_url, ca, 200, &body, 5);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, rc, "fixture session GET must succeed 200");
     TEST_ASSERT_NOT_NULL(body);

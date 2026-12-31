@@ -44,6 +44,9 @@
 #   ?proxy=restore       -> clear the cut, then serve the request
 #   ?emails=N            -> on GET /jmap/session, a1's Inbox then has N generated
 #                           messages (0 clears them). Capped at 5000.
+#   ?contacts=1          -> on GET /jmap/session, advertise JMAP Contacts.
+#                           Mail tests leave this off so a contacts walk does
+#                           not ride every mailbox cycle. Contacts tests set it.
 #   ?cid=1               -> on GET /jmap/session, e0 is a Content-ID letter and
 #                           blob b0 is that raw message.
 #   ?remote=1            -> on GET /jmap/session, e0's HTML names one image on
@@ -224,7 +227,6 @@ session_json() {
           accountCapabilities: {
             "urn:ietf:params:jmap:mail": {},
             "urn:ietf:params:jmap:submission": {},
-            "urn:ietf:params:jmap:contacts": {},
             "urn:ietf:params:jmap:calendars": {},
             "urn:ietf:params:jmap:filenode": {}
           }
@@ -238,7 +240,6 @@ session_json() {
             collapsable: false, maxScheduledSends: 0
           },
           "urn:ietf:params:jmap:submission": {},
-          "urn:ietf:params:jmap:contacts": {},
           "urn:ietf:params:jmap:calendars": {},
           "urn:ietf:params:jmap:filenode": {}
         },
@@ -892,7 +893,11 @@ EOF
       case "$worker_prefix" in
         /w/*) worker_id=${worker_prefix#/w/} ;;
       esac
-      send_json 200 "$(jq -c --arg host "${host:-localhost}" --arg wid "$worker_id" --argjson cap "$cap" \
+      contacts=0
+      if [ "$(qget contacts || true)" = "1" ]; then
+        contacts=1
+      fi
+      send_json 200 "$(jq -c --arg host "${host:-localhost}" --arg wid "$worker_id" --argjson cap "$cap" --argjson contacts "$contacts" \
         '(if $wid == "" then "" else "/w/" + $wid end) as $prefix
          | .apiUrl = "https://\($host)\($prefix)/jmap/api"
          | .downloadUrl = "https://\($host)\($prefix)/jmap/download"
@@ -903,7 +908,14 @@ EOF
              maxSizeRequest: 10000000, maxConcurrentRequests: 4,
              maxCallsInRequest: 16, maxObjectsInGet: $cap,
              maxObjectsInSet: 500, collationAlgorithms: []
-           }' \
+           }
+         | (if $contacts == 1 then
+              .capabilities["urn:ietf:params:jmap:contacts"] = {}
+              | .accounts |= with_entries(.value.accountCapabilities["urn:ietf:params:jmap:contacts"] = {})
+            else
+              del(.capabilities["urn:ietf:params:jmap:contacts"])
+              | .accounts |= with_entries(del(.value.accountCapabilities["urn:ietf:params:jmap:contacts"]))
+            end)' \
         "$run/session-$d.json")"
       ;;
     /jmap/events) serve_events ;;
