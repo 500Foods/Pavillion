@@ -356,6 +356,21 @@ void test_account_remove_not_found(void) {
 }
 
 
+void test_account_remove_requires_id(void) {
+    json_t *root = NULL;
+
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    root = call_reply("account.remove", "{}");
+    assert_call_error(root, "bad_args", "id");
+    json_decref(root);
+    root = call_reply("account.remove", "{\"purgeLocal\":true}");
+    assert_call_error(root, "bad_args", "id");
+    json_decref(root);
+    pavillion_stop();
+}
+
+
 void test_account_update_patch(void) {
     json_t *root = NULL;
     json_t *acct;
@@ -600,6 +615,12 @@ void test_account_set_secret(void) {
         pav_secret_get("pavillion", "default/ss", &secret));
     TEST_ASSERT_EQUAL_STRING("new-val", secret);
     pav_secret_free(secret);
+    root = call_reply("account.set_secret", "{\"secret\":\"x\"}");
+    assert_call_error(root, "bad_args", "id");
+    json_decref(root);
+    root = call_reply("account.set_secret", "{\"id\":\"ss\"}");
+    assert_call_error(root, "bad_args", "secret");
+    json_decref(root);
     pavillion_stop();
 }
 
@@ -805,6 +826,7 @@ int main(void) {
     RUN_TEST(test_account_state_restored_on_boot);
     RUN_TEST(test_account_remove_purges);
     RUN_TEST(test_account_remove_not_found);
+    RUN_TEST(test_account_remove_requires_id);
     RUN_TEST(test_account_update_patch);
     RUN_TEST(test_jmap_retarget_session);
     RUN_TEST(test_account_api_url_round_trip);

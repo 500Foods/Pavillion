@@ -1454,13 +1454,12 @@ int pav_account_add(json_t *args, json_t **data, PavError *err) {
 }
 
 int pav_account_remove(json_t *args, json_t **data, PavError *err) {
-    const char *id;
+    const char *id = NULL;
     const char *key;
     json_t *value;
     char buf[256];
     char keyring_user[256];
     int purge_local = 0;
-    int any = 0;
     int found = 0;
     size_t idx;
     size_t n;
@@ -1473,7 +1472,6 @@ int pav_account_remove(json_t *args, json_t **data, PavError *err) {
     *data = NULL;
 
     json_object_foreach(args, key, value) {
-        any = 1;
         if (strcmp(key, "id") == 0) {
             if (!json_is_string(value) || json_string_value(value)[0] == '\0' ||
                 strlen(json_string_value(value)) >= PAV_ACCOUNT_ID_MAX) {
@@ -1493,7 +1491,7 @@ int pav_account_remove(json_t *args, json_t **data, PavError *err) {
             return -1;
         }
     }
-    if (!any) {
+    if (id == NULL) {
         pav_error_set(err, "bad_args", "id is required", 0);
         return -1;
     }
@@ -1809,13 +1807,12 @@ int pav_account_update(json_t *args, json_t **data, PavError *err) {
 }
 
 int pav_account_set_secret(json_t *args, json_t **data, PavError *err) {
-    const char *id;
-    const char *secret;
+    const char *id = NULL;
+    const char *secret = NULL;
     const char *key;
     json_t *value;
     char buf[256];
     char keyring_user[256];
-    int any = 0;
     int secret_set = 0;
     int rc;
     json_t *result;
@@ -1827,7 +1824,6 @@ int pav_account_set_secret(json_t *args, json_t **data, PavError *err) {
     *data = NULL;
 
     json_object_foreach(args, key, value) {
-        any = 1;
         if (strcmp(key, "id") == 0) {
             if (!json_is_string(value) || json_string_value(value)[0] == '\0' ||
                 strlen(json_string_value(value)) >= PAV_ACCOUNT_ID_MAX) {
@@ -1848,8 +1844,8 @@ int pav_account_set_secret(json_t *args, json_t **data, PavError *err) {
             return -1;
         }
     }
-    if (!any) {
-        pav_error_set(err, "bad_args", "nothing to set", 0);
+    if (id == NULL) {
+        pav_error_set(err, "bad_args", "id is required", 0);
         return -1;
     }
     if (!secret_set) {

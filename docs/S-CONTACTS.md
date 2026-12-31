@@ -1,6 +1,6 @@
 # S — CONTACTS
 
-**Status:** S-2 in progress (2026-12-30). S-1 complete (2026-12-30). L-3 is complete (2026-12-30). Lock rewritten 2026-12-30: mail-like nav, in-place editor, CardDAV in this break. S-2 Lock additions the same day: nested collections, local marks, Contacts list zoom, book create/rename/delete. Trusted Senders starter the same day. The index names the next phase.
+**Status:** S-2 complete (2026-12-31). S-1 complete (2026-12-30). L-3 is complete (2026-12-30). Lock rewritten 2026-12-30: mail-like nav, in-place editor, CardDAV in this break. S-2 Lock additions the same day: nested collections, local marks, Contacts list zoom, book create/rename/delete. Trusted Senders starter the same day. The index names the next phase.
 **Resume:** The index ([PAVILLION_PLAN.md](../PAVILLION_PLAN.md)) names the one phase that may be worked. If that id is not in this file, do not start here.
 
 Address books and contacts over JMAP for Contacts (RFC 9610, `urn:ietf:params:jmap:contacts`), then CardDAV into the same tables, replacing CardBook. The sync pattern is [M-SYNC.md](M-SYNC.md); the tables are L-3 in [L-STORE.md](L-STORE.md).
@@ -12,7 +12,7 @@ One phase is one session. Do not start the next one in the same conversation.
 | Phase | What | Kind | Status |
 | --- | --- | --- | --- |
 | S-1 | Verify Stalwart's JMAP Contacts; sync AddressBook and ContactCard | Medium | Complete |
-| S-2 | Contacts screen: smart collections, list, letter bar, contact pane | Medium | In progress |
+| S-2 | Contacts screen: smart collections, list, letter bar, contact pane | Medium | Complete |
 | S-3 | In-place contact editor: create, edit, delete; address books | Medium | Not started |
 | S-4 | vCard and JSContact import and export; compose autocomplete from contacts | Medium | Not started |
 | S-5 | CardDAV adapter and the shared DAV client (username/password over TLS) | Hard | Not started |
@@ -75,7 +75,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 ## S-2: Contacts screen
 
 **Kind:** Medium
-**Status:** In progress (2026-12-30). Last finished work item: full toolbar path names at bar size, Contacts nav one count badge with shrink-to-fit marks, wider prompt dialogs, and an inverted pressed letter. Live window review is next.
+**Status:** Complete (2026-12-31, step 90). Andrew accepted the window the same day. `make test`: 363 Unity, 2 Rust, 793 Vitest, exit 0. CI on `0c54257` (run 52923833979) is green for `fedora`, `macos-core`, and `windows-core`. The phase stamp is `0.91.0`. Andrew commits. The agent does not commit.
 
 **Goal:** Browse and read contacts.
 
@@ -83,15 +83,21 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 
 **Work items:**
 
-- [ ] Schema v16: `contact.keywords`, `addressbook.keywords`, `contact_smart.keywords`, and `contact_smart.parent_id`. Do not edit `015_contacts.sql`.
-- [ ] Smart collections, search, and address books in the nav (tree renderer). Starters: All Contacts, Recently added, Recently modified, Trusted Senders. Nested collections. Header: new smart collection, new address book, and new search collection. New contact stays disabled until S-3. Collection settings, rename, and delete. Address book create, rename, and delete.
-- [ ] List on the shared Tabulator (`ui/src/common/table.js`, N-3) with name, email, organization, and phone; A–Z and 0–9 bar in the list header; contact pane (text) with photo. Cells stay text. The split copies the D Lock split table footer ([UI-FILTER.md](UI-FILTER.md)). Shared search, saved searches, filter strips on the nav and the list, and radial marks. Contacts list zoom.
-- [ ] Click an email to compose; click a phone to copy.
-- [ ] Grok contact context waits for V-8. V-8 is later in the sequence. S-2 does not add it.
+- [x] Schema v16: `contact.keywords`, `addressbook.keywords`, `contact_smart.keywords`, and `contact_smart.parent_id`. Do not edit `015_contacts.sql`. Schema v17 adds the Trusted Senders starter.
+- [x] Smart collections, search, and address books in the nav (tree renderer). Starters: All Contacts, Recently added, Recently modified, Trusted Senders. Nested collections. Header: new smart collection, new address book, and new search collection. New contact stays disabled until S-3. Collection settings, rename, and delete. Address book create, rename, and delete.
+- [x] List on the shared Tabulator (`ui/src/common/table.js`, N-3) with name, email, organization, and phone; A–Z and 0–9 bar in the list header; contact pane (text) with photo. Cells stay text. The split copies the D Lock split table footer ([UI-FILTER.md](UI-FILTER.md)). Shared search, saved searches, filter strips on the nav and the list, and radial marks. Contacts list zoom.
+- [x] Click an email to compose; click a phone to copy.
+- [~] Grok contact context waits for V-8. V-8 is later in the sequence. S-2 does not add it.
 
 **Done means:** Andrew's contacts browse by collection, letter, and search.
 
 **Exit gate:** `make test` exits 0; in `make build` collections, the letter bar, search, and the contact pane work on the container, then on Andrew's live data.
+
+**Accomplished:** Schema v16 adds keywords on contacts, address books, and collections, and `parent_id` on collections. Schema v17 adds the Trusted Senders starter. The Contacts nav lists smart collections, then accounts and address books, with live counts, Mail-style account icons and color, one count badge, and shrink-to-fit marks. Nested collections, search collections, collection settings, rename, and delete work. Address books create, rename, and delete. The list is the shared Tabulator with name, email, organization, and phone, the A–Z and 0–9 bar, Domain grouping, search, saved searches, filter strips, radial marks, and Contacts list zoom. The letter bar inverts the pressed letter. All clears the letter. The Mail and Contacts list toolbars show each path part's icon and full name, with `>` between parts. A click on an email starts a draft. A click on a phone copies it. The contact pane shows the card. New contact stays disabled until S-3. `make test` is 363 Unity tests, 2 Rust tests, and 793 Vitest tests, exit 0. Andrew accepted the live window on 2026-12-31. CI on `0c54257`, run [52923833979](https://github.com/500Foods/Pavillion/actions/runs/52923833979), is green for `fedora`, `macos-core`, and `windows-core`. windows-core finished in 14m21s. `PAVILLION_API_VERSION` stays 3. The phase stamp is `0.91.0`.
+
+**Lessons learned:** A persisted letter filter can hide almost every contact and look like missing data. Contacts reused Mail's two count columns, so an empty message-count column trimmed names early. The Contacts nav now draws one count badge. `CARGO_TARGET_DIR` in the agent environment can pack a stale binary unless it is unset before `make build` or `make mini`. The settings dialog painted checks while the tree `const` was still in the temporal dead zone. Other accounts can have address books and no stored cards when ContactCard/query is empty. Andrew reviews the window himself.
+
+**Handoff:** S-3 is next, step 91, in this file. Do not start it in this sitting. New contact stays disabled until S-3. Remember waits for S-3. The contact editor, photo, Save and Cancel, undo, and the interaction tabs wait for S-3 and later. Grok contact context waits for V-8. O-5 stays paused until S-5 is Done. Do not edit `015_contacts.sql`. `PAVILLION_API_VERSION` stays 3. The phase stamp is `0.91.0`. The newest green three-job CI is on `0c54257`, run [52923833979](https://github.com/500Foods/Pavillion/actions/runs/52923833979). The close-out is uncommitted. Andrew commits. The agent does not commit.
 
 ## S-3: Contact editor
 
@@ -180,3 +186,4 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 - 2026-12-30 S-2 still in progress. Live review: account rows take the Mail icon and color and the stored contact count; the list toolbar puts a vertical border after the filter disclosure. The one-row list is the persisted letter A. `make test` is 363 Unity tests, 2 Rust tests, and 789 Vitest tests, exit 0. The agent does not commit.
 - 2026-12-30 S-2 still in progress. Andrew kept full address book names, left Rename as the book rename, and left the editor for S-3. Address book rows show a contact count. Nav names ellipsize. The Contacts list Domain chip groups by the first email domain. All clears the letter. The Mail and Contacts list toolbars show icon, name, and `>` between parts. The Lock was written first. `make test` is 363 Unity tests, 2 Rust tests, and 789 Vitest tests, exit 0. The agent does not commit.
 - 2026-12-30 S-2 still in progress. Andrew asked for full path names, standard toolbar sizes, one Contacts count badge, shrink-to-fit nav marks, a wider prompt field, and an inverted pressed letter. Mail and Contacts both show the full path. Every prompt is wider. Contacts keeps one count badge. The Lock was written first. `make test` is 363 Unity tests, 2 Rust tests, and 793 Vitest tests, exit 0. The agent does not commit.
+- 2026-12-31 S-2 complete, step 90. Andrew accepted the window. CI on `0c54257` (run 52923833979) is green for `fedora`, `macos-core`, and `windows-core`. windows-core finished in 14m21s. The phase stamp is `0.91.0`. S-3 was not started. The agent does not commit.
