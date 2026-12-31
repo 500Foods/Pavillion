@@ -38,6 +38,35 @@ def py: py0 | asc;
         {list:[ $items[] | select(.id as $id | $ids | index($id)) ],
          notFound:[ $ids[] | select(. as $id | [$items[].id] | index($id) | not) ]}
       end;
+    def apply_ab_set($acct; $a):
+      ($a.create // {}) as $crt
+      | ($a.update // {}) as $upd
+      | ($a.destroy // []) as $des
+      | reduce ($crt | keys_unsorted[]) as $cid
+          ({acct:$acct, created:{}, notCreated:{}};
+           ($crt[$cid] + {id: ("ab-" + $cid), isDefault:false, isSubscribed:true, shareWith:{},
+                          myRights:{mayRead:true, mayWrite:true, mayDelete:true, mayShare:true}}) as $obj
+           | .acct.books += [$obj]
+           | .created[$cid] = {id: $obj.id})
+      | . as $mid
+      | reduce ($upd | keys_unsorted[]) as $id
+          ({acct:$mid.acct, created:$mid.created, updated:[], notFound:[], notUpdated:{}};
+           if (.acct.books | map(.id) | index($id)) == null then .notFound += [$id]
+           else .acct.books |= map(if .id == $id then . + ($upd[$id] | del(.id)) else . end)
+                | .updated += [$id]
+           end)
+      | . as $u
+      | reduce $des[] as $id ($u;
+          if (.acct.books | map(.id) | index($id)) == null then .notFound += [$id]
+          else .acct.books |= map(select(.id != $id)) | .destroyed = ((.destroyed // []) + [$id])
+          end)
+      | if ((.created | length) > 0) or ((.updated | length) > 0) or ((.destroyed // []) | length) > 0 then
+          .acct.abSeq += 1
+          | .acct.abState = ("ab-" + (.acct.abSeq | tostring))
+          | .acct.abRevs += [{state:.acct.abState,
+                              created:[$crt | keys_unsorted[] | "ab-" + .],
+                              updated:.updated, destroyed:(.destroyed // [])}]
+        else . end;
     def apply_card_set($acct; $a):
       ($a.create // {}) as $crt
       | ($a.update // {}) as $upd
@@ -602,7 +631,7 @@ def py: py0 | asc;
               | [note($state; "Thread/get"),
                  [$m, {accountId:$aid, state:"th-1", list:$p.list, notFound:$p.notFound}]]
             end
-        elif $m == "AddressBook/get" or $m == "AddressBook/changes" or $m == "ContactCard/get"
+        elif $m == "AddressBook/get" or $m == "AddressBook/changes" or $m == "AddressBook/set" or $m == "ContactCard/get"
              or $m == "ContactCard/query" or $m == "ContactCard/changes" or $m == "ContactCard/set" then
           if $acct == null then
             [$state, ["error", {type:"accountNotFound", description:"unknown account"}]]
@@ -620,6 +649,14 @@ def py: py0 | asc;
                  [$m, {accountId:$aid, oldState:($a.sinceState // ""), newState:($acct.abState // "ab-1"),
                        hasMoreChanges:false, created:$ch.created, updated:$ch.updated, destroyed:$ch.destroyed}]]
               end
+          elif $m == "AddressBook/set" then
+            apply_ab_set($acct; $a) as $done
+            | ($state | .[$domain][$aid] = $done.acct) as $next
+            | [note($next; "AddressBook/set"),
+               [$m, {accountId:$aid, oldState:($acct.abState // "ab-1"), newState:($done.acct.abState // "ab-1"),
+                     created:($done.created // {}), updated:(reduce ($done.updated // [])[] as $id ({}; .[$id] = null)),
+                     destroyed:($done.destroyed // []), notCreated:($done.notCreated // {}),
+                     notUpdated:($done.notUpdated // {}), notDestroyed:{}}]]
           elif $m == "ContactCard/query" then
             (($a.position // 0) | if . < 0 then 0 else . end) as $pos
             | (($a.limit // 500) | if . < 1 then 1 else . end) as $lim

@@ -1815,7 +1815,7 @@ int pav_cmd_addressbook_list(json_t *args, json_t **data, PavError *err) {
         return -1;
     }
     rc = sqlite3_prepare_v2(pav_db_read_handle(read),
-                            "SELECT r.account_id, a.ra_id, a.id, a.name, a.is_default, a.my_rights "
+                            "SELECT r.account_id, a.ra_id, a.id, a.name, a.is_default, a.my_rights, a.keywords "
                             "FROM addressbook a JOIN remote_account r ON r.id = a.ra_id "
                             "ORDER BY a.ra_id, a.name, a.id",
                             -1, &stmt, NULL);
@@ -1845,18 +1845,26 @@ int pav_cmd_addressbook_list(json_t *args, json_t **data, PavError *err) {
         wrote = snprintf(composite, sizeof(composite), "%s/%s", ra_id, id);
         obj = json_object();
         rights_json = parse_or_null(rights);
-        if (wrote < 0 || (size_t)wrote >= sizeof(composite) || obj == NULL || rights_json == NULL ||
-            put_text(obj, "id", composite) != 0 || put_text(obj, "raId", ra_id) != 0 ||
-            put_text(obj, "accountId", account_id) != 0 || put_text(obj, "name", name != NULL ? name : "") != 0 ||
-            put_json(obj, "isDefault", json_boolean(sqlite3_column_int(stmt, 4) ? 1 : 0)) != 0 ||
-            put_json(obj, "myRights", rights_json) != 0 || json_array_append_new(rows, obj) != 0) {
-            json_decref(rights_json);
-            json_decref(obj);
-            sqlite3_finalize(stmt);
-            pav_db_read_end(read);
-            json_decref(root);
-            pav_error_set(err, "internal", "out of memory", 0);
-            return -1;
+        {
+            json_t *marks = pav_marks_array(sqlite3_column_text(stmt, 6) != NULL
+                                                ? (const char *)sqlite3_column_text(stmt, 6)
+                                                : "{}");
+
+            if (wrote < 0 || (size_t)wrote >= sizeof(composite) || obj == NULL || rights_json == NULL || marks == NULL ||
+                put_text(obj, "id", composite) != 0 || put_text(obj, "raId", ra_id) != 0 ||
+                put_text(obj, "accountId", account_id) != 0 || put_text(obj, "name", name != NULL ? name : "") != 0 ||
+                put_json(obj, "isDefault", json_boolean(sqlite3_column_int(stmt, 4) ? 1 : 0)) != 0 ||
+                put_json(obj, "myRights", rights_json) != 0 || put_json(obj, "marks", marks) != 0 ||
+                json_array_append_new(rows, obj) != 0) {
+                json_decref(marks);
+                json_decref(rights_json);
+                json_decref(obj);
+                sqlite3_finalize(stmt);
+                pav_db_read_end(read);
+                json_decref(root);
+                pav_error_set(err, "internal", "out of memory", 0);
+                return -1;
+            }
         }
     }
     sqlite3_finalize(stmt);
@@ -1913,7 +1921,7 @@ int pav_cmd_contact_get(json_t *args, json_t **data, PavError *err) {
         return -1;
     }
     rc = sqlite3_prepare_v2(pav_db_read_handle(read),
-                            "SELECT r.account_id, c.ra_id, c.card_json, c.allow_remote, c.created, c.updated "
+                            "SELECT r.account_id, c.ra_id, c.card_json, c.allow_remote, c.created, c.updated, c.keywords "
                             "FROM contact c JOIN remote_account r ON r.id = c.ra_id WHERE c.ra_id = ? AND c.id = ?",
                             -1, &stmt, NULL);
     if (rc != SQLITE_OK) {
@@ -1932,18 +1940,26 @@ int pav_cmd_contact_get(json_t *args, json_t **data, PavError *err) {
     }
     root = json_object();
     card = parse_or_null((const char *)sqlite3_column_text(stmt, 2));
-    if (root == NULL || card == NULL || put_text(root, "id", id) != 0 ||
-        put_text(root, "raId", (const char *)sqlite3_column_text(stmt, 1)) != 0 ||
-        put_text(root, "accountId", (const char *)sqlite3_column_text(stmt, 0)) != 0 || put_json(root, "card", card) != 0 ||
-        put_json(root, "allowRemote", json_boolean(sqlite3_column_int(stmt, 3) ? 1 : 0)) != 0 ||
-        put_json(root, "created", json_integer(sqlite3_column_int64(stmt, 4))) != 0 ||
-        put_json(root, "updated", json_integer(sqlite3_column_int64(stmt, 5))) != 0) {
-        json_decref(card);
-        json_decref(root);
-        sqlite3_finalize(stmt);
-        pav_db_read_end(read);
-        pav_error_set(err, "internal", "out of memory", 0);
-        return -1;
+    {
+        json_t *marks = pav_marks_array(sqlite3_column_text(stmt, 6) != NULL ? (const char *)sqlite3_column_text(stmt, 6)
+                                                                            : "{}");
+
+        if (root == NULL || card == NULL || marks == NULL || put_text(root, "id", id) != 0 ||
+            put_text(root, "raId", (const char *)sqlite3_column_text(stmt, 1)) != 0 ||
+            put_text(root, "accountId", (const char *)sqlite3_column_text(stmt, 0)) != 0 ||
+            put_json(root, "card", card) != 0 ||
+            put_json(root, "allowRemote", json_boolean(sqlite3_column_int(stmt, 3) ? 1 : 0)) != 0 ||
+            put_json(root, "created", json_integer(sqlite3_column_int64(stmt, 4))) != 0 ||
+            put_json(root, "updated", json_integer(sqlite3_column_int64(stmt, 5))) != 0 ||
+            put_json(root, "marks", marks) != 0) {
+            json_decref(marks);
+            json_decref(card);
+            json_decref(root);
+            sqlite3_finalize(stmt);
+            pav_db_read_end(read);
+            pav_error_set(err, "internal", "out of memory", 0);
+            return -1;
+        }
     }
     sqlite3_finalize(stmt);
     pav_db_read_end(read);
@@ -1990,12 +2006,12 @@ int pav_cmd_contact_list(json_t *args, json_t **data, PavError *err) {
     int limit = 0;
     char book_ra[256];
     char book_server[128];
-    char match_kind[32];
     PavDbRead *read = NULL;
     sqlite3_stmt *stmt = NULL;
     json_t *rows;
     json_t *root;
     char *quoted = NULL;
+    char *stored = NULL;
     int64_t cutoff;
     int total = 0;
     int skipped = 0;
@@ -2069,35 +2085,25 @@ int pav_cmd_contact_list(json_t *args, json_t **data, PavError *err) {
     if (!list_ready(err)) {
         return -1;
     }
-    match_kind[0] = '\0';
     if (smart_id != NULL) {
         if (pav_db_read_begin(&read) != 0) {
             pav_error_set(err, "internal", "cannot read contacts", 0);
             return -1;
         }
-        if (sqlite3_prepare_v2(pav_db_read_handle(read), "SELECT match_kind FROM contact_smart WHERE id = ?", -1, &stmt,
-                               NULL) != SQLITE_OK) {
+        if (pav_contactsmart_query(pav_db_read_handle(read), smart_id, &stored, err) != 0) {
             pav_db_read_end(read);
-            pav_error_set(err, "internal", "cannot read contacts", 0);
             return -1;
         }
-        sqlite3_bind_text(stmt, 1, smart_id, -1, SQLITE_TRANSIENT);
-        rc = sqlite3_step(stmt);
-        if (rc != SQLITE_ROW) {
-            sqlite3_finalize(stmt);
-            pav_db_read_end(read);
-            pav_error_set(err, "not_found", "collection not found", 0);
-            return -1;
-        }
-        copy_fit(match_kind, sizeof(match_kind),
-                 sqlite3_column_text(stmt, 0) != NULL ? (const char *)sqlite3_column_text(stmt, 0) : "all");
-        sqlite3_finalize(stmt);
         pav_db_read_end(read);
         read = NULL;
+        if (stored != NULL && (query == NULL || query[0] == '\0')) {
+            query = stored;
+        }
     }
     if (query != NULL && query[0] != '\0') {
         quoted = fts_quote(query);
         if (quoted == NULL) {
+            free(stored);
             pav_error_set(err, "internal", "out of memory", 0);
             return -1;
         }
@@ -2109,27 +2115,30 @@ int pav_cmd_contact_list(json_t *args, json_t **data, PavError *err) {
         json_decref(rows);
         json_decref(root);
         free(quoted);
+        free(stored);
         pav_error_set(err, "internal", "out of memory", 0);
         return -1;
     }
     if (pav_db_read_begin(&read) != 0) {
         json_decref(root);
         free(quoted);
+        free(stored);
         pav_error_set(err, "internal", "cannot read contacts", 0);
         return -1;
     }
     sql = quoted != NULL
               ? "SELECT r.account_id, c.ra_id, c.id, c.full_name, c.sort_name, c.emails_json, c.card_json, "
-                "c.allow_remote, c.created, c.updated, c.book_ids FROM contact c "
+                "c.allow_remote, c.created, c.updated, c.book_ids, c.keywords FROM contact c "
                 "JOIN remote_account r ON r.id = c.ra_id JOIN contact_fts f ON f.rowid = c.rowid "
                 "WHERE contact_fts MATCH ? ORDER BY c.sort_name, c.full_name, c.id"
               : "SELECT r.account_id, c.ra_id, c.id, c.full_name, c.sort_name, c.emails_json, c.card_json, "
-                "c.allow_remote, c.created, c.updated, c.book_ids FROM contact c "
+                "c.allow_remote, c.created, c.updated, c.book_ids, c.keywords FROM contact c "
                 "JOIN remote_account r ON r.id = c.ra_id ORDER BY c.sort_name, c.full_name, c.id";
     if (sqlite3_prepare_v2(pav_db_read_handle(read), sql, -1, &stmt, NULL) != SQLITE_OK) {
         pav_db_read_end(read);
         json_decref(root);
         free(quoted);
+        free(stored);
         pav_error_set(err, "internal", "cannot read contacts", 0);
         return -1;
     }
@@ -2212,17 +2221,21 @@ int pav_cmd_contact_list(json_t *args, json_t **data, PavError *err) {
                 keep = 0;
             }
         }
-        if (keep && match_kind[0] != '\0') {
-            if (strcmp(match_kind, "recent_added") == 0) {
-                int64_t when = created > 0 ? created : updated;
+        if (keep && smart_id != NULL) {
+            int smart_keep = 0;
 
-                if (when < cutoff) {
-                    keep = 0;
-                }
-            } else if (strcmp(match_kind, "recent_modified") == 0) {
-                if (updated < cutoff) {
-                    keep = 0;
-                }
+            if (pav_contactsmart_keep(pav_db_read_handle(read), smart_id, ra_id, id, books, created, updated, cutoff,
+                                      &smart_keep, err) != 0) {
+                json_decref(card);
+                sqlite3_finalize(stmt);
+                pav_db_read_end(read);
+                json_decref(root);
+                free(quoted);
+                free(stored);
+                return -1;
+            }
+            if (!smart_keep) {
+                keep = 0;
             }
         }
         if (keep && letter != NULL) {
@@ -2253,29 +2266,40 @@ int pav_cmd_contact_list(json_t *args, json_t **data, PavError *err) {
         obj = json_object();
         emails_json = parse_or_null(emails);
         books_json = parse_or_null(books);
-        if (wrote < 0 || (size_t)wrote >= sizeof(composite) || obj == NULL || emails_json == NULL || books_json == NULL ||
-            put_text(obj, "id", composite) != 0 || put_text(obj, "raId", ra_id) != 0 ||
-            put_text(obj, "accountId", account_id) != 0 || put_text(obj, "fullName", full != NULL ? full : "") != 0 ||
-            put_text(obj, "sortName", sort != NULL ? sort : "") != 0 || put_json(obj, "emails", emails_json) != 0 ||
-            put_json(obj, "bookIds", books_json) != 0 || put_text(obj, "organization", org) != 0 ||
-            put_text(obj, "phone", phone) != 0 ||
-            put_json(obj, "allowRemote", json_boolean(sqlite3_column_int(stmt, 7) ? 1 : 0)) != 0 ||
-            put_json(obj, "created", json_integer(created)) != 0 || put_json(obj, "updated", json_integer(updated)) != 0 ||
-            json_array_append_new(rows, obj) != 0) {
-            json_decref(emails_json);
-            json_decref(books_json);
-            json_decref(obj);
-            sqlite3_finalize(stmt);
-            pav_db_read_end(read);
-            json_decref(root);
-            free(quoted);
-            pav_error_set(err, "internal", "out of memory", 0);
-            return -1;
+        {
+            json_t *marks = pav_marks_array(sqlite3_column_text(stmt, 11) != NULL
+                                                ? (const char *)sqlite3_column_text(stmt, 11)
+                                                : "{}");
+
+            if (wrote < 0 || (size_t)wrote >= sizeof(composite) || obj == NULL || emails_json == NULL ||
+                books_json == NULL || marks == NULL || put_text(obj, "id", composite) != 0 ||
+                put_text(obj, "raId", ra_id) != 0 || put_text(obj, "accountId", account_id) != 0 ||
+                put_text(obj, "fullName", full != NULL ? full : "") != 0 ||
+                put_text(obj, "sortName", sort != NULL ? sort : "") != 0 || put_json(obj, "emails", emails_json) != 0 ||
+                put_json(obj, "bookIds", books_json) != 0 || put_text(obj, "organization", org) != 0 ||
+                put_text(obj, "phone", phone) != 0 ||
+                put_json(obj, "allowRemote", json_boolean(sqlite3_column_int(stmt, 7) ? 1 : 0)) != 0 ||
+                put_json(obj, "created", json_integer(created)) != 0 ||
+                put_json(obj, "updated", json_integer(updated)) != 0 || put_json(obj, "marks", marks) != 0 ||
+                json_array_append_new(rows, obj) != 0) {
+                json_decref(marks);
+                json_decref(emails_json);
+                json_decref(books_json);
+                json_decref(obj);
+                sqlite3_finalize(stmt);
+                pav_db_read_end(read);
+                json_decref(root);
+                free(quoted);
+                free(stored);
+                pav_error_set(err, "internal", "out of memory", 0);
+                return -1;
+            }
         }
     }
     sqlite3_finalize(stmt);
     pav_db_read_end(read);
     free(quoted);
+    free(stored);
     if (put_int_field(root, "total", total) != 0) {
         json_decref(root);
         pav_error_set(err, "internal", "out of memory", 0);

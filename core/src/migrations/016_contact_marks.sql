@@ -1,0 +1,4 @@
+ALTER TABLE contact ADD COLUMN keywords TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE addressbook ADD COLUMN keywords TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE contact_smart ADD COLUMN keywords TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE contact_smart ADD COLUMN parent_id TEXT REFERENCES contact_smart(id) ON DELETE CASCADE;

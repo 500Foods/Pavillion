@@ -194,15 +194,39 @@ Result: `{activities:[activity]}`. Each activity is:
 
 Errors: `bad_args`.
 
+### addressbook.create
+
+State: real (S-2)
+
+Creates an address book through `AddressBook/set`. Args: `{name, raId}` or `{name, accountId}`. `accountId` uses that profile account's first remote account. Returns `{opId}`. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
+
+### addressbook.delete
+
+State: real (S-2)
+
+Deletes an address book through `AddressBook/set`. Args: `{id}`. `id` is `<raId>/<bookId>`. Returns `{opId}`. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
+
 ### addressbook.list
 
 State: real (S-1)
 
 Args: `{accountId?}`. Omitted lists every account. An unknown id returns an empty list.
 
-Result: `{books:[{id, raId, accountId, name, isDefault, myRights}]}`. `id` is `<raId>/<bookId>`. `isDefault` is a boolean. `myRights` is the stored JSON or null. Rows are ordered by `raId`, then `name`, then book id.
+Result: `{books:[{id, raId, accountId, name, isDefault, myRights, marks}]}`. `id` is `<raId>/<bookId>`. `isDefault` is a boolean. `myRights` is the stored JSON or null. `marks` is the six names that are on. Rows are ordered by `raId`, then `name`, then book id. Adding `marks` does not bump `PAVILLION_API_VERSION`.
 
 Errors: `bad_args`, `not_ready`, `internal`.
+
+### addressbook.rename
+
+State: real (S-2)
+
+Renames an address book through `AddressBook/set`. Args: `{id, name}`. `id` is `<raId>/<bookId>`. Returns `{opId}`. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### asset.delete
 
@@ -358,7 +382,7 @@ State: real (S-1)
 
 Args: `{id}`. `id` is `<raId>/<contactId>`.
 
-Result: `{id, raId, accountId, card, allowRemote, created, updated}`. `card` is the stored JSContact object, including unknown fields. `allowRemote` is the local flag and is not part of the card. `created` and `updated` are unix milliseconds.
+Result: `{id, raId, accountId, card, allowRemote, created, updated, marks}`. `card` is the stored JSContact object, including unknown fields. `allowRemote` is the local flag and is not part of the card. `created` and `updated` are unix milliseconds. `marks` is the six names that are on. Adding `marks` does not bump `PAVILLION_API_VERSION`.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
@@ -374,7 +398,7 @@ State: real (S-1)
 
 Args: `{bookId?, smartId?, letter?, query?, offset, limit}`. `bookId` is `<raId>/<bookId>`. `smartId` is a stored collection id. `letter` is `A`–`Z` or `0-9`. A missing letter lists every letter. `query` is a contact search. `offset` is an integer `>= 0`. `limit` is an integer from 1 to 10000. `offset` and `limit` are required.
 
-Result: `{contacts:[{id, raId, accountId, fullName, sortName, emails, bookIds, organization, phone, allowRemote, created, updated}], total}`. `id` is `<raId>/<contactId>`. `emails` and `bookIds` are arrays. Rows are ordered by `sortName`, then `fullName`.
+Result: `{contacts:[{id, raId, accountId, fullName, sortName, emails, bookIds, organization, phone, allowRemote, created, updated, marks}], total}`. `id` is `<raId>/<contactId>`. `emails` and `bookIds` are arrays. `marks` is the six names that are on. Rows are ordered by `sortName`, then `fullName`. A `smartId` lists that collection, including nested collections and a stored search query. Adding `marks` does not bump `PAVILLION_API_VERSION`.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
@@ -383,6 +407,54 @@ Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 State: planned (S-3)
 
 Creates or updates one contact through the op queue. It does not change `allow_remote`.
+
+### contactsmart.create
+
+State: real (S-2)
+
+Creates a custom collection. Args: `{name, parentId?, query?}`. `name` is a non-empty string under 128 bytes. `parentId`, when present, is an existing collection id. `query`, when present, is a non-empty contact search string under 2000 bytes and makes a search collection. Returns `{id}`. The id is `cs:u` plus a number. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
+
+### contactsmart.delete
+
+State: real (S-2)
+
+Deletes a collection and its nested collections. Args: `{id}`. Starters may be deleted. Returns `{}`. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
+
+### contactsmart.get
+
+State: real (S-2)
+
+One collection. Args: `{id}`. Result: `{id, parentId, name, badge, starter, members, icon, query, marks}`. `members` is the address book ids currently in that collection, not counting nested collections. `parentId`, `icon`, and `query` are null when unset. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
+
+### contactsmart.list
+
+State: real (S-2)
+
+Args: `{}`. Result: `{nodes:[{id, parentId, kind, label, order, total, hasChildren, members, badge, starter, icon, query, marks}]}`. `kind` is `smart`. Counts are live from the store. A parent includes every descendant. A search collection counts the local hits of its query. `members` is the address book ids in that collection alone. `hasChildren` is true when a nested collection or one of those member books is present. `badge` is `total`. `icon` and `query` are null when unset. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_ready`, `internal`.
+
+### contactsmart.rename
+
+State: real (S-2)
+
+Renames a collection. Args: `{id, name}`. Returns `{}`. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
+
+### contactsmart.set
+
+State: real (S-2)
+
+Updates a collection. Args: `{id, name?, badge?, members?, icon?, query?}`. `badge` is `total`. `members`, when present, is the complete list of address book ids that should be on for that collection alone. The core stores include and exclude rows against the live match. `icon` is an Icon Wizard snippet, or null to clear it. A starter ignores `icon`. `query` is a contact search string, or null to clear it. Returns `{}`. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### debug.activity_demo
 
@@ -1378,7 +1450,7 @@ State: real (2026-12-21)
 
 Turns one mark on or off. The write stays local. M-6 does not push a mail mark (Andrew, 2026-12-23).
 
-Args: `{kind, id, mark, on}`. `kind` is `message`, `mailbox`, `account`, `help`, `activity`, `log`, or `watchdog`. `mark` is `heart`, `star`, `bookmark`, `tag`, `clock`, or `briefcase`. `on` is a boolean. For `message`, `id` is the stored email id and `raId` is required. For `mailbox`, `id` is the tree node id `mbx:<ra_id>:<mailboxId>`. For `account`, `id` is the profile account id. For `help`, `id` is the page id. For `activity`, `id` is `act-<n>`. For `log`, `id` is the decimal `seq`. For `watchdog`, `id` is the decimal row `id`. Log and watchdog writes go through the log thread.
+Args: `{kind, id, mark, on}`. `kind` is `message`, `mailbox`, `account`, `help`, `activity`, `log`, `watchdog`, `contact`, `addressbook`, or `contactsmart`. `mark` is `heart`, `star`, `bookmark`, `tag`, `clock`, or `briefcase`. `on` is a boolean. For `message`, `id` is the stored email id and `raId` is required. For `mailbox`, `id` is the tree node id `mbx:<ra_id>:<mailboxId>`. For `account`, `id` is the profile account id. For `help`, `id` is the page id. For `activity`, `id` is `act-<n>`. For `log`, `id` is the decimal `seq`. For `watchdog`, `id` is the decimal row `id`. For `contact`, `id` is `<raId>/<contactId>`. For `addressbook`, `id` is `<raId>/<bookId>`. For `contactsmart`, `id` is the collection id. Log and watchdog writes go through the log thread. Contact, address book, and collection marks stay local. Adding those kinds does not bump `PAVILLION_API_VERSION`.
 
 Result: `{kind, id, marks}`.
 

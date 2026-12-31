@@ -5,6 +5,7 @@
 #include "logring.h"
 #include "pav_logdb.h"
 #include "pav_search.h"
+#include "contactsmart.h"
 #include "smartfolder.h"
 #include "pav_sync.h"
 #include "themes.h"
@@ -95,7 +96,10 @@ static const PavCommand k_commands[] = {
     {"activity.cancel", pav_activity_cmd_cancel, 0},
     {"activity.dismiss", pav_activity_cmd_dismiss, 0},
     {"activity.list", pav_activity_cmd_list, 0},
+    {"addressbook.create", pav_cmd_addressbook_create, 0},
+    {"addressbook.delete", pav_cmd_addressbook_delete, 0},
     {"addressbook.list", pav_cmd_addressbook_list, 0},
+    {"addressbook.rename", pav_cmd_addressbook_rename, 0},
     {"asset.delete", pav_cmd_asset_delete, PAV_CMD_WORKER},
     {"asset.fetch", pav_cmd_asset_fetch, PAV_CMD_WORKER | PAV_CMD_NET},
     {"asset.import", pav_cmd_asset_import, PAV_CMD_WORKER},
@@ -109,6 +113,12 @@ static const PavCommand k_commands[] = {
     {"contact.autocomplete", pav_cmd_contact_autocomplete, 0},
     {"contact.get", pav_cmd_contact_get, 0},
     {"contact.list", pav_cmd_contact_list, 0},
+    {"contactsmart.create", pav_cmd_contactsmart_create, 0},
+    {"contactsmart.delete", pav_cmd_contactsmart_delete, 0},
+    {"contactsmart.get", pav_cmd_contactsmart_get, 0},
+    {"contactsmart.list", pav_cmd_contactsmart_list, 0},
+    {"contactsmart.rename", pav_cmd_contactsmart_rename, 0},
+    {"contactsmart.set", pav_cmd_contactsmart_set, 0},
 #ifndef NDEBUG
     {"debug.activity_demo", pav_activity_cmd_demo, PAV_CMD_WORKER},
     {"debug.secret_smoke", pav_cmd_secret_smoke, 0},

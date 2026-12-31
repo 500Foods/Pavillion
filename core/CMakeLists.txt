@@ -111,6 +111,7 @@ add_library(pavillion_core STATIC
      src/message_list.c
      src/thread.c
      src/smartfolder.c
+     src/contactsmart.c
      src/mime.c
      src/mime_build.c
      src/body.c

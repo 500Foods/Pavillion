@@ -62,6 +62,7 @@ export const DEFAULT_UI = {
     navButtons: 1,
     navBody: 1,
     mailList: 1,
+    contactsList: 1,
     mailDetail: 1,
     mailWrapper: 1,
     mailPlain: 1,
@@ -106,6 +107,7 @@ export const ZOOM_KEYS = [
   "navButtons",
   "navBody",
   "mailList",
+  "contactsList",
   "mailDetail",
   "mailWrapper",
   "mailPlain",
@@ -176,6 +178,7 @@ const KNOWN = new Set([
   "activitySearchHistory",
   "logSearchHistory",
   "watchdogSearchHistory",
+  "contactsSearchHistory",
   "savedSearches",
   "helpSavedSearches",
   "accountsSavedSearches",
@@ -186,6 +189,7 @@ const KNOWN = new Set([
   "activitySavedSearches",
   "logSavedSearches",
   "watchdogSavedSearches",
+  "contactsSavedSearches",
   "searchOptions",
   "undo",
 ]);
@@ -661,6 +665,7 @@ export function clampUi(raw) {
   out.activitySearchHistory = clampSearchHistory(src.activitySearchHistory);
   out.logSearchHistory = clampSearchHistory(src.logSearchHistory);
   out.watchdogSearchHistory = clampSearchHistory(src.watchdogSearchHistory);
+  out.contactsSearchHistory = clampSearchHistory(src.contactsSearchHistory);
   out.searchOptions = {
     caseSensitive: Boolean(src.searchOptions && src.searchOptions.caseSensitive === true),
     includeArchive: !(src.searchOptions && src.searchOptions.includeArchive === false),
@@ -680,6 +685,7 @@ export function clampUi(raw) {
   out.activitySavedSearches = clampSavedSearches(src.activitySavedSearches);
   out.logSavedSearches = clampSavedSearches(src.logSavedSearches);
   out.watchdogSavedSearches = clampSavedSearches(src.watchdogSavedSearches);
+  out.contactsSavedSearches = clampSavedSearches(src.contactsSavedSearches);
   for (const key of Object.keys(src)) {
     if (!KNOWN.has(key)) {
       out[key] = src[key];

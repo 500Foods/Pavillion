@@ -230,6 +230,61 @@ export function mockTransport() {
   const LOG_ROW_BYTES = 200;
   const exportFiles = new Map();
   let mockOp = 0;
+  const mockContactMarks = new Map();
+  const mockBookMarks = new Map();
+  const mockSmartMarks = new Map();
+  let mockSmartSeq = 1;
+  const mockSmart = [
+    { id: "cs:all", parentId: null, kind: "smart", label: "All Contacts", order: 0, total: 2, hasChildren: false, members: [], badge: "total", starter: true, icon: null, query: null, marks: [] },
+    { id: "cs:recent-added", parentId: null, kind: "smart", label: "Recently added", order: 1, total: 2, hasChildren: false, members: [], badge: "total", starter: true, icon: null, query: null, marks: [] },
+    { id: "cs:recent-modified", parentId: null, kind: "smart", label: "Recently modified", order: 2, total: 2, hasChildren: false, members: [], badge: "total", starter: true, icon: null, query: null, marks: [] },
+  ];
+  const mockBooks = [];
+  const mockContacts = [
+    {
+      id: "mock/a1/c1",
+      raId: "mock/a1",
+      accountId: "default",
+      fullName: "Ada Lovelace",
+      sortName: "Lovelace Ada",
+      emails: ["ada@example.test"],
+      bookIds: ["mock/a1/b1"],
+      organization: "Analytical Engine",
+      phone: "555-0100",
+      allowRemote: false,
+      created: Date.now(),
+      updated: Date.now(),
+      marks: [],
+      card: {
+        name: { full: "Ada Lovelace" },
+        emails: { e1: { address: "ada@example.test" } },
+        phones: { p1: { number: "555-0100" } },
+        organizations: { o1: { name: "Analytical Engine" } },
+        notes: { n1: { note: "First programmer." } },
+      },
+    },
+    {
+      id: "mock/a1/c2",
+      raId: "mock/a1",
+      accountId: "default",
+      fullName: "Alan Turing",
+      sortName: "Turing Alan",
+      emails: ["alan@example.test"],
+      bookIds: ["mock/a1/b1"],
+      organization: "NPL",
+      phone: "555-0101",
+      allowRemote: false,
+      created: Date.now(),
+      updated: Date.now(),
+      marks: [],
+      card: {
+        name: { full: "Alan Turing" },
+        emails: { e1: { address: "alan@example.test" } },
+        phones: { p1: { number: "555-0101" } },
+        organizations: { o1: { name: "NPL" } },
+      },
+    },
+  ];
   const mockDrafts = new Map();
   const mockSignatures = new Map();
   const mockSigDefaults = [];
@@ -398,6 +453,33 @@ export function mockTransport() {
           return { kind: "account", id: input.id, marks: [...account.marks] };
         }
       }
+      if (input.kind === "contact") {
+        const row = mockContacts.find((item) => item.id === input.id);
+        const marks = write(row ? row.marks : mockContactMarks.get(input.id));
+        if (row) {
+          row.marks = marks;
+        }
+        mockContactMarks.set(input.id, marks);
+        return { kind: "contact", id: input.id, marks };
+      }
+      if (input.kind === "addressbook") {
+        const row = mockBooks.find((item) => item.id === input.id);
+        const marks = write(row ? row.marks : mockBookMarks.get(input.id));
+        if (row) {
+          row.marks = marks;
+        }
+        mockBookMarks.set(input.id, marks);
+        return { kind: "addressbook", id: input.id, marks };
+      }
+      if (input.kind === "contactsmart") {
+        const row = mockSmart.find((item) => item.id === input.id);
+        const marks = write(row ? row.marks : mockSmartMarks.get(input.id));
+        if (row) {
+          row.marks = marks;
+        }
+        mockSmartMarks.set(input.id, marks);
+        return { kind: "contactsmart", id: input.id, marks };
+      }
       return { kind: input.kind, id: input.id, marks: input.on ? [input.mark] : [] };
     }
     if (cmd === "smartfolder.list") {
@@ -465,6 +547,195 @@ export function mockTransport() {
     }
     if (cmd === "contact.autocomplete") {
       return { matches: [] };
+    }
+    if (cmd === "contactsmart.list") {
+      return { nodes: structuredClone(mockSmart) };
+    }
+    if (cmd === "contactsmart.get") {
+      const row = mockSmart.find((item) => item.id === input.id);
+      if (!row) {
+        throw fail("not_found", "collection not found");
+      }
+      return {
+        id: row.id,
+        parentId: row.parentId,
+        name: row.label,
+        badge: row.badge,
+        starter: row.starter === true,
+        members: [...row.members],
+        icon: row.icon,
+        query: row.query,
+        marks: [...row.marks],
+      };
+    }
+    if (cmd === "contactsmart.create") {
+      if (typeof input.name !== "string" || input.name.trim() === "") {
+        throw fail("bad_args", "name is required");
+      }
+      mockSmartSeq += 1;
+      const id = `cs:u${mockSmartSeq}`;
+      mockSmart.push({
+        id,
+        parentId: typeof input.parentId === "string" ? input.parentId : null,
+        kind: "smart",
+        label: input.name.trim(),
+        order: mockSmart.length,
+        total: 0,
+        hasChildren: false,
+        members: [],
+        badge: "total",
+        starter: false,
+        icon: null,
+        query: typeof input.query === "string" ? input.query : null,
+        marks: [],
+      });
+      return { id };
+    }
+    if (cmd === "contactsmart.rename") {
+      const row = mockSmart.find((item) => item.id === input.id);
+      if (!row) {
+        throw fail("not_found", "collection not found");
+      }
+      if (typeof input.name !== "string" || input.name.trim() === "") {
+        throw fail("bad_args", "name is required");
+      }
+      row.label = input.name.trim();
+      return {};
+    }
+    if (cmd === "contactsmart.delete") {
+      const at = mockSmart.findIndex((item) => item.id === input.id);
+      if (at < 0) {
+        throw fail("not_found", "collection not found");
+      }
+      mockSmart.splice(at, 1);
+      return {};
+    }
+    if (cmd === "contactsmart.set") {
+      const row = mockSmart.find((item) => item.id === input.id);
+      if (!row) {
+        throw fail("not_found", "collection not found");
+      }
+      if (typeof input.name === "string" && input.name.trim() !== "") {
+        row.label = input.name.trim();
+      }
+      if (Array.isArray(input.members)) {
+        row.members = input.members.filter((id) => typeof id === "string");
+      }
+      if (input.icon !== undefined) {
+        row.icon = input.icon;
+      }
+      if (input.query !== undefined) {
+        row.query = input.query;
+      }
+      return {};
+    }
+    if (cmd === "addressbook.list") {
+      const books = mockBooks.filter((book) => !input.accountId || book.accountId === input.accountId);
+      if (books.length === 0 && accounts.length > 0) {
+        for (const account of accounts) {
+          if (input.accountId && account.id !== input.accountId) {
+            continue;
+          }
+          books.push({
+            id: `${account.id}/a1/b1`,
+            raId: `${account.id}/a1`,
+            accountId: account.id,
+            name: "Personal",
+            isDefault: true,
+            myRights: null,
+            marks: [],
+          });
+        }
+      }
+      return { books: structuredClone(books.length > 0 ? books : mockBooks) };
+    }
+    if (cmd === "addressbook.create") {
+      if (typeof input.name !== "string" || input.name.trim() === "") {
+        throw fail("bad_args", "name is required");
+      }
+      mockOp += 1;
+      const accountId = typeof input.accountId === "string" ? input.accountId : (accounts[0] && accounts[0].id) || "default";
+      mockBooks.push({
+        id: `${accountId}/a1/c${mockOp}`,
+        raId: `${accountId}/a1`,
+        accountId,
+        name: input.name.trim(),
+        isDefault: false,
+        myRights: null,
+        marks: [],
+      });
+      return { opId: mockOp };
+    }
+    if (cmd === "addressbook.rename") {
+      const row = mockBooks.find((item) => item.id === input.id);
+      if (!row) {
+        throw fail("not_found", "address book not found");
+      }
+      row.name = typeof input.name === "string" ? input.name.trim() : row.name;
+      return { opId: ++mockOp };
+    }
+    if (cmd === "addressbook.delete") {
+      const at = mockBooks.findIndex((item) => item.id === input.id);
+      if (at < 0) {
+        throw fail("not_found", "address book not found");
+      }
+      mockBooks.splice(at, 1);
+      return { opId: ++mockOp };
+    }
+    if (cmd === "contact.list") {
+      if (!Number.isInteger(input.offset) || input.offset < 0 || !Number.isInteger(input.limit) || input.limit < 1) {
+        throw fail("bad_args", "offset and limit are required");
+      }
+      let rows = mockContacts.slice();
+      if (typeof input.letter === "string" && input.letter !== "") {
+        rows = rows.filter((row) => {
+          const first = (row.sortName || row.fullName || "").charAt(0).toUpperCase();
+          if (input.letter === "0-9") {
+            return first < "A" || first > "Z";
+          }
+          return first === input.letter;
+        });
+      }
+      if (typeof input.query === "string" && input.query.trim() !== "") {
+        const q = input.query.trim().toLowerCase();
+        rows = rows.filter((row) => `${row.fullName} ${row.emails.join(" ")} ${row.organization} ${row.phone}`.toLowerCase().includes(q));
+      }
+      if (typeof input.bookId === "string" && input.bookId !== "") {
+        rows = rows.filter((row) => Array.isArray(row.bookIds) && row.bookIds.includes(input.bookId));
+      }
+      const total = rows.length;
+      rows = rows.slice(input.offset, input.offset + input.limit).map((row) => ({
+        id: row.id,
+        raId: row.raId,
+        accountId: row.accountId,
+        fullName: row.fullName,
+        sortName: row.sortName,
+        emails: [...row.emails],
+        bookIds: [...row.bookIds],
+        organization: row.organization,
+        phone: row.phone,
+        allowRemote: row.allowRemote,
+        created: row.created,
+        updated: row.updated,
+        marks: [...row.marks],
+      }));
+      return { contacts: rows, total };
+    }
+    if (cmd === "contact.get") {
+      const row = mockContacts.find((item) => item.id === input.id);
+      if (!row) {
+        throw fail("not_found", "contact not found");
+      }
+      return {
+        id: row.id,
+        raId: row.raId,
+        accountId: row.accountId,
+        card: structuredClone(row.card),
+        allowRemote: row.allowRemote,
+        created: row.created,
+        updated: row.updated,
+        marks: [...row.marks],
+      };
     }
     if (cmd === "draft.new") {
       mockOp += 1;

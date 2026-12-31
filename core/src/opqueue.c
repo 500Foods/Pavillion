@@ -86,6 +86,7 @@ typedef struct NetInfo {
     char keyring_user[192];
     char email_state[STATE_MAX];
     char mailbox_state[STATE_MAX];
+    char ab_state[STATE_MAX];
 } NetInfo;
 
 typedef struct OpReq {
@@ -1119,6 +1120,216 @@ static int result_mailbox_set(sqlite3 *db, const char *ra_id, json_t *payload, c
     return 0;
 }
 
+static int book_exists(sqlite3 *db, const char *ra_id, const char *book_id) {
+    sqlite3_stmt *stmt = NULL;
+    int found = 0;
+
+    if (pav_db_prepare(db, "op.ab_exists", "SELECT 1 FROM addressbook WHERE ra_id = ? AND id = ?", &stmt) != 0 ||
+        pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, book_id) != 0) {
+        return -1;
+    }
+    found = pav_db_step(stmt) == SQLITE_ROW;
+    return found;
+}
+
+static int apply_addressbook(sqlite3 *db, const char *ra_id, json_t *payload, json_t **undo_out) {
+    const char *action = json_string_value(json_object_get(payload, "action"));
+    const char *book_id = json_string_value(json_object_get(payload, "id"));
+    const char *name = json_string_value(json_object_get(payload, "name"));
+    sqlite3_stmt *stmt = NULL;
+    json_t *undo = json_object();
+
+    if (undo == NULL || action == NULL) {
+        json_decref(undo);
+        return -1;
+    }
+    json_object_set_new(undo, "action", json_string(action));
+    if (strcmp(action, "create") == 0) {
+        const char *cid = json_string_value(json_object_get(payload, "createId"));
+
+        if (cid == NULL || name == NULL) {
+            json_decref(undo);
+            return -1;
+        }
+        if (pav_db_prepare(db, "op.ab_ins",
+                           "INSERT OR REPLACE INTO addressbook (ra_id, id, name, is_default, my_rights, keywords) "
+                           "VALUES (?, ?, ?, 0, '{}', '{}')",
+                           &stmt) != 0 ||
+            pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, cid) != 0 ||
+            pav_db_bind_text(stmt, 3, name) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+            json_decref(undo);
+            return -1;
+        }
+        json_object_set_new(undo, "id", json_string(cid));
+    } else if (strcmp(action, "rename") == 0) {
+        int exists = book_id != NULL ? book_exists(db, ra_id, book_id) : -1;
+
+        if (book_id == NULL || name == NULL || exists <= 0) {
+            json_decref(undo);
+            return exists == 0 ? 1 : -1;
+        }
+        if (pav_db_prepare(db, "op.ab_name", "SELECT name FROM addressbook WHERE ra_id = ? AND id = ?", &stmt) != 0 ||
+            pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, book_id) != 0 ||
+            pav_db_step(stmt) != SQLITE_ROW) {
+            json_decref(undo);
+            return -1;
+        }
+        json_object_set_new(undo, "id", json_string(book_id));
+        json_object_set_new(undo, "name",
+                            json_string(sqlite3_column_text(stmt, 0) != NULL ? (const char *)sqlite3_column_text(stmt, 0)
+                                                                            : ""));
+        if (pav_db_prepare(db, "op.ab_ren", "UPDATE addressbook SET name = ? WHERE ra_id = ? AND id = ?", &stmt) != 0 ||
+            pav_db_bind_text(stmt, 1, name) != 0 || pav_db_bind_text(stmt, 2, ra_id) != 0 ||
+            pav_db_bind_text(stmt, 3, book_id) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+            json_decref(undo);
+            return -1;
+        }
+    } else if (strcmp(action, "delete") == 0) {
+        int exists = book_id != NULL ? book_exists(db, ra_id, book_id) : -1;
+
+        if (book_id == NULL || exists <= 0) {
+            json_decref(undo);
+            return exists == 0 ? 1 : -1;
+        }
+        if (pav_db_prepare(db, "op.ab_snap",
+                           "SELECT IFNULL(name, ''), IFNULL(is_default, 0), IFNULL(my_rights, '{}'), "
+                           "IFNULL(keywords, '{}') FROM addressbook WHERE ra_id = ? AND id = ?",
+                           &stmt) != 0 ||
+            pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, book_id) != 0 ||
+            pav_db_step(stmt) != SQLITE_ROW) {
+            json_decref(undo);
+            return -1;
+        }
+        json_object_set_new(undo, "id", json_string(book_id));
+        json_object_set_new(undo, "name",
+                            json_string(sqlite3_column_text(stmt, 0) != NULL ? (const char *)sqlite3_column_text(stmt, 0)
+                                                                            : ""));
+        json_object_set_new(undo, "isDefault", sqlite3_column_int(stmt, 1) ? json_true() : json_false());
+        json_object_set_new(undo, "myRights",
+                            json_string(sqlite3_column_text(stmt, 2) != NULL ? (const char *)sqlite3_column_text(stmt, 2)
+                                                                            : "{}"));
+        json_object_set_new(undo, "keywords",
+                            json_string(sqlite3_column_text(stmt, 3) != NULL ? (const char *)sqlite3_column_text(stmt, 3)
+                                                                            : "{}"));
+        if (pav_db_prepare(db, "op.ab_del", "DELETE FROM addressbook WHERE ra_id = ? AND id = ?", &stmt) != 0 ||
+            pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, book_id) != 0 ||
+            pav_db_step(stmt) != SQLITE_DONE) {
+            json_decref(undo);
+            return -1;
+        }
+    } else {
+        json_decref(undo);
+        return -1;
+    }
+    *undo_out = undo;
+    return 0;
+}
+
+static int build_addressbook(const char *jmap_account_id, const char *if_in_state, json_t *payload,
+                             json_t **method_calls) {
+    const char *action = json_string_value(json_object_get(payload, "action"));
+    json_t *args = json_object();
+    json_t *calls = json_array();
+    json_t *call;
+    json_t *obj;
+
+    if (action == NULL || args == NULL || calls == NULL) {
+        json_decref(args);
+        json_decref(calls);
+        return -1;
+    }
+    json_object_set_new(args, "accountId", json_string(jmap_account_id));
+    if (if_in_state != NULL && if_in_state[0] != '\0') {
+        json_object_set_new(args, "ifInState", json_string(if_in_state));
+    }
+    if (strcmp(action, "create") == 0) {
+        const char *cid = json_string_value(json_object_get(payload, "createId"));
+        json_t *create = json_object();
+
+        obj = json_object();
+        if (cid == NULL || create == NULL || obj == NULL) {
+            json_decref(create);
+            json_decref(obj);
+            json_decref(args);
+            json_decref(calls);
+            return -1;
+        }
+        json_object_set(obj, "name", json_object_get(payload, "name"));
+        json_object_set_new(create, cid, obj);
+        json_object_set_new(args, "create", create);
+    } else if (strcmp(action, "delete") == 0) {
+        json_t *destroy = json_array();
+
+        if (destroy == NULL) {
+            json_decref(args);
+            json_decref(calls);
+            return -1;
+        }
+        json_array_append(destroy, json_object_get(payload, "id"));
+        json_object_set_new(args, "destroy", destroy);
+        json_object_set_new(args, "onDestroyRemoveContents", json_true());
+    } else {
+        json_t *update = json_object();
+        const char *id = json_string_value(json_object_get(payload, "id"));
+
+        obj = json_object();
+        if (id == NULL || update == NULL || obj == NULL) {
+            json_decref(update);
+            json_decref(obj);
+            json_decref(args);
+            json_decref(calls);
+            return -1;
+        }
+        json_object_set(obj, "name", json_object_get(payload, "name"));
+        json_object_set_new(update, id, obj);
+        json_object_set_new(args, "update", update);
+    }
+    call = method_call("AddressBook/set", args, "s");
+    json_decref(args);
+    if (call == NULL || json_array_append_new(calls, call) != 0) {
+        json_decref(call);
+        json_decref(calls);
+        return -1;
+    }
+    *method_calls = calls;
+    return 0;
+}
+
+static int result_addressbook_set(sqlite3 *db, const char *ra_id, json_t *payload, const json_t *response,
+                                  int *meaningful) {
+    const char *new_state = json_string_value(json_object_get(response, "newState"));
+    const char *action = json_string_value(json_object_get(payload, "action"));
+    const json_t *created = json_object_get(response, "created");
+    sqlite3_stmt *stmt = NULL;
+
+    *meaningful = 1;
+    if (action != NULL && strcmp(action, "create") == 0 && json_is_object(created)) {
+        const char *cid = json_string_value(json_object_get(payload, "createId"));
+        const json_t *row = cid != NULL ? json_object_get(created, cid) : NULL;
+        const char *sid = row != NULL ? json_string_value(json_object_get(row, "id")) : NULL;
+
+        if (cid != NULL && sid != NULL && strcmp(cid, sid) != 0) {
+            if (pav_db_prepare(db, "op.ab_reid", "UPDATE addressbook SET id = ? WHERE ra_id = ? AND id = ?", &stmt) !=
+                    0 ||
+                pav_db_bind_text(stmt, 1, sid) != 0 || pav_db_bind_text(stmt, 2, ra_id) != 0 ||
+                pav_db_bind_text(stmt, 3, cid) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+                return -1;
+            }
+        }
+    }
+    if (new_state != NULL && new_state[0] != '\0') {
+        if (pav_db_prepare(db, "op.state_ab",
+                           "INSERT INTO sync_state (ra_id, type, state, updated) VALUES (?, 'AddressBook', ?, ?) "
+                           "ON CONFLICT(ra_id, type) DO UPDATE SET state = excluded.state, updated = excluded.updated",
+                           &stmt) != 0 ||
+            pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, new_state) != 0 ||
+            pav_db_bind_int64(stmt, 3, now_ms()) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 static int undo_flags(sqlite3 *db, const char *ra_id, json_t *undo) {
     json_t *payload = json_object();
     json_t *kw = json_object_get(undo, "keywords");
@@ -1318,6 +1529,56 @@ static int undo_mailbox(sqlite3 *db, const char *ra_id, json_t *undo) {
     return rc == 0 ? 0 : -1;
 }
 
+static int undo_addressbook(sqlite3 *db, const char *ra_id, json_t *undo) {
+    const char *action = json_string_value(json_object_get(undo, "action"));
+    json_t *payload = json_object();
+    json_t *ignored = NULL;
+    int rc;
+
+    if (action == NULL || payload == NULL) {
+        json_decref(payload);
+        return -1;
+    }
+    if (strcmp(action, "create") == 0) {
+        json_object_set_new(payload, "action", json_string("delete"));
+        json_object_set(payload, "id", json_object_get(undo, "id"));
+    } else if (strcmp(action, "rename") == 0) {
+        json_object_set_new(payload, "action", json_string("rename"));
+        json_object_set(payload, "id", json_object_get(undo, "id"));
+        json_object_set(payload, "name", json_object_get(undo, "name"));
+    } else if (strcmp(action, "delete") == 0) {
+        const char *book_id = json_string_value(json_object_get(undo, "id"));
+        const char *name = json_string_value(json_object_get(undo, "name"));
+        const char *rights = json_string_value(json_object_get(undo, "myRights"));
+        const char *keywords = json_string_value(json_object_get(undo, "keywords"));
+        sqlite3_stmt *stmt = NULL;
+
+        json_decref(payload);
+        if (book_id == NULL) {
+            return -1;
+        }
+        if (pav_db_prepare(db, "op.ab_reins",
+                           "INSERT OR REPLACE INTO addressbook (ra_id, id, name, is_default, my_rights, keywords) "
+                           "VALUES (?, ?, ?, ?, ?, ?)",
+                           &stmt) != 0 ||
+            pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, book_id) != 0 ||
+            pav_db_bind_text(stmt, 3, name != NULL ? name : "") != 0 ||
+            pav_db_bind_int(stmt, 4, json_is_true(json_object_get(undo, "isDefault")) ? 1 : 0) != 0 ||
+            pav_db_bind_text(stmt, 5, rights != NULL ? rights : "{}") != 0 ||
+            pav_db_bind_text(stmt, 6, keywords != NULL ? keywords : "{}") != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+            return -1;
+        }
+        return 0;
+    } else {
+        json_decref(payload);
+        return -1;
+    }
+    rc = apply_addressbook(db, ra_id, payload, &ignored);
+    json_decref(payload);
+    json_decref(ignored);
+    return rc == 0 ? 0 : -1;
+}
+
 static int read_state(sqlite3 *db, const char *ra_id, const char *type, char *out, size_t out_n) {
     sqlite3_stmt *stmt = NULL;
 
@@ -1463,8 +1724,11 @@ static int enqueue_job(void *ctx, sqlite3 *db) {
         free(undo_text);
         return 0;
     }
-    if (read_state(db, job->ra_id, strcmp(job->kind, "mailbox.set") == 0 ? "Mailbox" : "Email", state, sizeof(state)) !=
-        0) {
+    if (read_state(db, job->ra_id,
+                   strcmp(job->kind, "mailbox.set") == 0
+                       ? "Mailbox"
+                       : (strcmp(job->kind, "addressbook.set") == 0 ? "AddressBook" : "Email"),
+                   state, sizeof(state)) != 0) {
         free(payload_text);
         free(undo_text);
         return -1;
@@ -1532,6 +1796,24 @@ static json_t *inverse_payload(const char *kind, json_t *undo) {
         json_object_set(payload, "id", json_object_get(undo, "id"));
         json_object_set(payload, "mailboxIds", json_object_get(undo, "mailboxIds"));
         return payload;
+    }
+    if (strcmp(kind, "addressbook.set") == 0) {
+        action = json_string_value(json_object_get(undo, "action"));
+        if (action == NULL) {
+            json_decref(payload);
+            return NULL;
+        }
+        if (strcmp(action, "create") == 0) {
+            json_object_set_new(payload, "action", json_string("delete"));
+            json_object_set(payload, "id", json_object_get(undo, "id"));
+            return payload;
+        }
+        if (strcmp(action, "rename") == 0) {
+            json_object_set_new(payload, "action", json_string("rename"));
+            json_object_set(payload, "id", json_object_get(undo, "id"));
+            json_object_set(payload, "name", json_object_get(undo, "name"));
+            return payload;
+        }
     }
     if (strcmp(kind, "mailbox.set") == 0) {
         action = json_string_value(json_object_get(undo, "action"));
@@ -1621,6 +1903,11 @@ static int undo_job(void *ctx, sqlite3 *db) {
                 json_decref(undo);
                 return -1;
             }
+        } else if (strcmp(kind, "addressbook.set") == 0) {
+            if (undo_addressbook(db, ra_id, undo) != 0) {
+                json_decref(undo);
+                return -1;
+            }
         } else if (strcmp(kind, "draft.destroy") == 0) {
             if (pav_draft_undo_destroy(db, ra_id, undo) != 0) {
                 json_decref(undo);
@@ -1645,7 +1932,8 @@ static int undo_job(void *ctx, sqlite3 *db) {
         return -1;
     }
     action = json_string_value(json_object_get(undo, "action"));
-    if (strcmp(kind, "mailbox.set") == 0 && action != NULL && strcmp(action, "delete") == 0) {
+    if ((strcmp(kind, "mailbox.set") == 0 || strcmp(kind, "addressbook.set") == 0) && action != NULL &&
+        strcmp(action, "delete") == 0) {
         job->too_late = 1;
         json_decref(undo);
         return -1;
@@ -1773,6 +2061,13 @@ static int load_net(const char *ra_id, NetInfo *info) {
         pav_db_step(stmt) == SQLITE_ROW) {
         copy_fit(info->mailbox_state, sizeof(info->mailbox_state), (const char *)sqlite3_column_text(stmt, 0));
     }
+    stmt = NULL;
+    if (pav_db_prepare(pav_db_read_handle(read), "op.state_get", "SELECT state FROM sync_state WHERE ra_id = ? AND type = ?",
+                       &stmt) == 0 &&
+        pav_db_bind_text(stmt, 1, ra_id) == 0 && pav_db_bind_text(stmt, 2, "AddressBook") == 0 &&
+        pav_db_step(stmt) == SQLITE_ROW) {
+        copy_fit(info->ab_state, sizeof(info->ab_state), (const char *)sqlite3_column_text(stmt, 0));
+    }
     pav_db_read_end(read);
     if (info->api_url[0] == '\0' && session_json != NULL) {
         session = load_json(session_json);
@@ -1784,7 +2079,7 @@ static int load_net(const char *ra_id, NetInfo *info) {
     return info->api_url[0] != '\0' ? 0 : -1;
 }
 
-static char *build_http_body(json_t *method_calls) {
+static char *build_http_body(json_t *method_calls, const char *kind) {
     json_t *root = json_object();
     json_t *using = json_array();
     char *text;
@@ -1796,7 +2091,11 @@ static char *build_http_body(json_t *method_calls) {
         return NULL;
     }
     json_array_append_new(using, json_string("urn:ietf:params:jmap:core"));
-    json_array_append_new(using, json_string("urn:ietf:params:jmap:mail"));
+    if (kind != NULL && strcmp(kind, "addressbook.set") == 0) {
+        json_array_append_new(using, json_string("urn:ietf:params:jmap:contacts"));
+    } else {
+        json_array_append_new(using, json_string("urn:ietf:params:jmap:mail"));
+    }
     json_object_set_new(root, "using", using);
     json_object_set_new(root, "methodCalls", method_calls);
     json_object_set_new(root, "RequestId", json_string("pav-m6"));
@@ -1963,7 +2262,13 @@ static int flush_one(void) {
         return 0;
     }
     payload = load_json(pick.payload);
-    if_in_state = strcmp(pick.kind, "mailbox.set") == 0 ? net.mailbox_state : net.email_state;
+    if (strcmp(pick.kind, "mailbox.set") == 0) {
+        if_in_state = net.mailbox_state;
+    } else if (strcmp(pick.kind, "addressbook.set") == 0) {
+        if_in_state = net.ab_state;
+    } else {
+        if_in_state = net.email_state;
+    }
     if (if_in_state[0] == '\0') {
         if_in_state = pick.base_state;
     }
@@ -1987,7 +2292,7 @@ static int flush_one(void) {
     copy_fit(req->ra_id, sizeof(req->ra_id), pick.ra_id);
     copy_fit(req->kind, sizeof(req->kind), pick.kind);
     req->payload = pick.payload;
-    req->body = build_http_body(calls);
+    req->body = build_http_body(calls, pick.kind);
     copy_fit(req->url, sizeof(req->url), net.api_url);
     copy_fit(req->ca_file, sizeof(req->ca_file), net.ca_file);
     copy_fit(req->keyring_user, sizeof(req->keyring_user), net.keyring_user);
@@ -2315,7 +2620,10 @@ void pav_opqueue_on_result(void *raw) {
         pav_opqueue_kick();
         return;
     }
-    body = method_body(result->method_responses, strcmp(job.kind, "mailbox.set") == 0 ? "Mailbox/set" : "Email/set");
+    body = method_body(result->method_responses, strcmp(job.kind, "mailbox.set") == 0
+                                                     ? "Mailbox/set"
+                                                     : (strcmp(job.kind, "addressbook.set") == 0 ? "AddressBook/set"
+                                                                                                : "Email/set"));
     if (body == NULL) {
         size_t i;
 
@@ -2367,7 +2675,22 @@ void pav_opqueue_on_result(void *raw) {
         if (!job.meaningful) {
             /* notFound drops quietly */
         }
-        post_messages_changed(account_id, json_string_value(json_object_get(job.payload, "id")));
+        if (strcmp(job.kind, "addressbook.set") == 0) {
+            json_t *obj = json_object();
+            char *text;
+
+            if (obj != NULL) {
+                json_object_set_new(obj, "accountId", json_string(account_id));
+                text = json_dumps(obj, JSON_COMPACT);
+                json_decref(obj);
+                if (text != NULL) {
+                    pav_event_post("contacts.changed", text);
+                    free(text);
+                }
+            }
+        } else {
+            post_messages_changed(account_id, json_string_value(json_object_get(job.payload, "id")));
+        }
         if (strcmp(job.kind, "mailbox.set") == 0) {
             json_t *obj = json_object();
             char *text;
@@ -2440,7 +2763,8 @@ static int register_mail_kinds(void) {
     if (pav_op_register("email.flags", apply_flags, build_flags, result_email_set) != 0 ||
         pav_op_register("email.move", apply_move, build_move, result_email_set) != 0 ||
         pav_op_register("email.destroy", apply_destroy, build_destroy, result_email_set) != 0 ||
-        pav_op_register("mailbox.set", apply_mailbox, build_mailbox, result_mailbox_set) != 0) {
+        pav_op_register("mailbox.set", apply_mailbox, build_mailbox, result_mailbox_set) != 0 ||
+        pav_op_register("addressbook.set", apply_addressbook, build_addressbook, result_addressbook_set) != 0) {
         return -1;
     }
     return pav_draft_boot();
@@ -2953,6 +3277,109 @@ static int mailbox_cmd(json_t *args, json_t **data, PavError *err, const char *a
         return -1;
     }
     return 0;
+}
+
+static int split_book_id(const char *id, char *ra, size_t ra_n, char *book, size_t book_n) {
+    const char *slash;
+
+    if (id == NULL) {
+        return -1;
+    }
+    slash = strrchr(id, '/');
+    if (slash == NULL || slash == id || slash[1] == '\0') {
+        return -1;
+    }
+    if ((size_t)(slash - id) >= ra_n || strlen(slash + 1) >= book_n) {
+        return -1;
+    }
+    memcpy(ra, id, (size_t)(slash - id));
+    ra[slash - id] = '\0';
+    memcpy(book, slash + 1, strlen(slash + 1) + 1);
+    return 0;
+}
+
+static int addressbook_cmd(json_t *args, json_t **data, PavError *err, const char *action) {
+    const char *node = json_string_value(json_object_get(args, "id"));
+    char ra_id[RA_MAX];
+    char book_id[ID_MAX];
+    json_t *payload;
+    int64_t op_id = 0;
+
+    if (data == NULL) {
+        pav_error_set(err, "internal", "missing data", 0);
+        return -1;
+    }
+    *data = NULL;
+    if (profile_ready(err) != 0) {
+        return -1;
+    }
+    payload = json_object();
+    if (payload == NULL) {
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    json_object_set_new(payload, "action", json_string(action));
+    if (strcmp(action, "create") == 0) {
+        const char *account = json_string_value(json_object_get(args, "accountId"));
+        const char *ra = json_string_value(json_object_get(args, "raId"));
+        const char *name = json_string_value(json_object_get(args, "name"));
+        char create_id[64];
+
+        if (name == NULL || name[0] == '\0' || (ra == NULL && account == NULL)) {
+            json_decref(payload);
+            pav_error_set(err, "bad_args", "create needs name and raId or accountId", 0);
+            return -1;
+        }
+        if (ra != NULL) {
+            copy_fit(ra_id, sizeof(ra_id), ra);
+        } else if (first_ra_for_account(account, ra_id, sizeof(ra_id)) <= 0) {
+            json_decref(payload);
+            pav_error_set(err, "not_found", "remote account missing", 0);
+            return -1;
+        }
+        snprintf(create_id, sizeof(create_id), "c%lld", (long long)now_ms());
+        json_object_set_new(payload, "createId", json_string(create_id));
+        json_object_set_new(payload, "name", json_string(name));
+    } else {
+        if (split_book_id(node, ra_id, sizeof(ra_id), book_id, sizeof(book_id)) != 0) {
+            json_decref(payload);
+            pav_error_set(err, "bad_args", "id must be <raId>/<bookId>", 0);
+            return -1;
+        }
+        json_object_set_new(payload, "id", json_string(book_id));
+        if (strcmp(action, "rename") == 0) {
+            const char *name = json_string_value(json_object_get(args, "name"));
+
+            if (name == NULL || name[0] == '\0') {
+                json_decref(payload);
+                pav_error_set(err, "bad_args", "name is required", 0);
+                return -1;
+            }
+            json_object_set_new(payload, "name", json_string(name));
+        }
+    }
+    if (pav_op_enqueue(ra_id, "addressbook.set", payload, 0, &op_id) != 0) {
+        json_decref(payload);
+        pav_error_set(err, "not_found", "address book not found", 0);
+        return -1;
+    }
+    json_decref(payload);
+    *data = json_object();
+    if (*data == NULL || json_object_set_new(*data, "opId", json_integer(op_id)) != 0) {
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    return 0;
+}
+
+int pav_cmd_addressbook_create(json_t *args, json_t **data, PavError *err) {
+    return addressbook_cmd(args, data, err, "create");
+}
+int pav_cmd_addressbook_rename(json_t *args, json_t **data, PavError *err) {
+    return addressbook_cmd(args, data, err, "rename");
+}
+int pav_cmd_addressbook_delete(json_t *args, json_t **data, PavError *err) {
+    return addressbook_cmd(args, data, err, "delete");
 }
 
 int pav_cmd_mailbox_create(json_t *args, json_t **data, PavError *err) {

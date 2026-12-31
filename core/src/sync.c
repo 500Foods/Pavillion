@@ -10,6 +10,7 @@
    runs. The net callback never takes g_sync_mu. Lock order is g_sync_op,
    then g_sync_mu. The queue lock is never held with either. */
 
+#include "contactsmart.h"
 #include "pav_mark.h"
 #include "pav_opqueue.h"
 #include "pav_sync.h"

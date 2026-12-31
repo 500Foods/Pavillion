@@ -313,13 +313,15 @@
   font-size: calc((var(--pav-bar-icon-size) - 4px) * var(--pav-bar-zoom));
 }
 
-.pav-root .mail-nav-split {
+.pav-root .mail-nav-split,
+.pav-root .contacts-nav-split {
   display: flex;
   flex: 1;
   min-height: 0;
 }
 
-.pav-root .mail-nav-split .tree-root {
+.pav-root .mail-nav-split .tree-root,
+.pav-root .contacts-nav-split .tree-root {
   flex: 1;
   min-width: 0;
   overflow: auto;
@@ -637,26 +639,33 @@
 }
 
 .pav-root .mail-workspace > .pane-list,
+.pav-root .contacts-workspace > .pane-list,
 .pav-root .mail-detail-stack,
-.pav-root #mail-list {
+.pav-root .contacts-detail-stack,
+.pav-root #mail-list,
+.pav-root #contacts-list {
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
 .pav-root .mail-detail-stack,
-.pav-root #mail-list {
+.pav-root .contacts-detail-stack,
+.pav-root #mail-list,
+.pav-root #contacts-list {
   flex: 1;
   min-width: 0;
   min-height: 0;
 }
 
-.pav-root .mail-detail-stack {
+.pav-root .mail-detail-stack,
+.pav-root .contacts-detail-stack {
   flex: 1;
   min-width: 20rem;
 }
 
-.pav-root .mail-workspace > .pane-list {
+.pav-root .mail-workspace > .pane-list,
+.pav-root .contacts-workspace > .pane-list {
   border-right: 1px solid var(--pav-border);
 }
 
@@ -702,6 +711,7 @@
 }
 
 .pav-root #panel-mail,
+.pav-root #panel-contacts,
 .pav-root .mail-msg {
   flex-direction: column;
 }
@@ -712,11 +722,70 @@
   min-height: 0;
 }
 
-.pav-root .mail-workspace {
+.pav-root .mail-workspace,
+.pav-root .contacts-workspace {
   --pav-help-transition: 160ms;
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+
+.pav-root .contacts-letters {
+  display: flex;
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 0;
+  padding: 0.15rem 0.2rem;
+  border-bottom: 1px solid var(--pav-border);
+}
+
+.pav-root .contacts-letters button {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  height: 1.7rem;
+  padding: 0;
+}
+
+.pav-root #contacts-list,
+.pav-root #contacts-detail {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.pav-root .contacts-card {
+  padding: 0.75rem 1rem;
+}
+
+.pav-root .contacts-card h2,
+.pav-root .contacts-card p,
+.pav-root .contacts-card dt,
+.pav-root .contacts-card dd {
+  margin: 0;
+}
+
+.pav-root .contacts-card dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.35rem 0.75rem;
+}
+
+.pav-root .contacts-card img.contacts-photo {
+  width: 6rem;
+  height: 6rem;
+  object-fit: cover;
+}
+
+.pav-root .contacts-card button.contacts-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--pav-text);
+  text-align: left;
+  cursor: pointer;
 }
 
 .pav-root #mail-list .mail-list-table {

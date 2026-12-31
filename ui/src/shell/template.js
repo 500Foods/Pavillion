@@ -67,12 +67,34 @@ export const shellMarkup = `<div class="shell">
             </div>
           </div>
           <div data-nav="contacts" hidden>
-            <div class="letters" id="letters-nav"></div>
-            <input class="search" type="search" aria-label="Search contacts" />
-            <p class="group-label">Accounts</p>
-            <p class="empty">None</p>
-            <p class="group-label">Recents</p>
-            <p class="empty">None</p>
+            <div class="button-bar pav-module-toolbar contacts-nav-head" role="toolbar" aria-label="Contacts">
+              <button type="button" id="contacts-tree-filter-toggle" class="pav-filter-chevron help-filter-chevron" aria-label="Toggle filter panel" aria-pressed="false" data-pav-tip="Toggle filter panel" data-pav-tip-side="right">
+                <span class="pav-filter-caret" aria-hidden="true">
+                  <i class="icon fa-solid fa-chevron-right" data-icon-key="ui.disclosure" data-icon-definition="fa-solid fa-chevron-right" aria-hidden="true"></i>
+                </span>
+              </button>
+              <div class="help-filter-separator" aria-hidden="true"></div>
+              <button type="button" id="contacts-nav-new" aria-label="New contact" data-pav-tip="New contact" disabled>
+                <i class="icon fa-solid fa-user-plus" data-icon-key="nav.contacts" data-icon-definition="fa-solid fa-user-plus" aria-hidden="true"></i>
+              </button>
+              <button type="button" id="contacts-nav-new-smart" aria-label="New smart collection" data-pav-tip="New smart collection">
+                <i class="icon fa-solid fa-plus" data-icon-key="mail.nav.newSmart" data-icon-definition="fa-solid fa-plus" aria-hidden="true"></i>
+              </button>
+              <button type="button" id="contacts-nav-new-book" aria-label="New address book" data-pav-tip="New address book">
+                <i class="icon fa-solid fa-address-book" data-icon-key="tree.addressbook" data-icon-definition="fa-solid fa-address-book" aria-hidden="true"></i>
+              </button>
+              <button type="button" id="contacts-nav-new-search" aria-label="New search collection" data-pav-tip="New search collection">
+                <i class="icon fa-solid fa-magnifying-glass" data-icon-key="mail.nav.newSearch" data-icon-definition="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+              </button>
+              <span class="log-bar-spacer"></span>
+              <button type="button" class="help-jump" data-help-page="contacts" data-help-section="tree" aria-label="Help for Contacts">
+                <i class="icon fa-solid fa-circle-question fa-fw" aria-hidden="true"></i>
+              </button>
+            </div>
+            <div class="mail-nav-split contacts-nav-split">
+              <div class="pav-filter-panel" id="contacts-tree-filter-panel" aria-hidden="true"></div>
+              <div id="contacts-tree" class="tree-root"></div>
+            </div>
           </div>
           <div data-nav="calendars" hidden>
             <div class="weeks" id="mini-cal" aria-label="Calendar"></div>
@@ -182,12 +204,21 @@ export const shellMarkup = `<div class="shell">
             </div>
           </div>
         </div>
-        <div class="panel split" id="panel-contacts" role="tabpanel" hidden>
-          <div class="pane pane-list rolodex">
-            <div class="letters letters-large" id="letters-main"></div>
+        <div class="panel" id="panel-contacts" role="tabpanel" hidden>
+          <div class="button-bar pav-module-toolbar contacts-workspace-toolbar" id="contacts-workspace-toolbar" role="toolbar" aria-label="Contacts"></div>
+          <div class="mail-workspace contacts-workspace split">
+            <div class="mail-filter-panel pav-filter-panel" id="contacts-filter-panel" aria-hidden="true"></div>
+            <div class="pane pane-list">
+              <div class="letters contacts-letters" id="letters-main"></div>
+              <div id="contacts-list"></div>
+              <div class="button-bar" id="contacts-list-footer"></div>
+            </div>
+            <button type="button" class="split-resize" data-split="contacts" aria-label="Resize contact panes"></button>
+            <div class="mail-detail-stack contacts-detail-stack">
+              <div class="pane pane-detail" id="contacts-detail"></div>
+              <div class="button-bar pav-module-footer pav-detail-footer" id="contacts-detail-footer"></div>
+            </div>
           </div>
-          <button type="button" class="split-resize" data-split="contacts" aria-label="Resize contact panes"></button>
-          <div class="pane pane-detail"></div>
         </div>
         <div class="panel" id="panel-calendars" role="tabpanel" hidden>
           <div class="month" id="month"></div>
@@ -260,6 +291,10 @@ export const shellMarkup = `<div class="shell">
                 <span class="zoom-value">100%</span>
               </label>
               <label class="zoom" data-zoom="mailList"><span class="zoom-label">Mail list</span>
+                <input type="range" min="0.05" max="5" step="0.05" value="1" />
+                <span class="zoom-value">100%</span>
+              </label>
+              <label class="zoom" data-zoom="contactsList"><span class="zoom-label">Contacts list</span>
                 <input type="range" min="0.05" max="5" step="0.05" value="1" />
                 <span class="zoom-value">100%</span>
               </label>

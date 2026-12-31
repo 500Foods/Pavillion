@@ -183,8 +183,12 @@ static int take_set_args(json_t *args, const char **kind, const char **id, const
     if (!saw_kind || *kind == NULL ||
         (strcmp(*kind, "message") != 0 && strcmp(*kind, "mailbox") != 0 && strcmp(*kind, "account") != 0 &&
          strcmp(*kind, "help") != 0 && strcmp(*kind, "activity") != 0 && strcmp(*kind, "log") != 0 &&
-         strcmp(*kind, "watchdog") != 0)) {
-        pav_error_set(err, "bad_args", "kind must be message, mailbox, account, help, activity, log, or watchdog", 0);
+         strcmp(*kind, "watchdog") != 0 && strcmp(*kind, "contact") != 0 && strcmp(*kind, "addressbook") != 0 &&
+         strcmp(*kind, "contactsmart") != 0)) {
+        pav_error_set(err, "bad_args",
+                      "kind must be message, mailbox, account, help, activity, log, watchdog, contact, addressbook, or "
+                      "contactsmart",
+                      0);
         return -1;
     }
     if (!saw_id || *id == NULL || (*id)[0] == '\0' || strlen(*id) >= 640) {
@@ -231,6 +235,25 @@ struct mark_write {
     int missing;
 };
 
+static int slash_parts(const char *id, char *ra_id, size_t ra_n, char *server_id, size_t server_n) {
+    const char *slash;
+
+    if (id == NULL) {
+        return -1;
+    }
+    slash = strrchr(id, '/');
+    if (slash == NULL || slash == id || slash[1] == '\0') {
+        return -1;
+    }
+    if ((size_t)(slash - id) >= ra_n || strlen(slash + 1) >= server_n) {
+        return -1;
+    }
+    memcpy(ra_id, id, (size_t)(slash - id));
+    ra_id[slash - id] = '\0';
+    memcpy(server_id, slash + 1, strlen(slash + 1) + 1);
+    return 0;
+}
+
 static int mailbox_parts(const char *node_id, char *ra_id, size_t ra_n, char *mailbox_id, size_t mailbox_n) {
     const char *rest;
     const char *colon;
@@ -275,6 +298,30 @@ static int write_keywords_job(void *ctx, sqlite3 *db) {
         }
         if (pav_db_prepare(db, "mark.mbx_get", "SELECT keywords FROM mailbox WHERE ra_id = ? AND id = ?", &stmt) != 0 ||
             pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, mailbox_id) != 0) {
+            return -1;
+        }
+    } else if (strcmp(job->kind, "contact") == 0 || strcmp(job->kind, "addressbook") == 0) {
+        char ra_id[256];
+        char server_id[128];
+
+        if (slash_parts(job->id, ra_id, sizeof(ra_id), server_id, sizeof(server_id)) != 0) {
+            job->missing = 1;
+            return 0;
+        }
+        if (strcmp(job->kind, "contact") == 0) {
+            if (pav_db_prepare(db, "mark.contact_get", "SELECT keywords FROM contact WHERE ra_id = ? AND id = ?",
+                               &stmt) != 0 ||
+                pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, server_id) != 0) {
+                return -1;
+            }
+        } else if (pav_db_prepare(db, "mark.ab_get", "SELECT keywords FROM addressbook WHERE ra_id = ? AND id = ?",
+                                  &stmt) != 0 ||
+                   pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, server_id) != 0) {
+            return -1;
+        }
+    } else if (strcmp(job->kind, "contactsmart") == 0) {
+        if (pav_db_prepare(db, "mark.cs_get", "SELECT keywords FROM contact_smart WHERE id = ?", &stmt) != 0 ||
+            pav_db_bind_text(stmt, 1, job->id) != 0) {
             return -1;
         }
     } else {
@@ -327,6 +374,34 @@ static int write_keywords_job(void *ctx, sqlite3 *db) {
                 0 ||
             pav_db_bind_text(stmt, 1, next) != 0 || pav_db_bind_text(stmt, 2, ra_id) != 0 ||
             pav_db_bind_text(stmt, 3, mailbox_id) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+            free(next);
+            return -1;
+        }
+    } else if (strcmp(job->kind, "contact") == 0 || strcmp(job->kind, "addressbook") == 0) {
+        char ra_id[256];
+        char server_id[128];
+        int set_rc;
+
+        if (slash_parts(job->id, ra_id, sizeof(ra_id), server_id, sizeof(server_id)) != 0) {
+            free(next);
+            return -1;
+        }
+        if (strcmp(job->kind, "contact") == 0) {
+            set_rc = pav_db_prepare(db, "mark.contact_set", "UPDATE contact SET keywords = ? WHERE ra_id = ? AND id = ?",
+                                    &stmt);
+        } else {
+            set_rc = pav_db_prepare(db, "mark.ab_set", "UPDATE addressbook SET keywords = ? WHERE ra_id = ? AND id = ?",
+                                    &stmt);
+        }
+        if (set_rc != 0 || pav_db_bind_text(stmt, 1, next) != 0 || pav_db_bind_text(stmt, 2, ra_id) != 0 ||
+            pav_db_bind_text(stmt, 3, server_id) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+            free(next);
+            return -1;
+        }
+    } else if (strcmp(job->kind, "contactsmart") == 0) {
+        if (pav_db_prepare(db, "mark.cs_set", "UPDATE contact_smart SET keywords = ? WHERE id = ?", &stmt) != 0 ||
+            pav_db_bind_text(stmt, 1, next) != 0 || pav_db_bind_text(stmt, 2, job->id) != 0 ||
+            pav_db_step(stmt) != SQLITE_DONE) {
             free(next);
             return -1;
         }

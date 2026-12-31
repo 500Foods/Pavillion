@@ -229,6 +229,50 @@ export function createApi(transport) {
       autocomplete(body) {
         return call("contact.autocomplete", body ?? {});
       },
+      list(body) {
+        return call("contact.list", body ?? {});
+      },
+      get(body) {
+        return call("contact.get", body ?? {});
+      },
+    },
+    addressbook: {
+      list(body) {
+        const args = {};
+        if (body && typeof body.accountId === "string" && body.accountId !== "") {
+          args.accountId = body.accountId;
+        }
+        return call("addressbook.list", args);
+      },
+      create(body) {
+        return call("addressbook.create", body ?? {});
+      },
+      rename(body) {
+        return call("addressbook.rename", body ?? {});
+      },
+      delete(body) {
+        return call("addressbook.delete", body ?? {});
+      },
+    },
+    contactsmart: {
+      list() {
+        return call("contactsmart.list", {});
+      },
+      get(body) {
+        return call("contactsmart.get", body ?? {});
+      },
+      create(body) {
+        return call("contactsmart.create", body ?? {});
+      },
+      rename(body) {
+        return call("contactsmart.rename", body ?? {});
+      },
+      delete(body) {
+        return call("contactsmart.delete", body ?? {});
+      },
+      set(body) {
+        return call("contactsmart.set", body ?? {});
+      },
     },
     identity: {
       list(body) {

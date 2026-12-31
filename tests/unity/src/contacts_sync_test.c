@@ -1,6 +1,8 @@
 #include "harness.h"
 #include "unity.h"
 
+#include <string.h>
+
 
 static void start_contacts_account(const char *id, char *path, size_t path_n) {
     const char *url = getenv("PAV_FIXTURE_URL");
@@ -20,12 +22,16 @@ static void start_contacts_account(const char *id, char *path, size_t path_n) {
 }
 
 static void wait_contacts_idle(const char *id, const char *path, char *got, size_t got_n) {
-    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
-        "SELECT count(*) FROM contact WHERE ra_id='init/a1' AND id='c-ada' AND full_name='Ada Lovelace'",
-        1, id, got, got_n), got);
-    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
-        "SELECT count(*) FROM account_state WHERE account_id='init' AND state='idle'", 1, id, got, got_n),
-        got);
+    char sql[192];
+    int n;
+
+    n = snprintf(sql, sizeof(sql),
+                 "SELECT count(*) FROM contact WHERE ra_id='%s/a1' AND id='c-ada' AND full_name='Ada Lovelace'", id);
+    TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(sql));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path, sql, 1, id, got, got_n), got);
+    n = snprintf(sql, sizeof(sql), "SELECT count(*) FROM account_state WHERE account_id='%s' AND state='idle'", id);
+    TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(sql));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path, sql, 1, id, got, got_n), got);
 }
 
 
@@ -83,6 +89,65 @@ void test_contacts_initial(void) {
     rows = json_object_get(json_object_get(root, "data"), "contacts");
     TEST_ASSERT_EQUAL_INT(1, json_array_size(rows));
     json_decref(root);
+}
+
+
+void test_addressbook_create_rename(void) {
+    char path[160];
+    char got[192];
+    json_t *root;
+    json_t *books;
+    int i;
+    int found = 0;
+
+    start_contacts_account("books", path, sizeof(path));
+    wait_contacts_idle("books", path, got, sizeof(got));
+    root = call_reply("addressbook.create", "{\"name\":\"Friends\",\"raId\":\"books/a1\"}");
+    assert_ok(root);
+    json_decref(root);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, wait_count(path,
+        "SELECT count(*) FROM addressbook WHERE ra_id='books/a1' AND name='Friends'", 1, "books", got, sizeof(got)),
+        got);
+    wait_queue_idle(path, "books", got, sizeof(got));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM addressbook WHERE ra_id='books/a1' AND name='Friends'"));
+    TEST_ASSERT_EQUAL_INT(0, scalar_int(path, "SELECT count(*) FROM addressbook WHERE ra_id='books/a1' AND id LIKE 'c%'"));
+
+    root = call_reply("addressbook.list", "{\"accountId\":\"books\"}");
+    assert_ok(root);
+    books = json_object_get(json_object_get(root, "data"), "books");
+    for (i = 0; i < (int)json_array_size(books); i++) {
+        json_t *book = json_array_get(books, i);
+
+        if (strcmp(json_string_value(json_object_get(book, "name")), "Friends") == 0) {
+            found = 1;
+            TEST_ASSERT_TRUE(json_is_array(json_object_get(book, "marks")));
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(1, found);
+    {
+        const char *book_id = NULL;
+
+        for (i = 0; i < (int)json_array_size(books); i++) {
+            json_t *book = json_array_get(books, i);
+
+            if (strcmp(json_string_value(json_object_get(book, "name")), "Friends") == 0) {
+                book_id = json_string_value(json_object_get(book, "id"));
+            }
+        }
+        TEST_ASSERT_NOT_NULL(book_id);
+        {
+            char args[192];
+            int n = snprintf(args, sizeof(args), "{\"id\":\"%s\",\"name\":\"Pals\"}", book_id);
+
+            TEST_ASSERT_TRUE(n > 0 && n < (int)sizeof(args));
+            json_decref(root);
+            root = call_reply("addressbook.rename", args);
+            assert_ok(root);
+        }
+    }
+    json_decref(root);
+    wait_queue_idle(path, "books", got, sizeof(got));
+    TEST_ASSERT_EQUAL_INT(1, scalar_int(path, "SELECT count(*) FROM addressbook WHERE ra_id='books/a1' AND name='Pals'"));
 }
 
 
@@ -149,6 +214,7 @@ int main(void) {
     pav_platform_install(pav_platform_fake());
     UNITY_BEGIN();
     RUN_TEST(test_contacts_initial);
+    RUN_TEST(test_addressbook_create_rename);
     RUN_TEST(test_contacts_delta);
     RUN_TEST(test_card_unknown_fields_preserved);
     return UNITY_END();

@@ -81,6 +81,7 @@ $(LIB): core/CMakeLists.txt core/include/pavillion.h core/include/pav_config.h \
 	core/src/sync.c core/src/sync_email.c core/src/sync_delta.c core/src/sync_push.c core/src/contacts_sync.c core/include/pav_sync.h \
 	core/src/opqueue.c core/include/pav_opqueue.h \
 	core/src/message_list.c core/src/thread.c core/src/smartfolder.c core/src/smartfolder.h \
+	core/src/contactsmart.c core/src/contactsmart.h \
 	core/src/mime.c core/include/pav_mime.h core/src/mime_build.c core/include/pav_mime_build.h \
 	core/src/body.c core/src/html_embed.c core/src/attach.c core/src/draft.c core/include/pav_draft.h core/src/signature.c core/include/pav_signature.h core/src/compose_reply.c core/src/recent.c core/include/pav_compose.h core/src/text_stats.c core/include/pav_text_stats.h core/src/work.c core/include/pav_work.h core/src/remote_view.c core/src/remote_cache.c core/src/browser_fetch.c core/include/pav_body.h \
 	core/src/migrations/003_headers.sql \
@@ -96,6 +97,7 @@ $(LIB): core/CMakeLists.txt core/include/pavillion.h core/include/pav_config.h \
 		core/src/migrations/013_signature.sql \
 		core/src/migrations/014_signature_group.sql \
 		core/src/migrations/015_contacts.sql \
+		core/src/migrations/016_contact_marks.sql \
 	core/include/pav_icon.h core/src/icon_hosts.c core/src/icon_asset.c \
 	core/src/icon_mark.h core/embed_bytes.cmake ui/public/mark.png \
 	core/src/account_test.c \

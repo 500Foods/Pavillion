@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { createApi } from "../api.js";
 import { mount, unmount } from "../index.js";
 import { mockTransport } from "../transport/mock.js";
@@ -332,9 +332,13 @@ test("debug Help opens test tabs and a nav click returns home", async () => {
   expect(root.querySelector("#panel-mail").dataset.tabContext).toBe(JSON.stringify({ mailboxId: "drafts" }));
   expect(root.querySelector('#tablist [data-tab-id="mail:home"]').getAttribute("aria-selected")).toBe("true");
 
-  root.querySelector('#letters-nav [data-letter="C"]').click();
+  root.querySelector('.nav-buttons [data-section="contacts"]').click();
   expect(root.querySelector("#panel-contacts").hidden).toBe(false);
-  expect(root.querySelector("#panel-contacts").dataset.tabContext).toBe(JSON.stringify({ letter: "C" }));
+  await vi.waitFor(() => {
+    expect(root.querySelector('#letters-main [data-letter="C"]')).not.toBeNull();
+  });
+  root.querySelector('#letters-main [data-letter="C"]').click();
+  expect(root.querySelector('#letters-main [data-letter="C"]').getAttribute("aria-pressed")).toBe("true");
 
   root.querySelector('[data-heading="fonts"]').click();
   expect(root.querySelector("#panel-settings").hidden).toBe(false);
