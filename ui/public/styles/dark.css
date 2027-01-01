@@ -117,4 +117,7 @@
   --pav-filter-line: #333;
   --pav-radial-bg: #140707;
   --pav-radial-border: #333;
+  --pav-remote-unknown-bg: linear-gradient(90deg, #ff8c00 0%, #ffd08a 100%);
+  --pav-remote-unknown-text: #000;
+  --pav-remote-unknown-button-bg: #fff4e0;
 }

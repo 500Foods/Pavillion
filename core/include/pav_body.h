@@ -99,6 +99,11 @@ int pav_blob_owned(const char *ra, const char *hash);
    0 found, 1 missing, -1 on failure. *out is malloc'd. */
 int pav_blob_read(const char *ra, const char *hash, unsigned char **out, size_t *out_n, char *mime, size_t mime_n);
 
+/* Serve a contact photo stored under that remote account when a card names
+   the blob. 0 found, 1 missing, -1 on failure. *out is malloc'd. */
+int pav_contact_photo_read(const char *ra, const char *blob_id, unsigned char **out, size_t *out_n, char *mime,
+                           size_t mime_n);
+
 /* 1 when Open should warn. mime or the filename extension. */
 int pav_attach_executable(const char *mime, const char *name);
 
@@ -110,6 +115,7 @@ typedef struct PavRemoteImage {
     const void *bytes;
     size_t len;
     const char *mime;
+    const char *blob_id;
 } PavRemoteImage;
 
 /* Drop the viewing slot. */
@@ -138,12 +144,20 @@ int pav_remote_view_store(int64_t email_rowid, const char *html, int gen);
 /* Replace remote image URLs from images. A URL with no accepted bytes becomes
    the pixel. *out is malloc'd. *embedded counts images that were embedded.
    0, or -1. No network. */
-int pav_remote_substitute(const char *html, const PavRemoteImage *images, size_t nimages, char **out, int *embedded);
+int pav_remote_substitute(const char *ra, const char *html, const PavRemoteImage *images, size_t nimages, char **out,
+                          int *embedded);
+
+/* Rewrite saved remote pictures in html to pav-blob URLs. 0, or -1. */
+int pav_remote_rewrite_saved(int64_t email_rowid, const char *ra, const char *html, char **out, int *embedded);
+
+/* 1 when every remote URL in html has a saved picture. 0 otherwise. */
+int pav_remote_saved_complete(int64_t email_rowid, const char *html);
 
 /* Saved remote picture for one email URL. 0 found, 1 missing, -1 on failure.
    *out is malloc'd. */
 int pav_remote_cache_get(int64_t email_rowid, const char *url, unsigned char **out, size_t *out_n, char *mime,
                          size_t mime_n);
+int pav_remote_cache_hash(int64_t email_rowid, const char *url, char *hash, size_t hash_n);
 int pav_remote_cache_put(int64_t email_rowid, const char *url, const void *bytes, size_t n, const char *mime);
 
 typedef struct PavFetchedRemote {

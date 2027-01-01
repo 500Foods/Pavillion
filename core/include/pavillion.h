@@ -81,6 +81,13 @@ typedef struct PavBytes {
 } PavBytes;
 int pav_protocol(const char *req_json, PavBytes *out);
 
+/* Queues one scheme request on a scheme worker. The callback runs on that
+   worker with *out filled. The callback frees headers_json and body with
+   pavillion_free. When the pool is not running, the request runs on the
+   caller. Returns 0 when the request was queued or run. */
+typedef void (*pav_protocol_done)(void *user, PavBytes *out);
+int pav_protocol_submit(const char *req_json, pav_protocol_done done, void *user);
+
 /* Unknown subcommand. Prints "pavillion: no subcommands yet" and returns 1.
    --help and --version stay in the shell and do not call this. */
 int pav_cli_main(int argc, char **argv);

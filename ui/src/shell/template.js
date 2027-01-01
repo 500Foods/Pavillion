@@ -74,7 +74,7 @@ export const shellMarkup = `<div class="shell">
                 </span>
               </button>
               <div class="help-filter-separator" aria-hidden="true"></div>
-              <button type="button" id="contacts-nav-new" aria-label="New contact" data-pav-tip="New contact" disabled>
+              <button type="button" id="contacts-nav-new" aria-label="New contact" data-pav-tip="New contact">
                 <i class="icon fa-solid fa-user-plus" data-icon-key="nav.contacts" data-icon-definition="fa-solid fa-user-plus" aria-hidden="true"></i>
               </button>
               <button type="button" id="contacts-nav-new-smart" aria-label="New smart collection" data-pav-tip="New smart collection">

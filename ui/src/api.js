@@ -235,6 +235,18 @@ export function createApi(transport) {
       get(body) {
         return call("contact.get", body ?? {});
       },
+      save(body) {
+        return call("contact.save", body ?? {});
+      },
+      move(body) {
+        return call("contact.move", body ?? {});
+      },
+      delete(body) {
+        return call("contact.delete", body ?? {});
+      },
+      allowRemote(body) {
+        return call("contact.allow_remote", body ?? {});
+      },
     },
     addressbook: {
       list(body) {

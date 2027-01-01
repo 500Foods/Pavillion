@@ -244,6 +244,22 @@ describe("createApi over the mock transport", () => {
     ]);
   });
 
+  test("contact.save, contact.move, contact.delete, and contact.allow_remote go through the named commands", async () => {
+    const { api, transport } = apiWith(mockTransport());
+    const listed = await api.contact.list({ offset: 0, limit: 10 });
+    const id = listed.contacts[0].id;
+    await expect(api.contact.allowRemote({ id, allow: true })).resolves.toEqual({});
+    await expect(api.contact.save({ id, card: { name: { full: "Ada Byron" } } })).resolves.toMatchObject({ id });
+    await expect(api.contact.move({ id, bookId: "mock/a1/b2" })).resolves.toMatchObject({ id });
+    await expect(api.contact.delete({ id })).resolves.toMatchObject({ opId: expect.any(Number) });
+    expect(transport.seen.slice(-4).map((item) => item.cmd)).toEqual([
+      "contact.allow_remote",
+      "contact.save",
+      "contact.move",
+      "contact.delete",
+    ]);
+  });
+
   test("an unknown command is bad_args", async () => {
     const transport = mockTransport();
     await expect(transport.call("no.such", {})).rejects.toMatchObject({

@@ -117,6 +117,9 @@
   --pav-filter-line: #d9cfcf;
   --pav-radial-bg: #f8f1f1;
   --pav-radial-border: #d9cfcf;
+  --pav-remote-unknown-bg: linear-gradient(90deg, #ff8c00 0%, #ffd08a 100%);
+  --pav-remote-unknown-text: #000;
+  --pav-remote-unknown-button-bg: #fff4e0;
 }
 
 html[data-pav-theme="light"] {

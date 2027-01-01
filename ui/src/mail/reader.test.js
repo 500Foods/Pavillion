@@ -202,7 +202,14 @@ test("a selected message is text plus the sandboxed html url", async () => {
   expect(pane.querySelector(".mail-reader-from").textContent).toBe("Ann <script> <ann@example.test>");
   expect(pane.querySelector(".mail-reader-date").textContent).toBe(formatInstant(1700000000000, "datetime"));
   expect(pane.querySelector(".mail-reader-remote").hidden).toBe(false);
-  expect(pane.querySelector(".mail-reader-remote").textContent).toBe("Remote images are blocked.");
+  expect(pane.querySelector(".mail-reader-remote").textContent).toBe(
+    "Remote content blocked for your protection. Loading it may reveal your IP address and confirm that you've opened this message.",
+  );
+  expect(pane.querySelector(".mail-reader-remote-row").classList.contains("is-unknown")).toBe(true);
+  expect(pane.querySelector(".mail-reader-cancel-remote").hidden).toBe(false);
+  expect(pane.querySelector(".mail-reader-accept-remote").hidden).toBe(false);
+  expect(pane.querySelector(".mail-reader-always-remote").hidden).toBe(false);
+  expect(pane.querySelector(".mail-reader-load-remote").hidden).toBe(true);
   expect(pane.querySelector(".mail-reader-tab[data-view='message']").getAttribute("aria-selected")).toBe("true");
   const zoom = pane.querySelector(".mail-reader-zoom");
   expect(zoom.dataset.zoom).toBe("mailDetail");
@@ -272,7 +279,7 @@ test("a selected message is text plus the sandboxed html url", async () => {
   expect(pane.querySelector(".mail-reader-remote").hidden).toBe(true);
 
   pane.querySelector(".mail-reader-tab[data-view='message']").click();
-  pane.querySelector(".mail-reader-load-remote").click();
+  pane.querySelector(".mail-reader-accept-remote").click();
   await vi.waitFor(() => {
     expect(api.calls.at(-1)).toEqual({ id: "msg:foods/a1:e1", allowRemote: true });
     expect(pane.querySelector(".mail-reader-remote").hidden).toBe(true);
@@ -652,7 +659,7 @@ test("a saved icon override paints on the reader tabs", () => {
   }
 });
 
-test("choosing another message keeps the selected viewer tab", async () => {
+test("choosing another message opens Message when it has HTML, and Plain when it does not", async () => {
   const pane = document.createElement("div");
   document.body.append(pane);
   const previous = globalThis.fetch;
@@ -676,17 +683,16 @@ test("choosing another message keeps the selected viewer tab", async () => {
       expect(pane.querySelector(".mail-reader-tab[data-view='header']").getAttribute("aria-selected")).toBe("true");
     });
     await reader.open("msg:foods/a1:e2");
-    expect(pane.querySelector(".mail-reader-tab[data-view='header']").getAttribute("aria-selected")).toBe("true");
-    expect(pane.querySelector(".mail-reader-header").hidden).toBe(false);
-    await reader.open("msg:foods/a1:plain");
-    expect(pane.querySelector(".mail-reader-tab[data-view='header']").getAttribute("aria-selected")).toBe("true");
-    pane.querySelector(".mail-reader-tab[data-view='message']").click();
-    await reader.open("msg:foods/a1:e1");
     expect(pane.querySelector(".mail-reader-tab[data-view='message']").getAttribute("aria-selected")).toBe("true");
+    expect(pane.querySelector(".mail-reader-header").hidden).toBe(true);
     await reader.open("msg:foods/a1:plain");
     expect(pane.querySelector(".mail-reader-tab[data-view='plain']").getAttribute("aria-selected")).toBe("true");
     expect(pane.querySelector(".mail-reader-text").textContent).toBe("plain only");
+    pane.querySelector(".mail-reader-tab[data-view='plain']").click();
     await reader.open("msg:foods/a1:e2");
+    expect(pane.querySelector(".mail-reader-tab[data-view='message']").getAttribute("aria-selected")).toBe("true");
+    pane.querySelector(".mail-reader-tab[data-view='attachments']").click();
+    await reader.open("msg:foods/a1:plain");
     expect(pane.querySelector(".mail-reader-tab[data-view='plain']").getAttribute("aria-selected")).toBe("true");
   } finally {
     globalThis.fetch = previous;
@@ -756,12 +762,79 @@ test("the reader footer shows loading and message statistics", async () => {
   api.hold("msg:foods/a1:e1");
   const reader = createMailReader(pane, { api, footer, confirm: () => Promise.resolve(false) });
   const pending = reader.open("msg:foods/a1:e1");
-  expect(footer.querySelector(".mail-footer-info").textContent).toBe("Loading message");
+  expect(footer.querySelector(".mail-footer-info").textContent).toBe("Select a message.");
   expect(pane.querySelector(".mail-reader-load-label")).toBeNull();
   api.release("msg:foods/a1:e1");
   await pending;
   expect(footer.querySelector(".mail-footer-info").textContent).toMatch(/^Message loaded in \d+(\.\d)?s$/);
   expect(footer.querySelector(".mail-footer-stats").textContent).toBe("4 kb · 14 words · 2 files · Grade 6 · 1m");
+  reader.stop();
+  pane.remove();
+  footer.remove();
+});
+
+test("the loading cover reaches the reader footer", async () => {
+  const stack = document.createElement("div");
+  stack.className = "mail-detail-stack";
+  const pane = document.createElement("div");
+  const footer = document.createElement("div");
+  stack.append(pane, footer);
+  document.body.append(stack);
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  api.hold("msg:foods/a1:e1");
+  const reader = createMailReader(pane, { api, footer, confirm: () => Promise.resolve(false) });
+  const pending = reader.open("msg:foods/a1:e1");
+  const body = pane.querySelector(".mail-reader-body");
+  body.getBoundingClientRect = () => ({ top: 80, left: 12, right: 212, bottom: 280, width: 200, height: 200 });
+  footer.getBoundingClientRect = () => ({ top: 280, left: 12, right: 212, bottom: 312, width: 200, height: 32 });
+  stack.getBoundingClientRect = () => ({ top: 0, left: 0, right: 220, bottom: 312, width: 220, height: 312 });
+  const cover = stack.querySelector(".mail-reader-load");
+  expect(cover).not.toBeNull();
+  expect(pane.querySelector(".mail-reader-load")).toBeNull();
+  pane.querySelector(".mail-reader-frame-host").dispatchEvent(new Event("scroll"));
+  expect(cover.style.top).toBe("80px");
+  expect(cover.style.height).toBe("232px");
+  expect(footer.querySelector(".mail-footer-info").textContent).toBe("Select a message.");
+  expect(footer.querySelector(".mail-footer-stats").textContent).toBe("");
+  api.release("msg:foods/a1:e1");
+  await pending;
+  reader.stop();
+  stack.remove();
+});
+
+test("choosing another message leaves the footer text and stats until the cover lifts", async () => {
+  const pane = document.createElement("div");
+  const footer = document.createElement("div");
+  document.body.append(pane, footer);
+  const first = {
+    ...htmlMessage,
+    size: 4096,
+    wordCount: 14,
+    readingGrade: 6,
+    htmlUrl: null,
+    headerUrl: "pav-html://header/5",
+    sourceUrl: null,
+    hasRemote: false,
+    text: "The quick brown fox jumps over the lazy dog. Another sentence follows here.",
+  };
+  const api = fakeApi({
+    "msg:foods/a1:e1": first,
+    "msg:foods/a1:e2": { ...first, id: "msg:foods/a1:e2", subject: "Next", size: 2048, wordCount: 7 },
+  });
+  const reader = createMailReader(pane, { api, footer, confirm: () => Promise.resolve(false) });
+  await reader.open("msg:foods/a1:e1");
+  const left = footer.querySelector(".mail-footer-info").textContent;
+  const right = footer.querySelector(".mail-footer-stats").textContent;
+  expect(left).toMatch(/^Message loaded in \d+(\.\d)?s$/);
+  expect(right).toBe("4 kb · 14 words · 2 files · Grade 6 · 1m");
+  api.hold("msg:foods/a1:e2");
+  const pending = reader.open("msg:foods/a1:e2");
+  expect(footer.querySelector(".mail-footer-info").textContent).toBe(left);
+  expect(footer.querySelector(".mail-footer-stats").textContent).toBe(right);
+  api.release("msg:foods/a1:e2");
+  await pending;
+  expect(footer.querySelector(".mail-footer-info").textContent).toMatch(/^Message loaded in \d+(\.\d)?s$/);
+  expect(footer.querySelector(".mail-footer-stats").textContent).toBe("2 kb · 7 words · 2 files · Grade 6 · 1m");
   reader.stop();
   pane.remove();
   footer.remove();
@@ -862,7 +935,7 @@ test("Load refreshes Embedded Content from the reply", async () => {
   expect(pane.querySelector(".mail-reader-files").hidden).toBe(true);
   expect(pane.querySelector(".mail-reader-nofiles").textContent).toBe("No attachments.");
   pane.querySelector(".mail-reader-tab[data-view='message']").click();
-  pane.querySelector(".mail-reader-load-remote").click();
+  pane.querySelector(".mail-reader-accept-remote").click();
   await vi.waitFor(() => {
     expect(api.calls.at(-1)).toEqual({ id: "msg:foods/a1:e1", allowRemote: true });
     expect(pane.querySelector(".mail-reader-remote").hidden).toBe(true);
@@ -1069,6 +1142,267 @@ test("image attachments sit below a full-height letter and the Message tab scrol
   expect(pane.querySelector(".mail-reader-frame-host").hidden).toBe(false);
   expect(pane.querySelector(".mail-reader-images").hidden).toBe(false);
   expect(pane.querySelectorAll(".mail-reader-images figure")).toHaveLength(2);
+  reader.stop();
+  pane.remove();
+});
+
+test("Remember shows for a matching contact and later letters load without Load", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const contacts = [{ id: "mock/a1/c1", emails: ["ann@example.test"], allowRemote: false }];
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage, "msg:foods/a1:e2": { ...htmlMessage, id: "msg:foods/a1:e2" } });
+  api.contact = {
+    list() {
+      return Promise.resolve({ contacts: structuredClone(contacts), total: contacts.length });
+    },
+    allowRemote(body) {
+      const row = contacts.find((item) => item.id === body.id);
+      if (row) {
+        row.allowRemote = body.allow === true;
+      }
+      return Promise.resolve({});
+    },
+  };
+  const reader = createMailReader(pane, { api });
+  await reader.open("msg:foods/a1:e1");
+  await vi.waitFor(() => {
+    expect(pane.querySelector(".mail-reader-remember-remote").hidden).toBe(false);
+  });
+  pane.querySelector(".mail-reader-remember-remote").click();
+  await vi.waitFor(() => {
+    expect(contacts[0].allowRemote).toBe(true);
+    expect(api.calls.at(-1)).toEqual({ id: "msg:foods/a1:e1", allowRemote: true });
+  });
+  await reader.open("msg:foods/a1:e2");
+  await vi.waitFor(() => {
+    expect(api.calls.at(-1)).toEqual({ id: "msg:foods/a1:e2", allowRemote: true });
+    expect(pane.querySelector(".mail-reader-remote").hidden).toBe(true);
+  });
+  reader.stop();
+  pane.remove();
+});
+
+test("a stored mailbox line matches the From address", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const contacts = [{ id: "mock/a1/c1", emails: ["Workada <ann@example.test>"], allowRemote: true }];
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  api.contact = {
+    list() {
+      return Promise.resolve({ contacts: structuredClone(contacts), total: contacts.length });
+    },
+  };
+  const reader = createMailReader(pane, { api });
+  await reader.open("msg:foods/a1:e1");
+  await vi.waitFor(() => {
+    expect(api.calls.at(-1)).toEqual({ id: "msg:foods/a1:e1", allowRemote: true });
+    expect(pane.querySelector(".mail-reader-remote").hidden).toBe(true);
+  });
+  reader.stop();
+  pane.remove();
+});
+
+test("Remember stays hidden when the sender is not a contact", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  api.contact = {
+    list() {
+      return Promise.resolve({ contacts: [], total: 0 });
+    },
+  };
+  const reader = createMailReader(pane, { api });
+  await reader.open("msg:foods/a1:e1");
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(pane.querySelector(".mail-reader-remember-remote").hidden).toBe(true);
+  expect(pane.querySelector(".mail-reader-load-remote").hidden).toBe(true);
+  expect(pane.querySelector(".mail-reader-accept-remote").hidden).toBe(false);
+  reader.stop();
+  pane.remove();
+});
+
+test("Cancel hides the unknown-sender bar and leaves remote content blocked", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  api.contact = {
+    list() {
+      return Promise.resolve({ contacts: [], total: 0 });
+    },
+  };
+  const reader = createMailReader(pane, { api });
+  await reader.open("msg:foods/a1:e1");
+  pane.querySelector(".mail-reader-cancel-remote").click();
+  expect(pane.querySelector(".mail-reader-remote-row").hidden).toBe(true);
+  expect(api.calls.at(-1)).toEqual({ id: "msg:foods/a1:e1", allowRemote: false });
+  reader.stop();
+  pane.remove();
+});
+
+test("Always saves an unknown sender on the receiving account and loads remote content", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  const saves = [];
+  const allows = [];
+  api.contact = {
+    list() {
+      return Promise.resolve({ contacts: [], total: 0 });
+    },
+    save(body) {
+      saves.push(body);
+      return Promise.resolve({ id: "foods/a1/c9", opId: 3 });
+    },
+    allowRemote(body) {
+      allows.push(body);
+      return Promise.resolve({});
+    },
+  };
+  api.addressbook = {
+    list() {
+      return Promise.resolve({
+        books: [{ id: "foods/a1/b1", raId: "foods/a1", name: "Contacts" }],
+      });
+    },
+  };
+  const reader = createMailReader(pane, { api });
+  await reader.open("msg:foods/a1:e1");
+  pane.querySelector(".mail-reader-always-remote").click();
+  await vi.waitFor(() => {
+    expect(saves).toHaveLength(1);
+    expect(saves[0].bookId).toBe("foods/a1/b1");
+    expect(saves[0].card.name.full).toBe("Ann <script>");
+    expect(saves[0].card.emails["e-work"].address).toBe("ann@example.test");
+    expect(allows).toEqual([{ id: "foods/a1/c9", allow: true }]);
+    expect(api.calls.at(-1)).toEqual({ id: "msg:foods/a1:e1", allowRemote: true });
+  });
+  reader.stop();
+  pane.remove();
+});
+
+test("Always asks which book when the receiving account has more than one", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  const saves = [];
+  api.contact = {
+    list() {
+      return Promise.resolve({ contacts: [], total: 0 });
+    },
+    save(body) {
+      saves.push(body);
+      return Promise.resolve({ id: "foods/a1/c9", opId: 3 });
+    },
+    allowRemote() {
+      return Promise.resolve({});
+    },
+  };
+  api.addressbook = {
+    list() {
+      return Promise.resolve({
+        books: [
+          { id: "foods/a1/b1", raId: "foods/a1", name: "Contacts" },
+          { id: "foods/a1/b2", raId: "foods/a1", name: "Work" },
+        ],
+      });
+    },
+  };
+  const reader = createMailReader(pane, { api });
+  await reader.open("msg:foods/a1:e1");
+  pane.querySelector(".mail-reader-always-remote").click();
+  await vi.waitFor(() => {
+    expect(pane.querySelector(".mail-reader-remote-book").hidden).toBe(false);
+  });
+  expect(saves).toHaveLength(0);
+  const pick = pane.querySelector(".mail-reader-remote-book");
+  pick.value = "foods/a1/b2";
+  pick.dispatchEvent(new Event("change"));
+  await vi.waitFor(() => {
+    expect(saves).toHaveLength(1);
+    expect(saves[0].bookId).toBe("foods/a1/b2");
+  });
+  reader.stop();
+  pane.remove();
+});
+
+test("a matching contact with the flag off keeps Load and Remember", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  api.contact = {
+    list() {
+      return Promise.resolve({
+        contacts: [{ id: "foods/a1/c1", emails: ["ann@example.test"], allowRemote: false }],
+        total: 1,
+      });
+    },
+  };
+  const reader = createMailReader(pane, { api });
+  await reader.open("msg:foods/a1:e1");
+  expect(pane.querySelector(".mail-reader-remote").textContent).toBe("Remote images are blocked.");
+  expect(pane.querySelector(".mail-reader-remote-row").classList.contains("is-unknown")).toBe(false);
+  expect(pane.querySelector(".mail-reader-load-remote").hidden).toBe(false);
+  expect(pane.querySelector(".mail-reader-remember-remote").hidden).toBe(false);
+  expect(pane.querySelector(".mail-reader-accept-remote").hidden).toBe(true);
+  reader.stop();
+  pane.remove();
+});
+
+test("a later email on an allowed contact loads remote pictures", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  api.contact = {
+    list() {
+      return Promise.resolve({
+        contacts: [{ id: "mock/a1/c1", emails: ["other@example.test", "ann@example.test"], allowRemote: true }],
+        total: 1,
+      });
+    },
+  };
+  const reader = createMailReader(pane, { api });
+  await reader.open("msg:foods/a1:e1");
+  await vi.waitFor(() => {
+    expect(api.calls.at(-1)).toEqual({ id: "msg:foods/a1:e1", allowRemote: true });
+  });
+  reader.stop();
+  pane.remove();
+});
+
+test("the reader header keeps a contact photo slot", async () => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const opened = [];
+  const api = fakeApi({ "msg:foods/a1:e1": htmlMessage });
+  api.contact = {
+    list() {
+      return Promise.resolve({
+        contacts: [{ id: "mock/a1/c1", raId: "mock/a1", emails: ["ann@example.test"], allowRemote: false }],
+        total: 1,
+      });
+    },
+    get() {
+      return Promise.resolve({
+        id: "mock/a1/c1",
+        raId: "mock/a1",
+        card: { photos: { p1: { blobId: "ph1" } } },
+      });
+    },
+  };
+  const reader = createMailReader(pane, {
+    api,
+    onOpenContact(id) {
+      opened.push(id);
+    },
+  });
+  await reader.open("msg:foods/a1:e1");
+  await vi.waitFor(() => {
+    expect(pane.querySelector(".mail-reader-photo-img").hidden).toBe(false);
+  });
+  expect(pane.querySelector(".mail-reader-photo-img").getAttribute("src")).toContain("ph1");
+  pane.querySelector(".mail-reader-photo").click();
+  expect(opened).toEqual(["mock/a1/c1"]);
   reader.stop();
   pane.remove();
 });

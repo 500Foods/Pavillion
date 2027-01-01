@@ -200,7 +200,13 @@ test("the mail list shows the folder columns as text and reloads for that accoun
     "receivedAt",
     "size",
     "hasAttachment",
+    "accountIcon",
+    "accountName",
+    "folder",
   ]);
+  expect(column(table, "accountIcon").visible).toBe(false);
+  expect(column(table, "accountName").visible).toBe(false);
+  expect(column(table, "folder").visible).toBe(false);
   expect(column(table, "from").title).toBe("From");
   expect(column(table, "swatch").bottomCalc).toBeUndefined();
   expect(column(table, "from").bottomCalc([], [{ id: "a" }, { id: "b" }])).toBe(2);

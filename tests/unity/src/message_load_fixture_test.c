@@ -65,7 +65,8 @@ void test_message_get_load_from_fixture(void) {
     TEST_ASSERT_EQUAL_INT(0, pav_protocol(san, &page));
     TEST_ASSERT_EQUAL_INT(200, page.status);
     TEST_ASSERT_NOT_NULL(page.body);
-    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "data:image/png;base64,"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "pav-blob://localhost/"));
+    TEST_ASSERT_NULL(strstr((char *)page.body, "data:image/png;base64,"));
     TEST_ASSERT_NULL(strstr((char *)page.body, "/img/pixel.png"));
     pavillion_free(page.headers_json);
     pavillion_free(page.body);

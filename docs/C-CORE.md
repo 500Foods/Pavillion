@@ -41,6 +41,7 @@ Leave Accomplished, Lessons learned, and Handoff off a phase that has not starte
 | Core | The profile, the store, the command queue | The WebView |
 | Log | The log queue, the ring, and from H-4 the profile's `log.db` connection ([H-LOGGING.md](H-LOGGING.md) Lock) | The profile store, and anything but the log queue |
 | Worker | The two command workers, the work pool of 2, net threads, and script worker (M, R). A net completion posts MIME and sanitize to the work pool (Andrew, 2026-12-20) | SQLite. A worker posts a result back to the core |
+| Scheme | Four scheme workers (Andrew, 2026-12-31). Each `pav_protocol_submit` runs `pav_protocol` on one of them and replies to the host | The WebView. A scheme worker borrows the read pool and does not keep a `sqlite3 *` |
 | Store writer | From L-1: the only read-write connection to the profile store and the write queue ([L-STORE.md](L-STORE.md) Lock). `log.db` is the log thread's, not this thread's | The profile, curl, `log.db` |
 | Watchdog | From H-5: atomic heartbeat ages, stall detection. Queues stall rows for the log thread ([H-LOGGING.md](H-LOGGING.md) Lock) | SQLite, curl, application mutexes, the WebView |
 
@@ -276,3 +277,4 @@ SQLite is the only driver in this document. `open` takes a filesystem path and c
 - 2026-10-19 Andrew approved the H-4 recommendations. stderr: every level before any workdir exists, then `warn` and `error` only, at all times. An `error` line waits for its `log.db` commit for about 250 ms at most. See [H-LOGGING.md](H-LOGGING.md) Lock.
 - 2026-10-19 Andrew: logs go to the database only. After a workdir exists no level is copied to stderr; stderr keeps only the pre-workdir lines, the lines while `log.db` cannot open, and the second-launch line. See [H-LOGGING.md](H-LOGGING.md) Lock.
 - 2026-10-19 Logging: `PAV_TRACE` added; every level is captured and `log_level` is only the view default (H-4 Lock).
+- 2026-12-31 Not a phase. Four scheme workers run `pav_protocol` off the WebKit thread. Each uses a 512 KB stack and borrows the read pool. The C Lock was written first. `make test`: 370 Unity, 2 Rust, 819 Vitest, exit 0. `make build` produced `dist/pavillion`. S-3 stays in progress. The agent does not commit.

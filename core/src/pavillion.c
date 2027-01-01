@@ -18,6 +18,7 @@
 #include "pav_sanitize.h"
 #include "pav_search.h"
 #include "pav_platform.h"
+#include "pav_scheme.h"
 #include "pav_store.h"
 #include "pav_opqueue.h"
 #include "pav_sync.h"
@@ -645,6 +646,7 @@ static void *core_thread_main(void *arg) {
     pav_net_cancel_all();
     worker_drain();
     pav_work_stop();
+    pav_scheme_stop();
     pav_remote_view_clear();
     pav_print_clear();
     pthread_mutex_lock(&g_core_mu);
@@ -985,9 +987,21 @@ int pavillion_start(const char *workdir, char *err, size_t err_len) {
         set_start_err(err, err_len, "cannot start work pool");
         return -1;
     }
+    if (pav_scheme_start() != 0) {
+        pthread_mutex_unlock(&g_core_mu);
+        pav_work_stop();
+        pav_watchdog_stop();
+        pav_event_thread_stop();
+        if (started_log) {
+            pav_log_thread_shutdown();
+        }
+        set_start_err(err, err_len, "cannot start scheme pool");
+        return -1;
+    }
     rc = pthread_create(&g_core_thread, NULL, core_thread_main, NULL);
     if (rc != 0) {
         pthread_mutex_unlock(&g_core_mu);
+        pav_scheme_stop();
         pav_watchdog_stop();
         pav_work_stop();
         pav_event_thread_stop();
@@ -1017,6 +1031,7 @@ void pavillion_stop(void) {
     if (!g_core_alive) {
         pthread_mutex_unlock(&g_core_mu);
         pav_work_stop();
+        pav_scheme_stop();
         pav_watchdog_stop();
         pav_event_thread_stop();
         pav_log_thread_shutdown();
@@ -1036,6 +1051,7 @@ void pavillion_stop(void) {
     pav_log("core", PAV_DEBUG, 0, "core thread joined");
     /* After the core thread has finished, including its sync shutdown.
        A second stop joins nothing and does not drop the net ref again. */
+    pav_scheme_stop();
     pav_net_stop();
     pav_event_thread_stop();
     pav_watchdog_stop();

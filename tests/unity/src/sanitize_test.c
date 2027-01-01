@@ -1359,6 +1359,8 @@ void test_sanitize_selectors(void) {
 void test_remote_substitute_embeds_images(void) {
     static const unsigned char png[] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
     static const unsigned char gif[] = {'G', 'I', 'F', '8', '9', 'a'};
+    static const char png_id[] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    static const char gif_id[] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     const char *html =
         "<p>Read https://example.test/docs before the pictures.</p>"
         "<img src=\"https://images.example.test/a.png\">"
@@ -1375,16 +1377,19 @@ void test_remote_substitute_embeds_images(void) {
     images[0].bytes = png;
     images[0].len = sizeof(png);
     images[0].mime = "image/png";
+    images[0].blob_id = png_id;
     images[1].fetch_url = "https://cdn.example.test/b.gif?a=1&b=2";
     images[1].bytes = gif;
     images[1].len = sizeof(gif);
     images[1].mime = "image/gif";
-    TEST_ASSERT_EQUAL_INT(0, pav_remote_substitute(html, images, 2, &out, &embedded));
+    images[1].blob_id = gif_id;
+    TEST_ASSERT_EQUAL_INT(0, pav_remote_substitute("acct/a1", html, images, 2, &out, &embedded));
     TEST_ASSERT_NOT_NULL(out);
     TEST_ASSERT_EQUAL_INT(2, embedded);
     TEST_ASSERT_NOT_NULL(strstr(out, "https://example.test/docs"));
-    TEST_ASSERT_NOT_NULL(strstr(out, "data:image/png;base64,"));
-    TEST_ASSERT_NOT_NULL(strstr(out, "data:image/gif;base64,"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "pav-blob://localhost/acct%2Fa1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "pav-blob://localhost/acct%2Fa1/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));
+    TEST_ASSERT_NULL(strstr(out, "data:image/png;base64,"));
     TEST_ASSERT_NOT_NULL(strstr(out, PAV_SANITIZE_PIXEL));
     TEST_ASSERT_NULL(strstr(out, "images.example.test"));
     TEST_ASSERT_NULL(strstr(out, "cdn.example.test"));
@@ -1395,6 +1400,7 @@ void test_remote_substitute_embeds_images(void) {
 
 void test_remote_substitute_limits(void) {
     static const unsigned char png[] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
+    static const char blob_id[] = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
     char html[4096];
     char image_urls[17][64];
     PavRemoteImage images[17];
@@ -1424,8 +1430,9 @@ void test_remote_substitute_limits(void) {
         images[i].bytes = png;
         images[i].len = sizeof(png);
         images[i].mime = "image/png";
+        images[i].blob_id = blob_id;
     }
-    TEST_ASSERT_EQUAL_INT(0, pav_remote_substitute(html, images, 17, &out, &embedded));
+    TEST_ASSERT_EQUAL_INT(0, pav_remote_substitute("acct/a1", html, images, 17, &out, &embedded));
     TEST_ASSERT_NOT_NULL(out);
     TEST_ASSERT_EQUAL_INT(17, embedded);
     TEST_ASSERT_NULL(strstr(out, "images.example.test"));
@@ -1451,8 +1458,9 @@ void test_remote_substitute_limits(void) {
         many[i].bytes = png;
         many[i].len = sizeof(png);
         many[i].mime = "image/png";
+        many[i].blob_id = blob_id;
     }
-    TEST_ASSERT_EQUAL_INT(0, pav_remote_substitute(many_html, many, 501, &out, &embedded));
+    TEST_ASSERT_EQUAL_INT(0, pav_remote_substitute("acct/a1", many_html, many, 501, &out, &embedded));
     TEST_ASSERT_NOT_NULL(out);
     TEST_ASSERT_EQUAL_INT(500, embedded);
     TEST_ASSERT_NOT_NULL(strstr(out, PAV_SANITIZE_PIXEL));
@@ -1467,9 +1475,10 @@ void test_remote_substitute_limits(void) {
     memcpy(big, png, sizeof(png));
     images[0].bytes = big;
     images[0].len = 1024 * 1024 + 16;
-    TEST_ASSERT_EQUAL_INT(0, pav_remote_substitute("<img src=\"https://images.example.test/0.png\">", images, 1, &out, &embedded));
+    images[0].blob_id = blob_id;
+    TEST_ASSERT_EQUAL_INT(0, pav_remote_substitute("acct/a1", "<img src=\"https://images.example.test/0.png\">", images, 1, &out, &embedded));
     TEST_ASSERT_EQUAL_INT(1, embedded);
-    TEST_ASSERT_NOT_NULL(strstr(out, "data:image/png;base64,"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "pav-blob://localhost/acct%2Fa1/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"));
     free(out);
     out = NULL;
 
@@ -1479,7 +1488,8 @@ void test_remote_substitute_limits(void) {
     memcpy(over, png, sizeof(png));
     images[0].bytes = over;
     images[0].len = 10 * 1024 * 1024 + 1;
-    TEST_ASSERT_EQUAL_INT(0, pav_remote_substitute("<img src=\"https://images.example.test/0.png\">", images, 1, &out, &embedded));
+    images[0].blob_id = blob_id;
+    TEST_ASSERT_EQUAL_INT(0, pav_remote_substitute("acct/a1", "<img src=\"https://images.example.test/0.png\">", images, 1, &out, &embedded));
     TEST_ASSERT_EQUAL_INT(0, embedded);
     TEST_ASSERT_NOT_NULL(strstr(out, PAV_SANITIZE_PIXEL));
     free(out);
@@ -1503,8 +1513,9 @@ void test_remote_substitute_limits(void) {
         images[i].bytes = ten;
         images[i].len = 10 * 1024 * 1024;
         images[i].mime = "image/png";
+        images[i].blob_id = blob_id;
     }
-    TEST_ASSERT_EQUAL_INT(0, pav_remote_substitute(html, images, 6, &out, &embedded));
+    TEST_ASSERT_EQUAL_INT(0, pav_remote_substitute("acct/a1", html, images, 6, &out, &embedded));
     TEST_ASSERT_NOT_NULL(out);
     TEST_ASSERT_EQUAL_INT(5, embedded);
     TEST_ASSERT_NOT_NULL(strstr(out, PAV_SANITIZE_PIXEL));

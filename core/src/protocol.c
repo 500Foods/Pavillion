@@ -81,7 +81,7 @@ static int fill_html(PavBytes *out, const void *body, size_t n, const char *scri
                          "\"Content-Length\":\"%zu\","
                          "\"Access-Control-Allow-Origin\":\"*\","
                          "\"Content-Security-Policy\":\"default-src 'none'; script-src 'nonce-%s'; "
-                         "img-src pav-cid: data:; style-src 'unsafe-inline'; font-src data:; "
+                         "img-src pav-cid: pav-blob: data:; style-src 'unsafe-inline'; font-src data:; "
                          "frame-src pav-link:\"}",
                          n, script_nonce);
     } else {
@@ -89,7 +89,7 @@ static int fill_html(PavBytes *out, const void *body, size_t n, const char *scri
                          "{\"Content-Type\":\"text/html; charset=utf-8\",\"Cache-Control\":\"no-store\","
                          "\"Content-Length\":\"%zu\","
                          "\"Access-Control-Allow-Origin\":\"*\","
-                         "\"Content-Security-Policy\":\"default-src 'none'; img-src pav-cid: data:; "
+                         "\"Content-Security-Policy\":\"default-src 'none'; img-src pav-cid: pav-blob: data:; "
                          "style-src 'unsafe-inline'; font-src data:; frame-src pav-link:\"}",
                          n);
     }
@@ -258,7 +258,28 @@ static int scheme_rest(const char *url, const char *scheme, const char **rest_ou
     return rest[0] != '\0' ? 0 : -1;
 }
 
-/* pav-blob://<raId>/<hash>. raId may contain a slash. The hash is the last segment. */
+static int blob_id_ok(const char *id) {
+    size_t i;
+    size_t n;
+
+    if (id == NULL || id[0] == '\0') {
+        return 0;
+    }
+    n = strlen(id);
+    if (n > 255 || strcmp(id, ".") == 0 || strcmp(id, "..") == 0) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)id[i];
+
+        if (c < 0x21 || c == '/' || c == '\\' || c == 0x7f) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* pav-blob://<raId>/<blobId>. raId may contain a slash. The blob id is the last segment. */
 static int parse_pav_blob(const char *url, char *ra, size_t ra_cap, char *hash, size_t hash_cap) {
     const char *rest;
     const char *slash;
@@ -273,22 +294,21 @@ static int parse_pav_blob(const char *url, char *ra, size_t ra_cap, char *hash, 
         return -1;
     }
     n = (size_t)(slash - rest);
-    if (n == 0 || n >= sizeof(raw_ra) || strlen(slash + 1) + 1 > hash_cap) {
+    if (n == 0 || n >= sizeof(raw_ra)) {
         return -1;
     }
     memcpy(raw_ra, rest, n);
     raw_ra[n] = '\0';
-    if (pct_decode(raw_ra, ra, ra_cap) != 0 || !hash_ok(slash + 1)) {
+    if (pct_decode(raw_ra, ra, ra_cap) != 0 || pct_decode(slash + 1, hash, hash_cap) != 0 || !blob_id_ok(hash)) {
         return -1;
     }
-    memcpy(hash, slash + 1, strlen(slash + 1) + 1);
     return 0;
 }
 
 static int handle_pav_blob(json_t *root, PavBytes *out) {
     const char *url = json_string_value(json_object_get(root, "url"));
     char ra[256];
-    char hash[80];
+    char hash[256];
     char mime[128];
     unsigned char *bytes = NULL;
     size_t n = 0;
@@ -298,7 +318,17 @@ static int handle_pav_blob(json_t *root, PavBytes *out) {
     if (parse_pav_blob(url, ra, sizeof(ra), hash, sizeof(hash)) != 0) {
         return fill_status(out, 404, "not found");
     }
-    got = pav_blob_read(ra, hash, &bytes, &n, mime, sizeof(mime));
+    if (hash_ok(hash)) {
+        got = pav_blob_read(ra, hash, &bytes, &n, mime, sizeof(mime));
+        if (got != 0) {
+            free(bytes);
+            bytes = NULL;
+            n = 0;
+            got = pav_contact_photo_read(ra, hash, &bytes, &n, mime, sizeof(mime));
+        }
+    } else {
+        got = pav_contact_photo_read(ra, hash, &bytes, &n, mime, sizeof(mime));
+    }
     if (got != 0 || bytes == NULL) {
         free(bytes);
         return fill_status(out, got < 0 ? 500 : 404, got < 0 ? "error" : "not found");

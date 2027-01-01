@@ -346,18 +346,28 @@ test("switching messages mounts a new frame and a late load cannot restore the p
     await Promise.resolve();
     await Promise.resolve();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const frames = el.querySelectorAll("iframe.html-pane");
-    expect(frames.length).toBe(1);
-    const frame = frames[0];
+    const frames = [...el.querySelectorAll("iframe.html-pane")];
+    expect(frames.length).toBe(2);
+    const frame = frames.find((node) => (node.getAttribute("src") || "").startsWith("pav-html://mail/2"));
+    expect(frame).toBeTruthy();
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
     expect(frame.getAttribute("src")).toMatch(/^pav-html:\/\/mail\/2\?s=[0-9a-f]{32}$/);
     expect(frame.getAttribute("srcdoc")).toBeNull();
+    viewMessage(frame, { pav: "view", kind: "ready" });
+    expect(el.querySelectorAll("iframe.html-pane").length).toBe(1);
+    expect(frame.style.visibility).not.toBe("hidden");
     frame.dispatchEvent(new Event("load"));
     frame.dispatchEvent(new Event("load"));
-    const current = el.querySelector("iframe.html-pane");
+    const current = [...el.querySelectorAll("iframe.html-pane")].find((node) =>
+      (node.getAttribute("src") || "").startsWith("pav-html://mail/2"),
+    );
+    expect(current).toBeTruthy();
     expect(current.getAttribute("src")).toMatch(/^pav-html:\/\/mail\/2\?s=[0-9a-f]{32}$/);
     expect(current.getAttribute("srcdoc")).toBeNull();
     expect(current.getAttribute("sandbox")).toBe("allow-scripts");
+    expect([...el.querySelectorAll("iframe.html-pane")].some((node) =>
+      (node.getAttribute("src") || "").startsWith("pav-html://mail/1"),
+    )).toBe(false);
   } finally {
     vi.unstubAllGlobals();
     pane.clear();
@@ -383,6 +393,32 @@ test("a mail letter stays on src and does not fetch the document", async () => {
     expect(frame.getAttribute("src")).toMatch(/pav-html:\/\/mail\/11\?s=[0-9a-f]{32}$/);
     expect(frame.getAttribute("srcdoc")).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    pane.clear();
+    el.remove();
+  }
+});
+
+test("a mail frame load after ready does not post the view again", async () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const pane = createHtmlPane(el);
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, text: async () => SERVED })));
+  try {
+    pane.openUrl("pav-html://mail/18");
+    await Promise.resolve();
+    await Promise.resolve();
+    const frame = el.querySelector("iframe.html-pane");
+    const posted = [];
+    frame.contentWindow.postMessage = (data) => {
+      posted.push(data);
+    };
+    viewMessage(frame, { pav: "view", kind: "ready" });
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toMatchObject({ pav: "view", kind: "view" });
+    frame.dispatchEvent(new Event("load"));
+    expect(posted).toHaveLength(1);
   } finally {
     vi.unstubAllGlobals();
     pane.clear();
@@ -518,15 +554,15 @@ test("prepare keeps the loading panel on the visible host", async () => {
   }
 });
 
-test("the loading panel fades in an eighth of a second", () => {
+test("the loading panel fades in 0.15s ease-in-out", () => {
   const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../public/styles/theme.css"), "utf8");
-  expect(css).toMatch(/\.pav-root \.mail-reader-load \{[^}]*transition:\s*opacity 0\.125s linear;/);
+  expect(css).toMatch(/\.pav-root \.mail-reader-load \{[^}]*transition:\s*opacity 0\.15s ease-in-out;/);
   expect(css).toMatch(/\.pav-root \.mail-reader-load\.is-on \{\s*opacity:\s*1;/);
   expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.pav-root \.mail-reader-load \{\s*transition:\s*none;/);
   expect(css).toMatch(/\.pav-root \.mail-reader-frame-host \{[^}]*overflow:\s*hidden;/);
 });
 
-test("switching messages keeps the one on screen until the loading panel is opaque", async () => {
+test("switching messages keeps the one on screen until the next letter is ready", async () => {
   const el = document.createElement("div");
   document.body.append(el);
   const pane = createHtmlPane(el);
@@ -544,12 +580,18 @@ test("switching messages keeps the one on screen until the loading panel is opaq
     await Promise.resolve();
     await new Promise((resolve) => setTimeout(resolve, 0));
     const frames = [...el.querySelectorAll("iframe.html-pane")];
-    expect(frames.length).toBe(1);
-    expect(frames[0].getAttribute("src")).toMatch(/^pav-html:\/\/mail\/b\?s=[0-9a-f]{32}$/);
-    viewMessage(frames[0], { pav: "view", kind: "ready" });
-    expect(frames[0].style.pointerEvents).not.toBe("none");
-    expect(frames[0].style.visibility).not.toBe("hidden");
-    expect(frames[0].classList.contains("is-measuring")).toBe(false);
+    expect(frames.length).toBe(2);
+    expect(frames[0].getAttribute("src")).toMatch(/^pav-html:\/\/mail\/a\?s=[0-9a-f]{32}$/);
+    const next = frames.find((node) => (node.getAttribute("src") || "").startsWith("pav-html://mail/b"));
+    expect(next).toBeTruthy();
+    expect(next.style.visibility).toBe("hidden");
+    viewMessage(next, { pav: "view", kind: "ready" });
+    const shown = [...el.querySelectorAll("iframe.html-pane")];
+    expect(shown.length).toBe(1);
+    expect(shown[0].getAttribute("src")).toMatch(/^pav-html:\/\/mail\/b\?s=[0-9a-f]{32}$/);
+    expect(shown[0].style.pointerEvents).not.toBe("none");
+    expect(shown[0].style.visibility).not.toBe("hidden");
+    expect(shown[0].classList.contains("is-measuring")).toBe(false);
     const loaded = el.querySelector(".mail-reader-load");
     expect(loaded).not.toBeNull();
     expect(loaded.textContent).toBe("Loaded message");

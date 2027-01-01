@@ -324,6 +324,7 @@ void test_message_get_html_pane(void) {
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "topGap"));
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "edgeGaps"));
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "min=5"));
+    TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "layoutNeeded"));
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "pav-msg-theme"));
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "applyTheme"));
     TEST_ASSERT_NOT_NULL(strstr((char *)page.body, "window.print"));

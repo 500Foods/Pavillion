@@ -6,7 +6,10 @@
 
 #include "pav_opqueue.h"
 
+#include "pav_contact.h"
+#include "pav_blob.h"
 #include "pav_draft.h"
+#include "pav_icon.h"
 
 #include "account.h"
 #include "dispatch.h"
@@ -87,6 +90,7 @@ typedef struct NetInfo {
     char email_state[STATE_MAX];
     char mailbox_state[STATE_MAX];
     char ab_state[STATE_MAX];
+    char card_state[STATE_MAX];
 } NetInfo;
 
 typedef struct OpReq {
@@ -1330,6 +1334,296 @@ static int result_addressbook_set(sqlite3 *db, const char *ra_id, json_t *payloa
     return 0;
 }
 
+static int apply_contact(sqlite3 *db, const char *ra_id, json_t *payload, json_t **undo_out) {
+    const char *action = json_string_value(json_object_get(payload, "action"));
+    const char *id = json_string_value(json_object_get(payload, "id"));
+    json_t *card = json_object_get(payload, "card");
+    json_t *undo = json_object();
+    char *old_json = NULL;
+    int created = json_is_true(json_object_get(payload, "create"));
+    int rc;
+
+    if (undo == NULL || action == NULL || id == NULL) {
+        json_decref(undo);
+        return -1;
+    }
+    if (strcmp(action, "save") == 0) {
+        json_t *old_card = NULL;
+        int had;
+
+        if (!json_is_object(card)) {
+            json_decref(undo);
+            return -1;
+        }
+        had = pav_contact_load_card(db, ra_id, id, &old_json);
+        if (had < 0) {
+            json_decref(undo);
+            return -1;
+        }
+        if (!created && had == 1) {
+            json_decref(undo);
+            free(old_json);
+            return 1;
+        }
+        if (had == 0 && old_json != NULL) {
+            old_card = json_loads(old_json, 0, NULL);
+        }
+        rc = pav_contact_write_row(db, ra_id, id, card, created || had == 1, now_ms());
+        if (rc != 0) {
+            json_decref(undo);
+            json_decref(old_card);
+            free(old_json);
+            return rc;
+        }
+        if (json_is_boolean(json_object_get(payload, "allowRemote"))) {
+            (void)pav_contact_set_allow(db, ra_id, id, json_is_true(json_object_get(payload, "allowRemote")));
+        }
+        if (created || had == 1) {
+            json_object_set_new(undo, "action", json_string("create"));
+            json_object_set_new(undo, "id", json_string(id));
+        } else {
+            json_object_set_new(undo, "action", json_string("save"));
+            json_object_set_new(undo, "id", json_string(id));
+            if (old_card != NULL) {
+                json_object_set_new(undo, "card", old_card);
+                old_card = NULL;
+            }
+        }
+        json_decref(old_card);
+        free(old_json);
+    } else if (strcmp(action, "delete") == 0) {
+        char *card_json = NULL;
+        char *keywords = NULL;
+        int allow = 0;
+        int64_t created_ms = 0;
+        int64_t updated_ms = 0;
+        json_t *snap;
+
+        rc = pav_contact_delete_row(db, ra_id, id, &card_json, &allow, &keywords, &created_ms, &updated_ms);
+        if (rc != 0) {
+            json_decref(undo);
+            free(card_json);
+            free(keywords);
+            return rc;
+        }
+        snap = card_json != NULL ? json_loads(card_json, 0, NULL) : NULL;
+        json_object_set_new(undo, "action", json_string("delete"));
+        json_object_set_new(undo, "id", json_string(id));
+        if (snap != NULL) {
+            json_object_set_new(undo, "card", snap);
+        }
+        json_object_set_new(undo, "allowRemote", allow ? json_true() : json_false());
+        json_object_set_new(undo, "keywords", json_string(keywords != NULL ? keywords : "{}"));
+        json_object_set_new(undo, "created", json_integer(created_ms));
+        json_object_set_new(undo, "updated", json_integer(updated_ms));
+        free(card_json);
+        free(keywords);
+    } else {
+        json_decref(undo);
+        return -1;
+    }
+    *undo_out = undo;
+    return 0;
+}
+
+static int build_contact(const char *jmap_account_id, const char *if_in_state, json_t *payload, json_t **method_calls) {
+    const char *action = json_string_value(json_object_get(payload, "action"));
+    const char *id = json_string_value(json_object_get(payload, "id"));
+    json_t *args = json_object();
+    json_t *calls = json_array();
+    json_t *call;
+    json_t *obj;
+
+    if (action == NULL || id == NULL || args == NULL || calls == NULL) {
+        json_decref(args);
+        json_decref(calls);
+        return -1;
+    }
+    json_object_set_new(args, "accountId", json_string(jmap_account_id));
+    if (if_in_state != NULL && if_in_state[0] != '\0') {
+        json_object_set_new(args, "ifInState", json_string(if_in_state));
+    }
+    if (strcmp(action, "delete") == 0) {
+        json_t *destroy = json_array();
+
+        if (destroy == NULL) {
+            json_decref(args);
+            json_decref(calls);
+            return -1;
+        }
+        json_array_append_new(destroy, json_string(id));
+        json_object_set_new(args, "destroy", destroy);
+    } else {
+        json_t *card = json_object_get(payload, "card");
+        int created = json_is_true(json_object_get(payload, "create"));
+
+        obj = json_is_object(card) ? json_deep_copy(card) : NULL;
+        if (obj == NULL) {
+            json_decref(args);
+            json_decref(calls);
+            return -1;
+        }
+        json_object_del(obj, "id");
+        json_object_del(obj, "created");
+        json_object_del(obj, "updated");
+        {
+            static const char *keep[] = {
+                "@type", "version", "uid", "kind", "language", "prodId", "name", "nicknames", "emails", "phones",
+                "addresses", "organizations", "titles", "notes", "anniversaries", "photos", "onlineServices",
+                "addressBookIds", "speakToAs", "relatedTo", "personalInfo", "calendars", "schedulingAddresses",
+                "cryptoKeys", "directories", "links", "preferredLanguages", "media", "localizations", NULL};
+            const char *key;
+            json_t *val;
+            void *tmp;
+            int i;
+            int known;
+
+            json_object_foreach_safe(obj, tmp, key, val) {
+                known = 0;
+                for (i = 0; keep[i] != NULL; i++) {
+                    if (strcmp(key, keep[i]) == 0) {
+                        known = 1;
+                        break;
+                    }
+                }
+                if (!known) {
+                    json_object_del(obj, key);
+                }
+            }
+        }
+        {
+            json_t *photos = json_object_get(obj, "photos");
+            const char *pkey;
+            json_t *pval;
+            void *ptmp;
+            int local_photo = 0;
+
+            if (json_is_object(photos)) {
+                json_object_foreach_safe(photos, ptmp, pkey, pval) {
+                    const char *blob = json_string_value(json_object_get(pval, "blobId"));
+
+                    if (blob != NULL && blob[0] == 'p' && blob[1] == 'h') {
+                        local_photo = 1;
+                        break;
+                    }
+                }
+            }
+            if (local_photo) {
+                json_object_del(obj, "photos");
+            }
+        }
+        if (created) {
+            json_t *create = json_object();
+
+            if (create == NULL) {
+                json_decref(obj);
+                json_decref(args);
+                json_decref(calls);
+                return -1;
+            }
+            json_object_set_new(create, id, obj);
+            json_object_set_new(args, "create", create);
+        } else {
+            json_t *update = json_object();
+
+            if (update == NULL) {
+                json_decref(obj);
+                json_decref(args);
+                json_decref(calls);
+                return -1;
+            }
+            json_object_set_new(update, id, obj);
+            json_object_set_new(args, "update", update);
+        }
+    }
+    call = method_call("ContactCard/set", args, "s");
+    json_decref(args);
+    if (call == NULL || json_array_append_new(calls, call) != 0) {
+        json_decref(call);
+        json_decref(calls);
+        return -1;
+    }
+    *method_calls = calls;
+    return 0;
+}
+
+static int result_contact_set(sqlite3 *db, const char *ra_id, json_t *payload, const json_t *response, int *meaningful) {
+    const char *new_state = json_string_value(json_object_get(response, "newState"));
+    const char *action = json_string_value(json_object_get(payload, "action"));
+    const json_t *created = json_object_get(response, "created");
+    sqlite3_stmt *stmt = NULL;
+
+    *meaningful = 1;
+    if (action != NULL && strcmp(action, "save") == 0 && json_is_true(json_object_get(payload, "create")) &&
+        json_is_object(created)) {
+        const char *cid = json_string_value(json_object_get(payload, "id"));
+        const json_t *row = cid != NULL ? json_object_get(created, cid) : NULL;
+        const char *sid = row != NULL ? json_string_value(json_object_get(row, "id")) : NULL;
+
+        if (cid != NULL && sid != NULL && strcmp(cid, sid) != 0) {
+            if (pav_contact_remap_id(db, ra_id, cid, sid) != 0) {
+                return -1;
+            }
+            json_object_set_new(payload, "id", json_string(sid));
+        }
+    }
+    if (new_state != NULL && new_state[0] != '\0') {
+        if (pav_db_prepare(db, "op.state_card",
+                           "INSERT INTO sync_state (ra_id, type, state, updated) VALUES (?, 'ContactCard', ?, ?) "
+                           "ON CONFLICT(ra_id, type) DO UPDATE SET state = excluded.state, updated = excluded.updated",
+                           &stmt) != 0 ||
+            pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, new_state) != 0 ||
+            pav_db_bind_int64(stmt, 3, now_ms()) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int undo_contact(sqlite3 *db, const char *ra_id, json_t *undo) {
+    const char *action = json_string_value(json_object_get(undo, "action"));
+    const char *id = json_string_value(json_object_get(undo, "id"));
+    json_t *card = json_object_get(undo, "card");
+
+    if (action == NULL || id == NULL) {
+        return -1;
+    }
+    if (strcmp(action, "create") == 0) {
+        char *card_json = NULL;
+        char *keywords = NULL;
+        int rc = pav_contact_delete_row(db, ra_id, id, &card_json, NULL, &keywords, NULL, NULL);
+
+        free(card_json);
+        free(keywords);
+        return rc == 0 || rc == 1 ? 0 : -1;
+    }
+    if (strcmp(action, "save") == 0) {
+        if (!json_is_object(card)) {
+            return -1;
+        }
+        return pav_contact_write_row(db, ra_id, id, card, 0, now_ms());
+    }
+    if (strcmp(action, "delete") == 0) {
+        const char *card_json;
+        char *dumped = NULL;
+        int rc;
+
+        if (!json_is_object(card)) {
+            return -1;
+        }
+        dumped = json_dumps(card, JSON_COMPACT);
+        card_json = dumped;
+        rc = pav_contact_restore_row(db, ra_id, id, card_json,
+                                     json_is_true(json_object_get(undo, "allowRemote")),
+                                     json_string_value(json_object_get(undo, "keywords")),
+                                     json_integer_value(json_object_get(undo, "created")),
+                                     json_integer_value(json_object_get(undo, "updated")));
+        free(dumped);
+        return rc;
+    }
+    return -1;
+}
+
 static int undo_flags(sqlite3 *db, const char *ra_id, json_t *undo) {
     json_t *payload = json_object();
     json_t *kw = json_object_get(undo, "keywords");
@@ -1727,7 +2021,9 @@ static int enqueue_job(void *ctx, sqlite3 *db) {
     if (read_state(db, job->ra_id,
                    strcmp(job->kind, "mailbox.set") == 0
                        ? "Mailbox"
-                       : (strcmp(job->kind, "addressbook.set") == 0 ? "AddressBook" : "Email"),
+                       : (strcmp(job->kind, "addressbook.set") == 0
+                              ? "AddressBook"
+                              : (strcmp(job->kind, "contact.set") == 0 ? "ContactCard" : "Email")),
                    state, sizeof(state)) != 0) {
         free(payload_text);
         free(undo_text);
@@ -1812,6 +2108,36 @@ static json_t *inverse_payload(const char *kind, json_t *undo) {
             json_object_set_new(payload, "action", json_string("rename"));
             json_object_set(payload, "id", json_object_get(undo, "id"));
             json_object_set(payload, "name", json_object_get(undo, "name"));
+            return payload;
+        }
+    }
+    if (strcmp(kind, "contact.set") == 0) {
+        action = json_string_value(json_object_get(undo, "action"));
+        if (action == NULL) {
+            json_decref(payload);
+            return NULL;
+        }
+        if (strcmp(action, "create") == 0) {
+            json_object_set_new(payload, "action", json_string("delete"));
+            json_object_set(payload, "id", json_object_get(undo, "id"));
+            return payload;
+        }
+        if (strcmp(action, "save") == 0) {
+            json_object_set_new(payload, "action", json_string("save"));
+            json_object_set_new(payload, "create", json_false());
+            json_object_set(payload, "id", json_object_get(undo, "id"));
+            json_object_set(payload, "card", json_object_get(undo, "card"));
+            return payload;
+        }
+        if (strcmp(action, "delete") == 0) {
+            json_object_set_new(payload, "action", json_string("save"));
+            json_object_set_new(payload, "create", json_true());
+            json_object_set(payload, "id", json_object_get(undo, "id"));
+            json_object_set(payload, "card", json_object_get(undo, "card"));
+            json_object_set(payload, "allowRemote", json_object_get(undo, "allowRemote"));
+            json_object_set(payload, "keywords", json_object_get(undo, "keywords"));
+            json_object_set(payload, "created", json_object_get(undo, "created"));
+            json_object_set(payload, "updated", json_object_get(undo, "updated"));
             return payload;
         }
     }
@@ -1905,6 +2231,11 @@ static int undo_job(void *ctx, sqlite3 *db) {
             }
         } else if (strcmp(kind, "addressbook.set") == 0) {
             if (undo_addressbook(db, ra_id, undo) != 0) {
+                json_decref(undo);
+                return -1;
+            }
+        } else if (strcmp(kind, "contact.set") == 0) {
+            if (undo_contact(db, ra_id, undo) != 0) {
                 json_decref(undo);
                 return -1;
             }
@@ -2068,6 +2399,13 @@ static int load_net(const char *ra_id, NetInfo *info) {
         pav_db_step(stmt) == SQLITE_ROW) {
         copy_fit(info->ab_state, sizeof(info->ab_state), (const char *)sqlite3_column_text(stmt, 0));
     }
+    stmt = NULL;
+    if (pav_db_prepare(pav_db_read_handle(read), "op.state_get", "SELECT state FROM sync_state WHERE ra_id = ? AND type = ?",
+                       &stmt) == 0 &&
+        pav_db_bind_text(stmt, 1, ra_id) == 0 && pav_db_bind_text(stmt, 2, "ContactCard") == 0 &&
+        pav_db_step(stmt) == SQLITE_ROW) {
+        copy_fit(info->card_state, sizeof(info->card_state), (const char *)sqlite3_column_text(stmt, 0));
+    }
     pav_db_read_end(read);
     if (info->api_url[0] == '\0' && session_json != NULL) {
         session = load_json(session_json);
@@ -2091,7 +2429,7 @@ static char *build_http_body(json_t *method_calls, const char *kind) {
         return NULL;
     }
     json_array_append_new(using, json_string("urn:ietf:params:jmap:core"));
-    if (kind != NULL && strcmp(kind, "addressbook.set") == 0) {
+    if (kind != NULL && (strcmp(kind, "addressbook.set") == 0 || strcmp(kind, "contact.set") == 0)) {
         json_array_append_new(using, json_string("urn:ietf:params:jmap:contacts"));
     } else {
         json_array_append_new(using, json_string("urn:ietf:params:jmap:mail"));
@@ -2266,6 +2604,8 @@ static int flush_one(void) {
         if_in_state = net.mailbox_state;
     } else if (strcmp(pick.kind, "addressbook.set") == 0) {
         if_in_state = net.ab_state;
+    } else if (strcmp(pick.kind, "contact.set") == 0) {
+        if_in_state = net.card_state;
     } else {
         if_in_state = net.email_state;
     }
@@ -2622,8 +2962,10 @@ void pav_opqueue_on_result(void *raw) {
     }
     body = method_body(result->method_responses, strcmp(job.kind, "mailbox.set") == 0
                                                      ? "Mailbox/set"
-                                                     : (strcmp(job.kind, "addressbook.set") == 0 ? "AddressBook/set"
-                                                                                                : "Email/set"));
+                                                     : (strcmp(job.kind, "addressbook.set") == 0
+                                                            ? "AddressBook/set"
+                                                            : (strcmp(job.kind, "contact.set") == 0 ? "ContactCard/set"
+                                                                                                   : "Email/set")));
     if (body == NULL) {
         size_t i;
 
@@ -2675,7 +3017,7 @@ void pav_opqueue_on_result(void *raw) {
         if (!job.meaningful) {
             /* notFound drops quietly */
         }
-        if (strcmp(job.kind, "addressbook.set") == 0) {
+        if (strcmp(job.kind, "addressbook.set") == 0 || strcmp(job.kind, "contact.set") == 0) {
             json_t *obj = json_object();
             char *text;
 
@@ -2759,12 +3101,18 @@ void pav_opqueue_set_hold_ms(int ms) {
     g_hold_ms = ms < 1 ? HOLD_MS_DEFAULT : ms;
 }
 
+static int apply_contact(sqlite3 *db, const char *ra_id, json_t *payload, json_t **undo_out);
+static int build_contact(const char *jmap_account_id, const char *if_in_state, json_t *payload, json_t **method_calls);
+static int result_contact_set(sqlite3 *db, const char *ra_id, json_t *payload, const json_t *response, int *meaningful);
+static int undo_contact(sqlite3 *db, const char *ra_id, json_t *undo);
+
 static int register_mail_kinds(void) {
     if (pav_op_register("email.flags", apply_flags, build_flags, result_email_set) != 0 ||
         pav_op_register("email.move", apply_move, build_move, result_email_set) != 0 ||
         pav_op_register("email.destroy", apply_destroy, build_destroy, result_email_set) != 0 ||
         pav_op_register("mailbox.set", apply_mailbox, build_mailbox, result_mailbox_set) != 0 ||
-        pav_op_register("addressbook.set", apply_addressbook, build_addressbook, result_addressbook_set) != 0) {
+        pav_op_register("addressbook.set", apply_addressbook, build_addressbook, result_addressbook_set) != 0 ||
+        pav_op_register("contact.set", apply_contact, build_contact, result_contact_set) != 0) {
         return -1;
     }
     return pav_draft_boot();
@@ -3380,6 +3728,733 @@ int pav_cmd_addressbook_rename(json_t *args, json_t **data, PavError *err) {
 }
 int pav_cmd_addressbook_delete(json_t *args, json_t **data, PavError *err) {
     return addressbook_cmd(args, data, err, "delete");
+}
+
+static int contact_book_ok(const char *book_id, char *ra_id, size_t ra_n, char *book, size_t book_n) {
+    return split_book_id(book_id, ra_id, ra_n, book, book_n);
+}
+
+typedef struct ContactUpWait {
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    int done;
+    int status;
+    char *body;
+} ContactUpWait;
+
+static void contact_up_done(PavReq *req, void *user) {
+    ContactUpWait *wait = user;
+
+    pthread_mutex_lock(&wait->mu);
+    wait->status = req->status_code;
+    wait->body = req->body_out;
+    req->body_out = NULL;
+    wait->done = 1;
+    pthread_cond_signal(&wait->cv);
+    pthread_mutex_unlock(&wait->mu);
+}
+
+static int contact_expand_account(const char *templ, const char *account, char *out, size_t n) {
+    const char *hit;
+    size_t pre;
+
+    if (templ == NULL || out == NULL) {
+        return -1;
+    }
+    hit = strstr(templ, "{accountId}");
+    if (hit == NULL) {
+        snprintf(out, n, "%s", templ);
+        return 0;
+    }
+    pre = (size_t)(hit - templ);
+    if (pre + strlen(account) + strlen(hit + 11) + 1 > n) {
+        return -1;
+    }
+    memcpy(out, templ, pre);
+    memcpy(out + pre, account, strlen(account));
+    memcpy(out + pre + strlen(account), hit + 11, strlen(hit + 11) + 1);
+    return 0;
+}
+
+static int upload_contact_photo(const char *ra_id, const char *local_blob, char *server_blob, size_t server_n) {
+    PavConfigLoad *load = pav_core_load();
+    PavDbRead *read = NULL;
+    sqlite3_stmt *stmt = NULL;
+    PavJmapSession sess;
+    ContactUpWait wait;
+    PavReq req;
+    json_t *accounts;
+    json_t *root;
+    json_error_t jerr;
+    char account_id[64];
+    char jmap_id[128];
+    char upload[2048];
+    char retargeted[2048];
+    char path[4096];
+    char keyring[192];
+    char username[256];
+    char auth[32];
+    char ca[1024];
+    char api_url[2048];
+    char *session_json = NULL;
+    const char *blob;
+    size_t i;
+    int rc = -1;
+
+    if (split_ra(ra_id, account_id, sizeof(account_id), jmap_id, sizeof(jmap_id)) != 0 || load == NULL ||
+        load->profile == NULL || pav_blob_path(ra_id, local_blob, path, sizeof(path)) != 0) {
+        return -1;
+    }
+    username[0] = '\0';
+    snprintf(auth, sizeof(auth), "basic");
+    ca[0] = '\0';
+    api_url[0] = '\0';
+    snprintf(keyring, sizeof(keyring), "%s/%s", load->profile->id, account_id);
+    accounts = json_object_get((json_t *)load->profile->doc, "accounts");
+    if (json_is_array(accounts)) {
+        for (i = 0; i < json_array_size(accounts); i++) {
+            json_t *acct = json_array_get(accounts, i);
+            const char *id = json_string_value(json_object_get(acct, "id"));
+            const char *a;
+            const char *ca_path;
+            const char *saved;
+
+            if (id == NULL || strcmp(id, account_id) != 0) {
+                continue;
+            }
+            copy_fit(username, sizeof(username), json_string_value(json_object_get(acct, "username")));
+            a = json_string_value(json_object_get(acct, "auth"));
+            if (a != NULL && a[0] != '\0') {
+                copy_fit(auth, sizeof(auth), a);
+            }
+            ca_path = pav_account_ca_path(acct);
+            if (ca_path != NULL) {
+                copy_fit(ca, sizeof(ca), ca_path);
+            }
+            saved = json_string_value(json_object_get(acct, "apiUrl"));
+            copy_fit(api_url, sizeof(api_url), saved);
+            break;
+        }
+    }
+    if (pav_db_read_begin(&read) != 0) {
+        return -1;
+    }
+    if (pav_db_prepare(pav_db_read_handle(read), "op.photo_session",
+                       "SELECT session_json FROM account_state WHERE account_id = ?", &stmt) == 0 &&
+        pav_db_bind_text(stmt, 1, account_id) == 0 && pav_db_step(stmt) == SQLITE_ROW &&
+        sqlite3_column_text(stmt, 0) != NULL) {
+        session_json = strdup((const char *)sqlite3_column_text(stmt, 0));
+    }
+    pav_db_read_end(read);
+    memset(&sess, 0, sizeof(sess));
+    if (session_json == NULL || pav_jmap_parse_session(session_json, strlen(session_json), &sess, NULL, 0) != 0) {
+        free(session_json);
+        pav_jmap_session_free(&sess);
+        return -1;
+    }
+    free(session_json);
+    if (api_url[0] == '\0') {
+        copy_fit(api_url, sizeof(api_url), sess.api_url);
+    }
+    if (contact_expand_account(sess.upload_url, jmap_id, upload, sizeof(upload)) != 0) {
+        pav_jmap_session_free(&sess);
+        return -1;
+    }
+    if (api_url[0] != '\0' && pav_jmap_retarget_url(upload, api_url, retargeted, sizeof(retargeted)) == 0) {
+        copy_fit(upload, sizeof(upload), retargeted);
+    }
+    pav_jmap_session_free(&sess);
+    memset(&req, 0, sizeof(req));
+    memset(&wait, 0, sizeof(wait));
+    pthread_mutex_init(&wait.mu, NULL);
+    pthread_cond_init(&wait.cv, NULL);
+    req.method = "POST";
+    req.url = upload;
+    req.account_id = account_id;
+    req.keyring_user = keyring;
+    req.username = username;
+    req.auth_method = auth;
+    req.ca_file = ca[0] != '\0' ? ca : NULL;
+    req.upload_path = path;
+    req.headers = json_pack("{s:s}", "Content-Type", "image/png");
+    req.on_done = contact_up_done;
+    req.user = &wait;
+    req.retry_count = PAV_NET_RETRY_MAX - 1;
+    if (req.headers == NULL || pav_net_request(&req) != 0) {
+        json_decref(req.headers);
+        pthread_mutex_destroy(&wait.mu);
+        pthread_cond_destroy(&wait.cv);
+        return -1;
+    }
+    pthread_mutex_lock(&wait.mu);
+    while (!wait.done) {
+        pthread_cond_wait(&wait.cv, &wait.mu);
+    }
+    pthread_mutex_unlock(&wait.mu);
+    json_decref(req.headers);
+    pthread_mutex_destroy(&wait.mu);
+    pthread_cond_destroy(&wait.cv);
+    if (wait.status < 200 || wait.status >= 300 || wait.body == NULL) {
+        pav_net_free(wait.body);
+        return -1;
+    }
+    root = json_loads(wait.body, 0, &jerr);
+    pav_net_free(wait.body);
+    blob = json_string_value(json_object_get(root, "blobId"));
+    if (blob != NULL && strlen(blob) + 1 <= server_n) {
+        memcpy(server_blob, blob, strlen(blob) + 1);
+        rc = 0;
+    }
+    json_decref(root);
+    return rc;
+}
+
+int pav_cmd_contact_save(json_t *args, json_t **data, PavError *err) {
+    const char *key;
+    json_t *value;
+    const char *id = NULL;
+    const char *book_id = NULL;
+    const char *photo_png = NULL;
+    json_t *card = NULL;
+    char ra_id[RA_MAX];
+    char server[ID_MAX];
+    char book[ID_MAX];
+    json_t *payload;
+    json_t *copy;
+    int64_t op_id = 0;
+    int create = 0;
+    char composite[384];
+    int wrote;
+
+    if (data == NULL) {
+        pav_error_set(err, "internal", "missing data", 0);
+        return -1;
+    }
+    *data = NULL;
+    if (profile_ready(err) != 0) {
+        return -1;
+    }
+    if (!json_is_object(args)) {
+        pav_error_set(err, "bad_args", "arguments must be an object", 0);
+        return -1;
+    }
+    json_object_foreach(args, key, value) {
+        if (strcmp(key, "id") == 0) {
+            if (!json_is_string(value) || json_string_value(value)[0] == '\0') {
+                pav_error_set(err, "bad_args", "id must be a non-empty string", 0);
+                return -1;
+            }
+            id = json_string_value(value);
+        } else if (strcmp(key, "bookId") == 0) {
+            if (!json_is_string(value) || json_string_value(value)[0] == '\0') {
+                pav_error_set(err, "bad_args", "bookId must be a non-empty string", 0);
+                return -1;
+            }
+            book_id = json_string_value(value);
+        } else if (strcmp(key, "card") == 0) {
+            if (!json_is_object(value)) {
+                pav_error_set(err, "bad_args", "card must be an object", 0);
+                return -1;
+            }
+            card = value;
+        } else if (strcmp(key, "photoPng") == 0) {
+            if (!json_is_string(value) || json_string_value(value)[0] == '\0') {
+                pav_error_set(err, "bad_args", "photoPng must be a non-empty string", 0);
+                return -1;
+            }
+            photo_png = json_string_value(value);
+        } else {
+            char buf[128];
+
+            snprintf(buf, sizeof(buf), "unknown argument %s", key);
+            pav_error_set(err, "bad_args", buf, 0);
+            return -1;
+        }
+    }
+    if (card == NULL) {
+        pav_error_set(err, "bad_args", "card is required", 0);
+        return -1;
+    }
+    copy = json_deep_copy(card);
+    if (copy == NULL) {
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    if (id == NULL) {
+        json_t *books;
+
+        if (book_id == NULL || contact_book_ok(book_id, ra_id, sizeof(ra_id), book, sizeof(book)) != 0) {
+            json_decref(copy);
+            pav_error_set(err, "bad_args", "create needs bookId as <raId>/<bookId>", 0);
+            return -1;
+        }
+        create = 1;
+        snprintf(server, sizeof(server), "k%lld", (long long)now_ms());
+        books = json_object();
+        if (books == NULL || json_object_set_new(books, book, json_true()) != 0) {
+            json_decref(books);
+            json_decref(copy);
+            pav_error_set(err, "internal", "out of memory", 0);
+            return -1;
+        }
+        json_object_set_new(copy, "addressBookIds", books);
+        if (json_object_get(copy, "@type") == NULL) {
+            json_object_set_new(copy, "@type", json_string("Card"));
+        }
+        if (json_object_get(copy, "version") == NULL) {
+            json_object_set_new(copy, "version", json_string("1.0"));
+        }
+    } else if (split_book_id(id, ra_id, sizeof(ra_id), server, sizeof(server)) != 0) {
+        json_decref(copy);
+        pav_error_set(err, "bad_args", "id must be <raId>/<contactId>", 0);
+        return -1;
+    }
+    if (photo_png != NULL) {
+        unsigned char *raw = NULL;
+        size_t n = 0;
+        char blob[256];
+        json_t *photos;
+        json_t *one;
+
+        raw = pav_b64_decode(photo_png, &n);
+        if (raw == NULL || n == 0 || n > 2u * 1024u * 1024u) {
+            free(raw);
+            json_decref(copy);
+            pav_error_set(err, "bad_args", "photoPng is not a PNG under 2 MB", 0);
+            return -1;
+        }
+        snprintf(blob, sizeof(blob), "ph%lld", (long long)now_ms());
+        if (pav_blob_write(ra_id, blob, raw, n) != 0) {
+            free(raw);
+            json_decref(copy);
+            pav_error_set(err, "internal", "cannot store photo", 0);
+            return -1;
+        }
+        {
+            char server_blob[256];
+
+            if (upload_contact_photo(ra_id, blob, server_blob, sizeof(server_blob)) == 0 &&
+                pav_blob_write(ra_id, server_blob, raw, n) == 0) {
+                snprintf(blob, sizeof(blob), "%s", server_blob);
+            }
+        }
+        free(raw);
+        photos = json_object();
+        one = json_object();
+        if (photos == NULL || one == NULL || json_object_set_new(one, "blobId", json_string(blob)) != 0 ||
+            json_object_set_new(one, "mediaType", json_string("image/png")) != 0 ||
+            json_object_set_new(photos, "p1", one) != 0) {
+            json_decref(photos);
+            json_decref(one);
+            json_decref(copy);
+            pav_error_set(err, "internal", "out of memory", 0);
+            return -1;
+        }
+        json_object_set_new(copy, "photos", photos);
+    }
+    payload = json_object();
+    if (payload == NULL) {
+        json_decref(copy);
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    json_object_set_new(payload, "action", json_string("save"));
+    json_object_set_new(payload, "create", create ? json_true() : json_false());
+    json_object_set_new(payload, "id", json_string(server));
+    json_object_set_new(payload, "card", copy);
+    if (pav_op_enqueue(ra_id, "contact.set", payload, 0, &op_id) != 0) {
+        json_decref(payload);
+        pav_error_set(err, "not_found", "contact not found", 0);
+        return -1;
+    }
+    json_decref(payload);
+    wrote = snprintf(composite, sizeof(composite), "%s/%s", ra_id, server);
+    *data = json_object();
+    if (wrote < 0 || (size_t)wrote >= sizeof(composite) || *data == NULL ||
+        json_object_set_new(*data, "id", json_string(composite)) != 0 ||
+        json_object_set_new(*data, "opId", json_integer(op_id)) != 0) {
+        json_decref(*data);
+        *data = NULL;
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    {
+        json_t *obj = json_object();
+        char *text;
+
+        if (obj != NULL) {
+            json_object_set_new(obj, "accountId", json_string(""));
+            text = json_dumps(obj, JSON_COMPACT);
+            json_decref(obj);
+            if (text != NULL) {
+                pav_event_post("contacts.changed", text);
+                free(text);
+            }
+        }
+    }
+    return 0;
+}
+
+int pav_cmd_contact_delete(json_t *args, json_t **data, PavError *err) {
+    const char *id = json_string_value(json_object_get(args, "id"));
+    char ra_id[RA_MAX];
+    char server[ID_MAX];
+    json_t *payload;
+    int64_t op_id = 0;
+
+    if (data == NULL) {
+        pav_error_set(err, "internal", "missing data", 0);
+        return -1;
+    }
+    *data = NULL;
+    if (profile_ready(err) != 0) {
+        return -1;
+    }
+    if (id == NULL || split_book_id(id, ra_id, sizeof(ra_id), server, sizeof(server)) != 0) {
+        pav_error_set(err, "bad_args", "id must be <raId>/<contactId>", 0);
+        return -1;
+    }
+    payload = json_object();
+    if (payload == NULL) {
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    json_object_set_new(payload, "action", json_string("delete"));
+    json_object_set_new(payload, "id", json_string(server));
+    if (pav_op_enqueue(ra_id, "contact.set", payload, 0, &op_id) != 0) {
+        json_decref(payload);
+        pav_error_set(err, "not_found", "contact not found", 0);
+        return -1;
+    }
+    json_decref(payload);
+    *data = json_object();
+    if (*data == NULL || json_object_set_new(*data, "opId", json_integer(op_id)) != 0) {
+        json_decref(*data);
+        *data = NULL;
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    {
+        json_t *obj = json_object();
+        char *text;
+
+        if (obj != NULL) {
+            json_object_set_new(obj, "accountId", json_string(""));
+            text = json_dumps(obj, JSON_COMPACT);
+            json_decref(obj);
+            if (text != NULL) {
+                pav_event_post("contacts.changed", text);
+                free(text);
+            }
+        }
+    }
+    return 0;
+}
+
+static unsigned char *read_blob_file(const char *path, size_t *out_n) {
+    FILE *fp;
+    long n;
+    unsigned char *buf;
+
+    if (out_n != NULL) {
+        *out_n = 0;
+    }
+    fp = fopen(path, "rb");
+    if (fp == NULL) {
+        return NULL;
+    }
+    if (fseek(fp, 0, SEEK_END) != 0) {
+        fclose(fp);
+        return NULL;
+    }
+    n = ftell(fp);
+    if (n <= 0 || fseek(fp, 0, SEEK_SET) != 0) {
+        fclose(fp);
+        return NULL;
+    }
+    buf = malloc((size_t)n);
+    if (buf == NULL || fread(buf, 1, (size_t)n, fp) != (size_t)n) {
+        free(buf);
+        fclose(fp);
+        return NULL;
+    }
+    fclose(fp);
+    if (out_n != NULL) {
+        *out_n = (size_t)n;
+    }
+    return buf;
+}
+
+static int copy_contact_photos(const char *from_ra, const char *to_ra, json_t *card) {
+    json_t *photos;
+    const char *key;
+    json_t *item;
+
+    photos = json_object_get(card, "photos");
+    if (!json_is_object(photos) || from_ra == NULL || to_ra == NULL) {
+        return 0;
+    }
+    json_object_foreach(photos, key, item) {
+        const char *blob;
+        char src[4096];
+        char dest_blob[256];
+        unsigned char *bytes;
+        size_t n = 0;
+
+        (void)key;
+        if (!json_is_object(item)) {
+            continue;
+        }
+        blob = json_string_value(json_object_get(item, "blobId"));
+        if (blob == NULL || blob[0] == '\0' || pav_blob_path(from_ra, blob, src, sizeof(src)) != 0) {
+            continue;
+        }
+        bytes = read_blob_file(src, &n);
+        if (bytes == NULL || n == 0) {
+            free(bytes);
+            continue;
+        }
+        if (pav_blob_write(to_ra, blob, bytes, n) != 0) {
+            free(bytes);
+            return -1;
+        }
+        if (upload_contact_photo(to_ra, blob, dest_blob, sizeof(dest_blob)) == 0 && dest_blob[0] != '\0' &&
+            pav_blob_write(to_ra, dest_blob, bytes, n) == 0) {
+            json_object_set_new(item, "blobId", json_string(dest_blob));
+        }
+        free(bytes);
+    }
+    return 0;
+}
+
+typedef struct MoveMetaWrite {
+    char ra_id[RA_MAX];
+    char id[ID_MAX];
+    char keywords[512];
+    int allow;
+} MoveMetaWrite;
+
+static int move_meta_job(void *ctx, sqlite3 *db) {
+    MoveMetaWrite *w = ctx;
+    sqlite3_stmt *stmt = NULL;
+
+    if (pav_contact_set_allow(db, w->ra_id, w->id, w->allow) < 0) {
+        return -1;
+    }
+    if (pav_db_prepare(db, "op.card_keywords", "UPDATE contact SET keywords = ? WHERE ra_id = ? AND id = ?", &stmt) != 0 ||
+        pav_db_bind_text(stmt, 1, w->keywords) != 0 || pav_db_bind_text(stmt, 2, w->ra_id) != 0 ||
+        pav_db_bind_text(stmt, 3, w->id) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+        return -1;
+    }
+    return 0;
+}
+
+static void post_contacts_changed(void) {
+    json_t *obj = json_object();
+    char *text;
+
+    if (obj == NULL) {
+        return;
+    }
+    json_object_set_new(obj, "accountId", json_string(""));
+    text = json_dumps(obj, JSON_COMPACT);
+    json_decref(obj);
+    if (text != NULL) {
+        pav_event_post("contacts.changed", text);
+        free(text);
+    }
+}
+
+int pav_cmd_contact_move(json_t *args, json_t **data, PavError *err) {
+    const char *id = json_string_value(json_object_get(args, "id"));
+    const char *book_id = json_string_value(json_object_get(args, "bookId"));
+    char src_ra[RA_MAX];
+    char src_id[ID_MAX];
+    char dest_ra[RA_MAX];
+    char dest_book[ID_MAX];
+    PavDbRead *read = NULL;
+    sqlite3_stmt *stmt = NULL;
+    json_t *card = NULL;
+    json_t *books;
+    json_t *payload;
+    json_t *op_ids;
+    char *card_json = NULL;
+    char keywords[512];
+    int allow = 0;
+    int only_here = 0;
+    int64_t save_op = 0;
+    int64_t delete_op = 0;
+    char dest_id[ID_MAX];
+    char composite[384];
+    int wrote;
+
+    if (data == NULL) {
+        pav_error_set(err, "internal", "missing data", 0);
+        return -1;
+    }
+    *data = NULL;
+    if (profile_ready(err) != 0) {
+        return -1;
+    }
+    if (id == NULL || book_id == NULL || split_book_id(id, src_ra, sizeof(src_ra), src_id, sizeof(src_id)) != 0 ||
+        split_book_id(book_id, dest_ra, sizeof(dest_ra), dest_book, sizeof(dest_book)) != 0) {
+        pav_error_set(err, "bad_args", "id and bookId must be <raId>/<id>", 0);
+        return -1;
+    }
+    if (pav_db_read_begin(&read) != 0) {
+        pav_error_set(err, "internal", "cannot read contact", 0);
+        return -1;
+    }
+    if (pav_db_prepare(pav_db_read_handle(read), "op.card_move",
+                       "SELECT card_json, allow_remote, keywords FROM contact WHERE ra_id = ? AND id = ?", &stmt) != 0 ||
+        pav_db_bind_text(stmt, 1, src_ra) != 0 || pav_db_bind_text(stmt, 2, src_id) != 0 ||
+        pav_db_step(stmt) != SQLITE_ROW) {
+        pav_db_read_end(read);
+        pav_error_set(err, "not_found", "contact not found", 0);
+        return -1;
+    }
+    card_json = strdup((const char *)sqlite3_column_text(stmt, 0) != NULL ? (const char *)sqlite3_column_text(stmt, 0)
+                                                                         : "{}");
+    allow = sqlite3_column_int(stmt, 1) ? 1 : 0;
+    snprintf(keywords, sizeof(keywords), "%s",
+             sqlite3_column_text(stmt, 2) != NULL ? (const char *)sqlite3_column_text(stmt, 2) : "{}");
+    stmt = NULL;
+    if (pav_db_prepare(pav_db_read_handle(read), "op.book_move",
+                       "SELECT 1 FROM addressbook WHERE ra_id = ? AND id = ?", &stmt) != 0 ||
+        pav_db_bind_text(stmt, 1, dest_ra) != 0 || pav_db_bind_text(stmt, 2, dest_book) != 0 ||
+        pav_db_step(stmt) != SQLITE_ROW) {
+        pav_db_read_end(read);
+        free(card_json);
+        pav_error_set(err, "not_found", "address book not found", 0);
+        return -1;
+    }
+    pav_db_read_end(read);
+    card = card_json != NULL ? json_loads(card_json, 0, NULL) : NULL;
+    free(card_json);
+    if (!json_is_object(card)) {
+        json_decref(card);
+        pav_error_set(err, "internal", "cannot read contact", 0);
+        return -1;
+    }
+    books = json_object_get(card, "addressBookIds");
+    if (strcmp(src_ra, dest_ra) == 0 && json_is_object(books) && json_object_size(books) == 1 &&
+        json_is_true(json_object_get(books, dest_book))) {
+        only_here = 1;
+    }
+    if (only_here) {
+        json_decref(card);
+        *data = json_object();
+        if (*data == NULL || json_object_set_new(*data, "id", json_string(id)) != 0) {
+            json_decref(*data);
+            *data = NULL;
+            pav_error_set(err, "internal", "out of memory", 0);
+            return -1;
+        }
+        return 0;
+    }
+    books = json_object();
+    if (books == NULL || json_object_set_new(books, dest_book, json_true()) != 0) {
+        json_decref(books);
+        json_decref(card);
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    json_object_set_new(card, "addressBookIds", books);
+    if (strcmp(src_ra, dest_ra) == 0) {
+        snprintf(dest_id, sizeof(dest_id), "%s", src_id);
+        payload = json_object();
+        if (payload == NULL) {
+            json_decref(card);
+            pav_error_set(err, "internal", "out of memory", 0);
+            return -1;
+        }
+        json_object_set_new(payload, "action", json_string("save"));
+        json_object_set_new(payload, "create", json_false());
+        json_object_set_new(payload, "id", json_string(src_id));
+        json_object_set_new(payload, "card", card);
+        card = NULL;
+        if (pav_op_enqueue(src_ra, "contact.set", payload, 0, &save_op) != 0) {
+            json_decref(payload);
+            pav_error_set(err, "not_found", "contact not found", 0);
+            return -1;
+        }
+        json_decref(payload);
+    } else {
+        MoveMetaWrite meta;
+
+        json_object_del(card, "uid");
+        json_object_del(card, "id");
+        if (copy_contact_photos(src_ra, dest_ra, card) != 0) {
+            json_decref(card);
+            pav_error_set(err, "internal", "cannot copy photo", 0);
+            return -1;
+        }
+        snprintf(dest_id, sizeof(dest_id), "k%lld", (long long)now_ms());
+        payload = json_object();
+        if (payload == NULL) {
+            json_decref(card);
+            pav_error_set(err, "internal", "out of memory", 0);
+            return -1;
+        }
+        json_object_set_new(payload, "action", json_string("save"));
+        json_object_set_new(payload, "create", json_true());
+        json_object_set_new(payload, "id", json_string(dest_id));
+        json_object_set_new(payload, "card", card);
+        json_object_set_new(payload, "allowRemote", allow ? json_true() : json_false());
+        card = NULL;
+        if (pav_op_enqueue(dest_ra, "contact.set", payload, 0, &save_op) != 0) {
+            json_decref(payload);
+            pav_error_set(err, "not_found", "contact not found", 0);
+            return -1;
+        }
+        json_decref(payload);
+        memset(&meta, 0, sizeof(meta));
+        snprintf(meta.ra_id, sizeof(meta.ra_id), "%s", dest_ra);
+        snprintf(meta.id, sizeof(meta.id), "%s", dest_id);
+        snprintf(meta.keywords, sizeof(meta.keywords), "%s", keywords);
+        meta.allow = allow;
+        if (pav_db_call(move_meta_job, &meta) != 0) {
+            pav_error_set(err, "internal", "cannot copy contact flags", 0);
+            return -1;
+        }
+        payload = json_object();
+        if (payload == NULL) {
+            pav_error_set(err, "internal", "out of memory", 0);
+            return -1;
+        }
+        json_object_set_new(payload, "action", json_string("delete"));
+        json_object_set_new(payload, "id", json_string(src_id));
+        if (pav_op_enqueue(src_ra, "contact.set", payload, 0, &delete_op) != 0) {
+            json_decref(payload);
+            pav_error_set(err, "not_found", "contact not found", 0);
+            return -1;
+        }
+        json_decref(payload);
+    }
+    json_decref(card);
+    wrote = snprintf(composite, sizeof(composite), "%s/%s", strcmp(src_ra, dest_ra) == 0 ? src_ra : dest_ra, dest_id);
+    *data = json_object();
+    op_ids = json_array();
+    if (wrote < 0 || (size_t)wrote >= sizeof(composite) || *data == NULL || op_ids == NULL ||
+        json_object_set_new(*data, "id", json_string(composite)) != 0 ||
+        json_object_set_new(*data, "opId", json_integer(save_op)) != 0 ||
+        json_array_append_new(op_ids, json_integer(save_op)) != 0) {
+        json_decref(*data);
+        json_decref(op_ids);
+        *data = NULL;
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    if (delete_op > 0 && json_array_append_new(op_ids, json_integer(delete_op)) != 0) {
+        json_decref(*data);
+        json_decref(op_ids);
+        *data = NULL;
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
+    json_object_set_new(*data, "opIds", op_ids);
+    post_contacts_changed();
+    return 0;
 }
 
 int pav_cmd_mailbox_create(json_t *args, json_t **data, PavError *err) {

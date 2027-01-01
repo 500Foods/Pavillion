@@ -162,7 +162,7 @@ static size_t dec_digits(int64_t n) {
 
 static const char k_row_skel[] =
     "{\"id\":,\"from\":,\"to\":,\"subject\":,\"preview\":,\"receivedAt\":,\"seen\":,\"flagged\":,"
-    "\"answered\":,\"forwarded\":,\"hasAttachment\":,\"accountId\":,\"raId\":,\"marks\":[],\"threadId\":,\"size\":,\"fromDomain\":},";
+    "\"answered\":,\"forwarded\":,\"hasAttachment\":,\"accountId\":,\"raId\":,\"marks\":[],\"threadId\":,\"size\":,\"fromDomain\":,\"folders\":[]},";
 
 static size_t marks_bytes(json_t *marks) {
     char *dump;
@@ -190,6 +190,38 @@ static size_t row_bytes(const char *id, const char *from, const char *to, const 
            dec_digits(received_at) + dec_digits(size) +
            (seen ? 4 : 5) + (flagged ? 4 : 5) + (answered ? 4 : 5) + (forwarded ? 4 : 5) + (has_attachment ? 4 : 5) +
            marks_bytes(marks) - 2;
+}
+
+static json_t *folder_names(sqlite3 *db, const char *ra_id, const char *email_id) {
+    sqlite3_stmt *stmt = NULL;
+    json_t *arr = json_array();
+
+    if (arr == NULL || db == NULL || ra_id == NULL || email_id == NULL) {
+        json_decref(arr);
+        return NULL;
+    }
+    if (sqlite3_prepare_v2(db,
+                           "SELECT IFNULL(m.name, '') FROM email e "
+                           "JOIN email_mailbox em ON em.email_rowid = e.rowid "
+                           "JOIN mailbox m ON m.ra_id = em.ra_id AND m.id = em.mailbox_id "
+                           "WHERE e.ra_id = ?1 AND e.id = ?2 ORDER BY m.name, m.id",
+                           -1, &stmt, NULL) != SQLITE_OK ||
+        pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, email_id) != 0) {
+        sqlite3_finalize(stmt);
+        json_decref(arr);
+        return NULL;
+    }
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        const char *name = (const char *)sqlite3_column_text(stmt, 0);
+
+        if (json_array_append_new(arr, json_string(name != NULL ? name : "")) != 0) {
+            sqlite3_finalize(stmt);
+            json_decref(arr);
+            return NULL;
+        }
+    }
+    sqlite3_finalize(stmt);
+    return arr;
 }
 
 static int copy_col(char *dst, size_t n, sqlite3_stmt *stmt, int col) {
@@ -240,6 +272,7 @@ int pav_list_append_row(json_t *messages, size_t *used, size_t max_bytes, sqlite
     char *domain;
     json_t *row;
     json_t *marks;
+    json_t *folders;
     size_t next;
 
     if (messages == NULL || used == NULL || stmt == NULL || id[0] == '\0') {
@@ -261,10 +294,20 @@ int pav_list_append_row(json_t *messages, size_t *used, size_t max_bytes, sqlite
         free(domain);
         return -1;
     }
+    folders = folder_names(sqlite3_db_handle(stmt), ra_id, id);
+    if (folders == NULL) {
+        json_decref(marks);
+        free(from);
+        free(to);
+        free(domain);
+        return -1;
+    }
     next = row_bytes(id, from, to, subject, preview, received_at, seen, flagged, answered, forwarded,
-                     has_attachment, account_id, ra_id, marks, thread_id, size, domain);
+                     has_attachment, account_id, ra_id, marks, thread_id, size, domain) +
+           marks_bytes(folders);
     if (json_array_size(messages) > 0 && *used + next > max_bytes) {
         json_decref(marks);
+        json_decref(folders);
         free(from);
         free(to);
         free(domain);
@@ -286,6 +329,7 @@ int pav_list_append_row(json_t *messages, size_t *used, size_t max_bytes, sqlite
         json_object_set_new(row, "raId", json_string(ra_id)) != 0) {
         json_decref(row);
         json_decref(marks);
+        json_decref(folders);
         free(from);
         free(to);
         free(domain);
@@ -294,6 +338,7 @@ int pav_list_append_row(json_t *messages, size_t *used, size_t max_bytes, sqlite
     if (json_object_set_new(row, "marks", marks) != 0) {
         json_decref(row);
         json_decref(marks);
+        json_decref(folders);
         free(from);
         free(to);
         free(domain);
@@ -302,13 +347,16 @@ int pav_list_append_row(json_t *messages, size_t *used, size_t max_bytes, sqlite
     marks = NULL;
     if (json_object_set_new(row, "threadId", json_string(thread_id)) != 0 ||
         json_object_set_new(row, "size", json_integer(size)) != 0 ||
-        json_object_set_new(row, "fromDomain", json_string(domain)) != 0) {
+        json_object_set_new(row, "fromDomain", json_string(domain)) != 0 ||
+        json_object_set_new(row, "folders", folders) != 0) {
         json_decref(row);
+        json_decref(folders);
         free(from);
         free(to);
         free(domain);
         return -1;
     }
+    folders = NULL;
     if (json_object_set_new(row, "draft",
                             (keywords != NULL && strstr(keywords, "$draft") != NULL) ? json_true() : json_false()) !=
         0) {

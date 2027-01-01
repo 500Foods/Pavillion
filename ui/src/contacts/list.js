@@ -6,8 +6,10 @@ import { createTable } from "../common/table.js";
 import { openColumnChooser } from "../common/column-chooser.js";
 import { dbNavigator, mountBar, paintFooterNav } from "../common/module-bar.js";
 import { closedExcept, domainGroupOrder, mailGroupHeader } from "../mail/groups.js";
+import { accountSwatch } from "../settings/account-icon.js";
 
-const HIDEABLE = ["fullName", "email", "organization", "phone"];
+const HIDEABLE = ["fullName", "email", "organization", "phone", "accountIcon", "accountName", "addressBook"];
+const OPTIONAL = ["accountIcon", "accountName", "addressBook"];
 const LETTERS = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0-9"];
 
 function textOf(value) {
@@ -15,6 +17,9 @@ function textOf(value) {
 }
 
 function firstEmail(row) {
+  if (row && typeof row.primaryEmail === "string" && row.primaryEmail.trim() !== "") {
+    return row.primaryEmail;
+  }
   if (!row || !Array.isArray(row.emails) || row.emails.length === 0) {
     return "";
   }
@@ -71,6 +76,8 @@ export function createContactsList(api, host, options = {}) {
   let domainOn = false;
   let tableGrouped = false;
   let generation = 0;
+  let accountsById = new Map();
+  let booksById = new Map();
   let listScale = { width: 1, font: 1 };
   let footerEl = null;
   let rowMenu = null;
@@ -144,9 +151,37 @@ export function createContactsList(api, host, options = {}) {
     }
   }
 
+  function hiddenColumns() {
+    const raw = typeof options.tableHidden === "function" ? options.tableHidden("contacts") : [];
+    const order = typeof options.tableOrder === "function" ? options.tableOrder("contacts") : [];
+    const hide = Array.isArray(raw) ? raw.filter((field) => HIDEABLE.includes(field)) : [];
+    const known = OPTIONAL.some((field) => hide.includes(field) || (Array.isArray(order) && order.includes(field)));
+    if (!known) {
+      for (const field of OPTIONAL) {
+        if (!hide.includes(field)) {
+          hide.push(field);
+        }
+      }
+    }
+    return hide;
+  }
+
+  function rememberOptionalColumns() {
+    const order = typeof options.tableOrder === "function" ? options.tableOrder("contacts") : [];
+    if (typeof options.saveTableOrder !== "function") {
+      return;
+    }
+    const next = Array.isArray(order) ? [...order] : [];
+    for (const field of OPTIONAL) {
+      if (!next.includes(field)) {
+        next.push(field);
+      }
+    }
+    options.saveTableOrder("contacts", next);
+  }
+
   function columns() {
-    const hidden = typeof options.tableHidden === "function" ? options.tableHidden("contacts") : [];
-    const hide = new Set(Array.isArray(hidden) ? hidden : []);
+    const hide = new Set(hiddenColumns());
     return [
       {
         title: "Name",
@@ -184,6 +219,37 @@ export function createContactsList(api, host, options = {}) {
         visible: !hide.has("phone"),
         formatter: (cell) => textCell(cell, doc),
       },
+      {
+        title: "Account Icon",
+        field: "accountIcon",
+        headerSort: false,
+        width: 56,
+        minWidth: 40,
+        visible: !hide.has("accountIcon"),
+        formatter: (cell) => {
+          const data = cell.getRow().getData();
+          const account = accountsById.get(data && data.accountId) || { icon: "", color: "" };
+          return accountSwatch(account, doc);
+        },
+      },
+      {
+        title: "Account Name",
+        field: "accountName",
+        sorter: "string",
+        width: 120,
+        minWidth: 72,
+        visible: !hide.has("accountName"),
+        formatter: (cell) => textCell(cell, doc),
+      },
+      {
+        title: "Address book",
+        field: "addressBook",
+        sorter: "string",
+        width: 140,
+        minWidth: 72,
+        visible: !hide.has("addressBook"),
+        formatter: (cell) => textCell(cell, doc),
+      },
     ];
   }
 
@@ -197,9 +263,18 @@ export function createContactsList(api, host, options = {}) {
       indicator: true,
       onIndicatorHeader(anchor) {
         openColumnChooser(anchor, {
-          columns: HIDEABLE.map((field) => ({ field, title: field === "fullName" ? "Name" : field[0].toUpperCase() + field.slice(1) })),
-          hidden: typeof options.tableHidden === "function" ? options.tableHidden("contacts") : [],
+          columns: [
+            { field: "fullName", title: "Name" },
+            { field: "email", title: "Email" },
+            { field: "organization", title: "Organization" },
+            { field: "phone", title: "Phone" },
+            { field: "accountIcon", title: "Account Icon" },
+            { field: "accountName", title: "Account Name" },
+            { field: "addressBook", title: "Address book" },
+          ],
+          hidden: hiddenColumns(),
           onChange(next) {
+            rememberOptionalColumns();
             if (typeof options.saveTableHidden === "function") {
               options.saveTableHidden("contacts", next);
             }
@@ -310,8 +385,28 @@ export function createContactsList(api, host, options = {}) {
           }
         },
       },
-      null,
-      null,
+      {
+        id: "delete",
+        label: "Delete",
+        icon: "row.delete",
+        enabled: Boolean(data && typeof data.id === "string" && data.id !== ""),
+        onClick: () => {
+          if (typeof options.onDelete === "function") {
+            void options.onDelete(data);
+          }
+        },
+      },
+      {
+        id: "move",
+        label: "Move",
+        icon: "row.move",
+        enabled: Boolean(data && typeof data.id === "string" && data.id !== ""),
+        onClick: () => {
+          if (typeof options.onMove === "function") {
+            void options.onMove(data);
+          }
+        },
+      },
       {
         id: "reload",
         label: "Reload",
@@ -368,22 +463,54 @@ export function createContactsList(api, host, options = {}) {
       args.query = query;
     }
     try {
-      const reply = await api.contact.list(args);
+      const [reply, accounts, books] = await Promise.all([
+        api.contact.list(args),
+        api.account && typeof api.account.list === "function" ? api.account.list() : Promise.resolve({ accounts: [] }),
+        api.addressbook && typeof api.addressbook.list === "function" ? api.addressbook.list() : Promise.resolve({ books: [] }),
+      ]);
       if (mine !== generation) {
         return;
+      }
+      accountsById = new Map();
+      for (const account of Array.isArray(accounts && accounts.accounts) ? accounts.accounts : []) {
+        if (account && typeof account.id === "string") {
+          accountsById.set(account.id, account);
+        }
+      }
+      booksById = new Map();
+      for (const book of Array.isArray(books && books.books) ? books.books : []) {
+        if (book && typeof book.id === "string") {
+          booksById.set(book.id, book);
+          if (typeof book.raId === "string" && book.id.includes("/")) {
+            booksById.set(book.id.slice(book.id.indexOf("/") + 1), book);
+          }
+        }
       }
       const list = Array.isArray(reply && reply.contacts) ? reply.contacts : [];
       const scoped = typeof view.accountId === "string" && view.accountId !== ""
         ? list.filter((row) => row && row.accountId === view.accountId)
         : list;
-      rows = scoped.map((row) => ({
-        ...row,
-        email: firstEmail(row),
-        fullName: textOf(row.fullName),
-        organization: textOf(row.organization),
-        phone: textOf(row.phone),
-        marks: Array.isArray(row.marks) ? row.marks : [],
-      }));
+      rows = scoped.map((row) => {
+        const account = accountsById.get(row.accountId) || {};
+        const names = [];
+        for (const bookId of Array.isArray(row.bookIds) ? row.bookIds : []) {
+          const book = booksById.get(bookId) || booksById.get(`${row.raId}/${bookId}`);
+          if (book && typeof book.name === "string" && book.name !== "" && !names.includes(book.name)) {
+            names.push(book.name);
+          }
+        }
+        names.sort((a, b) => a.localeCompare(b));
+        return {
+          ...row,
+          email: firstEmail(row),
+          fullName: textOf(row.fullName),
+          organization: textOf(row.organization),
+          phone: textOf(row.phone),
+          accountName: typeof account.name === "string" ? account.name : "",
+          addressBook: names.join(", "),
+          marks: Array.isArray(row.marks) ? row.marks : [],
+        };
+      });
       const stored = typeof options.tableSelected === "function" ? options.tableSelected("contacts") : "";
       if (stored && rows.some((row) => row.id === stored)) {
         selected = stored;
@@ -418,8 +545,13 @@ export function createContactsList(api, host, options = {}) {
     footerEl = mountBar(options.footer, dbNavigator({
       label: "Contact navigation",
       noun: "contact",
-      hideNever: true,
+      canAdd: true,
       onRefresh: () => void refresh(),
+      actions: {
+        add: { onClick: () => { if (typeof options.onAdd === "function") options.onAdd(); } },
+        clone: { onClick: () => { if (typeof options.onClone === "function") options.onClone(); } },
+        delete: { onClick: () => { if (typeof options.onDelete === "function") options.onDelete(); } },
+      },
       onNav(action) {
         const ids = shown.map((row) => row.id);
         const index = ids.indexOf(selected);
@@ -450,6 +582,9 @@ export function createContactsList(api, host, options = {}) {
       return refresh();
     },
     refresh,
+    select(id) {
+      choose(typeof id === "string" ? id : "");
+    },
     setQuery(next) {
       query = typeof next === "string" ? next.trim() : "";
       return refresh();

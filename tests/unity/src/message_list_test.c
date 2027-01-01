@@ -68,6 +68,8 @@ void test_message_list_folder(void) {
     TEST_ASSERT_EQUAL_STRING("", json_string_value(json_object_get(json_array_get(messages, 0), "fromDomain")));
     TEST_ASSERT_EQUAL_STRING("foods", json_string_value(json_object_get(row, "accountId")));
     TEST_ASSERT_EQUAL_STRING("foods/a1", json_string_value(json_object_get(row, "raId")));
+    TEST_ASSERT_TRUE(json_is_array(json_object_get(row, "folders")));
+    TEST_ASSERT_EQUAL_STRING("Inbox", json_string_value(json_array_get(json_object_get(row, "folders"), 0)));
     row = json_array_get(messages, 2);
     TEST_ASSERT_EQUAL_STRING("Pat", json_string_value(json_object_get(row, "to")));
     TEST_ASSERT_TRUE(json_is_false(json_object_get(row, "seen")));

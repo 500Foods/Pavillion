@@ -719,8 +719,103 @@ export function mockTransport() {
         created: row.created,
         updated: row.updated,
         marks: [...row.marks],
+        primaryEmail: typeof row.primaryEmail === "string" && row.primaryEmail !== "" ? row.primaryEmail : (row.emails[0] || ""),
       }));
       return { contacts: rows, total };
+    }
+    if (cmd === "contact.save") {
+      if (!input.card || typeof input.card !== "object") {
+        throw fail("bad_args", "card is required");
+      }
+      mockOp += 1;
+      if (typeof input.id === "string" && input.id !== "") {
+        const row = mockContacts.find((item) => item.id === input.id);
+        if (!row) {
+          throw fail("not_found", "contact not found");
+        }
+        row.card = { ...structuredClone(row.card), ...structuredClone(input.card) };
+        row.fullName = (row.card.name && row.card.name.full) || row.fullName;
+        row.updated = Date.now();
+        return { id: row.id, opId: mockOp };
+      }
+      if (typeof input.bookId !== "string" || input.bookId === "") {
+        throw fail("bad_args", "create needs bookId as <raId>/<bookId>");
+      }
+      const id = `mock/a1/c${mockOp}`;
+      const card = structuredClone(input.card);
+      mockContacts.push({
+        id,
+        raId: "mock/a1",
+        accountId: "default",
+        fullName: (card.name && card.name.full) || "",
+        sortName: (card.name && card.name.full) || "",
+        emails: Object.values(card.emails || {}).map((item) => item && item.address).filter(Boolean),
+        bookIds: [input.bookId],
+        organization: "",
+        phone: "",
+        allowRemote: false,
+        created: Date.now(),
+        updated: Date.now(),
+        marks: [],
+        card,
+      });
+      return { id, opId: mockOp };
+    }
+    if (cmd === "contact.move") {
+      if (typeof input.id !== "string" || input.id === "" || typeof input.bookId !== "string" || input.bookId === "") {
+        throw fail("bad_args", "id and bookId are required");
+      }
+      const row = mockContacts.find((item) => item.id === input.id);
+      if (!row) {
+        throw fail("not_found", "contact not found");
+      }
+      let book = mockBooks.find((item) => item.id === input.bookId);
+      if (!book) {
+        const cut = input.bookId.lastIndexOf("/");
+        if (cut <= 0) {
+          throw fail("not_found", "address book not found");
+        }
+        book = { id: input.bookId, raId: input.bookId.slice(0, cut), accountId: "default" };
+      }
+      if (Array.isArray(row.bookIds) && row.bookIds.length === 1 && row.bookIds[0] === input.bookId) {
+        return { id: row.id };
+      }
+      mockOp += 1;
+      if (row.raId === book.raId) {
+        row.bookIds = [input.bookId];
+        if (row.card && typeof row.card === "object") {
+          const server = input.bookId.slice(input.bookId.lastIndexOf("/") + 1);
+          row.card.addressBookIds = { [server]: true };
+        }
+        return { id: row.id, opId: mockOp, opIds: [mockOp] };
+      }
+      const nextId = `${book.raId}/c${mockOp}`;
+      mockContacts.push({
+        ...structuredClone(row),
+        id: nextId,
+        raId: book.raId,
+        accountId: book.accountId,
+        bookIds: [input.bookId],
+      });
+      mockContacts.splice(mockContacts.findIndex((item) => item.id === input.id), 1);
+      mockOp += 1;
+      return { id: nextId, opId: mockOp - 1, opIds: [mockOp - 1, mockOp] };
+    }
+    if (cmd === "contact.delete") {
+      const at = mockContacts.findIndex((item) => item.id === input.id);
+      if (at < 0) {
+        throw fail("not_found", "contact not found");
+      }
+      mockContacts.splice(at, 1);
+      return { opId: ++mockOp };
+    }
+    if (cmd === "contact.allow_remote") {
+      const row = mockContacts.find((item) => item.id === input.id);
+      if (!row) {
+        throw fail("not_found", "contact not found");
+      }
+      row.allowRemote = input.allow === true;
+      return {};
     }
     if (cmd === "contact.get") {
       const row = mockContacts.find((item) => item.id === input.id);
@@ -1124,6 +1219,7 @@ export function mockTransport() {
             accountId: "default",
             threadId: draft.serverEmailId,
             draft: true,
+            folders: ["Drafts"],
           }));
         return { accountId: view.kind === "smart" ? null : "default", messages, total: messages.length };
       }

@@ -59,6 +59,7 @@ int pav_cmd_identity_list(json_t *args, json_t **data, PavError *err);
 int pav_cmd_addressbook_list(json_t *args, json_t **data, PavError *err);
 int pav_cmd_contact_list(json_t *args, json_t **data, PavError *err);
 int pav_cmd_contact_get(json_t *args, json_t **data, PavError *err);
+int pav_cmd_contact_allow_remote(json_t *args, json_t **data, PavError *err);
 int pav_cmd_mailbox_list(json_t *args, json_t **data, PavError *err);
 int pav_cmd_message_get(json_t *args, json_t **data, PavError *err);
 int pav_cmd_message_list(json_t *args, json_t **data, PavError *err);

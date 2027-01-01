@@ -247,6 +247,22 @@ def py: py0 | asc;
             "header:List-Id:asText": "list.example",
             "header:Authentication-Results:asText": "example.com; dkim=pass"
           }
+        elif $mailkind == "hop" and $obj.id == "e0" then
+          $obj + {
+            textBody: [{partId:"1", type:"text/plain"}],
+            htmlBody: [{partId:"2", type:"text/html"}],
+            bodyValues: {
+              "1": {value: "Hello e0", isEncodingProblem:false, isTruncated:false},
+              "2": {value: ("<p>Hello e0</p><img src=\"https://" + $mailhost + "/img/hop.png\">"), isEncodingProblem:false, isTruncated:false}
+            },
+            bodyStructure: {
+              partId:"0", type:"multipart/alternative",
+              subParts: [{partId:"1", type:"text/plain"}, {partId:"2", type:"text/html"}]
+            },
+            attachments: [],
+            "header:List-Id:asText": "list.example",
+            "header:Authentication-Results:asText": "example.com; dkim=pass"
+          }
         else
           $obj + {
             textBody: [{partId:"1", type:"text/plain"}],

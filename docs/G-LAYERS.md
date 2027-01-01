@@ -100,6 +100,7 @@ const PavPlatform *pav_platform(void);
 | After F-2 | `pavillion_start`, `pavillion_stop`, `pavillion_status` (`PavillionStatus`), `pavillion_prefs_get/apply` (`PavShellPrefs`, window and chrome only), `pavillion_ui_get/set`, `pavillion_icons_get/apply`, `pavillion_kit_get/apply`, `pav_ui_log`, `pavillion_api_version` (2) |
 | After G-3 | `pavillion_start`, `pavillion_stop`, `pavillion_call`, `pavillion_free`, `pav_on_event`, `pavillion_api_version`, and the two structs until G-8 (the per-command entry points become commands in G-2, and their callers are gone after G-3) |
 | After G-8 (target) | `pavillion_start`, `pavillion_stop`, `pavillion_call`, `pavillion_free`, `pav_on_event`, `pav_protocol`, `pav_cli_main`, `pavillion_api_version`. No struct except `PavBytes`. |
+| After 2026-12-31 | The G-8 surface, plus `pav_protocol_submit`. Adding that function does not bump `PAVILLION_API_VERSION`. |
 
 ```c
 /* Runs one command. args_json and the result are UTF-8 JSON. Blocks until the
@@ -126,12 +127,19 @@ typedef struct {
    Returns 0 when *out was filled (even for 4xx). Free headers_json and body
    with pavillion_free. */
 int pav_protocol(const char *req_json, PavBytes *out);
+
+/* Queues one scheme request on a scheme worker. The callback runs on that
+   worker with *out filled. The callback frees headers_json and body with
+   pavillion_free. Returns 0 when the request was queued or run. Adding this
+   function does not bump PAVILLION_API_VERSION. */
+typedef void (*pav_protocol_done)(void *user, PavBytes *out);
+int pav_protocol_submit(const char *req_json, pav_protocol_done done, void *user);
 ```
 
 - Scheme-handler contract. Rust only forwards the request and copies the status, headers, and body into the Tauri response, so it never parses the URL. Ownership checks, MIME type, `Range`, and `Cache-Control: no-store` are all decided in C, and an unknown scheme or URL returns 404.
   - `pav-cid://<emailRowid>/<cid>`: the inline part, only if that cid belongs to that email (N-4). The handler also accepts `pav-cid://localhost/…` and `http` or `https` `pav-cid.localhost`, the same forms `pav-asset` already accepts.
   - `pav-html://<paneId>/<emailRowid>`: the sanitized HTML for that message. The handler stamps `paneId` into the links as it serves. The cached file contains no pane id (N-4, Andrew, 2026-12-03).
-  - `pav-blob://<raId>/<blobId>`: a stored blob, such as a contact photo or an attachment preview (N-7, S-2). From N-7, `blobId` is the 64-digit SHA-256 leaf hash. The handler serves the profile-wide file only when that remote account has a stored attachment or Content-ID leaf naming that hash. From O-4, a draft attachment or a signature part on that remote account also names the hash (Andrew, 2026-12-26). Any other URL is 404. The handler also accepts `pav-blob://localhost/…` and `http` or `https` `pav-blob.localhost` (Andrew, 2026-12-25). The page asks with `pav-blob://localhost/<raId>/<hash>`, so a slash in the remote account stays in the path.
+  - `pav-blob://<raId>/<blobId>`: a stored blob, such as a contact photo or an attachment preview (N-7, S-2). From N-7, `blobId` is the 64-digit SHA-256 leaf hash. The handler serves the profile-wide file only when that remote account has a stored attachment or Content-ID leaf naming that hash. From O-4, a draft attachment or a signature part on that remote account also names the hash (Andrew, 2026-12-26). From S-3, a contact photo `blobId` is the JMAP blob id or the local `ph` id, and the handler serves that remote account's stored photo only when a contact on that account names it (Andrew, 2026-12-31). From 2026-12-31 a saved remote picture is served when that remote account names the hash in `remote_image`. Any other URL is 404. The handler also accepts `pav-blob://localhost/…` and `http` or `https` `pav-blob.localhost` (Andrew, 2026-12-25). The page asks with `pav-blob://localhost/<raId>/<hash>`, so a slash in the remote account stays in the path.
   - `pav-link://<paneId>/<n>`: paneId is 1 to 64 characters from `A-Za-z0-9_-`, and n is a decimal integer from 0 through 2^53−1. The handler emits `link.clicked` as `{"paneId","n"}` and returns 204 with an empty body. Any other URL is 404 and emits nothing (F-4).
 
 - Command names are `noun.verb` in lowercase dots (`mailbox.list`, `message.get`). Event names are `noun.change` (`mail.messages_changed`). Wire field names are camelCase. C structs stay snake_case. The §2.3 names in the old plan map one to one: `mailbox_list` becomes `mailbox.list`, `mail://messages-changed` becomes `mail.messages_changed`.
@@ -158,7 +166,7 @@ int pav_protocol(const char *req_json, PavBytes *out);
   - window-state persistence: when to save, the debounce, clamping to the monitors the host reports, and the restored rectangle
   - every decision a URI scheme makes
 - Window state: the host sends raw facts to the core with `window.report {x, y, w, h, maximized, monitors}` on move, resize, and maximize. Before showing the window it asks `window.initial`, then applies the rectangle the core returns. Rust holds no saved-state struct and no timer.
-- URI schemes (`pav-cid`, `pav-blob`, `pav-link`): Rust forwards each request to `pav_protocol` under the L2 scheme-handler contract and never parses the URL, checks ownership, or picks a MIME type.
+- URI schemes (`pav-cid`, `pav-blob`, `pav-link`): Rust registers each scheme asynchronously, submits the request to `pav_protocol_submit`, and copies the status, headers, and body into the Tauri response when C replies. The WebKit thread does not wait on the file read (Andrew, 2026-12-31). Rust never parses the URL, checks ownership, or picks a MIME type. `pav_protocol` stays the synchronous seam the tests call.
 - The CLI socket listener and the CLI client are both C ([V-CLI.md](V-CLI.md)). One ELF. `main` calls `pav_cli_main` before the window. A subcommand returns an exit code and does not start the window. `main.rs` does not grow a subcommand parser. G-8's `pav_cli_main` stub stays until V-1. WebKit bytes are never inside the ELF. That ELF dynamically needs system `libwebkit2gtk`. There is no second ELF.
 - Review rule: a Rust change that is not a Tauri API call, a plugin registration, or plain forwarding needs a reason recorded in this Lock. Target after G-8: `lib.rs` under 200 lines, with no `serde` structs other than the forwarded `Value`.
 - Per-command Rust handlers (`status`, `prefs`, `save_layout`, `save_icons`, `save_kit`, `ui_log`) are deleted in G-3. G-8 moves the rest of today's `lib.rs` logic (window state, prefs struct conversion, workdir) into C. The capability file then lists `allow-core` and the plugin permissions only.
@@ -387,6 +395,7 @@ G-2 writes `docs/API.md` from this list. The planned header line is `API version
 - 2026-10-16 G-4. `mount` / `unmount`, `--pav-*` on the served sheets, harness. Andrew confirmed `make dev` and `make build` look unchanged. After that check, Shell zoom is 50%–200% and the other rows stay 5%–500%. Not pushed.
 - 2026-10-17 G-4 follow-ons closed. Session zoom stack, shared bar strut, icons on `--pav-bar-zoom`, toolbar rules held at 1px. `make test` is 67 Unity tests and 34 Vitest tests. D-4 is next. Not pushed.
 - 2026-10-18 The L3 Lock no longer execs `pavillion-gui`. One ELF calls `pav_cli_main` before the window. No phase was started.
+- 2026-12-31 Not a phase. The host submits each scheme request to `pav_protocol_submit`. Four C scheme workers run `pav_protocol`. `pav-blob` serves a saved remote picture when that remote account names the hash. The G Lock was written first. `PAVILLION_API_VERSION` stays 3. `make test`: 370 Unity, 2 Rust, 819 Vitest, exit 0. `make build` produced `dist/pavillion`. S-3 stays in progress. The agent does not commit.
 - 2026-10-19 Added the `windows-core` CI job (MSYS2 UCRT64, `make test`, no window, `continue-on-error` until G-6), beside `macos-core`. G-Q4 stays open.
 - 2026-10-19 G-Q4 resolved: MinGW (MSYS2 UCRT64) for the core, Tauri shell on `x86_64-pc-windows-gnu`, no Microsoft toolchain except WebView2. Small `_WIN32` guards so `make test` builds on the fake platform in `windows-core`.
 - 2026-10-20 Policy (Andrew): `macos-core` and `windows-core` are required CI jobs (no `continue-on-error`); a platform break is fixed in the same round. G-6 keeps the second-platform backend work only.

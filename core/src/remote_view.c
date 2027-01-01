@@ -6,10 +6,13 @@
 
 #include "dispatch.h"
 #include "pav_config.h"
+#include "pav_db.h"
 #include "pav_net.h"
 #include "pav_platform.h"
 #include "pav_sanitize.h"
 #include "pavillion.h"
+
+#include <sqlite3.h>
 
 #include <jansson.h>
 
@@ -505,57 +508,71 @@ static const char *accept_mime(const char *ctype, const void *bytes, size_t n) {
     return magic;
 }
 
-static char *b64_encode(const void *data, size_t n) {
-    static const char tab[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    const unsigned char *in = data;
-    size_t out_n = 4 * ((n + 2) / 3);
-    char *out;
-    size_t i;
-    size_t w = 0;
-
-    out = malloc(out_n + 1);
-    if (out == NULL) {
-        return NULL;
-    }
-    for (i = 0; i < n; i += 3) {
-        unsigned int v = (unsigned int)in[i] << 16;
-
-        if (i + 1 < n) {
-            v |= (unsigned int)in[i + 1] << 8;
-        }
-        if (i + 2 < n) {
-            v |= (unsigned int)in[i + 2];
-        }
-        out[w++] = tab[(v >> 18) & 63];
-        out[w++] = tab[(v >> 12) & 63];
-        out[w++] = i + 1 < n ? tab[(v >> 6) & 63] : '=';
-        out[w++] = i + 2 < n ? tab[v & 63] : '=';
-    }
-    out[w] = '\0';
-    return out;
+static int ra_unreserved(unsigned char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+           c == '.' || c == '~';
 }
 
-static char *make_data(const char *mime, const void *bytes, size_t n) {
-    char *b64;
+static char *make_blob_url(const char *ra, const char *hash) {
+    char enc[768];
+    size_t w = 0;
+    size_t i;
     char *out;
     int wrote;
 
-    b64 = b64_encode(bytes, n);
-    if (b64 == NULL) {
+    if (ra == NULL || ra[0] == '\0' || hash == NULL || strlen(hash) != 64) {
         return NULL;
     }
-    out = malloc(strlen(mime) + strlen(b64) + 32);
+    for (i = 0; ra[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)ra[i];
+
+        if (w + 4 >= sizeof(enc)) {
+            return NULL;
+        }
+        if (ra_unreserved(c)) {
+            enc[w++] = (char)c;
+        } else {
+            static const char hex[] = "0123456789ABCDEF";
+
+            enc[w++] = '%';
+            enc[w++] = hex[(c >> 4) & 15];
+            enc[w++] = hex[c & 15];
+        }
+    }
+    enc[w] = '\0';
+    out = malloc(w + 64 + 24);
     if (out == NULL) {
-        free(b64);
         return NULL;
     }
-    wrote = snprintf(out, strlen(mime) + strlen(b64) + 32, "data:%s;base64,%s", mime, b64);
-    free(b64);
+    wrote = snprintf(out, w + 64 + 24, "pav-blob://localhost/%s/%s", enc, hash);
     if (wrote < 0) {
         free(out);
         return NULL;
     }
     return out;
+}
+
+static int email_ra(int64_t rowid, char *ra, size_t ra_n) {
+    PavDbRead *read = NULL;
+    sqlite3_stmt *stmt = NULL;
+    const char *text;
+
+    if (rowid <= 0 || ra == NULL || ra_n == 0 || pav_db_read_begin(&read) != 0) {
+        return -1;
+    }
+    if (pav_db_prepare(pav_db_read_handle(read), "remote.ra", "SELECT ra_id FROM email WHERE rowid = ?", &stmt) != 0 ||
+        pav_db_bind_int64(stmt, 1, rowid) != 0 || pav_db_step(stmt) != SQLITE_ROW) {
+        pav_db_read_end(read);
+        return 1;
+    }
+    text = (const char *)sqlite3_column_text(stmt, 0);
+    if (text == NULL || text[0] == '\0' || strlen(text) + 1 > ra_n) {
+        pav_db_read_end(read);
+        return 1;
+    }
+    memcpy(ra, text, strlen(text) + 1);
+    pav_db_read_end(read);
+    return 0;
 }
 
 static int apply_plan(const char *html, const RemotePlan *plan, char **repl, char **out, int *embedded) {
@@ -694,24 +711,18 @@ static int challenge_reply(json_t *headers) {
 
 static int take_bytes(ImgFetch *img, const char *mime, const void *bytes, size_t n) {
     unsigned char *copy;
-    char *data;
 
     if (img == NULL || mime == NULL || bytes == NULL || n == 0 || n > img->image_max) {
         return -1;
     }
-    data = make_data(mime, bytes, n);
-    if (data == NULL) {
-        return -1;
-    }
     copy = malloc(n);
     if (copy == NULL) {
-        free(data);
         return -1;
     }
     memcpy(copy, bytes, n);
     free(img->data_url);
     free(img->raw);
-    img->data_url = data;
+    img->data_url = NULL;
     img->raw = copy;
     img->nbytes = n;
     img->ok = 1;
@@ -778,23 +789,30 @@ static int same_host_name(const char *a, const char *b) {
     return 1;
 }
 
-/* One hop: the request was http, and Location is https on the same host.
-   A relative Location is resolved onto that host as https. */
+/* One hop: Location is https on the same host. The request may be http or
+   https. A relative Location is resolved onto that host as https. */
 static int https_upgrade(const char *from, const char *loc, char *out, size_t n) {
     char from_host[256];
     char to_host[256];
     char built[REMOTE_URL_MAX + 1];
     const char *target = loc;
+    const char *rest;
     int wrote;
 
-    if (from == NULL || loc == NULL || out == NULL || strncmp(from, "http://", 7) != 0) {
+    if (from == NULL || loc == NULL || out == NULL) {
+        return -1;
+    }
+    if (strncmp(from, "https://", 8) == 0) {
+        rest = from + 8;
+    } else if (strncmp(from, "http://", 7) == 0) {
+        rest = from + 7;
+    } else {
         return -1;
     }
     if (host_of(from, from_host, sizeof(from_host)) != 0) {
         return -1;
     }
     if (loc[0] == '/' && loc[1] != '/') {
-        const char *rest = from + 7;
         const char *slash = strchr(rest, '/');
         size_t host_n = slash != NULL ? (size_t)(slash - rest) : strlen(rest);
 
@@ -853,13 +871,12 @@ static void watch(PavReq *req, int gen) {
     pthread_mutex_unlock(&g_mu);
 }
 
-static void finish_img(ImgFetch *img, char *data, size_t n) {
+static void finish_img(ImgFetch *img, int ok, size_t n) {
     RemoteBatch *batch = img->batch;
 
     pthread_mutex_lock(&batch->mu);
-    img->data_url = data;
     img->nbytes = n;
-    img->ok = data != NULL;
+    img->ok = ok;
     if (batch->left > 0) {
         batch->left--;
     }
@@ -869,7 +886,7 @@ static void finish_img(ImgFetch *img, char *data, size_t n) {
 
 static void on_img(PavReq *req, void *user) {
     ImgFetch *img = user;
-    char *data = NULL;
+    int ok = 0;
     size_t n = 0;
     char next[REMOTE_URL_MAX + 1];
     const char *loc;
@@ -901,7 +918,7 @@ static void on_img(PavReq *req, void *user) {
                 return;
             }
             unwatch(&img->req);
-            finish_img(img, NULL, 0);
+            finish_img(img, 0, 0);
             return;
         }
     }
@@ -913,9 +930,8 @@ static void on_img(PavReq *req, void *user) {
         const char *mime = accept_mime(header_type(req->resp_headers), req->body_out, req->body_out_len);
 
         if (mime != NULL && take_bytes(img, mime, req->body_out, req->body_out_len) == 0) {
-            data = img->data_url;
+            ok = 1;
             n = img->nbytes;
-            img->data_url = NULL;
         }
     }
     pav_net_free(req->body_out);
@@ -923,7 +939,7 @@ static void on_img(PavReq *req, void *user) {
     req->body_out_len = 0;
     json_decref(req->resp_headers);
     req->resp_headers = NULL;
-    finish_img(img, data, n);
+    finish_img(img, ok, n);
 }
 
 static void wait_batch(RemoteBatch *batch, int gen, int64_t start, int64_t budget_ms) {
@@ -1045,7 +1061,8 @@ int pav_remote_view_copy(int64_t email_rowid, char **out) {
     return 0;
 }
 
-int pav_remote_substitute(const char *html, const PavRemoteImage *images, size_t nimages, char **out, int *embedded) {
+int pav_remote_substitute(const char *ra, const char *html, const PavRemoteImage *images, size_t nimages, char **out,
+                          int *embedded) {
     RemotePlan plan;
     char *repl[REMOTE_FETCH_MAX];
     size_t i;
@@ -1078,14 +1095,80 @@ int pav_remote_substitute(const char *html, const PavRemoteImage *images, size_t
                 break;
             }
             mime = accept_mime(images[k].mime, images[k].bytes, images[k].len);
-            if (mime == NULL) {
+            if (mime == NULL || images[k].blob_id == NULL) {
                 break;
             }
-            repl[i] = make_data(mime, images[k].bytes, images[k].len);
+            repl[i] = make_blob_url(ra, images[k].blob_id);
             if (repl[i] != NULL) {
                 used += images[k].len;
             }
             break;
+        }
+    }
+    rc = apply_plan(html, &plan, repl, out, embedded);
+    for (i = 0; i < REMOTE_FETCH_MAX; i++) {
+        free(repl[i]);
+    }
+    plan_clear(&plan);
+    if (rc != 0) {
+        free(*out);
+        *out = NULL;
+        *embedded = 0;
+    }
+    return rc;
+}
+
+int pav_remote_saved_complete(int64_t email_rowid, const char *html) {
+    RemotePlan plan;
+    size_t i;
+    LoadCaps caps = saved_caps();
+
+    if (html == NULL || html[0] == '\0') {
+        return 0;
+    }
+    if (plan_html(html, &plan, caps.fetch_max) != 0) {
+        return 0;
+    }
+    if (plan.nurls == 0) {
+        plan_clear(&plan);
+        return 0;
+    }
+    for (i = 0; i < plan.nurls; i++) {
+        char hash[65];
+
+        if (pav_remote_cache_hash(email_rowid, plan.urls[i], hash, sizeof(hash)) != 0) {
+            plan_clear(&plan);
+            return 0;
+        }
+    }
+    plan_clear(&plan);
+    return 1;
+}
+
+int pav_remote_rewrite_saved(int64_t email_rowid, const char *ra, const char *html, char **out, int *embedded) {
+    RemotePlan plan;
+    char *repl[REMOTE_FETCH_MAX];
+    size_t i;
+    int rc;
+    LoadCaps caps = saved_caps();
+
+    if (out == NULL || embedded == NULL) {
+        return -1;
+    }
+    *out = NULL;
+    *embedded = 0;
+    if (html == NULL || html[0] == '\0') {
+        return 0;
+    }
+    if (plan_html(html, &plan, caps.fetch_max) != 0) {
+        return -1;
+    }
+    memset(repl, 0, sizeof(repl));
+    for (i = 0; i < plan.nurls; i++) {
+        char hash[65];
+
+        if (pav_remote_cache_hash(email_rowid, plan.urls[i], hash, sizeof(hash)) == 0) {
+            repl[i] = make_blob_url(ra, hash);
         }
     }
     rc = apply_plan(html, &plan, repl, out, embedded);
@@ -1296,23 +1379,33 @@ int pav_remote_view_load(int64_t email_rowid, const char *html, int gen, int *em
         free(got);
     }
     memset(repl, 0, sizeof(repl));
-    for (i = 0; i < plan.nurls; i++) {
-        if (batch->imgs[i].ok && batch->imgs[i].raw != NULL && batch->imgs[i].mime[0] != '\0') {
-            (void)pav_remote_cache_put(email_rowid, batch->imgs[i].orig, batch->imgs[i].raw, batch->imgs[i].nbytes,
-                                       batch->imgs[i].mime);
+    {
+        char ra[256];
+
+        ra[0] = '\0';
+        (void)email_ra(email_rowid, ra, sizeof(ra));
+        for (i = 0; i < plan.nurls; i++) {
+            char hash[65];
+
+            if (batch->imgs[i].ok && batch->imgs[i].raw != NULL && batch->imgs[i].mime[0] != '\0') {
+                (void)pav_remote_cache_put(email_rowid, batch->imgs[i].orig, batch->imgs[i].raw, batch->imgs[i].nbytes,
+                                           batch->imgs[i].mime);
+            }
+            if (!batch->imgs[i].ok) {
+                continue;
+            }
+            if (used + batch->imgs[i].nbytes > caps.total_max) {
+                continue;
+            }
+            if (ra[0] == '\0' || pav_remote_cache_hash(email_rowid, batch->imgs[i].orig, hash, sizeof(hash)) != 0) {
+                continue;
+            }
+            used += batch->imgs[i].nbytes;
+            repl[i] = make_blob_url(ra, hash);
+            if (repl[i] != NULL) {
+                count++;
+            }
         }
-        if (!batch->imgs[i].ok || batch->imgs[i].data_url == NULL) {
-            continue;
-        }
-        if (used + batch->imgs[i].nbytes > caps.total_max) {
-            free(batch->imgs[i].data_url);
-            batch->imgs[i].data_url = NULL;
-            continue;
-        }
-        used += batch->imgs[i].nbytes;
-        repl[i] = batch->imgs[i].data_url;
-        batch->imgs[i].data_url = NULL;
-        count++;
     }
     for (i = 0; i < REMOTE_FETCH_MAX; i++) {
         free(batch->imgs[i].data_url);

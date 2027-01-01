@@ -38,6 +38,16 @@ function cloneContext(value) {
   }
 }
 
+/* The Contacts letter stays in memory. A leftover session letter is dropped. */
+function tabContext(section, kind, value) {
+  const context = cloneContext(value);
+  if (!context || section !== "contacts" || kind !== "home" || !Object.prototype.hasOwnProperty.call(context, "letter")) {
+    return context;
+  }
+  delete context.letter;
+  return Object.keys(context).length === 0 ? null : context;
+}
+
 function titleOf(raw, kind, section) {
   let title = typeof raw.title === "string" ? raw.title.trim() : "";
   if (title.length > 200) {
@@ -84,7 +94,7 @@ export function clampTab(raw, index) {
     key,
     title: titleOf(raw, kind, section),
     icon,
-    context: cloneContext(raw.context),
+    context: tabContext(section, kind, raw.context),
     pinned: kind !== "home" && raw.pinned === true,
     muted: kind === "browse" && raw.muted === true,
     order,

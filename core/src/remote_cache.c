@@ -157,6 +157,38 @@ static int save_job(void *ctx, sqlite3 *db) {
     return 0;
 }
 
+int pav_remote_cache_hash(int64_t email_rowid, const char *url, char *hash, size_t hash_n) {
+    PavDbRead *read = NULL;
+    sqlite3_stmt *stmt = NULL;
+    const char *got;
+
+    if (hash == NULL || hash_n < 65) {
+        return -1;
+    }
+    hash[0] = '\0';
+    if (email_rowid <= 0 || url == NULL || url[0] == '\0') {
+        return 1;
+    }
+    if (pav_db_read_begin(&read) != 0) {
+        return -1;
+    }
+    if (pav_db_prepare(pav_db_read_handle(read), "remote.cache.hash",
+                       "SELECT blob_id FROM remote_image WHERE email_rowid = ? AND url = ? LIMIT 1", &stmt) != 0 ||
+        pav_db_bind_int64(stmt, 1, email_rowid) != 0 || pav_db_bind_text(stmt, 2, url) != 0 ||
+        pav_db_step(stmt) != SQLITE_ROW) {
+        pav_db_read_end(read);
+        return 1;
+    }
+    got = (const char *)sqlite3_column_text(stmt, 0);
+    if (got == NULL || strlen(got) != 64) {
+        pav_db_read_end(read);
+        return 1;
+    }
+    memcpy(hash, got, 65);
+    pav_db_read_end(read);
+    return 0;
+}
+
 int pav_remote_cache_put(int64_t email_rowid, const char *url, const void *bytes, size_t n, const char *mime) {
     CacheSave save;
 

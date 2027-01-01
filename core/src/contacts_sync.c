@@ -429,6 +429,110 @@ static char *contact_emails_json(const json_t *card) {
     return text;
 }
 
+static int ascii_equal_ci(const char *a, const char *b) {
+    if (a == NULL || b == NULL) {
+        return a == b;
+    }
+    while (*a != '\0' && *b != '\0') {
+        unsigned char ca = (unsigned char)*a;
+        unsigned char cb = (unsigned char)*b;
+
+        if (ca >= 'A' && ca <= 'Z') {
+            ca = (unsigned char)(ca - 'A' + 'a');
+        }
+        if (cb >= 'A' && cb <= 'Z') {
+            cb = (unsigned char)(cb - 'A' + 'a');
+        }
+        if (ca != cb) {
+            return 0;
+        }
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+static int email_kind_is(const json_t *item, const char *want) {
+    json_t *contexts = json_object_get((json_t *)item, "contexts");
+    const char *type = json_string_value(json_object_get((json_t *)item, "type"));
+    const char *key;
+    json_t *val;
+
+    if (type != NULL && ascii_equal_ci(type, want)) {
+        return 1;
+    }
+    if (!json_is_object(contexts)) {
+        return 0;
+    }
+    json_object_foreach(contexts, key, val) {
+        if (json_is_true(val) && ascii_equal_ci(key, want)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void contact_primary_email(const json_t *card, const json_t *emails, char *out, size_t n) {
+    const char *key;
+    json_t *val;
+    const char *personal = NULL;
+    const char *work = NULL;
+    const char *first = NULL;
+    size_t i;
+
+    if (out == NULL || n == 0) {
+        return;
+    }
+    out[0] = '\0';
+    if (json_is_object(json_object_get((json_t *)card, "emails"))) {
+        json_object_foreach(json_object_get((json_t *)card, "emails"), key, val) {
+            const char *addr = json_string_value(json_object_get(val, "address"));
+            json_t *pref = json_object_get(val, "pref");
+
+            (void)key;
+            if (addr == NULL || addr[0] == '\0') {
+                continue;
+            }
+            if (json_is_integer(pref) && json_integer_value(pref) == 1) {
+                copy_fit(out, n, addr);
+                return;
+            }
+            if (personal == NULL &&
+                (email_kind_is(val, "personal") || email_kind_is(val, "home") || email_kind_is(val, "private"))) {
+                personal = addr;
+            }
+            if (work == NULL && email_kind_is(val, "work")) {
+                work = addr;
+            }
+            if (first == NULL) {
+                first = addr;
+            }
+        }
+    }
+    if (personal != NULL) {
+        copy_fit(out, n, personal);
+        return;
+    }
+    if (work != NULL) {
+        copy_fit(out, n, work);
+        return;
+    }
+    if (first != NULL) {
+        copy_fit(out, n, first);
+        return;
+    }
+    if (json_is_array((json_t *)emails)) {
+        for (i = 0; i < json_array_size((json_t *)emails); i++) {
+            const char *addr = json_string_value(json_array_get((json_t *)emails, i));
+
+            if (addr != NULL && addr[0] != '\0') {
+                copy_fit(out, n, addr);
+                return;
+            }
+        }
+    }
+}
+
 static int contact_fts_delete_row(sqlite3 *db, int64_t rowid, const char *full, const char *emails, const char *org,
                                   const char *notes) {
     sqlite3_stmt *stmt = NULL;
@@ -2163,12 +2267,14 @@ int pav_cmd_contact_list(json_t *args, json_t **data, PavError *err) {
         char composite[384];
         char org[256];
         char phone[128];
+        char primary[320];
         char first;
         int wrote;
         int keep = 1;
 
         org[0] = '\0';
         phone[0] = '\0';
+        primary[0] = '\0';
         if (json_is_object(card)) {
             json_t *omaps = json_object_get(card, "organizations");
             json_t *phones = json_object_get(card, "phones");
@@ -2198,7 +2304,15 @@ int pav_cmd_contact_list(json_t *args, json_t **data, PavError *err) {
                 }
             }
         }
+        contact_primary_email(card, NULL, primary, sizeof(primary));
+        if (primary[0] == '\0') {
+            json_t *listed = parse_or_null(emails);
+
+            contact_primary_email(NULL, listed, primary, sizeof(primary));
+            json_decref(listed);
+        }
         json_decref(card);
+        card = NULL;
         if (book_id != NULL) {
             json_t *arr = books != NULL ? json_loads(books, 0, NULL) : NULL;
             size_t bi;
@@ -2281,6 +2395,7 @@ int pav_cmd_contact_list(json_t *args, json_t **data, PavError *err) {
                 put_json(obj, "allowRemote", json_boolean(sqlite3_column_int(stmt, 7) ? 1 : 0)) != 0 ||
                 put_json(obj, "created", json_integer(created)) != 0 ||
                 put_json(obj, "updated", json_integer(updated)) != 0 || put_json(obj, "marks", marks) != 0 ||
+                put_text(obj, "primaryEmail", primary) != 0 ||
                 json_array_append_new(rows, obj) != 0) {
                 json_decref(marks);
                 json_decref(emails_json);
@@ -2306,5 +2421,491 @@ int pav_cmd_contact_list(json_t *args, json_t **data, PavError *err) {
         return -1;
     }
     *data = root;
+    return 0;
+}
+
+static int contact_known_key(const char *key) {
+    static const char *known[] = {
+        "@type",          "version",     "uid",           "kind",         "language",
+        "prodId",         "created",     "updated",       "name",         "nicknames",
+        "emails",         "phones",      "addresses",     "organizations","titles",
+        "notes",          "anniversaries","photos",       "onlineServices","addressBookIds",
+        "speakToAs",      "relatedTo",   "personalInfo",  "calendars",    "schedulingAddresses",
+        "cryptoKeys",     "directories", "links",         "preferredLanguages", "media",
+        "localizations",  "id",          NULL};
+    int i;
+
+    if (key == NULL) {
+        return 0;
+    }
+    for (i = 0; known[i] != NULL; i++) {
+        if (strcmp(key, known[i]) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int contact_merge_unknown(json_t *card, const char *old_json) {
+    json_t *old;
+    const char *key;
+    json_t *val;
+
+    if (!json_is_object(card) || old_json == NULL) {
+        return 0;
+    }
+    old = json_loads(old_json, 0, NULL);
+    if (!json_is_object(old)) {
+        json_decref(old);
+        return 0;
+    }
+    json_object_foreach(old, key, val) {
+        if (!contact_known_key(key) && json_object_get(card, key) == NULL) {
+            if (json_object_set(card, key, val) != 0) {
+                json_decref(old);
+                return -1;
+            }
+        }
+    }
+    json_decref(old);
+    return 0;
+}
+
+static int contact_store_card(sqlite3 *db, const char *ra_id, const char *id, json_t *card, int allow_remote,
+                              const char *keywords, int64_t created, int64_t updated) {
+    char *full = NULL;
+    char *emails_txt = NULL;
+    char *org = NULL;
+    char *notes = NULL;
+    char *sort = NULL;
+    char *books = NULL;
+    char *emails = NULL;
+    char *card_json = NULL;
+    const char *uid;
+    int64_t old_row = 0;
+    char *old_full = NULL;
+    char *old_emails = NULL;
+    char *old_org = NULL;
+    char *old_notes = NULL;
+    char *old_card = NULL;
+    sqlite3_stmt *stmt = NULL;
+    int had;
+
+    if (!json_is_object(card) || contact_fts_text(card, &full, &emails_txt, &org, &notes) != 0) {
+        free(full);
+        free(emails_txt);
+        free(org);
+        free(notes);
+        return -1;
+    }
+    sort = contact_sort_name(card, full);
+    books = contact_book_ids(card);
+    emails = contact_emails_json(card);
+    card_json = json_dumps(card, JSON_COMPACT);
+    uid = json_string_value(json_object_get(card, "uid"));
+    had = contact_old_fts(db, ra_id, id, &old_row, &old_full, &old_emails, &old_org, &old_notes, &old_card);
+    if (had < 0 || sort == NULL || books == NULL || emails == NULL || card_json == NULL) {
+        free(full);
+        free(emails_txt);
+        free(org);
+        free(notes);
+        free(sort);
+        free(books);
+        free(emails);
+        free(card_json);
+        free(old_full);
+        free(old_emails);
+        free(old_org);
+        free(old_notes);
+        free(old_card);
+        return -1;
+    }
+    if (had && contact_fts_delete_row(db, old_row, old_full, old_emails, old_org, old_notes) != 0) {
+        free(full);
+        free(emails_txt);
+        free(org);
+        free(notes);
+        free(sort);
+        free(books);
+        free(emails);
+        free(card_json);
+        free(old_full);
+        free(old_emails);
+        free(old_org);
+        free(old_notes);
+        free(old_card);
+        return -1;
+    }
+    if (pav_db_prepare(db, "op.card_upsert",
+                       "INSERT INTO contact (ra_id, id, book_ids, uid, full_name, sort_name, emails_json, card_json, "
+                       "allow_remote, created, updated, keywords) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                       "ON CONFLICT(ra_id, id) DO UPDATE SET book_ids = excluded.book_ids, uid = excluded.uid, "
+                       "full_name = excluded.full_name, sort_name = excluded.sort_name, emails_json = excluded.emails_json, "
+                       "card_json = excluded.card_json, created = excluded.created, updated = excluded.updated",
+                       &stmt) != 0 ||
+        pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, id) != 0 ||
+        pav_db_bind_text(stmt, 3, books) != 0 || pav_db_bind_text(stmt, 4, uid) != 0 ||
+        pav_db_bind_text(stmt, 5, full) != 0 || pav_db_bind_text(stmt, 6, sort) != 0 ||
+        pav_db_bind_text(stmt, 7, emails) != 0 || pav_db_bind_text(stmt, 8, card_json) != 0 ||
+        pav_db_bind_int(stmt, 9, allow_remote ? 1 : 0) != 0 || pav_db_bind_int64(stmt, 10, created) != 0 ||
+        pav_db_bind_int64(stmt, 11, updated) != 0 ||
+        pav_db_bind_text(stmt, 12, keywords != NULL ? keywords : "{}") != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+        free(full);
+        free(emails_txt);
+        free(org);
+        free(notes);
+        free(sort);
+        free(books);
+        free(emails);
+        free(card_json);
+        free(old_full);
+        free(old_emails);
+        free(old_org);
+        free(old_notes);
+        free(old_card);
+        return -1;
+    }
+    if (!had) {
+        old_row = sqlite3_last_insert_rowid(db);
+    }
+    if (contact_fts_insert_row(db, old_row, full, emails_txt, org, notes) != 0) {
+        free(full);
+        free(emails_txt);
+        free(org);
+        free(notes);
+        free(sort);
+        free(books);
+        free(emails);
+        free(card_json);
+        free(old_full);
+        free(old_emails);
+        free(old_org);
+        free(old_notes);
+        free(old_card);
+        return -1;
+    }
+    free(full);
+    free(emails_txt);
+    free(org);
+    free(notes);
+    free(sort);
+    free(books);
+    free(emails);
+    free(card_json);
+    free(old_full);
+    free(old_emails);
+    free(old_org);
+    free(old_notes);
+    free(old_card);
+    return 0;
+}
+
+int pav_contact_load_card(sqlite3 *db, const char *ra_id, const char *id, char **card_json) {
+    sqlite3_stmt *stmt = NULL;
+    const char *text;
+
+    if (card_json == NULL) {
+        return -1;
+    }
+    *card_json = NULL;
+    if (sqlite3_prepare_v2(db, "SELECT card_json FROM contact WHERE ra_id = ? AND id = ?", -1, &stmt, NULL) !=
+        SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_text(stmt, 1, ra_id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, id, -1, SQLITE_TRANSIENT);
+    if (sqlite3_step(stmt) != SQLITE_ROW) {
+        sqlite3_finalize(stmt);
+        return 1;
+    }
+    text = (const char *)sqlite3_column_text(stmt, 0);
+    *card_json = strdup(text != NULL ? text : "{}");
+    sqlite3_finalize(stmt);
+    return *card_json != NULL ? 0 : -1;
+}
+
+int pav_contact_write_row(sqlite3 *db, const char *ra_id, const char *id, json_t *card, int create, int64_t now_ms) {
+    sqlite3_stmt *stmt = NULL;
+    json_t *copy;
+    char *old_json = NULL;
+    int allow = 0;
+    char *keywords = NULL;
+    int64_t created = now_ms;
+    int64_t updated = now_ms;
+    int had;
+    int rc;
+
+    if (db == NULL || ra_id == NULL || id == NULL || !json_is_object(card)) {
+        return -1;
+    }
+    copy = json_deep_copy(card);
+    if (copy == NULL) {
+        return -1;
+    }
+    json_object_del(copy, "id");
+    had = pav_contact_load_card(db, ra_id, id, &old_json);
+    if (had < 0) {
+        json_decref(copy);
+        return -1;
+    }
+    if (!create && had == 1) {
+        json_decref(copy);
+        free(old_json);
+        return 1;
+    }
+    if (had == 0) {
+        if (contact_merge_unknown(copy, old_json) != 0) {
+            json_decref(copy);
+            free(old_json);
+            return -1;
+        }
+        if (sqlite3_prepare_v2(db,
+                               "SELECT allow_remote, IFNULL(keywords, '{}'), created, updated FROM contact "
+                               "WHERE ra_id = ? AND id = ?",
+                               -1, &stmt, NULL) != SQLITE_OK) {
+            json_decref(copy);
+            free(old_json);
+            return -1;
+        }
+        sqlite3_bind_text(stmt, 1, ra_id, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 2, id, -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            const char *kw = (const char *)sqlite3_column_text(stmt, 1);
+
+            allow = sqlite3_column_int(stmt, 0) ? 1 : 0;
+            keywords = strdup(kw != NULL ? kw : "{}");
+            created = sqlite3_column_int64(stmt, 2);
+            if (created <= 0) {
+                created = now_ms;
+            }
+        }
+        sqlite3_finalize(stmt);
+    }
+    rc = contact_store_card(db, ra_id, id, copy, allow, keywords != NULL ? keywords : "{}", created, updated);
+    json_decref(copy);
+    free(old_json);
+    free(keywords);
+    return rc;
+}
+
+int pav_contact_delete_row(sqlite3 *db, const char *ra_id, const char *id, char **card_json, int *allow_remote,
+                           char **keywords, int64_t *created, int64_t *updated) {
+    sqlite3_stmt *stmt = NULL;
+    int64_t rowid = 0;
+    char *full = NULL;
+    char *emails = NULL;
+    char *org = NULL;
+    char *notes = NULL;
+    char *old_card = NULL;
+    int had;
+
+    if (card_json != NULL) {
+        *card_json = NULL;
+    }
+    if (keywords != NULL) {
+        *keywords = NULL;
+    }
+    had = contact_old_fts(db, ra_id, id, &rowid, &full, &emails, &org, &notes, &old_card);
+    if (had < 0) {
+        free(full);
+        free(emails);
+        free(org);
+        free(notes);
+        free(old_card);
+        return -1;
+    }
+    if (had == 0) {
+        free(full);
+        free(emails);
+        free(org);
+        free(notes);
+        free(old_card);
+        return 1;
+    }
+    if (sqlite3_prepare_v2(db,
+                           "SELECT allow_remote, IFNULL(keywords, '{}'), created, updated FROM contact "
+                           "WHERE ra_id = ? AND id = ?",
+                           -1, &stmt, NULL) != SQLITE_OK) {
+        free(full);
+        free(emails);
+        free(org);
+        free(notes);
+        free(old_card);
+        return -1;
+    }
+    sqlite3_bind_text(stmt, 1, ra_id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, id, -1, SQLITE_TRANSIENT);
+    if (sqlite3_step(stmt) != SQLITE_ROW) {
+        sqlite3_finalize(stmt);
+        free(full);
+        free(emails);
+        free(org);
+        free(notes);
+        free(old_card);
+        return 1;
+    }
+    if (allow_remote != NULL) {
+        *allow_remote = sqlite3_column_int(stmt, 0) ? 1 : 0;
+    }
+    if (keywords != NULL) {
+        const char *kw = (const char *)sqlite3_column_text(stmt, 1);
+
+        *keywords = strdup(kw != NULL ? kw : "{}");
+    }
+    if (created != NULL) {
+        *created = sqlite3_column_int64(stmt, 2);
+    }
+    if (updated != NULL) {
+        *updated = sqlite3_column_int64(stmt, 3);
+    }
+    sqlite3_finalize(stmt);
+    if (contact_fts_delete_row(db, rowid, full, emails, org, notes) != 0 ||
+        pav_db_prepare(db, "op.card_del", "DELETE FROM contact WHERE ra_id = ? AND id = ?", &stmt) != 0 ||
+        pav_db_bind_text(stmt, 1, ra_id) != 0 || pav_db_bind_text(stmt, 2, id) != 0 ||
+        pav_db_step(stmt) != SQLITE_DONE) {
+        free(full);
+        free(emails);
+        free(org);
+        free(notes);
+        free(old_card);
+        if (keywords != NULL) {
+            free(*keywords);
+            *keywords = NULL;
+        }
+        return -1;
+    }
+    if (card_json != NULL) {
+        *card_json = old_card;
+        old_card = NULL;
+    }
+    free(full);
+    free(emails);
+    free(org);
+    free(notes);
+    free(old_card);
+    return 0;
+}
+
+int pav_contact_restore_row(sqlite3 *db, const char *ra_id, const char *id, const char *card_json, int allow_remote,
+                            const char *keywords, int64_t created, int64_t updated) {
+    json_t *card = card_json != NULL ? json_loads(card_json, 0, NULL) : NULL;
+    int rc;
+
+    if (!json_is_object(card)) {
+        json_decref(card);
+        return -1;
+    }
+    rc = contact_store_card(db, ra_id, id, card, allow_remote, keywords, created, updated);
+    json_decref(card);
+    return rc;
+}
+
+int pav_contact_remap_id(sqlite3 *db, const char *ra_id, const char *from_id, const char *to_id) {
+    sqlite3_stmt *stmt = NULL;
+
+    if (from_id == NULL || to_id == NULL || strcmp(from_id, to_id) == 0) {
+        return 0;
+    }
+    if (pav_db_prepare(db, "op.card_reid", "UPDATE contact SET id = ? WHERE ra_id = ? AND id = ?", &stmt) != 0 ||
+        pav_db_bind_text(stmt, 1, to_id) != 0 || pav_db_bind_text(stmt, 2, ra_id) != 0 ||
+        pav_db_bind_text(stmt, 3, from_id) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+        return -1;
+    }
+    return 0;
+}
+
+int pav_contact_set_allow(sqlite3 *db, const char *ra_id, const char *id, int allow) {
+    sqlite3_stmt *stmt = NULL;
+
+    if (pav_db_prepare(db, "op.card_allow", "UPDATE contact SET allow_remote = ? WHERE ra_id = ? AND id = ?", &stmt) !=
+            0 ||
+        pav_db_bind_int(stmt, 1, allow ? 1 : 0) != 0 || pav_db_bind_text(stmt, 2, ra_id) != 0 ||
+        pav_db_bind_text(stmt, 3, id) != 0 || pav_db_step(stmt) != SQLITE_DONE) {
+        return -1;
+    }
+    return sqlite3_changes(db) > 0 ? 0 : 1;
+}
+
+typedef struct AllowWrite {
+    char ra_id[256];
+    char id[128];
+    int allow;
+    int missing;
+} AllowWrite;
+
+static int allow_write_job(void *ctx, sqlite3 *db) {
+    AllowWrite *w = ctx;
+    int rc = pav_contact_set_allow(db, w->ra_id, w->id, w->allow);
+
+    if (rc == 1) {
+        w->missing = 1;
+        return 0;
+    }
+    return rc;
+}
+
+int pav_cmd_contact_allow_remote(json_t *args, json_t **data, PavError *err) {
+    const char *key;
+    json_t *value;
+    const char *id = NULL;
+    int allow = -1;
+    char ra[256];
+    char server[128];
+    AllowWrite job;
+
+    if (data == NULL) {
+        pav_error_set(err, "internal", "missing data", 0);
+        return -1;
+    }
+    *data = NULL;
+    if (!json_is_object(args)) {
+        pav_error_set(err, "bad_args", "arguments must be an object", 0);
+        return -1;
+    }
+    json_object_foreach(args, key, value) {
+        if (strcmp(key, "id") == 0) {
+            if (!json_is_string(value) || json_string_value(value)[0] == '\0') {
+                pav_error_set(err, "bad_args", "id must be a non-empty string", 0);
+                return -1;
+            }
+            id = json_string_value(value);
+        } else if (strcmp(key, "allow") == 0) {
+            if (!json_is_boolean(value)) {
+                pav_error_set(err, "bad_args", "allow must be a boolean", 0);
+                return -1;
+            }
+            allow = json_is_true(value) ? 1 : 0;
+        } else {
+            char buf[128];
+
+            snprintf(buf, sizeof(buf), "unknown argument %s", key);
+            pav_error_set(err, "bad_args", buf, 0);
+            return -1;
+        }
+    }
+    if (id == NULL || allow < 0 || split_composite(id, ra, sizeof(ra), server, sizeof(server)) != 0) {
+        pav_error_set(err, "bad_args", "id must be <raId>/<contactId> and allow is required", 0);
+        return -1;
+    }
+    if (!list_ready(err)) {
+        return -1;
+    }
+    memset(&job, 0, sizeof(job));
+    copy_fit(job.ra_id, sizeof(job.ra_id), ra);
+    copy_fit(job.id, sizeof(job.id), server);
+    job.allow = allow;
+    if (pav_db_call(allow_write_job, &job) != 0) {
+        pav_error_set(err, "internal", "cannot set allow_remote", 0);
+        return -1;
+    }
+    if (job.missing) {
+        pav_error_set(err, "not_found", "contact not found", 0);
+        return -1;
+    }
+    *data = json_object();
+    if (*data == NULL) {
+        pav_error_set(err, "internal", "out of memory", 0);
+        return -1;
+    }
     return 0;
 }

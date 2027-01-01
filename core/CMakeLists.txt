@@ -123,6 +123,7 @@ add_library(pavillion_core STATIC
      src/recent.c
      src/text_stats.c
      src/work.c
+     src/scheme_pool.c
      src/remote_view.c
      src/remote_cache.c
      src/browser_fetch.c

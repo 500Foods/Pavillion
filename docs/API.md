@@ -352,9 +352,11 @@ Creates or updates one calendar.
 
 ### contact.allow_remote
 
-State: planned (S-3)
+State: real (S-3)
 
-`{id, allow}`. `id` is a contact id. `allow` is boolean. Sets the local `contact.allow_remote` flag. The flag is not written into `card_json` and it is not sent to the server. `contact.save` does not change it. An unknown id is `not_found`.
+`{id, allow}`. `id` is a contact id. `allow` is boolean. Sets the local `contact.allow_remote` flag. The flag is not written into `card_json` and it is not sent to the server. `contact.save` does not change it. An unknown id is `not_found`. Result: `{}`. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### contact.autocomplete
 
@@ -366,9 +368,11 @@ Errors: `bad_args`, `not_ready`, `internal`.
 
 ### contact.delete
 
-State: planned (S-3)
+State: real (S-3)
 
-Deletes one contact through the op queue.
+Deletes one contact through the op queue (`ContactCard/set`). Args: `{id}`. `id` is `<raId>/<contactId>`. Returns `{opId}`. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### contact.export
 
@@ -392,21 +396,31 @@ State: planned (S-4)
 
 Imports vCard or JSContact.
 
+### contact.move
+
+State: real (S-3)
+
+Moves one contact into one address book. Args: `{id, bookId}`. `id` is `<raId>/<contactId>`. `bookId` is `<raId>/<bookId>`. The card leaves every book it is in and lands only in the chosen book. A book on the same remote account rewrites `addressBookIds` through `ContactCard/set`. A book on another remote account creates the card there, copies `allow_remote`, marks, and photo blobs, then deletes the original. The book that is already the card's only book is a no-op and returns `{id}` with no `opId`. Otherwise the result is `{id, opId, opIds}`. `id` is the card after the move. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
+
 ### contact.list
 
 State: real (S-1)
 
 Args: `{bookId?, smartId?, letter?, query?, offset, limit}`. `bookId` is `<raId>/<bookId>`. `smartId` is a stored collection id. `letter` is `A`–`Z` or `0-9`. A missing letter lists every letter. `query` is a contact search. `offset` is an integer `>= 0`. `limit` is an integer from 1 to 10000. `offset` and `limit` are required.
 
-Result: `{contacts:[{id, raId, accountId, fullName, sortName, emails, bookIds, organization, phone, allowRemote, created, updated, marks}], total}`. `id` is `<raId>/<contactId>`. `emails` and `bookIds` are arrays. `marks` is the six names that are on. Rows are ordered by `sortName`, then `fullName`. A `smartId` lists that collection, including nested collections and a stored search query. Adding `marks` does not bump `PAVILLION_API_VERSION`.
+Result: `{contacts:[{id, raId, accountId, fullName, sortName, emails, bookIds, organization, phone, allowRemote, created, updated, marks, primaryEmail}], total}`. `id` is `<raId>/<contactId>`. `emails` and `bookIds` are arrays. `emails` lists every address on the card. `primaryEmail` is the address with JSContact `pref` 1, or Personal, then Work, then the first other filled email when none is marked (Andrew, 2026-12-31). `marks` is the six names that are on. Rows are ordered by `sortName`, then `fullName`. A `smartId` lists that collection, including nested collections and a stored search query. Adding `marks` or `primaryEmail` does not bump `PAVILLION_API_VERSION`.
 
 Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### contact.save
 
-State: planned (S-3)
+State: real (S-3)
 
-Creates or updates one contact through the op queue. It does not change `allow_remote`.
+Creates or updates one contact through the op queue (`ContactCard/set`). Args: `{card, id?, bookId?, photoPng?}`. `card` is a JSContact object. `id` is `<raId>/<contactId>` for an update. A create omits `id` and requires `bookId` as `<raId>/<bookId>`. `photoPng` is a base64 PNG. The core stores it as a blob and writes `photos` on the card. Unknown JSContact fields already stored stay. `allow_remote` stays. Returns `{id, opId}`. Adding this command does not bump `PAVILLION_API_VERSION`.
+
+Errors: `bad_args`, `not_found`, `not_ready`, `internal`.
 
 ### contactsmart.create
 
@@ -892,9 +906,9 @@ State: real (N-1)
 
 One stored message. Args: `{id, allowRemote, trusted, headers}`. `id` is `msg:<ra_id>:<emailId>`, the same non-splitting shape as a mailbox id. `allowRemote` is a boolean and defaults to false. `trusted` is a boolean and defaults to false. `headers` is a boolean and defaults to false. Any other key, a missing or empty id, an id that does not start with `msg:`, a non-boolean `allowRemote`, a non-boolean `trusted`, or a non-boolean `headers` is `bad_args`. A well-formed id that is not a stored row is `not_found`. Adding `trusted` does not bump `PAVILLION_API_VERSION`. Adding `headers` does not bump it either.
 
-A cached body is returned when `body_state` is `fetched` and every stored body file is still on disk. When `body_cache.store_version` is missing or behind the current store version, that open downloads the raw message once and stores the current parse. A failed upgrade still returns the old cache. Anything else fetches. When an HTML file is present, this command uses the sanitized files written when the body was stored, writes them first if they are missing or stale, and returns `htmlUrl`, `htmlBytes`, `links`, and `linkText`. `htmlBytes` is the size of the HTML `pav-html` will serve for this viewing. `hasRemote` is true when that HTML referred to a remote image. `allowRemote` false serves the blocked file for this viewing and drops a loaded viewing. `allowRemote` true sanitizes the raw HTML again with those remote addresses kept, fetches the images for this viewing, rewrites them to `data:` URLs, and does not write the cached sanitized files. A picture already saved for that email and URL is read from the shared store. A new successful fetch is written to the shared store and `remote_image`. A fetch follows one same-host `http` to `https` redirect. A `cf-mitigated: challenge` reply retries that URL in the hidden browser view. That view keeps bytes only when the loaded resource is that same URL. If that fetch does not return the picture, Load tries that URL two more times. After the third miss, that picture stays the pixel. `remoteLoaded` is true only when at least one image was embedded. When this call has `allowRemote` true, `attachments` includes each saved remote picture.
+A cached body is returned when `body_state` is `fetched` and every stored body file is still on disk. When `body_cache.store_version` is missing or behind the current store version, that open downloads the raw message once and stores the current parse. A failed upgrade still returns the old cache. Anything else fetches. When an HTML file is present, this command uses the sanitized files written when the body was stored, writes them first if they are missing or stale, and returns `htmlUrl`, `htmlBytes`, `links`, and `linkText`. `htmlBytes` is the size of the HTML `pav-html` will serve for this viewing. `hasRemote` is true when that HTML referred to a remote image. `allowRemote` false serves the blocked file for this viewing and drops a loaded viewing. `allowRemote` true serves the stored loaded file when that file is current. Otherwise it sanitizes the raw HTML again with those remote addresses kept, fetches the images, rewrites each saved picture to `pav-blob://localhost/<raId>/<hash>`, writes `body-load:<rowid>` and `body-load-trusted:<rowid>`, and does not write the cached sanitized files. A picture already saved for that email and URL is read from the shared store. Arrival-time fetch writes those loaded files after the pictures are saved. A new successful fetch is written to the shared store and `remote_image`. A fetch follows one same-host redirect when `Location` is `https`, including a relative `Location`. The request may be `http` or `https`. A `cf-mitigated: challenge` reply retries that URL in the hidden browser view. That view keeps bytes only when the loaded resource is that same URL. If that fetch does not return the picture, Load tries that URL two more times. After the third miss, that picture stays the pixel. `remoteLoaded` is true only when at least one image was embedded. When this call has `allowRemote` true, `attachments` includes each saved remote picture.
 
-`trusted` true serves the cached trusted file, which keeps a checkbox `input` and a `label` `for`, and which writes chart tooltips as `data-pav-tip`. Scripts stay out. An untrusted file writes no chart tip. That file is written with the untrusted file. It does not replace the untrusted file. `trusted` false, or the next `message.get` that omits it, serves the untrusted file and drops a loaded slot unless `allowRemote` installed one. Leaving the message, which is the next `message.get` with `allowRemote` false and `trusted` false, drops that copy. A failed image stays the pixel. Attachment rows carry part id, name, mime, size, cid, disposition, and the leaf hash when that parse stored it. Embedded Content also includes each `data:image` picture and each top-level inline SVG drawing extracted from the stored HTML. Those rows use part ids `html:img:<n>` and `html:svg:<n>`. When this call has `allowRemote` true, Embedded Content also includes each saved remote picture as part id `remote:<n>`. Before Load, those remote rows are omitted. A Content-ID leaf is served on `pav-cid` when that cid belongs to that email. Other attachment bytes stay in the shared store after the parse. `pav-blob://<raId>/<hash>` serves a stored leaf when that remote account names the hash. The page asks with `pav-blob://localhost/<raId>/<hash>`. Opening and saving them is `attachment.open`, `attachment.save`, and `attachment.save_all`. A cached body whose store version is behind, or whose cid leaf is missing, downloads the raw message once and splits every leaf into the profile-wide store. When the cached sanitizer version is older, and the letter has Content-ID parts, that open downloads the raw message again and stores those parts again. `headers` true downloads the raw message once when `body-head:<rowid>` is missing, and writes that header block.
+`trusted` true serves the cached trusted file, which keeps a checkbox `input` and a `label` `for`, and which writes chart tooltips as `data-pav-tip`. Scripts stay out. An untrusted file writes no chart tip. That file is written with the untrusted file. It does not replace the untrusted file. `trusted` false, or the next `message.get` that omits it, serves the untrusted file and drops a loaded slot unless `allowRemote` installed one. Leaving the message, which is the next `message.get` with `allowRemote` false and `trusted` false, serves the blocked file. The loaded files stay. A failed image stays the pixel. Attachment rows carry part id, name, mime, size, cid, disposition, and the leaf hash when that parse stored it. Embedded Content also includes each `data:image` picture and each top-level inline SVG drawing extracted from the stored HTML. Those rows use part ids `html:img:<n>` and `html:svg:<n>`. When this call has `allowRemote` true, Embedded Content also includes each saved remote picture as part id `remote:<n>`. Before Load, those remote rows are omitted. A Content-ID leaf is served on `pav-cid` when that cid belongs to that email. Other attachment bytes stay in the shared store after the parse. `pav-blob://<raId>/<hash>` serves a stored leaf when that remote account names the hash. The page asks with `pav-blob://localhost/<raId>/<hash>`. Opening and saving them is `attachment.open`, `attachment.save`, and `attachment.save_all`. A cached body whose store version is behind, or whose cid leaf is missing, downloads the raw message once and splits every leaf into the profile-wide store. When the cached sanitizer version is older, and the letter has Content-ID parts, that open downloads the raw message again and stores those parts again. `headers` true downloads the raw message once when `body-head:<rowid>` is missing, and writes that header block.
 
 Result:
 
@@ -1003,7 +1017,7 @@ Result:
 
 `messages` is at most `preferences.cache.listRows` (default 10,000, from 1 to 10,000). `total` counts every matching row, including rows past that cap and past the 2 MB cut. A row whose `keywords` object contains `$deleted` is omitted, and `total` counts the rows that remain. Null or invalid keywords stay. The keyword stays stored. Order for a mailbox, a role, a smart folder, or a flat thread is `received_at` descending, then `email.rowid` descending. `receivedAt` for those is the mailbox membership time. A smart folder uses the newest membership time among its member mailboxes. Unread, flagged, and search use the message's `received_at`. Search order is bm25, then that time, then `email.rowid`. `from` and `to` are the first address's name, or its email when the name is empty, or `""`. `subject` and `preview` are `""` when stored null. The result `accountId` is the profile account for `mailbox` and `threaded`, and null for `unified`, `smart`, and for a search that is not pinned to one account. Each row's `accountId` is the profile account that owns that message. Each row includes `raId`, the remote account id.
 
-Each row also includes `marks`, the six names `heart`, `star`, `bookmark`, `tag`, `clock`, and `briefcase` that are on in that message's keywords (Andrew, 2026-12-21). Each row includes `threadId`, the stored server thread id, or `""` when that id is missing (N-6c). Adding `threadId` does not bump `PAVILLION_API_VERSION`. Each row includes `draft`, true when the stored keywords contain `$draft` (O-1). Adding `draft` does not bump `PAVILLION_API_VERSION`. Each row includes `size`, the stored `email.size` in bytes, or 0 when that value is missing (Andrew, 2026-12-29). Adding `size` does not bump `PAVILLION_API_VERSION`. Each row includes `fromDomain`, the host of the first From address, ASCII-lowercased, or `""` when that address has no domain (Andrew, 2026-12-29). Adding `fromDomain` does not bump `PAVILLION_API_VERSION`.
+Each row also includes `marks`, the six names `heart`, `star`, `bookmark`, `tag`, `clock`, and `briefcase` that are on in that message's keywords (Andrew, 2026-12-21). Each row includes `threadId`, the stored server thread id, or `""` when that id is missing (N-6c). Adding `threadId` does not bump `PAVILLION_API_VERSION`. Each row includes `draft`, true when the stored keywords contain `$draft` (O-1). Adding `draft` does not bump `PAVILLION_API_VERSION`. Each row includes `size`, the stored `email.size` in bytes, or 0 when that value is missing (Andrew, 2026-12-29). Adding `size` does not bump `PAVILLION_API_VERSION`. Each row includes `fromDomain`, the host of the first From address, ASCII-lowercased, or `""` when that address has no domain (Andrew, 2026-12-29). Adding `fromDomain` does not bump `PAVILLION_API_VERSION`. Each row includes `folders`, the mailbox names that message belongs to, alphabetical (Andrew, 2026-12-31). Adding `folders` does not bump `PAVILLION_API_VERSION`.
 
 The command still returns the newest rows first. The page shows a mailbox, a smart folder, a unified list, and a threaded list oldest at the top. Unthreaded search stays in this command's order. The row `id` stays the stored email id, and the page asks `message.get` for `msg:<raId>:<id>`. Strings are data. The reply stays under 2 MB: a further row that would pass that is left out, and the first row is kept even when it alone passes 2 MB. `total` does not change.
 

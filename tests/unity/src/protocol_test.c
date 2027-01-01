@@ -281,6 +281,55 @@ void test_themes_catalog_and_asset(void) {
     json_decref(root);
 }
 
+typedef struct SubmitWait {
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    int done;
+    int status;
+} SubmitWait;
+
+static void submit_done(void *user, PavBytes *out) {
+    SubmitWait *wait = user;
+
+    pthread_mutex_lock(&wait->mu);
+    wait->status = out != NULL ? out->status : 0;
+    wait->done = 1;
+    pthread_cond_signal(&wait->cv);
+    pthread_mutex_unlock(&wait->mu);
+    if (out != NULL) {
+        pavillion_free(out->headers_json);
+        pavillion_free(out->body);
+    }
+}
+
+void test_protocol_submit_runs_off_caller(void) {
+    SubmitWait wait;
+    struct timespec ts;
+    int rc;
+
+    memset(&wait, 0, sizeof(wait));
+    pthread_mutex_init(&wait.mu, NULL);
+    pthread_cond_init(&wait.cv, NULL);
+    make_slot(g_cfg_dir, sizeof(g_cfg_dir));
+    TEST_ASSERT_EQUAL_INT(0, pavillion_start(g_cfg_dir, NULL, 0));
+    TEST_ASSERT_EQUAL_INT(0, pav_protocol_submit("{\"scheme\":\"nope\"}", submit_done, &wait));
+    pthread_mutex_lock(&wait.mu);
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += 2;
+    while (!wait.done) {
+        rc = pthread_cond_timedwait(&wait.cv, &wait.mu, &ts);
+        if (rc != 0) {
+            break;
+        }
+    }
+    pthread_mutex_unlock(&wait.mu);
+    TEST_ASSERT_EQUAL_INT(1, wait.done);
+    TEST_ASSERT_EQUAL_INT(404, wait.status);
+    pavillion_stop();
+    pthread_cond_destroy(&wait.cv);
+    pthread_mutex_destroy(&wait.mu);
+}
+
 
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -289,5 +338,6 @@ int main(void) {
     RUN_TEST(test_protocol_pav_link_emits_and_204);
     RUN_TEST(test_protocol_unknown_scheme_404);
     RUN_TEST(test_themes_catalog_and_asset);
+    RUN_TEST(test_protocol_submit_runs_off_caller);
     return UNITY_END();
 }

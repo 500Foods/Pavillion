@@ -588,6 +588,46 @@ test("a tab change is written on the session interval", async () => {
   expect(saved.session.shutdown).toBe("open");
 });
 
+test("serialize drops a leftover Contacts letter", () => {
+  const saved = serializeTabs([
+    tab({
+      id: "contacts:home",
+      section: "contacts",
+      kind: "home",
+      key: "",
+      title: "Contacts",
+      context: { letter: "A" },
+    }),
+  ]);
+  expect(saved).toHaveLength(1);
+  expect(saved[0].context).toBeNull();
+});
+
+test("a saved Contacts letter does not press on launch", async () => {
+  await boot({
+    restore: true,
+    shutdown: "clean",
+    tabs: [
+      tab({
+        id: "contacts:home",
+        section: "contacts",
+        kind: "home",
+        key: "",
+        title: "Contacts",
+        context: { letter: "A" },
+        order: 1,
+        active: true,
+      }),
+    ],
+  });
+  expect(ids()).toEqual(["contacts:home"]);
+  await vi.waitFor(() => {
+    expect(document.querySelector('#letters-main [data-letter="A"]')).not.toBeNull();
+  });
+  expect(document.querySelector('#letters-main [data-letter="A"]').getAttribute("aria-pressed")).toBe("false");
+  expect(document.querySelector("#letters-main button[aria-pressed='true']")).toBeNull();
+});
+
 test("a contacts-only restore lists mailboxes when Mail is shown", async () => {
   const el = document.createElement("div");
   document.body.append(el);
@@ -623,4 +663,108 @@ test("a contacts-only restore lists mailboxes when Mail is shown", async () => {
   expect(document.querySelector('[data-nav="mail"]').hidden).toBe(false);
   expect(transport.seen.some((call) => call.cmd === "mailbox.list")).toBe(true);
   expect(document.querySelector('[data-nav="mail"] [role="treeitem"][data-node-id="inbox"]')).not.toBeNull();
+});
+
+function activeTab() {
+  const tab = document.querySelector("#tablist [role='tab'][aria-selected='true']");
+  return tab ? tab.dataset.tabId : "";
+}
+
+test("a Mail nav row brings the Mail home tab forward", async () => {
+  await boot();
+  document.querySelector('.nav-buttons [data-section="settings"]').click();
+  document.querySelector('.nav-buttons [data-section="mail"]').click();
+  document.querySelector('[data-tab-id="settings:home"]').click();
+  expect(activeTab()).toBe("settings:home");
+  expect(document.querySelector("#panel-mail").hidden).toBe(true);
+  await vi.waitFor(() => {
+    expect(document.querySelector('[data-nav="mail"] [role="treeitem"][data-node-id="sent"]')).not.toBeNull();
+  });
+  document.querySelector('[data-nav="mail"] [role="treeitem"][data-node-id="sent"]').dispatchEvent(
+    new MouseEvent("click", { bubbles: true, clientX: 40, clientY: 10 }),
+  );
+  expect(activeTab()).toBe("mail:home");
+  expect(document.querySelector("#panel-mail").hidden).toBe(false);
+  expect(document.querySelector("#panel-settings").hidden).toBe(true);
+});
+
+test("a Mail account row brings the Mail home tab forward", async () => {
+  const transport = mockTransport();
+  const call = transport.call;
+  transport.call = async (cmd, args) => {
+    if (cmd === "mailbox.list" && !(args && args.accountId)) {
+      return {
+        nodes: [
+          { id: "acct-a", parentId: null, kind: "account", label: "Andrew", role: null, order: 0, unread: 0, total: 0, hasChildren: true, swatch: null },
+          { id: "mbx-in", parentId: "acct-a", kind: "mailbox", label: "Inbox", role: "inbox", order: 0, unread: 0, total: 0, hasChildren: false, swatch: null },
+        ],
+      };
+    }
+    return call(cmd, args);
+  };
+  const el = document.createElement("div");
+  document.body.append(el);
+  await mount(el, createApi(transport));
+  document.querySelector('.nav-buttons [data-section="settings"]').click();
+  document.querySelector('.nav-buttons [data-section="mail"]').click();
+  document.querySelector('[data-tab-id="settings:home"]').click();
+  expect(activeTab()).toBe("settings:home");
+  await vi.waitFor(() => {
+    expect(document.querySelector('[data-nav="mail"] [role="treeitem"][data-node-id="acct-a"]')).not.toBeNull();
+  });
+  document.querySelector('[data-nav="mail"] [role="treeitem"][data-node-id="acct-a"]').dispatchEvent(
+    new MouseEvent("click", { bubbles: true, clientX: 40, clientY: 10 }),
+  );
+  expect(activeTab()).toBe("mail:home");
+  expect(document.querySelector("#panel-mail").hidden).toBe(false);
+});
+
+test("a Contacts nav row brings the Contacts home tab forward", async () => {
+  await boot();
+  document.querySelector('.nav-buttons [data-section="contacts"]').click();
+  document.querySelector('.nav-buttons [data-section="settings"]').click();
+  document.querySelector('.nav-buttons [data-section="contacts"]').click();
+  document.querySelector('[data-tab-id="settings:home"]').click();
+  expect(activeTab()).toBe("settings:home");
+  expect(document.querySelector("#panel-contacts").hidden).toBe(true);
+  await vi.waitFor(() => {
+    expect(document.querySelector('[data-nav="contacts"] [role="treeitem"][data-node-id="cs:all"]')).not.toBeNull();
+  });
+  document.querySelector('[data-nav="contacts"] [role="treeitem"][data-node-id="cs:all"]').dispatchEvent(
+    new MouseEvent("click", { bubbles: true, clientX: 40, clientY: 10 }),
+  );
+  expect(activeTab()).toBe("contacts:home");
+  expect(document.querySelector("#panel-contacts").hidden).toBe(false);
+  expect(document.querySelector("#panel-settings").hidden).toBe(true);
+});
+
+test("the Mail nav arrow leaves the current tab in front", async () => {
+  const transport = mockTransport();
+  const call = transport.call;
+  transport.call = async (cmd, args) => {
+    if (cmd === "mailbox.list" && !(args && args.accountId)) {
+      return {
+        nodes: [
+          { id: "acct-a", parentId: null, kind: "account", label: "Andrew", role: null, order: 0, unread: 0, total: 0, hasChildren: true, swatch: null },
+          { id: "mbx-in", parentId: "acct-a", kind: "mailbox", label: "Inbox", role: "inbox", order: 0, unread: 0, total: 0, hasChildren: false, swatch: null },
+        ],
+      };
+    }
+    return call(cmd, args);
+  };
+  const el = document.createElement("div");
+  document.body.append(el);
+  await mount(el, createApi(transport));
+  document.querySelector('.nav-buttons [data-section="settings"]').click();
+  document.querySelector('.nav-buttons [data-section="mail"]').click();
+  document.querySelector('[data-tab-id="settings:home"]').click();
+  await vi.waitFor(() => {
+    expect(document.querySelector('[data-nav="mail"] [role="treeitem"][data-node-id="acct-a"] .tree-row-disclosure')).not.toBeNull();
+  });
+  const row = document.querySelector('[data-nav="mail"] [role="treeitem"][data-node-id="acct-a"]');
+  const arrow = row.querySelector(".tree-row-disclosure");
+  arrow.getBoundingClientRect = () => ({ left: 0, right: 16, top: 0, bottom: 16, width: 16, height: 16, x: 0, y: 0 });
+  row.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 8, clientY: 8 }));
+  expect(activeTab()).toBe("settings:home");
+  expect(document.querySelector("#panel-settings").hidden).toBe(false);
 });

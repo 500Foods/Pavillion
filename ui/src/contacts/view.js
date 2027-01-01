@@ -12,6 +12,7 @@ import { createContactsNav } from "./nav.js";
 import { createContactsList } from "./list.js";
 import { createContactsPane } from "./pane.js";
 import { openContactSettings } from "./settings.js";
+import { onlyBookId, openBookPicker } from "./book-picker.js";
 
 function textOf(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -334,10 +335,149 @@ export function createContactsView(api, root, options = {}) {
     }
   }
 
+  async function pickBook() {
+    const node = nav && typeof nav.selected === "function" ? nav.selected() : null;
+    if (node && node.kind === "addressbook" && typeof node.id === "string" && node.id !== "") {
+      return node.id;
+    }
+    try {
+      let accountId = "";
+      if (node && node.kind === "account") {
+        accountId = String(node.accountId || node.id || "").replace(/^acct:/, "");
+      } else if (node && typeof node.accountId === "string") {
+        accountId = node.accountId;
+      }
+      if (accountId === "") {
+        const listed = await api.account.list();
+        const accounts = Array.isArray(listed && listed.accounts) ? listed.accounts : [];
+        if (accounts.length === 1) {
+          accountId = accounts[0].id;
+        } else if (accounts.length > 1 && dialogs && typeof dialogs.choose === "function") {
+          accountId = await dialogs.choose({
+            title: "New contact",
+            text: "Account",
+            items: accounts.map((account) => ({ id: account.id, label: account.name || account.email || account.id })),
+          });
+        } else if (accounts.length > 0) {
+          accountId = accounts[0].id;
+        }
+      }
+      if (typeof accountId !== "string" || accountId === "") {
+        return "";
+      }
+      const reply = await api.addressbook.list({ accountId });
+      const books = Array.isArray(reply && reply.books) ? reply.books : [];
+      if (books.length === 1) {
+        return books[0].id;
+      }
+      if (books.length > 1 && dialogs && typeof dialogs.choose === "function") {
+        return dialogs.choose({
+          title: "New contact",
+          text: "Address book",
+          items: books.map((book) => ({ id: book.id, label: book.name || book.id })),
+        });
+      }
+      if (books.length > 0) {
+        return books[0].id;
+      }
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err ?? ""));
+    }
+    return "";
+  }
+
+  async function rememberOp(reply, label) {
+    const history = typeof options.history === "function" ? options.history() : null;
+    const opIds = Array.isArray(reply && reply.opIds)
+      ? reply.opIds.filter((id) => Number.isInteger(id) && id > 0)
+      : reply && Number.isInteger(reply.opId) && reply.opId > 0
+        ? [reply.opId]
+        : [];
+    if (!history || typeof history.push !== "function" || opIds.length === 0) {
+      return;
+    }
+    await history.push({
+      kind: "mail",
+      label,
+      iconKey: "nav.contacts",
+      target: "Contacts",
+      bytes: new TextEncoder().encode(JSON.stringify({ opIds, command: "contact.save", args: {}, label })),
+    });
+  }
+
+  async function newContact(seed) {
+    const bookId = await pickBook();
+    if (typeof bookId !== "string" || bookId === "") {
+      return;
+    }
+    if (pane) {
+      pane.startNew(bookId, seed || {});
+    }
+  }
+
+  async function moveContact(row) {
+    const id = row && typeof row.id === "string" ? row.id : "";
+    if (id === "" || !api.contact || typeof api.contact.move !== "function") {
+      return;
+    }
+    try {
+      const [accounts, books] = await Promise.all([api.account.list(), api.addressbook.list()]);
+      const bookId = await openBookPicker({
+        title: "Move",
+        accounts,
+        books,
+        blockedId: onlyBookId(row),
+        root: root.closest(".pav-root") || root,
+      });
+      if (typeof bookId !== "string" || bookId === "") {
+        return;
+      }
+      const reply = await api.contact.move({ id, bookId });
+      await rememberOp(reply, "Move contact");
+      if (list) {
+        await list.refresh();
+      }
+      if (pane && reply && typeof reply.id === "string" && reply.id !== "") {
+        await pane.open(reply.id);
+      }
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err ?? ""));
+    }
+  }
+
+  async function deleteContact(row) {
+    const fromRow = row && typeof row.id === "string" ? row.id : "";
+    const id = fromRow || (pane && pane.currentId && pane.currentId()) || (list && list.selectedId && list.selectedId()) || "";
+    if (id === "") {
+      return;
+    }
+    const ok = await confirm({ title: "Delete this contact?", text: "The card is removed from the address book.", okLabel: "Delete", danger: true });
+    if (!ok) {
+      return;
+    }
+    try {
+      const reply = await api.contact.delete({ id });
+      await rememberOp(reply, "Delete contact");
+      if (pane) {
+        pane.clear();
+      }
+      if (list) {
+        await list.refresh();
+      }
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err ?? ""));
+    }
+  }
+
   function bindHeader() {
+    const newBtn = root.querySelector("#contacts-nav-new");
     const smartBtn = root.querySelector("#contacts-nav-new-smart");
     const bookBtn = root.querySelector("#contacts-nav-new-book");
     const searchBtn = root.querySelector("#contacts-nav-new-search");
+    if (newBtn) {
+      newBtn.disabled = false;
+      newBtn.addEventListener("click", () => void newContact());
+    }
     if (smartBtn) {
       smartBtn.addEventListener("click", () => void newSmart(""));
     }
@@ -400,10 +540,12 @@ export function createContactsView(api, root, options = {}) {
     jump.dataset.helpPage = "contacts";
     jump.dataset.helpSection = "list";
     jump.setAttribute("aria-label", "Help for Contacts");
-    const jumpIcon = root.ownerDocument.createElement("i");
-    jumpIcon.className = "icon fa-solid fa-circle-question fa-fw";
-    jumpIcon.setAttribute("aria-hidden", "true");
-    jump.append(jumpIcon);
+    const jumpIcon = iconNode("nav.help", { icons: appliedIcons(), documentRef: root.ownerDocument });
+    if (jumpIcon) {
+      jumpIcon.setAttribute("aria-hidden", "true");
+      jumpIcon.draggable = false;
+      jump.append(jumpIcon);
+    }
     bar.append(jump);
     mountBar(toolbarHost, bar);
     placeBarTitle(toolbarHost);
@@ -602,6 +744,9 @@ export function createContactsView(api, root, options = {}) {
             nav.tree.expand(nodeId);
           }
         }
+        if (typeof options.onRevealHome === "function") {
+          options.onRevealHome();
+        }
       });
       bindRowMenu(nav.tree.container, {
         rowData(row) {
@@ -637,6 +782,7 @@ export function createContactsView(api, root, options = {}) {
       onCompose: composeTo,
       onCopy: copyText,
       onError,
+      onDraftChange: options.onDraftChange,
     });
     if (listHost) {
       list = createContactsList(api, listHost, {
@@ -646,6 +792,20 @@ export function createContactsView(api, root, options = {}) {
         onError,
         onCompose: composeTo,
         onCopy: copyText,
+        onMove(row) {
+          void moveContact(row);
+        },
+        onAdd() {
+          void newContact();
+        },
+        onClone() {
+          if (pane && typeof pane.cloneCard === "function") {
+            void newContact(pane.cloneCard());
+          }
+        },
+        onDelete(row) {
+          void deleteContact(row);
+        },
         onSelect(id) {
           if (pane) {
             void pane.open(id);
@@ -653,6 +813,8 @@ export function createContactsView(api, root, options = {}) {
         },
         tableHidden: options.tableHidden,
         saveTableHidden: options.saveTableHidden,
+        tableOrder: options.tableOrder,
+        saveTableOrder: options.saveTableOrder,
         tableSelected: options.tableSelected,
         saveTableSelected: options.saveTableSelected,
       });
@@ -665,14 +827,43 @@ export function createContactsView(api, root, options = {}) {
 
   return {
     start,
+    async openContact(id) {
+      await start();
+      if (typeof id !== "string" || id === "") {
+        return;
+      }
+      if (list && typeof list.select === "function") {
+        list.select(id);
+      }
+      if (pane) {
+        await pane.open(id);
+      }
+    },
+    draftState() {
+      return pane && typeof pane.draftState === "function" ? pane.draftState() : { save: false, cancel: false, saveTip: "Save" };
+    },
+    async save() {
+      if (!pane) {
+        return;
+      }
+      try {
+        const reply = await pane.save();
+        await rememberOp(reply, "Save contact");
+        if (list) {
+          await list.refresh();
+        }
+      } catch (err) {
+        onError(err instanceof Error ? err.message : String(err ?? ""));
+      }
+    },
+    cancel() {
+      if (pane && typeof pane.cancel === "function") {
+        pane.cancel();
+      }
+    },
     setZoom(width, font) {
       if (list && typeof list.setZoom === "function") {
         list.setZoom(width, font);
-      }
-    },
-    setLetter(letter) {
-      if (list) {
-        void list.setLetter(letter);
       }
     },
     refreshIcons() {

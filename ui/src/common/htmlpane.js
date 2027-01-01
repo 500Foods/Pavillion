@@ -15,8 +15,10 @@
    null. The parent does not read contentDocument. The iframe fills the
    Message panel. The document inside the frame scrolls. The parent posts
    {pav:"view", kind:"view", zoom, shell, scrollbars, track, thumb, arrow,
-   radius, up, down, left, right, fg, bg} with target *. Print of this letter
-   uses the viewing pav-html URL with print=1. The viewing frame is not printed.
+   radius, up, down, left, right, fg, bg} with target * when the script posts
+   ready. A later load of that same frame does not post the view again.
+   Print of this letter uses the viewing pav-html URL with print=1. The
+   viewing frame is not printed.
    The parent scales the
    iframe by shell times the Message zoom, origin left top, and sizes it to
    100 / that scale percent so the scaled box still fills the panel. The
@@ -25,12 +27,14 @@
    Ctrl+wheel is posted as pav-zoom-wheel. A made-up wheel event does not
    keep ctrlKey on this WebKit, so the shell would treat it as a scroll
    whenever the host can scroll.
-   Opening a pav-html message fades a panel over the host. The reader can
-   show loading in its footer instead of on that panel. Once the panel is
-   opaque the previous iframe is removed and the
-   next frame is created under it. Choosing a message can start that panel
-   before message.get returns. A later openUrl for that same open leaves the
-   panel up. When the script posts ready, the panel fades out.
+   Opening a pav-html message fades a panel over the letter area. The reader
+   can cover the footer with that same panel, and can show loading in the
+   footer instead of on the panel. The old letter stays in view while the
+   panel fades in. The next frame is created hidden under the panel as soon
+   as it is known. When the panel is opaque and the script posts ready, the
+   frames swap for one animation frame and the panel fades out. Choosing a
+   message can start that panel before message.get returns. A later openUrl
+   for that same open leaves the panel up.
    show() stays an empty sandbox. A missing nonce, or no ready
    within 12 seconds, leaves the src frame and the document inside it
    scrolls. A fragment load does not put the message back at the top.
@@ -413,7 +417,7 @@ const ZOOM_MS = 300;
 const FIT_AGAIN_MS = 80;
 const FIT_COLLAPSE_LIMIT = 2;
 const FIT_AGAIN_LIMIT = 8;
-const COVER_MS = 125;
+const COVER_MS = 150;
 const fitSizeCache = new Map();
 
 function fitCacheKey(url, hostWidth, zoom) {
@@ -592,7 +596,7 @@ function fitDelta(value) {
   return value;
 }
 
-export function createHtmlPane(el, { onLoading, onLoad, onHover } = {}) {
+export function createHtmlPane(el, { onLoading, onLoad, onHover, coverFrom, coverTo } = {}) {
   fitSizeCache.clear();
   el.addEventListener("scroll", placeCover);
   let frame = null;
@@ -631,6 +635,10 @@ export function createHtmlPane(el, { onLoading, onLoad, onHover } = {}) {
   let coverTimer = 0;
   let coverFade = 0;
   let coverHold = false;
+  let coverOpaque = false;
+  let letterReady = false;
+  let coverFinishing = false;
+  let coverWatch = null;
   let held = null;
   let heldAgain = false;
   let zoomTimer = 0;
@@ -710,9 +718,8 @@ export function createHtmlPane(el, { onLoading, onLoad, onHover } = {}) {
     if (data.kind === "ready") {
       fitReady = true;
       disarmFitWait();
-      showOpenFrame();
       postView();
-      settleCover();
+      noteLetterReady();
       return;
     }
     if (data.kind !== "zoom") {
@@ -815,18 +822,82 @@ export function createHtmlPane(el, { onLoading, onLoad, onHover } = {}) {
     }
   }
 
+  function coverMount() {
+    if (coverTo && coverTo.parentElement) {
+      return coverTo.parentElement;
+    }
+    return el;
+  }
+
+  function coverIsFixed(host) {
+    if (!host || host === el) {
+      return false;
+    }
+    const view = host.ownerDocument && host.ownerDocument.defaultView;
+    if (!view || typeof view.getComputedStyle !== "function") {
+      return host === (el.ownerDocument && el.ownerDocument.body);
+    }
+    const position = view.getComputedStyle(host).position;
+    return position === "static" || position === "";
+  }
+
   /* The host scrolls, so an inset cover would move with the letter. Pin it
-     to the visible scrollport. */
+     to the visible scrollport. A mail cover also reaches the footer. */
   function placeCover() {
     if (!cover || !cover.isConnected) {
       return;
     }
+    const host = cover.parentElement || el;
+    if (coverFrom && coverTo && coverFrom.isConnected && coverTo.isConnected) {
+      const from = coverFrom.getBoundingClientRect();
+      const to = coverTo.getBoundingClientRect();
+      const left = Math.min(from.left, to.left);
+      const right = Math.max(from.right, to.right);
+      const top = from.top;
+      const bottom = Math.max(from.bottom, to.bottom);
+      if (cover.style.position === "fixed") {
+        cover.style.top = `${top}px`;
+        cover.style.left = `${left}px`;
+      } else {
+        const box = host.getBoundingClientRect();
+        cover.style.top = `${top - box.top + host.scrollTop}px`;
+        cover.style.left = `${left - box.left + host.scrollLeft}px`;
+      }
+      cover.style.width = `${Math.max(0, right - left)}px`;
+      cover.style.height = `${Math.max(0, bottom - top)}px`;
+      cover.style.right = "auto";
+      cover.style.bottom = "auto";
+      return;
+    }
+    cover.style.position = "";
     cover.style.top = `${el.scrollTop}px`;
     cover.style.left = `${el.scrollLeft}px`;
     cover.style.width = `${el.clientWidth}px`;
     cover.style.height = `${el.clientHeight}px`;
     cover.style.right = "auto";
     cover.style.bottom = "auto";
+  }
+
+  function watchCover() {
+    if (coverWatch || typeof ResizeObserver !== "function") {
+      return;
+    }
+    if (!coverFrom && !coverTo) {
+      return;
+    }
+    coverWatch = new ResizeObserver(() => {
+      placeCover();
+    });
+    if (coverFrom) {
+      coverWatch.observe(coverFrom);
+    }
+    if (coverTo) {
+      coverWatch.observe(coverTo);
+    }
+    const host = coverMount();
+    if (host && host !== coverFrom && host !== coverTo) {
+      coverWatch.observe(host);
+    }
   }
 
   function ensureCover() {
@@ -847,7 +918,12 @@ export function createHtmlPane(el, { onLoading, onLoad, onHover } = {}) {
       node.append(label);
     }
     cover = node;
-    el.append(node);
+    const host = coverMount();
+    if (coverFrom && coverTo && coverIsFixed(host)) {
+      node.style.position = "fixed";
+    }
+    host.append(node);
+    watchCover();
     placeCover();
     return node;
   }
@@ -890,43 +966,13 @@ export function createHtmlPane(el, { onLoading, onLoad, onHover } = {}) {
     }
   }
 
-  function releaseCover(generation, arm, retiring) {
-    if (generation !== coverGen || arm !== coverArm) {
-      return;
-    }
-    coverTimer = 0;
-    coverHold = false;
-    /* A later openUrl while Loading leaves the first fade in place. Retire
-       whichever frame is still the one on screen if a newer frame exists. */
-    if (shownFrame && frame && shownFrame !== frame) {
-      retireShown(shownFrame);
-    } else {
-      retireShown(retiring);
-    }
-    placeCover();
-    const pendingSize = held;
-    const again = heldAgain;
-    held = null;
-    heldAgain = false;
-    if (pendingSize && fitMode()) {
-      const settled = applySize(pendingSize.height, pendingSize.width);
-      if (settled) {
-        disarmFitWait();
-      }
-    }
-    if (again && fitMode()) {
-      scheduleMeasure();
-    }
-    if (zoomQueued) {
-      zoomQueued = false;
-      runZoom();
-    }
-  }
-
   function dismissCover() {
     coverGen += 1;
     coverArm += 1;
     coverHold = false;
+    coverOpaque = false;
+    letterReady = false;
+    coverFinishing = false;
     held = null;
     heldAgain = false;
     if (coverTimer) {
@@ -972,6 +1018,9 @@ export function createHtmlPane(el, { onLoading, onLoad, onHover } = {}) {
         }
         cover.remove();
         cover = null;
+        coverOpaque = false;
+        letterReady = false;
+        coverFinishing = false;
       }, wait);
     };
     if (coverWaits(el.ownerDocument) && typeof view.requestAnimationFrame === "function") {
@@ -986,16 +1035,84 @@ export function createHtmlPane(el, { onLoading, onLoad, onHover } = {}) {
     }
   }
 
+  /* Swap under the opaque panel, wait one frame so the new letter is
+     painted there, then fade the panel out. */
+  function tryFinishCover() {
+    if (!coverOpaque || !letterReady || coverFinishing) {
+      return;
+    }
+    if (!cover || !cover.isConnected) {
+      showOpenFrame();
+      setLoading(false);
+      return;
+    }
+    coverFinishing = true;
+    const generation = coverGen;
+    showOpenFrame();
+    const view = viewOfPane();
+    const finish = () => {
+      if (generation !== coverGen) {
+        return;
+      }
+      settleCover();
+    };
+    if (coverWaits(el.ownerDocument) && typeof view.requestAnimationFrame === "function") {
+      view.requestAnimationFrame(finish);
+      return;
+    }
+    finish();
+  }
+
+  function markCoverOpaque(generation, arm) {
+    if (generation !== coverGen || arm !== coverArm) {
+      return;
+    }
+    coverTimer = 0;
+    coverOpaque = true;
+    coverHold = false;
+    const pendingSize = held;
+    const again = heldAgain;
+    held = null;
+    heldAgain = false;
+    if (pendingSize && fitMode()) {
+      const settled = applySize(pendingSize.height, pendingSize.width);
+      if (settled) {
+        disarmFitWait();
+      }
+    }
+    if (again && fitMode()) {
+      scheduleMeasure();
+    }
+    if (zoomQueued) {
+      zoomQueued = false;
+      runZoom();
+    }
+    placeCover();
+    tryFinishCover();
+  }
+
+  function noteLetterReady() {
+    letterReady = true;
+    if (!coverWaits(el.ownerDocument)) {
+      coverOpaque = true;
+    }
+    tryFinishCover();
+  }
+
   function beginCover() {
     /* A selection already started this panel. Keep that fade. */
     if (loading && cover && cover.isConnected) {
+      letterReady = false;
+      coverFinishing = false;
       placeCover();
       return;
     }
     const generation = ++coverGen;
     const arm = ++coverArm;
-    const retiring = shownFrame;
     coverHold = false;
+    coverOpaque = false;
+    letterReady = false;
+    coverFinishing = false;
     held = null;
     heldAgain = false;
     if (coverTimer) {
@@ -1012,7 +1129,7 @@ export function createHtmlPane(el, { onLoading, onLoad, onHover } = {}) {
     const view = viewOfPane();
     if (!coverWaits(el.ownerDocument)) {
       node.classList.add("is-on");
-      coverTimer = setTimeout(() => releaseCover(generation, arm, retiring), 0);
+      coverTimer = setTimeout(() => markCoverOpaque(generation, arm), 0);
       return;
     }
     coverHold = true;
@@ -1025,7 +1142,7 @@ export function createHtmlPane(el, { onLoading, onLoad, onHover } = {}) {
         return;
       }
       node.classList.add("is-on");
-      coverTimer = setTimeout(() => releaseCover(generation, arm, retiring), COVER_MS);
+      coverTimer = setTimeout(() => markCoverOpaque(generation, arm), COVER_MS);
     };
     if (opaque || typeof view.requestAnimationFrame !== "function") {
       start();
@@ -1210,8 +1327,7 @@ export function createHtmlPane(el, { onLoading, onLoad, onHover } = {}) {
 
   function giveUp() {
     if (viewMode()) {
-      showOpenFrame();
-      settleCover();
+      noteLetterReady();
       return;
     }
     const url = typeof pageUrl === "string" ? pageUrl.replace(/[?&]s=[0-9a-f]{32}$/, "") : "";
@@ -1730,7 +1846,10 @@ export function createHtmlPane(el, { onLoading, onLoad, onHover } = {}) {
     if (!next.restore) {
       pending = next.pending;
       if (viewMode()) {
-        postView();
+        /* Ready already posted the view. A load post would lay the letter out again. */
+        if (!fitReady) {
+          postView();
+        }
         return;
       }
       if (fitMode()) {
@@ -1903,7 +2022,7 @@ export function createHtmlPane(el, { onLoading, onLoad, onHover } = {}) {
       armNav();
     }
     noteHost();
-    settleCover();
+    noteLetterReady();
   }
 
   function paintUrl(url, opts = {}) {

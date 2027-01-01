@@ -103,6 +103,7 @@ static int g_open_stop;
 static pthread_mutex_t g_view_mu = PTHREAD_MUTEX_INITIALIZER;
 static int64_t g_view_rowid;
 static int g_view_trusted;
+static int g_view_allow;
 
 /* Held print document for pav-html://print/1. */
 static pthread_mutex_t g_print_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -124,7 +125,7 @@ static size_t g_serve_n;
 
 static int sanitize_stored(int64_t rowid, const char *ra, const char *html_path);
 static void serve_cache_drop(void);
-static void view_set(int64_t rowid, int trusted);
+static void view_set(int64_t rowid, int trusted, int allow_remote);
 
 static char *dup_text(const char *text) {
     size_t n;
@@ -1371,6 +1372,9 @@ typedef struct MailRow {
     int grade_null;
 } MailRow;
 
+static int open_remote_html(const MailRow *row, int trusted, char **out);
+static void mail_fetch_trust(const MailRow *row, char *ca, size_t ca_n, char *origin, size_t origin_n);
+
 static void mail_row_free(MailRow *row) {
     if (row == NULL) {
         return;
@@ -2111,12 +2115,93 @@ static void serve_cache_drop(void) {
     pthread_mutex_unlock(&g_serve_mu);
 }
 
-static void view_set(int64_t rowid, int trusted) {
+static void view_set(int64_t rowid, int trusted, int allow_remote) {
     pthread_mutex_lock(&g_view_mu);
     g_view_rowid = rowid;
     g_view_trusted = trusted ? 1 : 0;
+    g_view_allow = allow_remote ? 1 : 0;
     pthread_mutex_unlock(&g_view_mu);
     serve_cache_drop();
+}
+
+static int loaded_file_path(const char *ra, int64_t rowid, int trusted, char *out, size_t out_n) {
+    char id[64];
+    int n;
+
+    n = snprintf(id, sizeof(id), trusted ? "body-load-trusted:%lld" : "body-load:%lld", (long long)rowid);
+    if (n < 0 || (size_t)n >= sizeof(id)) {
+        return -1;
+    }
+    return pav_blob_path(ra, id, out, out_n);
+}
+
+static void loaded_files_drop(const char *ra, int64_t rowid) {
+    (void)write_body_file(ra, rowid, "load", NULL, NULL, 0);
+    (void)write_body_file(ra, rowid, "load-trusted", NULL, NULL, 0);
+}
+
+static void fetch_loaded_pictures(MailRow *row, int trusted) {
+    char *opened = NULL;
+    char ca[1024];
+    char origin[2048];
+    PavFetchedRemote *pics = NULL;
+    size_t n = 0;
+
+    if (open_remote_html(row, trusted, &opened) != 0 || opened == NULL) {
+        free(opened);
+        return;
+    }
+    mail_fetch_trust(row, ca, sizeof(ca), origin, sizeof(origin));
+    if (pav_remote_fetch_html(row->rowid, opened, ca[0] != '\0' ? ca : NULL, origin[0] != '\0' ? origin : NULL, &pics,
+                              &n) == 0) {
+        pav_remote_fetch_free(pics, n);
+    }
+    free(opened);
+}
+
+static int write_loaded_kind(MailRow *row, int trusted) {
+    char *opened = NULL;
+    char *loaded = NULL;
+    int embedded = 0;
+
+    if (open_remote_html(row, trusted, &opened) != 0 || opened == NULL) {
+        free(opened);
+        return -1;
+    }
+    if (pav_remote_rewrite_saved(row->rowid, row->ra, opened, &loaded, &embedded) != 0 || loaded == NULL ||
+        embedded <= 0) {
+        free(loaded);
+        free(opened);
+        return 0;
+    }
+    if (write_body_file(row->ra, row->rowid, trusted ? "load-trusted" : "load", loaded, NULL, 0) != 0) {
+        free(loaded);
+        free(opened);
+        return -1;
+    }
+    free(loaded);
+    free(opened);
+    return embedded;
+}
+
+static int loaded_file_ready(MailRow *row, int trusted) {
+    char path[4096];
+    char *opened = NULL;
+    int ready = 0;
+
+    path[0] = '\0';
+    if (row->san_version != PAV_SANITIZER_VERSION ||
+        loaded_file_path(row->ra, row->rowid, trusted, path, sizeof(path)) != 0 || path[0] == '\0' ||
+        !pav_exists(path)) {
+        return 0;
+    }
+    if (open_remote_html(row, trusted, &opened) != 0 || opened == NULL) {
+        free(opened);
+        return 0;
+    }
+    ready = pav_remote_saved_complete(row->rowid, opened);
+    free(opened);
+    return ready;
 }
 
 static int trusted_file_path(const char *ra, int64_t rowid, char *out, size_t out_n) {
@@ -2172,6 +2257,7 @@ static int sanitize_stored(int64_t rowid, const char *ra, const char *html_path)
     if (html_path == NULL || html_path[0] == '\0' || !pav_exists(html_path)) {
         (void)write_body_file(ra, rowid, "san", NULL, NULL, 0);
         (void)write_body_file(ra, rowid, "trusted", NULL, NULL, 0);
+        loaded_files_drop(ra, rowid);
         return 0;
     }
     raw = read_file_all(html_path, NULL);
@@ -2183,6 +2269,7 @@ static int sanitize_stored(int64_t rowid, const char *ra, const char *html_path)
         free(raw);
         (void)write_body_file(ra, rowid, "san", NULL, NULL, 0);
         (void)write_body_file(ra, rowid, "trusted", NULL, NULL, 0);
+        loaded_files_drop(ra, rowid);
         return 0;
     }
     if (sanitize_kind(raw, rowid, 0, 0, &safe, &links, &texts, &nlinks, &remote, &version) != 0 || safe == NULL ||
@@ -2226,6 +2313,7 @@ static int sanitize_stored(int64_t rowid, const char *ra, const char *html_path)
     }
     (void)trusted_remote;
     (void)trusted_version;
+    loaded_files_drop(ra, rowid);
     return 0;
 }
 
@@ -2502,28 +2590,15 @@ static const char k_nav_script_fmt[] =
     "function safeColor(s,d){return typeof s===\"string\"&&s.length>0&&s.length<64&&/^[#a-zA-Z0-9(),.%%\\s-]+$/.test(s)?s:d;}"
     "function safeIcon(s){return typeof s===\"string\"&&s.length>0&&s.length<8000&&s.charAt(0)===\"<\"&&s.toLowerCase().indexOf(\"script\")<0?s:\"\";}"
     "function thick(){var z=num(view.zoom,1),t=Math.round(14*num(view.scrollbars,1)/z);return t<1?1:t;}"
-    "function hideNative(){"
-    "var st=document.getElementById(\"pav-view-css\");"
-    "if(!st){st=document.createElement(\"style\");st.id=\"pav-view-css\";document.documentElement.appendChild(st);}"
-    "st.textContent=\"html,body{scrollbar-width:none}html::-webkit-scrollbar,body::-webkit-scrollbar{width:0;height:0;display:none}\";document.documentElement.style.overflow=\"auto\";}"
-    "function fillBg(){"
-    "var html=document.documentElement,body=document.body;if(!html||!body)return;"
-    "var bg=getComputedStyle(body).backgroundColor;"
-    "if(!bg||bg===\"transparent\"||bg===\"rgba(0, 0, 0, 0)\")bg=getComputedStyle(html).backgroundColor;"
-    "if(bg&&bg!==\"transparent\"&&bg!==\"rgba(0, 0, 0, 0)\")html.style.background=bg;"
-    "html.style.minHeight=\"100%%\";body.style.minHeight=\"100%%\";}"
-    "function centerPage(){"
-    "var html=document.documentElement,body=document.body;if(!html||!body||!body.getBoundingClientRect)return;"
-    "body.style.marginLeft=\"0\";body.style.marginRight=\"0\";"
-    "var iw=html.clientWidth||0,bw=body.getBoundingClientRect().width||0;"
-    "if(iw>0&&bw>0&&bw+1<iw){var m=(iw-bw)/2;body.style.marginLeft=m+\"px\";body.style.marginRight=m+\"px\";}}"
     "function applyView(data){"
     "view.zoom=num(data.zoom,view.zoom);view.shell=num(data.shell,view.shell);view.scrollbars=num(data.scrollbars,view.scrollbars);"
     "view.track=safeColor(data.track,view.track);view.thumb=safeColor(data.thumb,view.thumb);"
     "view.arrow=safeColor(data.arrow,view.arrow);view.radius=safeColor(data.radius,view.radius);"
     "view.up=safeIcon(data.up);view.down=safeIcon(data.down);view.left=safeIcon(data.left);view.right=safeIcon(data.right);"
     "view.fg=safeColor(data.fg,view.fg);view.bg=safeColor(data.bg,view.bg);"
-    "try{if(typeof applyTheme===\"function\")applyTheme();hideNative();fillBg();if(typeof insetSides===\"function\")insetSides();else centerPage();if(typeof paintBars===\"function\")paintBars();}catch(e){}}"
+    "try{if(typeof applyTheme===\"function\")applyTheme();"
+    "if(typeof layoutNeeded!==\"function\"||layoutNeeded()){hideNative();fillBg();if(typeof insetSides===\"function\")insetSides();else centerPage();}"
+    "if(typeof paintBars===\"function\")paintBars();}catch(e){}}"
     "document.addEventListener(\"click\",function(e){"
     "var n=e.target;"
     "while(n&&!(n.nodeType===1&&n.tagName&&n.tagName.toUpperCase()===\"A\"))n=n.parentNode;"
@@ -2551,11 +2626,33 @@ static const char k_nav_script_fmt[] =
     "if(data.kind!==\"view\")return;"
     "applyView(data);"
     "});"
-    "window.addEventListener(\"resize\",function(){if(typeof insetSides===\"function\")insetSides();else centerPage();if(typeof paintBars===\"function\")paintBars();});"
+    "window.addEventListener(\"resize\",function(){if(typeof layoutNeeded!==\"function\"||layoutNeeded()){if(typeof insetSides===\"function\")insetSides();else centerPage();}if(typeof paintBars===\"function\")paintBars();});"
     "window.addEventListener(\"scroll\",function(){if(typeof paintBars===\"function\")paintBars();},true);"
-    "function ready(){try{if(typeof applyTheme===\"function\")applyTheme();hideNative();fillBg();if(typeof insetSides===\"function\")insetSides();}catch(e){}"
+    "function ready(){try{if(typeof applyTheme===\"function\")applyTheme();"
+    "if(typeof layoutNeeded!==\"function\"||layoutNeeded()){hideNative();fillBg();if(typeof insetSides===\"function\")insetSides();}}catch(e){}"
     "parent.postMessage({pav:\"view\",kind:\"ready\"},\"*\");}"
     "})();</script>";
+
+/* Hide the native bar, fill the ground, and center. Kept apart so each
+   literal stays under the 4095-byte ISO C99 limit. No "</", so the element
+   cannot close early. */
+static const char k_nav_fill_js[] =
+    "function hideNative(){"
+    "var st=document.getElementById(\"pav-view-css\"),css=\"html,body{scrollbar-width:none}html::-webkit-scrollbar,body::-webkit-scrollbar{width:0;height:0;display:none}\";"
+    "if(!st){st=document.createElement(\"style\");st.id=\"pav-view-css\";document.documentElement.appendChild(st);}"
+    "if(st.textContent!==css)st.textContent=css;if(document.documentElement.style.overflow!==\"auto\")document.documentElement.style.overflow=\"auto\";}"
+    "function fillBg(){"
+    "var html=document.documentElement,body=document.body,bg;if(!html||!body)return;"
+    "if(typeof insetSides!==\"function\"){"
+    "bg=getComputedStyle(body).backgroundColor;"
+    "if(!bg||bg===\"transparent\"||bg===\"rgba(0, 0, 0, 0)\")bg=getComputedStyle(html).backgroundColor;"
+    "if(bg&&bg!==\"transparent\"&&bg!==\"rgba(0, 0, 0, 0)\"&&html.style.background!==bg)html.style.background=bg;}"
+    "if(html.style.minHeight!==\"100%\")html.style.minHeight=\"100%\";if(body.style.minHeight!==\"100%\")body.style.minHeight=\"100%\";}"
+    "function centerPage(){"
+    "var html=document.documentElement,body=document.body;if(!html||!body||!body.getBoundingClientRect)return;"
+    "if(body.style.marginLeft!==\"0\")body.style.marginLeft=\"0\";if(body.style.marginRight!==\"0\")body.style.marginRight=\"0\";"
+    "var iw=html.clientWidth||0,bw=body.getBoundingClientRect().width||0;"
+    "if(iw>0&&bw>0&&bw+1<iw){var m=(iw-bw)/2,px=m+\"px\";if(body.style.marginLeft!==px)body.style.marginLeft=px;if(body.style.marginRight!==px)body.style.marginRight=px;}}";
 
 /* Link hover for the reader footer. Kept apart so each literal stays under
    the 4095-byte ISO C99 limit. No "</", so the element cannot close early. */
@@ -2637,8 +2734,14 @@ static const char k_nav_bar_js[] =
     "document.addEventListener(\"pointerup\",function(){drag=null;},true);";
 
 /* Uncentered letters take the same left and right inset as the top gap.
-   A side closer than 5px to the frame is raised to 5px. */
+   A side closer than 5px to the frame is raised to 5px. A later view or
+   resize lays out again only when the theme or the frame width changed. */
 static const char k_nav_inset_js[] =
+    "var laid=0,laidFg=\"\",laidBg=\"\",laidW=-1;"
+    "function layoutNeeded(){"
+    "var html=document.documentElement,w=html&&html.clientWidth||0;"
+    "if(laid&&laidFg===view.fg&&laidBg===view.bg&&laidW===w)return 0;"
+    "laid=1;laidFg=view.fg;laidBg=view.bg;laidW=w;return 1;}"
     "function skipKid(el){"
     "return el.getAttribute&&(el.getAttribute(\"data-pav-bar\")||el.getAttribute(\"data-pav-tipbox\"));}"
     "function topGap(){"
@@ -2664,7 +2767,11 @@ static const char k_nav_inset_js[] =
     "n=r.left-(hr.left||0);if(n<0)n=0;if(left===null||n<left)left=n;"
     "n=(html.clientWidth||hr.width||0)-(r.right-(hr.left||0));if(n<0)n=0;if(right===null||n<right)right=n;"
     "n=docH-(r.bottom-(hr.top||0)+scrollY);if(n<0)n=0;if(bottom===null||n<bottom)bottom=n;}}"
-    "return {top:top===null?0:top,left:left===null?0:left,right:right===null?0:right,bottom:bottom===null?0:bottom};}"
+    "return {top:top===null?0:top,left:left===null?0:left,right:right===null?0:right,bottom:bottom===null?0:bottom};}";
+
+/* Padding writes for the reading-frame inset. Kept apart so each literal
+   stays under the 4095-byte ISO C99 limit. */
+static const char k_nav_pad_js[] =
     "function clearInset(){"
     "var body=document.body;if(!body||body.getAttribute(\"data-pav-inset\")!==\"1\")return;"
     "body.style.paddingLeft=body.getAttribute(\"data-pav-pl\")||\"\";"
@@ -2687,16 +2794,28 @@ static const char k_nav_inset_js[] =
     "cs=getComputedStyle(body);cur=parseFloat(cs[\"padding\"+side])||0;"
     "body.style[\"padding\"+side]=(cur+amount)+\"px\";}"
     "function insetSides(){"
-    "var html=document.documentElement,body=document.body,gap,edges,min=5;"
-    "if(!html||!body)return;clearInset();centerPage();"
-    "gap=topGap();"
-    "if(!((parseFloat(body.style.marginLeft)||0)>0)&&gap>0){"
-    "addPad(body,\"Left\",gap);addPad(body,\"Right\",gap);}"
-    "edges=edgeGaps();"
-    "if(edges.top<min)addPad(body,\"Top\",min-edges.top);"
-    "if(edges.left<min)addPad(body,\"Left\",min-edges.left);"
-    "if(edges.right<min)addPad(body,\"Right\",min-edges.right);"
-    "if(edges.bottom<min)addPad(body,\"Bottom\",min-edges.bottom);}";
+    "var html=document.documentElement,body=document.body,gap,edges,min=5,iw,bw,m=0,cs,bg;"
+    "var baseL,baseR,baseT,baseB,padL=0,padR=0,padT=0,padB=0,left,right,top,bottom;"
+    "if(!html||!body)return;clearInset();"
+    "if(body.style.marginLeft!==\"0\")body.style.marginLeft=\"0\";"
+    "if(body.style.marginRight!==\"0\")body.style.marginRight=\"0\";"
+    "bg=getComputedStyle(body).backgroundColor;"
+    "if(!bg||bg===\"transparent\"||bg===\"rgba(0, 0, 0, 0)\")bg=getComputedStyle(html).backgroundColor;"
+    "iw=html.clientWidth||0;bw=body.getBoundingClientRect?(body.getBoundingClientRect().width||0):0;"
+    "gap=topGap();edges=edgeGaps();cs=getComputedStyle(body);"
+    "baseL=parseFloat(cs.paddingLeft)||0;baseR=parseFloat(cs.paddingRight)||0;"
+    "baseT=parseFloat(cs.paddingTop)||0;baseB=parseFloat(cs.paddingBottom)||0;"
+    "left=edges.left;right=edges.right;top=edges.top;bottom=edges.bottom;"
+    "if(iw>0&&bw>0&&bw+1<iw){m=(iw-bw)/2;left+=m;right+=m;}"
+    "else if(gap>0){padL+=gap;padR+=gap;left+=gap;right+=gap;}"
+    "if(top<min)padT+=min-top;if(left<min)padL+=min-left;"
+    "if(right<min)padR+=min-right;if(bottom<min)padB+=min-bottom;"
+    "if(bg&&bg!==\"transparent\"&&bg!==\"rgba(0, 0, 0, 0)\"&&html.style.background!==bg)html.style.background=bg;"
+    "if(m>0){if(body.style.marginLeft!==m+\"px\")body.style.marginLeft=m+\"px\";"
+    "if(body.style.marginRight!==m+\"px\")body.style.marginRight=m+\"px\";}"
+    "if(padL||padR||padT||padB){markInset(body);"
+    "if(padL)body.style.paddingLeft=(baseL+padL)+\"px\";if(padR)body.style.paddingRight=(baseR+padR)+\"px\";"
+    "if(padT)body.style.paddingTop=(baseT+padT)+\"px\";if(padB)body.style.paddingBottom=(baseB+padB)+\"px\";}}";
 
 /* Default message color and ground. Written first so a letter that set its
    own still wins. Print stays inside this script. */
@@ -2706,7 +2825,8 @@ static const char k_nav_theme_js[] =
     "var head=document.head||document.documentElement;"
     "if(!st){st=document.createElement(\"style\");st.id=\"pav-msg-theme\";"
     "if(head.firstChild)head.insertBefore(st,head.firstChild);else head.appendChild(st);}"
-    "st.textContent=\"html,body{color:\"+view.fg+\";background:\"+view.bg+\"}\";}"
+    "var css=\"html,body{color:\"+view.fg+\";background:\"+view.bg+\"}\";"
+    "if(st.textContent!==css)st.textContent=css;}"
     "try{applyTheme();}catch(e){}";
 
 static const char k_nav_drag_js[] =
@@ -2791,14 +2911,14 @@ static char *serve_document(const char *stamped, size_t stamped_n, const char *s
     static const char prefix_open[] =
         "<!DOCTYPE html><html><head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; ";
     static const char prefix_tail[] =
-        "img-src pav-cid: data:; style-src 'unsafe-inline'; font-src data:; frame-src pav-link:\"><style>"
+        "img-src pav-cid: pav-blob: data:; style-src 'unsafe-inline'; font-src data:; frame-src pav-link:\"><style>"
         "body{margin:0;font:16px/1.45 \"Vanadium Sans\",system-ui,sans-serif}"
         "img{max-width:100%;height:auto}</style></head><body>";
     static const char suffix[] = "</body></html>";
     static const char head_open[] = "<head>";
     static const char head_close[] = "</head>";
-    char meta[256];
-    char bits[512];
+    char meta[320];
+    char bits[640];
     int meta_n;
     int bits_n;
     const char *head_at;
@@ -2814,7 +2934,7 @@ static char *serve_document(const char *stamped, size_t stamped_n, const char *s
     *out_n = 0;
     meta_n = snprintf(meta, sizeof(meta),
                       "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; %s"
-                      "img-src pav-cid: data:; style-src 'unsafe-inline'; font-src data:; frame-src pav-link:\">",
+                      "img-src pav-cid: pav-blob: data:; style-src 'unsafe-inline'; font-src data:; frame-src pav-link:\">",
                       meta_script != NULL ? meta_script : "");
     bits_n = snprintf(bits, sizeof(bits),
                       "%s<style>body{margin:0;font:16px/1.45 \"Vanadium Sans\",system-ui,sans-serif}"
@@ -3080,6 +3200,7 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
         "SELECT b.html_sanitized_path, e.ra_id FROM body_cache b "
         "JOIN email e ON e.rowid = b.email_rowid WHERE b.email_rowid = ?";
     int view_trusted = 0;
+    int view_allow = 0;
     int slot = 0;
     char *ra = NULL;
 
@@ -3106,11 +3227,12 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
             static const char k_nav_ready_js[] =
                 "if(document.readyState!==\"loading\")ready();else document.addEventListener(\"DOMContentLoaded\",ready);"
                 "window.addEventListener(\"load\",function(){try{if(typeof paintBars===\"function\")paintBars();}catch(e){}});";
-            size_t extra = strlen(k_nav_hover_js) + strlen(k_nav_tip_js) + strlen(k_nav_bar_js) +
-                           strlen(k_nav_inset_js) + strlen(k_nav_theme_js) + strlen(k_nav_drag_js) +
-                           strlen(k_nav_ready_js);
+            size_t extra = strlen(k_nav_fill_js) + strlen(k_nav_hover_js) + strlen(k_nav_tip_js) +
+                           strlen(k_nav_bar_js) + strlen(k_nav_inset_js) + strlen(k_nav_pad_js) +
+                           strlen(k_nav_theme_js) + strlen(k_nav_drag_js) + strlen(k_nav_ready_js);
             size_t cap = strlen(k_nav_script_fmt) + extra + 32;
             char *end;
+            size_t at = 0;
 
             script = malloc(cap);
             if (script == NULL) {
@@ -3127,20 +3249,23 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
                 return -1;
             }
             memmove(end + extra, end, strlen(end) + 1);
-            memcpy(end, k_nav_hover_js, strlen(k_nav_hover_js));
-            memcpy(end + strlen(k_nav_hover_js), k_nav_tip_js, strlen(k_nav_tip_js));
-            memcpy(end + strlen(k_nav_hover_js) + strlen(k_nav_tip_js), k_nav_bar_js, strlen(k_nav_bar_js));
-            memcpy(end + strlen(k_nav_hover_js) + strlen(k_nav_tip_js) + strlen(k_nav_bar_js),
-                   k_nav_inset_js, strlen(k_nav_inset_js));
-            memcpy(end + strlen(k_nav_hover_js) + strlen(k_nav_tip_js) + strlen(k_nav_bar_js) +
-                       strlen(k_nav_inset_js),
-                   k_nav_theme_js, strlen(k_nav_theme_js));
-            memcpy(end + strlen(k_nav_hover_js) + strlen(k_nav_tip_js) + strlen(k_nav_bar_js) +
-                       strlen(k_nav_inset_js) + strlen(k_nav_theme_js),
-                   k_nav_drag_js, strlen(k_nav_drag_js));
-            memcpy(end + strlen(k_nav_hover_js) + strlen(k_nav_tip_js) + strlen(k_nav_bar_js) +
-                       strlen(k_nav_inset_js) + strlen(k_nav_theme_js) + strlen(k_nav_drag_js),
-                   k_nav_ready_js, strlen(k_nav_ready_js));
+            memcpy(end + at, k_nav_fill_js, strlen(k_nav_fill_js));
+            at += strlen(k_nav_fill_js);
+            memcpy(end + at, k_nav_hover_js, strlen(k_nav_hover_js));
+            at += strlen(k_nav_hover_js);
+            memcpy(end + at, k_nav_tip_js, strlen(k_nav_tip_js));
+            at += strlen(k_nav_tip_js);
+            memcpy(end + at, k_nav_bar_js, strlen(k_nav_bar_js));
+            at += strlen(k_nav_bar_js);
+            memcpy(end + at, k_nav_inset_js, strlen(k_nav_inset_js));
+            at += strlen(k_nav_inset_js);
+            memcpy(end + at, k_nav_pad_js, strlen(k_nav_pad_js));
+            at += strlen(k_nav_pad_js);
+            memcpy(end + at, k_nav_theme_js, strlen(k_nav_theme_js));
+            at += strlen(k_nav_theme_js);
+            memcpy(end + at, k_nav_drag_js, strlen(k_nav_drag_js));
+            at += strlen(k_nav_drag_js);
+            memcpy(end + at, k_nav_ready_js, strlen(k_nav_ready_js));
             script_n += (int)extra;
         }
         if (print) {
@@ -3157,13 +3282,27 @@ int pav_html_serve(int64_t email_rowid, const char *pane, const char *script_non
     }
     pthread_mutex_lock(&g_view_mu);
     view_trusted = g_view_trusted && g_view_rowid == email_rowid;
+    view_allow = g_view_allow && g_view_rowid == email_rowid;
     pthread_mutex_unlock(&g_view_mu);
-    /* A viewing slot is the fragment for this row. The blocked file is the
+    /* A loaded file is the fragment for this viewing. The blocked file is the
        fallback, and a copy failure falls through to that file. */
-    if (pav_remote_view_copy(email_rowid, &file) == 0 && file != NULL) {
+    if (view_allow && pav_remote_view_copy(email_rowid, &file) == 0 && file != NULL) {
         file_n = strlen(file);
         slot = 1;
-    } else {
+    } else if (view_allow) {
+        char loaded_path[4096];
+        char loaded_ra[256];
+
+        loaded_path[0] = '\0';
+        loaded_ra[0] = '\0';
+        if (email_ra(email_rowid, loaded_ra, sizeof(loaded_ra)) == 0 &&
+            loaded_file_path(loaded_ra, email_rowid, view_trusted, loaded_path, sizeof(loaded_path)) == 0 &&
+            loaded_path[0] != '\0' && pav_exists(loaded_path)) {
+            file = read_file_all(loaded_path, &file_n);
+            slot = 1;
+        }
+    }
+    if (file == NULL) {
         if (pav_db_read_begin(&read) != 0) {
             free(script);
             return -1;
@@ -4301,6 +4440,151 @@ static void prefetch_after_json_job(void *ctx) {
     prefetch_after_json(ctx);
 }
 
+static int ascii_equal_ci(const char *a, const char *b) {
+    if (a == NULL || b == NULL) {
+        return 0;
+    }
+    while (*a != '\0' && *b != '\0') {
+        unsigned char ca = (unsigned char)*a;
+        unsigned char cb = (unsigned char)*b;
+
+        if (ca >= 'A' && ca <= 'Z') {
+            ca = (unsigned char)(ca - 'A' + 'a');
+        }
+        if (cb >= 'A' && cb <= 'Z') {
+            cb = (unsigned char)(cb - 'A' + 'a');
+        }
+        if (ca != cb) {
+            return 0;
+        }
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static void mailbox_address(const char *in, char *out, size_t n) {
+    const char *lt;
+    const char *gt;
+    const char *start;
+    const char *end;
+    size_t len;
+
+    if (out == NULL || n == 0) {
+        return;
+    }
+    out[0] = '\0';
+    if (in == NULL) {
+        return;
+    }
+    while (*in == ' ' || *in == '\t') {
+        in++;
+    }
+    lt = strrchr(in, '<');
+    gt = lt != NULL ? strchr(lt + 1, '>') : NULL;
+    start = in;
+    end = in + strlen(in);
+    if (lt != NULL && gt != NULL && gt > lt + 1) {
+        start = lt + 1;
+        end = gt;
+    }
+    while (start < end && (*start == ' ' || *start == '\t')) {
+        start++;
+    }
+    while (end > start && (end[-1] == ' ' || end[-1] == '\t')) {
+        end--;
+    }
+    len = (size_t)(end - start);
+    if (len >= n) {
+        len = n - 1;
+    }
+    memcpy(out, start, len);
+    out[len] = '\0';
+}
+
+static int sender_allows_remote(const char *from_json) {
+    json_t *from = parse_array(from_json);
+    const char *email = json_string_value(json_object_get(json_array_get(from, 0), "email"));
+    char want[320];
+    PavDbRead *read = NULL;
+    sqlite3_stmt *stmt = NULL;
+    int allowed = 0;
+
+    mailbox_address(email, want, sizeof(want));
+    if (want[0] == '\0') {
+        json_decref(from);
+        return 0;
+    }
+    if (pav_db_read_begin(&read) != 0) {
+        json_decref(from);
+        return 0;
+    }
+    if (pav_db_prepare(pav_db_read_handle(read), "body.allow_remote",
+                       "SELECT emails_json, card_json FROM contact WHERE allow_remote = 1", &stmt) == 0) {
+        while (pav_db_step(stmt) == SQLITE_ROW) {
+            json_t *emails = parse_array((const char *)sqlite3_column_text(stmt, 0));
+            const char *card_text = (const char *)sqlite3_column_text(stmt, 1);
+            json_t *card = card_text != NULL ? json_loads(card_text, 0, NULL) : NULL;
+            json_t *map = json_is_object(card) ? json_object_get(card, "emails") : NULL;
+            const char *key;
+            json_t *val;
+            size_t i;
+
+            for (i = 0; i < json_array_size(emails); i++) {
+                const char *one = json_string_value(json_array_get(emails, i));
+                char have[320];
+
+                mailbox_address(one, have, sizeof(have));
+                if (ascii_equal_ci(have, want)) {
+                    allowed = 1;
+                    break;
+                }
+            }
+            if (!allowed && json_is_object(map)) {
+                json_object_foreach(map, key, val) {
+                    const char *one = json_string_value(json_object_get(val, "address"));
+                    char have[320];
+
+                    (void)key;
+                    if (one == NULL) {
+                        continue;
+                    }
+                    mailbox_address(one, have, sizeof(have));
+                    if (ascii_equal_ci(have, want)) {
+                        allowed = 1;
+                        break;
+                    }
+                }
+            }
+            json_decref(emails);
+            json_decref(card);
+            if (allowed) {
+                break;
+            }
+        }
+    }
+    pav_db_read_end(read);
+    json_decref(from);
+    return allowed;
+}
+
+static void prefetch_fetch_remotes(int64_t rowid) {
+    MailRow row;
+
+    memset(&row, 0, sizeof(row));
+    if (load_rowid(rowid, &row) != 0) {
+        return;
+    }
+    if (!row.has_remote || !sender_allows_remote(row.from_json)) {
+        mail_row_free(&row);
+        return;
+    }
+    fetch_loaded_pictures(&row, 0);
+    (void)write_loaded_kind(&row, 0);
+    (void)write_loaded_kind(&row, 1);
+    mail_row_free(&row);
+}
+
 static void prefetch_store_job(void *ctx) {
     BodyJob *job = ctx;
 
@@ -4312,6 +4596,7 @@ static void prefetch_store_job(void *ctx) {
         prefetch_done(job, 0, 0);
         return;
     }
+    prefetch_fetch_remotes(job->rowid);
     prefetch_done(job, 1, 0);
 }
 
@@ -4635,7 +4920,7 @@ int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {
             return -1;
         }
         ready.allow_remote = allow_remote;
-        view_set(row.rowid, trusted);
+        view_set(row.rowid, trusted, allow_remote);
         if (!allow_remote) {
             pav_remote_view_clear();
             if (trusted) {
@@ -4650,31 +4935,51 @@ int pav_cmd_message_get(json_t *args, json_t **data, PavError *err) {
                 }
             }
         } else {
-            char *opened = NULL;
-            char ca[1024];
-            char origin[2048];
             int installed = 0;
-            int gen = pav_remote_view_generation();
 
-            mail_fetch_trust(&row, ca, sizeof(ca), origin, sizeof(origin));
-            if (open_remote_html(&row, trusted, &opened) == 0 && opened != NULL) {
-                if (ready.has_remote) {
-                    int embedded = 0;
+            if (ready.has_remote && loaded_file_ready(&row, trusted)) {
+                char loaded_path[4096];
+                char *served = NULL;
 
-                    if (pav_remote_view_load(row.rowid, opened, gen, &embedded, ca[0] != '\0' ? ca : NULL,
-                                             origin[0] != '\0' ? origin : NULL) == 0 &&
-                        embedded > 0) {
-                        char *served = NULL;
+                loaded_path[0] = '\0';
+                if (loaded_file_path(row.ra, row.rowid, trusted, loaded_path, sizeof(loaded_path)) == 0) {
+                    served = read_file_all(loaded_path, NULL);
+                }
+                if (served != NULL) {
+                    ready.remote_loaded = strstr(served, "pav-blob://") != NULL ? 1 : 0;
+                    ready.bytes = (int64_t)strlen(served);
+                    (void)pav_remote_view_store(row.rowid, served, pav_remote_view_generation());
+                    installed = ready.remote_loaded;
+                    free(served);
+                }
+            }
+            if (!installed && ready.has_remote) {
+                int embedded;
 
+                fetch_loaded_pictures(&row, trusted);
+                embedded = write_loaded_kind(&row, trusted);
+
+                if (trusted) {
+                    (void)write_loaded_kind(&row, 0);
+                } else {
+                    (void)write_loaded_kind(&row, 1);
+                }
+                if (embedded > 0) {
+                    char loaded_path[4096];
+                    char *served = NULL;
+
+                    loaded_path[0] = '\0';
+                    if (loaded_file_path(row.ra, row.rowid, trusted, loaded_path, sizeof(loaded_path)) == 0) {
+                        served = read_file_all(loaded_path, NULL);
+                    }
+                    if (served != NULL) {
                         ready.remote_loaded = 1;
                         installed = 1;
-                        if (pav_remote_view_copy(row.rowid, &served) == 0 && served != NULL) {
-                            ready.bytes = (int64_t)strlen(served);
-                            free(served);
-                        }
+                        ready.bytes = (int64_t)strlen(served);
+                        (void)pav_remote_view_store(row.rowid, served, pav_remote_view_generation());
+                        free(served);
                     }
                 }
-                free(opened);
             }
             if (!installed) {
                 pav_remote_view_clear();
@@ -5414,6 +5719,97 @@ int pav_blob_read(const char *ra, const char *hash, unsigned char **out, size_t 
             }
         }
         pav_db_read_end(read);
+    }
+    bytes = read_file_all(path, &n);
+    if (bytes == NULL) {
+        return 1;
+    }
+    *out = (unsigned char *)bytes;
+    *out_n = n;
+    return 0;
+}
+
+static int photo_blob_match(json_t *card, const char *blob_id, char *mime, size_t mime_n) {
+    json_t *photos;
+    const char *key;
+    json_t *item;
+
+    photos = json_object_get(card, "photos");
+    if (!json_is_object(photos) || blob_id == NULL) {
+        return 0;
+    }
+    json_object_foreach(photos, key, item) {
+        const char *id;
+        const char *type;
+
+        (void)key;
+        if (!json_is_object(item)) {
+            continue;
+        }
+        id = json_string_value(json_object_get(item, "blobId"));
+        if (id == NULL || strcmp(id, blob_id) != 0) {
+            continue;
+        }
+        type = json_string_value(json_object_get(item, "mediaType"));
+        if (mime != NULL && mime_n > 0) {
+            if (type != NULL && strncmp(type, "image/", 6) == 0 && strlen(type) + 1 <= mime_n) {
+                memcpy(mime, type, strlen(type) + 1);
+            } else {
+                memcpy(mime, "image/png", 10);
+            }
+        }
+        return 1;
+    }
+    return 0;
+}
+
+int pav_contact_photo_read(const char *ra, const char *blob_id, unsigned char **out, size_t *out_n, char *mime,
+                           size_t mime_n) {
+    PavDbRead *read = NULL;
+    sqlite3_stmt *stmt = NULL;
+    char path[4096];
+    char *bytes;
+    size_t n = 0;
+    int found = 0;
+
+    if (out == NULL || out_n == NULL) {
+        return -1;
+    }
+    *out = NULL;
+    *out_n = 0;
+    if (mime != NULL && mime_n > 0) {
+        mime[0] = '\0';
+    }
+    if (ra == NULL || ra[0] == '\0' || blob_id == NULL || blob_id[0] == '\0') {
+        return 1;
+    }
+    if (pav_db_read_begin(&read) != 0) {
+        return 1;
+    }
+    if (pav_db_prepare(pav_db_read_handle(read), "body.contact.photo",
+                       "SELECT card_json FROM contact WHERE ra_id = ?", &stmt) != 0 ||
+        pav_db_bind_text(stmt, 1, ra) != 0) {
+        pav_db_read_end(read);
+        return -1;
+    }
+    while (pav_db_step(stmt) == SQLITE_ROW) {
+        const char *raw = (const char *)sqlite3_column_text(stmt, 0);
+        json_t *card;
+
+        if (raw == NULL || raw[0] == '\0') {
+            continue;
+        }
+        card = json_loads(raw, 0, NULL);
+        if (card != NULL && photo_blob_match(card, blob_id, mime, mime_n)) {
+            found = 1;
+            json_decref(card);
+            break;
+        }
+        json_decref(card);
+    }
+    pav_db_read_end(read);
+    if (!found || pav_blob_path(ra, blob_id, path, sizeof(path)) != 0) {
+        return 1;
     }
     bytes = read_file_all(path, &n);
     if (bytes == NULL) {

@@ -14,6 +14,9 @@ import { formatInstant } from "../formats.js";
 import { prettyHtml } from "./pretty-html.js";
 
 const SELECT_MESSAGE = "Select a message.";
+const KNOWN_REMOTE = "Remote images are blocked.";
+const UNKNOWN_REMOTE =
+  "Remote content blocked for your protection. Loading it may reveal your IP address and confirm that you've opened this message.";
 
 const VIEWS = [
   ["message", "Message", "mail.tab.message"],
@@ -41,20 +44,7 @@ const TAB_ZOOM_LABEL = {
   mailSource: "Source zoom",
 };
 
-function tabForMessage(wanted, htmlUrl, sourceUrl) {
-  const tab = typeof wanted === "string" ? wanted : "";
-  if (tab === "plain" || tab === "attachments" || tab === "header") {
-    return tab;
-  }
-  if (tab === "source") {
-    if (sourceUrl !== "") {
-      return "source";
-    }
-    return htmlUrl !== "" ? "message" : "plain";
-  }
-  if ((tab === "message" || tab === "translate") && htmlUrl !== "") {
-    return tab;
-  }
+function tabForMessage(htmlUrl) {
   return htmlUrl !== "" ? "message" : "plain";
 }
 
@@ -511,7 +501,30 @@ export function createMailReader(pane, options = {}) {
   const more = doc.createElement("dl");
   more.className = "mail-reader-more";
   more.hidden = true;
-  head.append(subject, from, date, more);
+  const photoBtn = doc.createElement("button");
+  photoBtn.type = "button";
+  photoBtn.className = "mail-reader-photo";
+  photoBtn.setAttribute("aria-label", "Contact photo");
+  photoBtn.disabled = true;
+  const photoImg = doc.createElement("img");
+  photoImg.className = "mail-reader-photo-img";
+  photoImg.alt = "";
+  photoImg.hidden = true;
+  const photoEmpty = doc.createElement("i");
+  photoEmpty.className = "icon fa-solid fa-user fa-fw";
+  photoEmpty.classList.add("mail-reader-photo-empty");
+  photoEmpty.setAttribute("aria-hidden", "true");
+  photoBtn.append(photoImg, photoEmpty);
+  const copy = doc.createElement("div");
+  copy.className = "mail-reader-copy";
+  copy.append(subject, from, date, more);
+  head.append(photoBtn, copy);
+  let photoContactId = "";
+  photoBtn.addEventListener("click", () => {
+    if (photoContactId !== "" && typeof options.onOpenContact === "function") {
+      options.onOpenContact(photoContactId);
+    }
+  });
   const side = doc.createElement("div");
   side.className = "mail-reader-side";
   const themeBtn = toolButton(doc, "mail-reader-theme", "Light message", "mail.theme.sun");
@@ -570,12 +583,39 @@ export function createMailReader(pane, options = {}) {
   const banner = doc.createElement("p");
   banner.className = "mail-reader-remote";
   banner.hidden = true;
-  banner.textContent = "Remote images are blocked.";
+  banner.textContent = KNOWN_REMOTE;
   const loadBtn = doc.createElement("button");
   loadBtn.type = "button";
   loadBtn.className = "mail-reader-load-remote";
   loadBtn.textContent = "Load";
-  remoteRow.append(banner, loadBtn);
+  const rememberBtn = doc.createElement("button");
+  rememberBtn.type = "button";
+  rememberBtn.className = "mail-reader-remember-remote";
+  rememberBtn.textContent = "Remember";
+  rememberBtn.hidden = true;
+  const remoteActions = doc.createElement("div");
+  remoteActions.className = "mail-reader-remote-actions";
+  const cancelBtn = doc.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "mail-reader-cancel-remote";
+  cancelBtn.textContent = "Cancel";
+  cancelBtn.hidden = true;
+  const acceptBtn = doc.createElement("button");
+  acceptBtn.type = "button";
+  acceptBtn.className = "mail-reader-accept-remote";
+  acceptBtn.textContent = "Accept";
+  acceptBtn.hidden = true;
+  const alwaysBtn = doc.createElement("button");
+  alwaysBtn.type = "button";
+  alwaysBtn.className = "mail-reader-always-remote";
+  alwaysBtn.textContent = "Always";
+  alwaysBtn.hidden = true;
+  const bookPick = doc.createElement("select");
+  bookPick.className = "mail-reader-remote-book";
+  bookPick.setAttribute("aria-label", "Address book");
+  bookPick.hidden = true;
+  remoteActions.append(loadBtn, rememberBtn, cancelBtn, acceptBtn, alwaysBtn, bookPick);
+  remoteRow.append(banner, remoteActions);
 
   const files = doc.createElement("div");
   files.className = "mail-reader-files";
@@ -705,9 +745,6 @@ export function createMailReader(pane, options = {}) {
     if (notice) {
       return notice;
     }
-    if (coverLoading) {
-      return "Loading message";
-    }
     if (hoverUrl) {
       return hoverUrl;
     }
@@ -720,7 +757,7 @@ export function createMailReader(pane, options = {}) {
       status.hidden = !message;
     }
     if (!footer) {
-      status.textContent = message || (coverLoading ? "Loading message" : "");
+      status.textContent = message || "";
       return;
     }
     paintFooterLeft();
@@ -738,15 +775,29 @@ export function createMailReader(pane, options = {}) {
     status.textContent = fitFooterUrl(hoverUrl, width, (sample) => measureFooterText(status, sample));
   }
 
+  function paintStats() {
+    if (!stats) {
+      return;
+    }
+    /* The cover holds the footer still until it starts to fade out. */
+    if (coverLoading) {
+      return;
+    }
+    if (!current) {
+      stats.textContent = "";
+      return;
+    }
+    stats.textContent = messageStats(current, readingWpm);
+  }
+
   function onLoading(active) {
     coverLoading = active;
     if (!active && loadStarted > 0) {
       loadLabel = formatLoadTime(Date.now() - loadStarted);
       loadStarted = 0;
-    }
-    if (active) {
       hoverUrl = "";
     }
+    paintStats();
     setStatus(notice);
   }
 
@@ -765,7 +816,7 @@ export function createMailReader(pane, options = {}) {
   }
 
   const paneWidget = createHtmlPane(frameHost, {
-    ...(footer ? { onLoading } : {}),
+    ...(footer ? { onLoading, coverFrom: body, coverTo: footer } : {}),
     onHover,
     onLoad(active) {
       if (!active && lastWatchdogOp() === "message open") {
@@ -1071,9 +1122,7 @@ export function createMailReader(pane, options = {}) {
     }
     attachNav = null;
     paintMessageFooter();
-    if (stats && current) {
-      stats.textContent = messageStats(current, readingWpm);
-    }
+    paintStats();
     setStatus(notice);
   }
 
@@ -1517,9 +1566,7 @@ export function createMailReader(pane, options = {}) {
         storedTheme = theme === "light" || theme === "dark" ? theme : null;
         readingWpm = readingWpmOf(prefs && prefs.mail ? prefs.mail.readingWpm : 250);
         paintMessageTheme();
-        if (stats && current) {
-          stats.textContent = messageStats(current, readingWpm);
-        }
+        paintStats();
       })
       .catch(() => {
         paintMessageTheme();
@@ -1615,9 +1662,16 @@ export function createMailReader(pane, options = {}) {
     selectTab("message");
     top.hidden = true;
     tabs.hidden = true;
-    remoteRow.classList.remove("is-switching");
+    remoteRow.classList.remove("is-switching", "is-unknown");
     remoteRow.hidden = true;
     banner.hidden = true;
+    cancelBtn.hidden = true;
+    acceptBtn.hidden = true;
+    alwaysBtn.hidden = true;
+    bookPick.hidden = true;
+    loadBtn.hidden = false;
+    rememberBtn.hidden = true;
+    paintPhotoSlot("", "");
     attachOpenGroups = new Set(["Attachments"]);
     dropTable();
     files.hidden = true;
@@ -1644,7 +1698,7 @@ export function createMailReader(pane, options = {}) {
     openedUrl = "";
     more.hidden = true;
     revealBtn.setAttribute("aria-expanded", revealMore ? "true" : "false");
-    loadBtn.disabled = false;
+    setRemoteBusy(false);
     selectTab("message");
     paneWidget.clear();
     setStatus(message);
@@ -1771,10 +1825,7 @@ export function createMailReader(pane, options = {}) {
     noPlain.hidden = true;
     files.hidden = true;
     noFiles.hidden = true;
-    const showRemote = (view === "message" || view === "translate") && current.hasRemote === true && current.remoteLoaded !== true;
-    remoteRow.classList.remove("is-switching");
-    remoteRow.hidden = !showRemote;
-    banner.hidden = !showRemote;
+    paintRemoteBar();
     onTab();
     paintReaderFooter();
     if (letter) {
@@ -1833,7 +1884,7 @@ export function createMailReader(pane, options = {}) {
     dropTable();
     hoverUrl = "";
     loadingRemote = false;
-    loadBtn.disabled = false;
+    setRemoteBusy(false);
     const headerUrl = typeof record.headerUrl === "string" && record.headerUrl.startsWith("pav-html:") ? record.headerUrl : "";
     const sourceUrl = typeof record.sourceUrl === "string" && record.sourceUrl.startsWith("pav-html:") ? record.sourceUrl : "";
     const rowid = rowidFromUrl(htmlUrl) || rowidFromUrl(headerUrl) || rowidFromUrl(sourceUrl);
@@ -1857,18 +1908,23 @@ export function createMailReader(pane, options = {}) {
       hasRemote: record.hasRemote === true,
       remoteLoaded: record.remoteLoaded === true,
       isDraft: record.isDraft === true,
+      from: Array.isArray(record.from) ? record.from : [],
+      remember: false,
+      matches: [],
+      unknownSender: false,
+      barReady: false,
+      remoteDismissed: false,
+      askBook: false,
     };
     if (typeof record.id === "string" && record.id !== "") {
       messageId = record.id;
     }
+    void paintContactPhoto();
     paintCompose();
-    /* The first message after an empty pane opens on Message, or Plain with no HTML.
-       A later selection keeps the tab already chosen when that tab can show. */
-    view = tabForMessage(view, htmlUrl, sourceUrl);
+    /* Choosing a message opens Message when it has HTML, and Plain when it does not. */
+    view = tabForMessage(htmlUrl);
     applyView();
-    if (stats) {
-      stats.textContent = messageStats(current, readingWpm);
-    }
+    paintStats();
   }
 
   function fail(mine, error) {
@@ -1952,9 +2008,7 @@ export function createMailReader(pane, options = {}) {
           current.files = attachRows(data.attachments, rowid, raFromMessageId(messageId));
           dropTable();
         }
-        if (stats) {
-          stats.textContent = messageStats(current, readingWpm);
-        }
+        paintStats();
         openedUrl = "";
         applyView();
       })
@@ -1968,7 +2022,197 @@ export function createMailReader(pane, options = {}) {
       });
   });
 
-  loadBtn.addEventListener("click", () => {
+  function firstFromEmail(list) {
+    if (!Array.isArray(list) || list.length === 0) {
+      return "";
+    }
+    const email = list[0] && typeof list[0].email === "string" ? list[0].email.trim() : "";
+    return email;
+  }
+
+  function firstFromName(list) {
+    const email = firstFromEmail(list);
+    const name = Array.isArray(list) && list[0] && typeof list[0].name === "string" ? list[0].name.trim() : "";
+    return name !== "" ? name : email;
+  }
+
+  function paintRemoteBar() {
+    const showRemote =
+      current &&
+      (view === "message" || view === "translate") &&
+      current.hasRemote === true &&
+      current.remoteLoaded !== true &&
+      current.remoteDismissed !== true &&
+      current.barReady === true;
+    remoteRow.classList.remove("is-switching");
+    remoteRow.hidden = !showRemote;
+    banner.hidden = !showRemote;
+    if (!showRemote) {
+      remoteRow.classList.remove("is-unknown");
+      loadBtn.hidden = false;
+      rememberBtn.hidden = true;
+      cancelBtn.hidden = true;
+      acceptBtn.hidden = true;
+      alwaysBtn.hidden = true;
+      bookPick.hidden = true;
+      return;
+    }
+    const unknown = current.unknownSender === true;
+    remoteRow.classList.toggle("is-unknown", unknown);
+    banner.textContent = unknown ? UNKNOWN_REMOTE : KNOWN_REMOTE;
+    loadBtn.hidden = unknown;
+    rememberBtn.hidden = unknown || current.remember !== true;
+    cancelBtn.hidden = !unknown;
+    acceptBtn.hidden = !unknown;
+    alwaysBtn.hidden = !unknown;
+    bookPick.hidden = !unknown || current.askBook !== true;
+  }
+
+  function setRemoteBusy(busy) {
+    loadBtn.disabled = busy;
+    rememberBtn.disabled = busy;
+    cancelBtn.disabled = busy;
+    acceptBtn.disabled = busy;
+    alwaysBtn.disabled = busy;
+    bookPick.disabled = busy;
+  }
+
+  function mailboxAddress(value) {
+    const text = String(value ?? "").trim();
+    const start = text.lastIndexOf("<");
+    const end = start >= 0 ? text.indexOf(">", start + 1) : -1;
+    if (start >= 0 && end > start + 1) {
+      return text.slice(start + 1, end).trim();
+    }
+    return text;
+  }
+
+  function contactPhotoUrl(card, raId) {
+    const photos = card && card.photos;
+    if (!photos || typeof photos !== "object") {
+      return "";
+    }
+    for (const item of Object.values(photos)) {
+      const blob = item && typeof item.blobId === "string" ? item.blobId : "";
+      if (blob !== "" && typeof raId === "string" && raId !== "") {
+        return `pav-blob://localhost/${encodeURIComponent(raId)}/${encodeURIComponent(blob)}`;
+      }
+    }
+    return "";
+  }
+
+  function paintPhotoSlot(url, contactId) {
+    photoContactId = typeof contactId === "string" ? contactId : "";
+    photoBtn.disabled = photoContactId === "";
+    if (url !== "") {
+      photoImg.src = url;
+      photoImg.hidden = false;
+      photoEmpty.hidden = true;
+    } else {
+      photoImg.removeAttribute("src");
+      photoImg.hidden = true;
+      photoEmpty.hidden = false;
+    }
+  }
+
+  async function paintContactPhoto() {
+    const mine = generation;
+    paintPhotoSlot("", "");
+    if (!current) {
+      return;
+    }
+    const matches = await matchingContacts(firstFromEmail(current.from));
+    if (mine !== generation) {
+      return;
+    }
+    const row = matches[0];
+    if (!row || typeof row.id !== "string") {
+      return;
+    }
+    paintPhotoSlot("", row.id);
+    if (!api.contact || typeof api.contact.get !== "function") {
+      return;
+    }
+    try {
+      const reply = await api.contact.get({ id: row.id });
+      if (mine !== generation) {
+        return;
+      }
+      paintPhotoSlot(contactPhotoUrl(reply && reply.card, reply && reply.raId), row.id);
+    } catch {
+      if (mine === generation) {
+        paintPhotoSlot("", row.id);
+      }
+    }
+  }
+
+  async function matchingContacts(email) {
+    if (email === "" || !api.contact || typeof api.contact.list !== "function") {
+      return [];
+    }
+    const reply = await api.contact.list({ offset: 0, limit: 10000 });
+    const rows = Array.isArray(reply && reply.contacts) ? reply.contacts : [];
+    const want = mailboxAddress(email).toLowerCase();
+    return rows.filter((row) => Array.isArray(row.emails) && row.emails.some((item) => mailboxAddress(item).toLowerCase() === want));
+  }
+
+  async function senderAllowsRemote(fromList) {
+    const matches = await matchingContacts(firstFromEmail(fromList));
+    return matches.some((row) => row.allowRemote === true);
+  }
+
+  async function paintRemember() {
+    if (!current || current.hasRemote !== true || current.remoteLoaded === true) {
+      if (current) {
+        current.barReady = true;
+        current.unknownSender = false;
+        current.remember = false;
+      }
+      paintRemoteBar();
+      return;
+    }
+    try {
+      const matches = await matchingContacts(firstFromEmail(current.from));
+      current.matches = matches;
+      current.remember = matches.length > 0 && matches.every((row) => row.allowRemote !== true);
+      current.unknownSender = matches.length === 0;
+    } catch {
+      current.remember = false;
+      current.unknownSender = false;
+    }
+    current.barReady = true;
+    paintRemoteBar();
+  }
+
+  rememberBtn.addEventListener("click", () => {
+    const mine = generation;
+    const matches = current && Array.isArray(current.matches) ? current.matches : [];
+    if (!api.contact || typeof api.contact.allowRemote !== "function" || matches.length === 0) {
+      return;
+    }
+    rememberBtn.disabled = true;
+    Promise.resolve()
+      .then(async () => {
+        for (const row of matches) {
+          await api.contact.allowRemote({ id: row.id, allow: true });
+        }
+        if (mine !== generation) {
+          return;
+        }
+        rememberBtn.hidden = true;
+        loadBtn.click();
+      })
+      .catch(() => {
+        if (mine === generation) {
+          setStatus("Could not remember that sender.");
+        }
+      })
+      .finally(() => {
+        rememberBtn.disabled = false;
+      });
+  });
+
+  function loadRemote() {
     const mine = generation;
     const id = messageId;
     if (!current || id === "" || loadingRemote || current.remoteLoaded === true) {
@@ -1978,7 +2222,7 @@ export function createMailReader(pane, options = {}) {
       return;
     }
     loadingRemote = true;
-    loadBtn.disabled = true;
+    setRemoteBusy(true);
     Promise.resolve()
       .then(() => api.message.get(getArgs(true)))
       .then((data) => {
@@ -1986,7 +2230,7 @@ export function createMailReader(pane, options = {}) {
           return;
         }
         loadingRemote = false;
-        loadBtn.disabled = false;
+        setRemoteBusy(false);
         if (!data || data.remoteLoaded !== true) {
           setStatus("Could not load remote images.");
           return;
@@ -2010,9 +2254,7 @@ export function createMailReader(pane, options = {}) {
           current.files = attachRows(data.attachments, rowid, raFromMessageId(messageId));
           dropTable();
         }
-        if (stats) {
-          stats.textContent = messageStats(current, readingWpm);
-        }
+        paintStats();
         openedUrl = "";
         applyView();
       })
@@ -2021,9 +2263,135 @@ export function createMailReader(pane, options = {}) {
           return;
         }
         loadingRemote = false;
-        loadBtn.disabled = false;
+        setRemoteBusy(false);
         setStatus("Could not load remote images.");
       });
+  }
+
+  loadBtn.addEventListener("click", () => {
+    loadRemote();
+  });
+  acceptBtn.addEventListener("click", () => {
+    loadRemote();
+  });
+  cancelBtn.addEventListener("click", () => {
+    if (!current) {
+      return;
+    }
+    current.remoteDismissed = true;
+    paintRemoteBar();
+  });
+
+  async function booksForMessage() {
+    const ra = raFromMessageId(messageId);
+    if (ra === "" || !api.addressbook || typeof api.addressbook.list !== "function") {
+      return [];
+    }
+    const reply = await api.addressbook.list();
+    const books = Array.isArray(reply && reply.books) ? reply.books : [];
+    return books.filter((book) => book && typeof book.id === "string" && book.id !== "" && book.raId === ra);
+  }
+
+  function fillBookPick(books) {
+    bookPick.replaceChildren();
+    const blank = doc.createElement("option");
+    blank.value = "";
+    blank.textContent = "Choose a book";
+    bookPick.append(blank);
+    for (const book of books) {
+      const option = doc.createElement("option");
+      option.value = book.id;
+      option.textContent = typeof book.name === "string" && book.name !== "" ? book.name : book.id;
+      bookPick.append(option);
+    }
+  }
+
+  async function saveAlways(bookId) {
+    const mine = generation;
+    const email = current ? firstFromEmail(current.from) : "";
+    const name = current ? firstFromName(current.from) : "";
+    if (!current || bookId === "" || email === "" || !api.contact || typeof api.contact.save !== "function") {
+      setStatus("Could not save that sender.");
+      return;
+    }
+    setRemoteBusy(true);
+    try {
+      const reply = await api.contact.save({
+        bookId,
+        card: {
+          "@type": "Card",
+          name: { full: name },
+          emails: { "e-work": { address: email, contexts: { work: true } } },
+        },
+      });
+      if (mine !== generation) {
+        return;
+      }
+      if (!reply || typeof reply.id !== "string" || reply.id === "") {
+        setStatus("Could not save that sender.");
+        return;
+      }
+      if (api.contact.allowRemote) {
+        await api.contact.allowRemote({ id: reply.id, allow: true });
+      }
+      if (mine !== generation) {
+        return;
+      }
+      current.unknownSender = false;
+      current.remember = false;
+      loadRemote();
+    } catch {
+      if (mine === generation) {
+        setStatus("Could not save that sender.");
+      }
+    } finally {
+      if (mine === generation) {
+        setRemoteBusy(false);
+      }
+    }
+  }
+
+  alwaysBtn.addEventListener("click", () => {
+    const mine = generation;
+    if (!current || current.unknownSender !== true) {
+      return;
+    }
+    setRemoteBusy(true);
+    Promise.resolve()
+      .then(() => booksForMessage())
+      .then((books) => {
+        if (mine !== generation || !current) {
+          return;
+        }
+        if (books.length === 0) {
+          setStatus("Could not save that sender.");
+          return;
+        }
+        if (books.length === 1) {
+          return saveAlways(books[0].id);
+        }
+        fillBookPick(books);
+        current.askBook = true;
+        paintRemoteBar();
+      })
+      .catch(() => {
+        if (mine === generation) {
+          setStatus("Could not save that sender.");
+        }
+      })
+      .finally(() => {
+        if (mine === generation) {
+          setRemoteBusy(false);
+        }
+      });
+  });
+
+  bookPick.addEventListener("change", () => {
+    const bookId = bookPick.value;
+    if (bookId === "") {
+      return;
+    }
+    void saveAlways(bookId);
   });
 
   function onLink(payload) {
@@ -2254,19 +2622,13 @@ export function createMailReader(pane, options = {}) {
         fail(mine);
         return Promise.resolve();
       }
-      /* Keep the tab and fade the old frame, but retire the old message's
-         actions and statistics while the new selection waits on get.
-         The cover starts with the remote-image line fade. That line keeps
-         its space until the new message is painted. */
+      /* Keep the tab and fade the old frame. The footer keeps its text and
+         stats until the cover starts to fade out. The cover starts with the
+         remote-image line fade. That line keeps its space until the new
+         message is painted. */
       current = null;
       loadStarted = Date.now();
-      loadLabel = "";
-      hoverUrl = "";
-      setStatus("");
-      if (stats) {
-        stats.textContent = "";
-      }
-      loadBtn.disabled = true;
+      setRemoteBusy(true);
       noHtml.hidden = true;
       noPlain.hidden = true;
       noFiles.hidden = true;
@@ -2286,12 +2648,23 @@ export function createMailReader(pane, options = {}) {
       fetching = true;
       return Promise.resolve()
         .then(() => api.message.get({ id: next, allowRemote: false }))
-        .then((data) => {
+        .then(async (data) => {
           if (mine !== generation) {
             return;
           }
           fetching = false;
+          const allow = await senderAllowsRemote(data && data.from);
+          if (mine !== generation) {
+            return;
+          }
+          if (allow) {
+            data = await api.message.get({ id: next, allowRemote: true });
+            if (mine !== generation) {
+              return;
+            }
+          }
           paint(data);
+          await paintRemember();
           return loadThread(mine);
         })
         .catch((error) => {

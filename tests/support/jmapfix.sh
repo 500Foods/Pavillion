@@ -57,6 +57,10 @@
 #   ?redirect=1          -> on GET /jmap/session, e0's HTML names one http
 #                           image that answers 301 to the https pixel. A later
 #                           download of b0 is that raw message.
+#   ?hop=1               -> on GET /jmap/session, e0's HTML names one https
+#                           image that answers 302 to a relative Location on
+#                           the same host. A later download of b0 is that raw
+#                           message.
 #   ?emailHold=1|0       -> on POST /jmap/proxy, hold or release Email/query
 #                           pages whose position is past 0. A held page waits
 #                           up to 15 seconds.
@@ -102,6 +106,7 @@
 #   POST /jmap/upload          -> store the body, return a blobId
 #   GET  /img/pixel.png        -> a 1x1 PNG
 #   GET  /img/moved.png        -> 301 to https://127.0.0.1:<https>/img/pixel.png
+#   GET  /img/hop.png          -> 302 to a relative Location for /img/pixel.png
 #   GET  /bytes/3m             -> 3 MiB of zeros from a checked file, for the memory body cap
 #   GET  /jmap/download/<id>   -> the stored blob bytes, including the
 #                                 /<account>/<blob>/<name> form the client
@@ -417,6 +422,8 @@ synth_fixture_blob() {
     html="<p>Hello e0</p><img src=\"https://${host}${worker_prefix}/img/pixel.png\">"
   elif [ "$kind" = "redirect" ] && [ "$n" = "0" ]; then
     html="<p>Hello e0</p><img src=\"http://127.0.0.1:${http}${worker_prefix}/img/moved.png\">"
+  elif [ "$kind" = "hop" ] && [ "$n" = "0" ]; then
+    html="<p>Hello e0</p><img src=\"https://${host}${worker_prefix}/img/hop.png\">"
   elif [ "$kind" = "challenge" ] && [ "$n" = "0" ]; then
     html="<p>Hello e0</p><img src=\"https://${host}${worker_prefix}/img/gated.png\">"
   fi
@@ -806,6 +813,10 @@ do_get() {
       status_line 301
       printf 'Location: https://127.0.0.1:%s%s/img/pixel.png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "$httpsport" "$worker_prefix"
       ;;
+    /img/hop.png)
+      status_line 302
+      printf 'Location: %s/img/pixel.png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "${worker_prefix:-}"
+      ;;
     /bytes/3m)
       bytes="$run/bytes-3m"
       size=""
@@ -899,6 +910,8 @@ EOF
         printf 'remote\n' > "$run/mail-kind"
       elif [ "$(qget redirect || true)" = "1" ]; then
         printf 'redirect\n' > "$run/mail-kind"
+      elif [ "$(qget hop || true)" = "1" ]; then
+        printf 'hop\n' > "$run/mail-kind"
       elif [ "$(qget challenge || true)" = "1" ]; then
         printf 'challenge\n' > "$run/mail-kind"
       fi

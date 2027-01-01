@@ -78,7 +78,8 @@ A history entry is `{query, at, pinned}`, at most 20, newest first. A saved
 search is `{ id, name, query, icon? }`. A missing icon means `ui.search.glass`.
 The log filters persist in `preferences.ui.log` (H-4). A tree's filter flags
 persist in `preferences.ui.trees.<treeId>` (E-TREE.md). Pressed strip marks
-live in memory only.
+live in memory only. The Contacts letter lives in memory only. A restart
+starts with no letter pressed.
 
 ### Row identity under a filter
 

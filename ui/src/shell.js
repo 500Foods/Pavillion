@@ -1671,6 +1671,10 @@ function activeEditor() {
   if (icons && !icons.closest("[hidden]")) {
     return iconsPanel;
   }
+  const contacts = mountRoot?.querySelector('[data-nav="contacts"]');
+  if (contacts && !contacts.closest("[hidden]") && contactsView) {
+    return contactsView;
+  }
   return null;
 }
 
@@ -3041,7 +3045,7 @@ function showNav(section) {
     void Promise.resolve(mailNav.start()).then(() => paintActiveMailPath());
   }
   if (navSection === "contacts" && contactsView) {
-    void contactsView.start();
+    void contactsView.start().then(() => paintHelpMarks());
   }
   if (navSection === "activity") {
     ensureActivityViews();
@@ -3292,10 +3296,7 @@ function applyHomeContext(entry) {
   }
   if (entry.section === "contacts") {
     if (contactsView) {
-      void contactsView.start();
-      if (ctx && typeof ctx.letter === "string") {
-        contactsView.setLetter(ctx.letter);
-      }
+      void contactsView.start().then(() => paintHelpMarks());
     }
   }
 }
@@ -4993,6 +4994,8 @@ export async function startShell(surface, nextApi, nextHost, result) {
         } else {
           mailTree.expand(nodeId);
         }
+        showNav("mail");
+        openHome("mail");
         return;
       }
       showNav("mail");
@@ -5359,6 +5362,13 @@ export async function startShell(surface, nextApi, nextHost, result) {
       mailboxId() {
         return mailList && typeof mailList.mailboxId === "function" ? mailList.mailboxId() : "";
       },
+      onOpenContact(id) {
+        showNav("contacts");
+        openHome("contacts");
+        if (contactsView && typeof contactsView.openContact === "function") {
+          void contactsView.openContact(id);
+        }
+      },
       onThreadPick(wire, stored, row) {
         if (mailList && typeof mailList.hasId === "function" && mailList.hasId(stored)) {
           mailList.selectId(stored);
@@ -5645,6 +5655,10 @@ export async function startShell(surface, nextApi, nextHost, result) {
         scheduleUiSave();
       },
       onError: showBanner,
+      onRevealHome() {
+        showNav("contacts");
+        openHome("contacts");
+      },
       onCompose: composeContact,
       openIconWizard: wizardForCaller,
       iconLibraries: () => ui.iconLibraries,
@@ -5657,6 +5671,10 @@ export async function startShell(surface, nextApi, nextHost, result) {
         return widgets.dialogs.confirm(opts);
       },
       pickFile: pickIconFile,
+      onDraftChange: paintDraftActions,
+      history() {
+        return historyCtl;
+      },
       storePng: (bytes, transform) => storeRenderedPng(api, bytes, transform),
       storeSvg: (svg) => storeSvgText(api, svg),
       ...tableStore(),
@@ -5815,6 +5833,7 @@ export async function startShell(surface, nextApi, nextHost, result) {
   const contactsPane = mountRoot && mountRoot.querySelector('[data-nav="contacts"]');
   if (contactsView && contactsPane && !contactsPane.hidden) {
     await contactsView.start();
+    paintHelpMarks();
   }
   const mailPane = mountRoot && mountRoot.querySelector('[data-nav="mail"]');
   if (mailNav && mailPane && !mailPane.hidden) {

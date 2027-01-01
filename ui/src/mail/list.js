@@ -22,6 +22,7 @@ import { formatInstant } from "../formats.js";
 import { closedExcept, dateGroupOrder, domainGroupOrder, mailGroupHeader, withListGroup } from "./groups.js";
 import { groupThreaded, listModeOn, threadedOn, viewKeyOf } from "./thread.js";
 import { createSyncHold } from "./sync-hold.js";
+import { accountSwatch } from "../settings/account-icon.js";
 
 const SWATCH = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 /* Fixed columns remember a user width. The attachment column is 30 px and
@@ -32,7 +33,8 @@ const SWATCH = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const FIXED_FIELDS = ["receivedAt", "flags", "size", "from", "preview"];
 export const FROM_COLUMN_WIDTH = 180;
 export const PREVIEW_COLUMN_WIDTH = 160;
-const MAIL_HIDEABLE = ["from", "subject", "preview", "receivedAt", "flags", "size", "hasAttachment"];
+const MAIL_HIDEABLE = ["from", "subject", "preview", "receivedAt", "flags", "size", "hasAttachment", "accountIcon", "accountName", "folder"];
+const MAIL_OPTIONAL = ["accountIcon", "accountName", "folder"];
 const SIZE_UNITS = ["B", "KB", "MB", "GB", "TB"];
 /* One flag glyph, the gap between glyphs, and the cell's horizontal padding,
    at the list's unscaled font. Three glyphs is the floor. */
@@ -175,6 +177,7 @@ export function createMailList(api, pane, options = {}) {
   let rowMenu = null;
   let shown = [];
   let rawRows = [];
+  let accountsById = new Map();
   let lastShown = [];
   let scrollMailbox = "";
   let addressField = "from";
@@ -261,10 +264,31 @@ export function createMailList(api, pane, options = {}) {
 
   function hiddenColumns() {
     const raw = typeof options.tableHidden === "function" ? options.tableHidden("mail") : [];
-    if (!Array.isArray(raw)) {
-      return [];
+    const order = typeof options.tableOrder === "function" ? options.tableOrder("mail") : [];
+    const hide = Array.isArray(raw) ? raw.filter((field) => MAIL_HIDEABLE.includes(field)) : [];
+    const known = MAIL_OPTIONAL.some((field) => hide.includes(field) || (Array.isArray(order) && order.includes(field)));
+    if (!known) {
+      for (const field of MAIL_OPTIONAL) {
+        if (!hide.includes(field)) {
+          hide.push(field);
+        }
+      }
     }
-    return raw.filter((field) => MAIL_HIDEABLE.includes(field));
+    return hide;
+  }
+
+  function rememberOptionalColumns() {
+    const order = typeof options.tableOrder === "function" ? options.tableOrder("mail") : [];
+    if (typeof options.saveTableOrder !== "function") {
+      return;
+    }
+    const next = Array.isArray(order) ? [...order] : [];
+    for (const field of MAIL_OPTIONAL) {
+      if (!next.includes(field)) {
+        next.push(field);
+      }
+    }
+    options.saveTableOrder("mail", next);
   }
 
   function mailChooser() {
@@ -276,6 +300,9 @@ export function createMailList(api, pane, options = {}) {
       { field: "receivedAt", title: "Time" },
       { field: "size", title: "Size" },
       { field: "hasAttachment", title: "Attachment" },
+      { field: "accountIcon", title: "Account Icon" },
+      { field: "accountName", title: "Account Name" },
+      { field: "folder", title: "Folder" },
     ];
   }
 
@@ -295,6 +322,7 @@ export function createMailList(api, pane, options = {}) {
             options.saveTableOrder("mail", []);
           }
         }
+        rememberOptionalColumns();
         if (typeof options.saveTableHidden === "function") {
           options.saveTableHidden("mail", next);
         }
@@ -481,6 +509,37 @@ export function createMailList(api, pane, options = {}) {
           return icon(doc, "fa-paperclip", "mail-file");
         },
       },
+      {
+        title: "Account Icon",
+        field: "accountIcon",
+        headerSort: false,
+        width: 56,
+        minWidth: 40,
+        visible: columnShown("accountIcon"),
+        formatter: (cell) => {
+          const data = rowData(cell);
+          const account = accountsById.get(data && data.accountId) || { icon: "", color: data && data.swatch };
+          return accountSwatch(account, doc);
+        },
+      },
+      {
+        title: "Account Name",
+        field: "accountName",
+        sorter: "string",
+        width: 120,
+        minWidth: 72,
+        visible: columnShown("accountName"),
+        formatter: (cell) => textCell(cell, doc),
+      },
+      {
+        title: "Folder",
+        field: "folder",
+        sorter: "string",
+        width: 120,
+        minWidth: 72,
+        visible: columnShown("folder"),
+        formatter: (cell) => textCell(cell, doc),
+      },
     ]);
   }
 
@@ -614,8 +673,36 @@ export function createMailList(api, pane, options = {}) {
     table.setColumnWidth("flags", Math.max(flagsColumnWidth(widestFlags(shown)), saved), true);
   }
 
+  function decorateMailRow(row) {
+    const account = accountsById.get(row && row.accountId) || {};
+    const folders = Array.isArray(row && row.folders) ? row.folders.filter((name) => typeof name === "string" && name !== "") : [];
+    return {
+      ...row,
+      accountName: typeof account.name === "string" ? account.name : "",
+      folder: folders.join(", "),
+    };
+  }
+
+  async function loadAccounts() {
+    if (!api.account || typeof api.account.list !== "function") {
+      return;
+    }
+    try {
+      const reply = await api.account.list();
+      const next = new Map();
+      for (const account of Array.isArray(reply && reply.accounts) ? reply.accounts : []) {
+        if (account && typeof account.id === "string") {
+          next.set(account.id, account);
+        }
+      }
+      accountsById = next;
+    } catch {
+      /* The list still paints without account names. */
+    }
+  }
+
   function show(rows) {
-    rawRows = Array.isArray(rows) ? rows : [];
+    rawRows = (Array.isArray(rows) ? rows : []).map((row) => decorateMailRow(row));
     shown = ordered(rawRows);
     const rowCount = shown.length;
     let noted = false;
@@ -1093,7 +1180,12 @@ export function createMailList(api, pane, options = {}) {
     }
     const messages = data && Array.isArray(data.messages) ? data.messages : [];
     accountId = data && typeof data.accountId === "string" ? data.accountId : "";
-    return show(messages);
+    return loadAccounts().then(() => {
+      if (mine !== generation) {
+        return;
+      }
+      return show(messages);
+    });
   }
 
   function failPaint(mine) {

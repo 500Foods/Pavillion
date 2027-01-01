@@ -8,7 +8,7 @@ mod watchdog;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
 use serde_json::{json, Value};
-use tauri::{Emitter, Listener, Manager};
+use tauri::{Emitter, Listener, Manager, UriSchemeResponder};
 struct EventNote { name: String, json: String }
 #[repr(C)]
 struct SchemeOut { status: i32, headers_json: *mut c_char, body: *mut c_void, body_len: usize }
@@ -36,7 +36,7 @@ unsafe extern "C" {
     fn pavillion_call(cmd: *const c_char, args_json: *const c_char, result_json: *mut *mut c_char) -> i32;
     fn pavillion_free(p: *mut c_void);
     fn pav_on_event(cb: Option<unsafe extern "C" fn(*const c_char, *const c_char, *mut c_void)>, user: *mut c_void);
-    fn pav_protocol(req_json: *const c_char, out: *mut SchemeOut) -> i32;
+    fn pav_protocol_submit(req_json: *const c_char, done: Option<unsafe extern "C" fn(*mut c_void, *mut SchemeOut)>, user: *mut c_void) -> i32;
     fn pav_cli_main(argc: i32, argv: *mut *mut c_char) -> i32;
     fn pav_ui_log(subsystem: *const c_char, level: i32, message: *const c_char) -> i32;
 }
@@ -434,13 +434,11 @@ fn start_events(app: &tauri::AppHandle) {
     });
 }
 
-fn scheme_reply(scheme: &str, request: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
-    let empty = || tauri::http::Response::builder().status(500).body(Vec::new()).unwrap_or_else(|_| tauri::http::Response::new(Vec::new()));
-    let range = request.headers().get(tauri::http::header::RANGE).and_then(|value| value.to_str().ok()).unwrap_or("");
-    let Ok(text) = serde_json::to_string(&json!({"scheme": scheme, "url": request.uri().to_string(), "method": request.method().as_str(), "range": range})) else { return empty() };
-    let Ok(c_text) = CString::new(text) else { return empty() };
-    let mut out = SchemeOut { status: 500, headers_json: std::ptr::null_mut(), body: std::ptr::null_mut(), body_len: 0 };
-    if unsafe { pav_protocol(c_text.as_ptr(), &mut out) } != 0 { return empty() }
+fn scheme_empty() -> tauri::http::Response<Vec<u8>> {
+    tauri::http::Response::builder().status(500).body(Vec::new()).unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+}
+
+fn scheme_from_out(out: &SchemeOut) -> tauri::http::Response<Vec<u8>> {
     let body = if out.body.is_null() || out.body_len == 0 { Vec::new() } else { unsafe { std::slice::from_raw_parts(out.body.cast::<u8>(), out.body_len) }.to_vec() };
     let headers_text = if out.headers_json.is_null() { String::new() } else { unsafe { CStr::from_ptr(out.headers_json) }.to_string_lossy().into_owned() };
     unsafe { pavillion_free(out.headers_json.cast()); pavillion_free(out.body); }
@@ -448,7 +446,36 @@ fn scheme_reply(scheme: &str, request: &tauri::http::Request<Vec<u8>>) -> tauri:
     if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&headers_text) {
         for (key, value) in map { if let Some(text) = value.as_str() { builder = builder.header(key, text); } }
     }
-    builder.body(body).unwrap_or_else(|_| empty())
+    builder.body(body).unwrap_or_else(|_| scheme_empty())
+}
+
+struct SchemeDone { responder: Mutex<Option<UriSchemeResponder>> }
+
+unsafe extern "C" fn scheme_done(user: *mut c_void, out: *mut SchemeOut) {
+    if user.is_null() { return; }
+    let done = unsafe { Box::from_raw(user.cast::<SchemeDone>()) };
+    let response = if out.is_null() { scheme_empty() } else { scheme_from_out(unsafe { &*out }) };
+    if let Some(responder) = done.responder.lock().unwrap_or_else(|err| err.into_inner()).take() {
+        responder.respond(response);
+    }
+}
+
+fn scheme_request_json(scheme: &str, request: &tauri::http::Request<Vec<u8>>) -> Option<CString> {
+    let range = request.headers().get(tauri::http::header::RANGE).and_then(|value| value.to_str().ok()).unwrap_or("");
+    let text = serde_json::to_string(&json!({"scheme": scheme, "url": request.uri().to_string(), "method": request.method().as_str(), "range": range})).ok()?;
+    CString::new(text).ok()
+}
+
+fn scheme_submit(scheme: &str, request: tauri::http::Request<Vec<u8>>, responder: UriSchemeResponder) {
+    let Some(c_text) = scheme_request_json(scheme, &request) else { responder.respond(scheme_empty()); return };
+    let done = Box::new(SchemeDone { responder: Mutex::new(Some(responder)) });
+    let user = Box::into_raw(done);
+    if unsafe { pav_protocol_submit(c_text.as_ptr(), Some(scheme_done), user.cast()) } != 0 {
+        let done = unsafe { Box::from_raw(user) };
+        if let Some(responder) = done.responder.lock().unwrap_or_else(|err| err.into_inner()).take() {
+            responder.respond(scheme_empty());
+        }
+    }
 }
 
 
@@ -616,7 +643,7 @@ fn build_app(workdir: &str, single_instance: bool) -> Result<tauri::App, tauri::
     let mut builder = builder.plugin(tauri_plugin_dialog::init()).invoke_handler(tauri::generate_handler![core]);
     for scheme in ["pav-blob", "pav-cid", "pav-link", "pav-html", "pav-theme", "pav-asset", "pav-system"] {
         let name = scheme.to_string();
-        builder = builder.register_uri_scheme_protocol(scheme, move |_ctx, request| scheme_reply(&name, &request));
+        builder = builder.register_asynchronous_uri_scheme_protocol(scheme, move |_ctx, request, responder| scheme_submit(&name, request, responder));
     }
     builder = builder.register_uri_scheme_protocol("pav-compose", |ctx, request| compose_page::reply(ctx.app_handle(), &request));
     builder.setup(move |app| {
